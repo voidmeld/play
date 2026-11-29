@@ -3,6 +3,12 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## Unreleased
+
+- Add the `dialogue` family: conversation admission with configured service handoffs, a per-actor
+  session coordinator with speaker reach, host offers and ordered refusals, and a one-send client
+  choice sender.
+
 ## 0.1.0
 
 - First versioned release. Play is a `lute pkg` package: `pkg.luau` declares the package and

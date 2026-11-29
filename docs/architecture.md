@@ -105,7 +105,7 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | Combat | auras and status effects, crowd control with diminishing returns | have (effects, control) |
 | Combat | threat and aggro, combat state, contribution and kill credit, PvP flagging | partial (threat and contribution) |
 | NPC and AI | behaviors, leash and reset, spawners and respawn timers, encounters and boss phases | missing (NPC motion only) |
-| NPC and AI | interaction and dialogue (vendors, trainers, quest givers) | missing |
+| NPC and AI | interaction and dialogue (vendors, trainers, quest givers) | have (dialogue conversations, sessions and choice routing) |
 | Items | item definitions, rarity, affixes, binding, unique instances | missing (stacks only) |
 | Items | inventory and bags, equipment slots applying stats, durability and repair | partial (inventory, equipment wear) |
 | Items | loot tables and group distribution | have (loot) |
