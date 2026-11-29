@@ -1462,7 +1462,9 @@ Provide session exclusion, profile save lifetime, ordered stores and bounded shu
 
 ### State shape
 
-`LockState` identifies a lease owner/expiry. Profile-session `State` tracks dirty/in-flight generations. Store queues retain per-key ordering and operation outcomes.
+`LockState` identifies a lease owner/expiry. `session_lock.copy` decodes a lock read back from storage: a
+nonempty string owner and a finite expiry are kept, and any other shape decodes as unlocked with expiry zero,
+so a damaged lock lets the next session take over instead of holding the profile forever. Profile-session `State` tracks dirty/in-flight generations. Store queues retain per-key ordering and operation outcomes.
 
 Types and configuration are exported from [src/core/persistence.luau](../src/core/persistence.luau).
 
@@ -1471,7 +1473,7 @@ Types and configuration are exported from [src/core/persistence.luau](../src/cor
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [profile-session](../src/core/persistence/profile-session.luau) | `begin`, `close`, `create`, `dirty`, `due`, `finish`, `open`, `openAcquired` | `FlightKind`, `State`, `Outcome`, `Config` |
-| [session-lock](../src/core/persistence/session-lock.luau) | `isLocked`, `release`, `tryAcquire` | `LockState`, `AcquireResult` |
+| [session-lock](../src/core/persistence/session-lock.luau) | `copy`, `isLocked`, `release`, `tryAcquire` | `LockState`, `AcquireResult` |
 | [record-store](../src/core/persistence/record-store.luau) | `configure`, `read`, `update` | `Accepted<R>`, `Refused`, `Outcome<R>`, `View`, `Config<R>`, `API<R>`, `Store`, `StoreOutcome` |
 | [store-host](../src/core/persistence/store-host.luau) | `create`, `drain`, `memory`, `real` | `Outcome`, `DrainOutcome`, `Operation`, `Observation`, `Observer`, `BudgetKind`, `QueuedWrite`, `Circuit`, `RawStore`, `RealDependencies`, `MemoryStore`, `TestOptions`, `Store`, `Config` |
 
@@ -13020,6 +13022,10 @@ update = function update(
 
 [Source](../src/core/persistence/session-lock.luau)
 
+```luau
+local Value = require("../../kernel/value")
+```
+
 ### `core.persistence.session-lock.LockState`
 
 ```luau
@@ -13039,6 +13045,10 @@ export type AcquireResult = {
 	reason: string,
 }
 ```
+
+### `core.persistence.session-lock.copy`
+
+Exported value; see its declaration in [source](../src/core/persistence/session-lock.luau).
 
 ### `core.persistence.session-lock.isLocked`
 

@@ -23,5 +23,24 @@ return function(suite: Verify.Harness)
 			expect(takeover.reason):toBe("steal")
 			expect(Lock.release(assert(takeover.newState), "two")):toEqual({ sessionId = nil, lockExpiry = 0 })
 		end)
+
+		it("decodes a stored lock and reads anything unusable as unlocked rather than held", function()
+			expect(Lock.copy({ sessionId = "one", lockExpiry = 12 })):toEqual({ sessionId = "one", lockExpiry = 12 })
+			expect(Lock.copy({ sessionId = "one", lockExpiry = "12" })):toEqual({ sessionId = "one", lockExpiry = 0 })
+			expect(Lock.copy({ sessionId = "one", lockExpiry = math.huge })):toEqual({
+				sessionId = "one",
+				lockExpiry = 0,
+			})
+			for _, raw in { nil, "lock", { sessionId = 7, lockExpiry = 12 }, { sessionId = "", lockExpiry = 12 } } do
+				expect(Lock.copy(raw).sessionId):toBeNil()
+			end
+			expect(Lock.copy(setmetatable({ sessionId = "one", lockExpiry = 12 }, {}))):toEqual({
+				sessionId = nil,
+				lockExpiry = 0,
+			})
+			local decoded = Lock.copy({ sessionId = "one", lockExpiry = 12 })
+			expect(Lock.tryAcquire(decoded, "two", 11, 10).granted):toBe(false)
+			expect(Lock.tryAcquire(Lock.copy(false), "two", 11, 10).reason):toBe("unlocked")
+		end)
 	end)
 end

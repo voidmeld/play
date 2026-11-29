@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `persistence.session_lock.copy(raw)`: decode a stored lock record into a `LockState`, reading a missing or
+  damaged lock as unlocked so every adopter does not need its own tolerant decoder in front of `tryAcquire`.
 - Add `kernel.store.transactor(writer, clock?)`: run a read-modify-write change in one atomic update, cancel with the
   final attempt's refusal reason, refuse a clock that is not finite or moves backwards, and succeed only on a
   committed readback equal to the intended value. Records whose next value depends on the stored one no longer need
