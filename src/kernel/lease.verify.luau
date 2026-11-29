@@ -41,7 +41,15 @@ return function(suite: Verify.Harness)
 		)
 
 		it("advances an opt-in fencing token only when ownership changes hands", function()
-			local initial: Lease.State = { revision = 0, expiresAt = 0, fence = 0 }
+			local rules = Lease.configure({
+				maxRevision = 10,
+				maxTime = 100,
+				sessionIdLimit = 16,
+				acquisitionIdLimit = 16,
+				integerTime = false,
+				fenced = true,
+			})
+			local initial: Lease.State = { revision = 0, expiresAt = 0 }
 			local first = { sessionId = "owner", acquisitionId = "first", now = 1, ttl = 10 }
 			local acquired = Result.unwrap(rules.acquire(initial, first)).state
 			expect(acquired.fence):toBe(1)
@@ -62,7 +70,17 @@ return function(suite: Verify.Harness)
 			local expired =
 				Result.unwrap(rules.acquire(takeover, { sessionId = "third", acquisitionId = "x", now = 20, ttl = 1 }))
 			expect(expired.state.fence):toBe(3)
-			expect(Result.unwrap(rules.acquire({ revision = 0, expiresAt = 0 }, first)).state.fence):toBeNil()
+			local unfenced = Result.unwrap(rules.acquire({ revision = 0, expiresAt = 0, fence = 0 }, first)).state
+			expect(unfenced.fence):toBe(1)
+			local plain = Lease.configure({
+				maxRevision = 10,
+				maxTime = 100,
+				sessionIdLimit = 16,
+				acquisitionIdLimit = 16,
+				integerTime = false,
+			})
+			local domainFence = { revision = 1, expiresAt = 5, sessionId = "owner", acquisitionId = "first", fence = 0 }
+			expect(Result.unwrap(plain.copy(domainFence)).fence):toBeNil()
 			for _, value in
 				{
 					{ revision = 0, expiresAt = 0, fence = -1 },

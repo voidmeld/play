@@ -196,12 +196,14 @@ Successful acquisition, renewal and release advance the revision. Renewal and re
 both owner identities and the expected revision; renewal also requires an unexpired lease.
 
 A state may also carry a `fence`, a fencing token that advances only when ownership changes
-hands. Store `fence = 0` in the initial record to opt in. Acquisition by a new owner, including
+hands. Configure `fenced = true` to opt in; a record without a `fence` field then starts at zero.
+Without that option the kernel ignores any `fence` field, so a domain record may keep its own
+field of that name. Acquisition by a new owner, including
 takeover after expiry, advances it by one; a replay, renewal or release keeps it, so a released
 or expired owner's token is never issued again. Stamp the fence on work an owner hands to other
 systems, such as reserved slots or queued writes, and refuse work whose fence is older than the
 current one. Unlike the revision, the fence does not move on every renewal, so stamped work stays
-valid for the whole ownership. A state without a fence stays without one. Copy refuses a fence
+valid for the whole ownership. Copy refuses a fence
 that is not a whole number in the revision range and a held lease with fence zero; acquisition
 refuses `revision_max` when the fence would exceed the revision limit. `withState` leaves the
 fence to the domain adapter, which stores it under its own field name.
@@ -22274,6 +22276,7 @@ export type Config = {
 	read sessionIdLimit: number,
 	read acquisitionIdLimit: number,
 	read integerTime: boolean,
+	read fenced: boolean?,
 }
 ```
 

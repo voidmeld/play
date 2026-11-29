@@ -27,6 +27,7 @@ export type Config = {
 	read sessionIdLimit: number,
 	read acquisitionIdLimit: number,
 	read integerTime: boolean,
+	read fenced: boolean?,
 }
 export type Service = {
 	read copy: (unknown) -> Result.Result<State>,
@@ -67,6 +68,8 @@ local function configure(config: Config): Service
 	assert(Value.whole(config.sessionIdLimit, 1, 9007199254740991) ~= nil, "invalid lease session limit")
 	assert(Value.whole(config.acquisitionIdLimit, 1, 9007199254740991) ~= nil, "invalid lease acquisition limit")
 	assert(type(config.integerTime) == "boolean", "invalid lease time policy")
+	assert(config.fenced == nil or type(config.fenced) == "boolean", "invalid lease fence policy")
+	local fenced = config.fenced == true
 	local function time(value: unknown): boolean
 		return type(value) == "number"
 			and Value.finite(value)
@@ -87,14 +90,11 @@ local function configure(config: Config): Service
 			return Result.fail("record_invalid")
 		end
 		local revision = Value.whole(fields.revision, 0, config.maxRevision)
-		local fence = if fields.fence == nil then nil else Value.whole(fields.fence, 0, config.maxRevision)
+		local fence = if fenced
+			then Value.whole(if fields.fence == nil then 0 else fields.fence, 0, config.maxRevision)
+			else nil
 		local expiresAt = fields.expiresAt
-		if
-			revision == nil
-			or (fields.fence ~= nil and fence == nil)
-			or type(expiresAt) ~= "number"
-			or not time(expiresAt)
-		then
+		if revision == nil or (fenced and fence == nil) or type(expiresAt) ~= "number" or not time(expiresAt) then
 			return Result.fail("record_invalid")
 		end
 		local sessionId, acquisitionId = fields.sessionId, fields.acquisitionId

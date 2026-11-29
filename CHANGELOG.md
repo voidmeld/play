@@ -16,10 +16,10 @@ release may change a public contract.
 - Add `kernel.codec.storable(limits)`: copy data bound for a key-value store and refuse what such stores drop or
   reject (mixed or sparse arrays, empty or fractional keys) along with entry, depth, string, key and total byte
   limits, so an unserializable checkpoint is refused before the write rather than truncated or failed by the backend.
-- Add an opt-in fencing token to `kernel.lease`. A state that stores `fence = 0` gets a `fence` that advances only
+- Add an opt-in fencing token to `kernel.lease`. With `fenced = true` a state carries a `fence` that advances only
   when a new owner acquires the lease and survives replay, renewal and release, so work stamped by an owner can be
   refused once ownership has moved on without comparing identity strings or tying it to the per-write revision.
-  States without a fence are unchanged.
+  Unfenced configurations ignore any `fence` field and are unchanged.
 - Add `roblox.party-run`: run a party through a group instance. `ledger(config)` keeps accepted rosters and run
   states over the run core with exact replay, conflicting-roster refusal, planned seat replacement, restore that
   keeps newer revisions and retirement after every recovery window. `journey(config)` admits the leader's party,
@@ -28,7 +28,6 @@ release may change a public contract.
   rows, generic over records, seats, readiness, projections, run extensions and acceptances. Specs cover both,
   the run core's start bounds, ordering, replay, wipes, rejoin windows and succession, and the reserved-server
   claim records, which had no spec before.
-
 - Add `roblox.roster-lobby-assembly`: bind the persistence half of a roster lobby in one call. `assemble(config)`
   returns the lobby's `accounts` and `admission` ports, creation `submit` and deletion operations over one atomic
   store, taking over a lapsed lease only once its holder's profile session ends and an unexpired lease only once
