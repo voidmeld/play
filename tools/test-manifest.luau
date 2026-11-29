@@ -104,6 +104,7 @@ return table.freeze {
 	"src/kernel/lease.verify.luau",
 	"src/kernel/store.verify.luau",
 	"src/kernel/value.verify.luau",
+	"src/roblox/bank-hub.verify.luau",
 	"src/roblox/bank.verify.luau",
 	"src/roblox/camera.verify.luau",
 	"src/roblox/character-admission.verify.luau",

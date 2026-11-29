@@ -1761,7 +1761,8 @@ preserves replay identity. Conflicting or incomplete branch metadata fails close
 ## roblox-bank
 
 Admit authenticated personal-bank transfers and commit them with a durable profile receipt.
-Import [roblox/bank](../src/roblox/bank.luau), call `configure(config)`, then `create(dependencies)`.
+Import [roblox/bank](../src/roblox/bank.luau), call `configure(config)`, then `create(dependencies)`,
+or `hub(dependencies)` for a per-viewer banker panel over the same host.
 
 ### State shape
 
@@ -1781,15 +1782,33 @@ twice and return actual durability. Dependencies provide the authoritative subje
 positions, banker lookup, item authorization, optional identity decoding and elapsed-time clock.
 Keep catalogs, banker placement, profile shape, item-binding policy and remote lifetime in the game.
 
+`hub(dependencies)` returns `projection`, `intent` and `forget` for a banker panel. `banker()` names the
+`Site` (id, label, place) serving the current place and `bankerPositionFor(id)` locates it; the hub builds the
+banker from both, so a request for any other banker is unreachable. `itemFor` labels and categorizes stacks,
+`bankable` excludes items that never enter the bank, `carried` reads the bag and `slotCap` reports capacity.
+`projection(userId)` lists every labelled carried or stored stack with reach, slot use, a server-issued request
+token, the transfer still pending after an uncertain save and the latest reply. `intent` accepts only the current
+token; a success issues a new one. An uncertain save keeps the exact request pending, refusing any different
+transfer as `request_conflict` until the same request replays. `owns(profile, context)` and
+`sameSession(left, right)` fence the panel to one character session: a departure, another character or a
+replacement session drops the token, pending transfer and reply, and feedback from a save that completes after
+the session changed is discarded.
+
 ### Runnable example
 
 ```sh
 lute run tools/gate.luau --file src/roblox/bank.verify.luau
+lute run tools/gate.luau --file src/roblox/bank-hub.verify.luau
 ```
 
 The [executable fixture](../src/roblox/bank.verify.luau) binds real vault rules and idempotent
 profile commits. It checks receipt replay, forged subjects, distance, item admission, uncertain
 saves and rate-state release.
+The [hub fixture](../src/roblox/bank-hub.verify.luau) runs the panel over a profile store that can fail
+before or after its write and yield mid-save. It restarts the server between deposits and withdrawals, keeps the
+exact pending transfer through refused and ambiguous saves, refuses forged players, other bankers, distance and
+other places, reports a full bank and unbankable items, and fences tokens, pending transfers and replies against
+departures, other characters and replacement sessions.
 
 ### Invariants
 
@@ -1798,6 +1817,7 @@ saves and rate-state release.
 - Item authorization is checked before admission and again inside the profile effect.
 - A transfer is successful only after durable commit and receipt readback.
 - Lost durability remains pending; replay cannot duplicate the transfer.
+- A hub token, pending transfer or reply never crosses into another character or session.
 
 ## roblox-camera
 
@@ -21950,6 +21970,78 @@ export type Dependencies<P, C, S> = {
 export type Handle = { read intent: (Subject, unknown) -> Result, read forget: (number) -> () }
 ```
 
+### `roblox.bank.Site`
+
+```luau
+export type Site = { read id: string, read label: string, read placeId: string | number }
+```
+
+### `roblox.bank.Item`
+
+```luau
+export type Item = { read label: string, read category: string }
+```
+
+### `roblox.bank.ItemRow`
+
+```luau
+export type ItemRow = { itemId: string, label: string, category: string, carried: number, stored: number }
+```
+
+### `roblox.bank.Reply`
+
+```luau
+export type Reply = { ok: boolean, reason: string?, kind: string, count: number, label: string? }
+```
+
+### `roblox.bank.View`
+
+```luau
+export type View = {
+	bankerId: string,
+	bankerLabel: string,
+	available: boolean,
+	items: { ItemRow },
+	slotsUsed: number,
+	slotCap: number,
+	requestId: string,
+	pending: Bank.Request | false,
+	reply: Reply | false,
+}
+```
+
+### `roblox.bank.HubDependencies`
+
+```luau
+export type HubDependencies<P, C, S> = {
+	read profiles: S,
+	read contextFor: (number) -> C?,
+	read playerFor: (number) -> Subject?,
+	read positionFor: (number) -> Location?,
+	read banker: () -> Site?,
+	read bankerPositionFor: (string) -> Point?,
+	read itemFor: (string) -> Item?,
+	read bankable: ((string) -> boolean)?,
+	read carried: (P) -> { [string]: number },
+	read owns: (P, C) -> boolean,
+	read sameSession: (C, C) -> boolean,
+	read slotCap: number,
+	read clock: () -> number,
+	read newRequestId: () -> string,
+	read identity: ((Subject) -> number?)?,
+}
+```
+
+### `roblox.bank.Hub`
+
+```luau
+export type Hub = {
+	read projection: (number) -> View?,
+	read intent: (Subject, unknown) -> Result,
+	read forget: (number) -> (),
+}
+```
+
 ### `roblox.bank.Core`
 
 ```luau
@@ -21982,6 +22074,7 @@ export type Config<P, C, S> = {
 ```luau
 export type Host<P, C, S> = {
 	read create: (Dependencies<P, C, S>) -> (Handle?, string?),
+	read hub: (HubDependencies<P, C, S>) -> (Hub?, string?),
 	read reachable: (Location?, Banker?) -> boolean,
 	read MAX_REACH: number,
 	read RATE_LIMIT: number,
@@ -21998,6 +22091,7 @@ Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
 create = function BankService.create(raw: Deps): (Handle?, string?)
+hub = function BankService.hub(deps: HubDependencies<P, C, S>): (Hub?, string?)
 ```
 
 ## `roblox.camera`

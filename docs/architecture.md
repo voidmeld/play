@@ -109,7 +109,7 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | Items | item definitions, rarity, affixes, binding, unique instances | missing (stacks only) |
 | Items | inventory and bags, equipment slots applying stats, durability and repair | partial (inventory, equipment wear) |
 | Items | loot tables and group distribution | have (loot) |
-| Economy | currencies, wallet and ledger, vendors and buyback, trade, mail, market, bank | have, but each reimplements custody (trade and mail also serve viewer panels; market settlement and the guild bank bind their books to one store) |
+| Economy | currencies, wallet and ledger, vendors and buyback, trade, mail, market, bank | have, but each reimplements custody (trade, mail and the personal bank also serve viewer panels; market settlement and the guild bank bind their books to one store) |
 | Economy | crafting, gathering and professions | have, split (craft and professions) |
 | Economy | faucet and sink monitoring, anti-duplication guarantees | partial (custody per system, no monitoring) |
 | Progression | quests (chains, repeatables, journal, tracking, markers) | have |

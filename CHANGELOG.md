@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.bank` `hub`: a per-viewer banker panel with the local banker, labelled stacks, reach, slot use,
+  server request tokens, the exact pending transfer kept through uncertain saves and the latest reply, fenced to
+  one character session. The hub spec covers restarts, refused and ambiguous saves, yielding saves, departures,
+  other characters and replacement sessions.
 - Add `roblox.character-deletion`: delete a committed character through the account deletion transaction with a
   per-user tombstone ledger, lease retirement, resumable phases and a restore window, generic over the account
   extension. The spec strands the deletion after every write, loses committed replies, rolls back refused removals,
