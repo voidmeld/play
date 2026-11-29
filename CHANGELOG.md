@@ -5,6 +5,16 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.nameplates`: a configurable overhead name plate model (per-tone range, fade, health bar, focused and
+  homeward hostile bands, measured layout with wrapping and viewport budgets), focused-first screen placement over
+  `screen-labels`, a staggered line-of-sight cache and a moving/still recompute gate, so games stop re-deriving the
+  same plate policy and its frame budget.
+- Add `roblox.social-panel`: one pure view model for a social window over the party, warband, rally, guild,
+  formation, notes, whisper, mail, bank, trade, market and guild bank projections. `rows(input)` returns pane-tagged
+  label, button, input, slot, navigation, letter and trade-exchange rows whose buttons send typed intents, asks for a
+  review before every spend, and hides other panes. Default English text can be overridden by key, adopter sections
+  can be appended, and the pure helpers for invitations, notes, creeds, market bundles and drafts, search and item
+  filters are exported, so a game no longer needs its own two-thousand-line client panel model.
 - Let the native store binding take a write-only backend: `getUncachedOutcome` is optional and `read` refuses
   `read_unavailable` without it, so a transactor can wrap a backend that only exposes atomic updates.
 - Add `persistence.session_lock.copy(raw)`: decode a stored lock record into a `LockState`, reading a missing or
