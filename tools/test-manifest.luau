@@ -110,6 +110,7 @@ return table.freeze {
 	"src/roblox/character-admission.verify.luau",
 	"src/roblox/character-creation.verify.luau",
 	"src/roblox/character-deletion.verify.luau",
+	"src/roblox/character-profile-admission.verify.luau",
 	"src/roblox/chat.verify.luau",
 	"src/roblox/consumables.verify.luau",
 	"src/roblox/contact-markers.verify.luau",

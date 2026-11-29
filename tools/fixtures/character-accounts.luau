@@ -3,7 +3,11 @@
 local Account = require("../../src/core/identity/account")
 local Creation = require("../../src/core/identity/creation")
 local CreationHost = require("../../src/roblox/character-creation")
+local CreationRecord = require("../../src/core/identity/creation-record")
+local Lease = require("../../src/core/identity/character-lease")
+local LeaseStore = require("../../src/core/identity/character-lease-store")
 local Policy = require("./identity")
+local ProfileAdmission = require("../../src/roblox/character-profile-admission")
 local Result = require("../../src/kernel/result")
 local Roster = require("../../src/core/identity/roster")
 local Scene = require("./persistence/store")
@@ -12,6 +16,17 @@ local Value = require("../../src/kernel/value")
 export type Extra = { note: string }
 export type State = Account.Account<Extra>
 export type Selection = { characterId: string, name: string, realmId: string, classId: string }
+export type Profile = {
+	read userId: number,
+	read characterId: string,
+	read name: string,
+	read realmId: string,
+	read classId: string,
+	read level: number,
+	read version: number,
+	read lock: { read sessionId: string, read expiresAt: number }?,
+}
+export type Context = ProfileAdmission.Context
 
 local creation = Creation.create(Policy)
 local roster = Roster.create(Policy)
@@ -62,6 +77,174 @@ local catalog: CreationHost.Catalog<Selection> = {
 }
 local config: CreationHost.Config<Extra, Selection> = { policy = Policy, account = accounts, catalog = catalog }
 local family = CreationHost.create(config)
+
+local PROFILE_VERSION = 2
+local PROFILE_FIELDS = {
+	userId = true,
+	characterId = true,
+	name = true,
+	realmId = true,
+	classId = true,
+	level = true,
+	version = true,
+	lock = true,
+}
+
+local function profileKey(characterId: string): string?
+	return if #characterId > 0 and #characterId <= 64 then "profile/" .. characterId else nil
+end
+
+local function profileContext(raw: Context?): Context?
+	if raw == nil or profileKey(raw.characterId) ~= raw.key then
+		return nil
+	end
+	return raw
+end
+
+local function normalizeProfile(
+	raw: unknown,
+	_context: Context?,
+	_now: number
+): (Profile?, string?, ProfileAdmission.Invalid?)
+	local fields = Value.raw(raw)
+	if fields == nil or Value.hasMetatable(raw) then
+		return nil, "profile_invalid", { reason = "shape" }
+	end
+	for key in fields do
+		if type(key) ~= "string" or PROFILE_FIELDS[key] == nil then
+			return nil,
+				"profile_invalid",
+				{ reason = "unknown_field", field = if type(key) == "string" then key else nil }
+		end
+	end
+	local userId, characterId, name, realmId, classId, level, version =
+		fields.userId, fields.characterId, fields.name, fields.realmId, fields.classId, fields.level, fields.version
+	if type(version) ~= "number" or version < PROFILE_VERSION then
+		return nil, "profile_invalid", { reason = "below_floor", field = "version" }
+	end
+	if
+		type(userId) ~= "number"
+		or type(characterId) ~= "string"
+		or type(name) ~= "string"
+		or type(realmId) ~= "string"
+		or type(classId) ~= "string"
+		or type(level) ~= "number"
+	then
+		return nil, "profile_invalid", { reason = "shape" }
+	end
+	local lock = Value.raw(fields.lock)
+	local sessionId, expiresAt = if lock then lock.sessionId else nil, if lock then lock.expiresAt else nil
+	return table.freeze({
+		userId = userId,
+		characterId = characterId,
+		name = name,
+		realmId = realmId,
+		classId = classId,
+		level = level,
+		version = version,
+		lock = if type(sessionId) == "string" and type(expiresAt) == "number"
+			then table.freeze({ sessionId = sessionId, expiresAt = expiresAt })
+			else nil,
+	}),
+		nil,
+		nil
+end
+
+local function blankProfile(context: Context?, _now: number): (Profile?, string?)
+	if context == nil then
+		return nil, "context_invalid"
+	end
+	return table.freeze({
+		userId = context.userId,
+		characterId = context.characterId,
+		name = "",
+		realmId = "",
+		classId = "",
+		level = 1,
+		version = PROFILE_VERSION,
+		lock = nil,
+	}),
+		nil
+end
+
+local profiles: ProfileAdmission.Profiles<Profile> = {
+	key = profileKey,
+	context = profileContext,
+	normalize = normalizeProfile,
+	blank = blankProfile,
+}
+
+local function liveHolder(record: unknown, now: number): string?
+	local fields = Value.raw(record)
+	local lock = if fields == nil then nil else Value.raw(fields.lock)
+	if lock == nil or type(lock.sessionId) ~= "string" or type(lock.expiresAt) ~= "number" then
+		return nil
+	end
+	return if lock.expiresAt > now then lock.sessionId else nil
+end
+
+local seeding: ProfileAdmission.Seeding<Profile> = {
+	offered = function(seed: CreationRecord.Seed): boolean
+		return catalog.offered({
+			displayName = seed.displayName,
+			realmId = seed.realmId,
+			peopleId = seed.peopleId,
+			classId = seed.classId,
+			appearancePresetId = seed.appearancePresetId,
+		})
+	end,
+	project = function(blank: Profile, seed: CreationRecord.Seed): Profile?
+		if blank.userId ~= seed.userId or blank.characterId ~= seed.characterId then
+			return nil
+		end
+		return table.freeze({
+			userId = blank.userId,
+			characterId = blank.characterId,
+			name = seed.displayName,
+			realmId = seed.realmId,
+			classId = seed.classId,
+			level = blank.level,
+			version = blank.version,
+			lock = blank.lock,
+		})
+	end,
+	matches = function(raw: unknown, seed: CreationRecord.Seed): boolean
+		local fields = Value.raw(raw)
+		return fields ~= nil
+			and fields.userId == seed.userId
+			and fields.characterId == seed.characterId
+			and fields.name == seed.displayName
+			and fields.realmId == seed.realmId
+			and fields.classId == seed.classId
+	end,
+}
+
+local leaseRecord = Lease.create({
+	schemaVersion = 1,
+	maxRevision = 1000,
+	maxTime = 9007199254740991,
+	maxFence = 1000,
+	characterIdLimit = 64,
+	zoneIdLimit = 32,
+	sessionIdLimit = 64,
+	acquisitionIdLimit = 64,
+	operationIdLimit = 64,
+	fingerprintLimit = 128,
+	migrate = function(value: unknown): unknown
+		return value
+	end,
+})
+local leases = LeaseStore.create({ record = leaseRecord, identityLimit = 64, zoneIdLimit = 32 })
+local admission = ProfileAdmission.create({
+	account = accounts,
+	seed = seeding,
+	leases = leases,
+	leaseSeconds = 180,
+})
+
+local function selectedLeaseKey(characterId: string): string
+	return "selected/" .. characterId
+end
 
 local function keyOf(prefix: string): (unknown) -> string?
 	return function(value: unknown): string?
@@ -163,8 +346,24 @@ local function new(options: Scene.Options?, clock: (() -> number)?)
 		store(userId, assert(accounts.clearTerminal(value)))
 	end
 
+	local function admissionBinding(loadAccount: ((number) -> unknown)?)
+		return admission.binding({
+			loadAccount = loadAccount or function(userId: number): unknown
+				return repository.loadAccount(userId)
+			end,
+			store = scene.store,
+			leaseKey = selectedLeaseKey,
+			profiles = profiles,
+			liveHolder = liveHolder,
+			clock = clock or function(): number
+				return 10
+			end,
+		})
+	end
+
 	return {
 		repository = repository,
+		admission = admissionBinding,
 		commit = commit,
 		begin = begin,
 		scene = scene,
@@ -180,5 +379,11 @@ return table.freeze({
 	catalog = catalog,
 	config = config,
 	family = family,
+	admission = admission,
+	profiles = profiles,
+	seeding = seeding,
+	liveHolder = liveHolder,
+	leases = leases,
+	leaseKey = selectedLeaseKey,
 	new = new,
 })

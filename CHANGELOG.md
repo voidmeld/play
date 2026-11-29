@@ -5,6 +5,12 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.character-profile-admission`: admit a committed character into a zone by checking the account,
+  taking the character lease and reading the profile or seeding it from the committed creation record, generic
+  over the account extension and the profile shape. Its store binding supplies the `character` and `fence` ports of
+  `roblox.character-admission`, keeps a lapsed lease while the holder's profile session is live, consumes departure
+  fences once and never writes a blank profile over a stored one. The spec covers refusals before the lease,
+  release-once after it, collisions, floors, seed drift, takeover, renewal, fence replay and concurrent creates.
 - Add `roblox.character-creation`: a resumable, fenced character creation authority over an account repository
   with exact compare-and-swap, guarded amendments, a global name registry with orphaned-claim replacement and
   account lease acquire, renew and release, generic over the account extension and the presented selection. Add

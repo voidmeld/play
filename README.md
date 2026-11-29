@@ -29,7 +29,7 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 
 | Family | Systems | Entry |
 | --- | --- | --- |
-| Characters | Account and character leases, creation, naming, deletion with a restorable tombstone ledger, retirement, rosters, routing between places | [`identity`](docs/api.md#identity), [`character`](docs/api.md#character), [`character-creation`](docs/api.md#roblox-character-creation), [`character-deletion`](docs/api.md#roblox-character-deletion) |
+| Characters | Account and character leases, creation, naming, zone admission that seeds profiles from committed characters, deletion with a restorable tombstone ledger, retirement, rosters, routing between places | [`identity`](docs/api.md#identity), [`character`](docs/api.md#character), [`character-creation`](docs/api.md#roblox-character-creation), [`character-profile-admission`](docs/api.md#roblox-character-profile-admission), [`character-deletion`](docs/api.md#roblox-character-deletion) |
 | Progression | Levels and XP, talents and ranks with typed role lookup, action bar, consumables, reputation, seasons, recovery, bind and hearth, settlement of pending grants, fingerprinted transaction receipts | [`progression`](docs/api.md#progression) |
 | Quests | Journal, objectives, counters, claims, markers, lifecycle and runs | [`quest`](docs/api.md#quest) |
 | Items | Stacks, equipment slots, carried cargo | [`inventory`](docs/api.md#inventory) |
