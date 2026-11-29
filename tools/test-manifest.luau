@@ -31,6 +31,7 @@ return table.freeze {
 	"src/core/identity/name-claims.verify.luau",
 	"src/core/identity/records.verify.luau",
 	"src/core/identity/retirement.verify.luau",
+	"src/core/identity/roster-selection.verify.luau",
 	"src/core/identity/roster.verify.luau",
 	"src/core/identity/routing.verify.luau",
 	"src/core/inventory/cargo.verify.luau",
