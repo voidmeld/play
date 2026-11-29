@@ -83,16 +83,67 @@ export type Config<P, Surface> = {
 	read rateWindowSec: number,
 	read rateLimit: number,
 	read tradeTtlSec: number,
+	read intentRemote: string?,
 }
 export type Host<P, Surface> = {
 	read create: (Dependencies<P, Surface>) -> (Service?, string?),
+	read mount: (MountDependencies<P, Surface>) -> (Mounted?, string?),
+	read hub: (HubDependencies<P, Surface>) -> Hub,
 	read MAX_DISTANCE: number,
 	read RATE_LIMIT: number,
 	read TRADE_TTL_SEC: number,
 }
+export type Bus = {
+	read serve: (string, (Subject, unknown) -> ()) -> () -> (),
+}
+export type MountDependencies<P, Surface> = Dependencies<P, Surface> & {
+	read bus: Bus,
+	read result: (Subject, Result) -> (),
+	read onProfileAdmitted: ((number) -> Result) -> () -> (),
+	read onPlayerRemoving: ((Subject) -> Result) -> () -> (),
+	read paused: (() -> boolean)?,
+}
+export type Mounted = { read service: Service, read dispose: () -> () }
+export type HubItem = { itemId: string, label: string, count: number }
+export type HubOffer = { coin: number, items: { HubItem } }
+export type HubReply = { ok: boolean, pending: boolean?, reason: string?, phase: string? }
+export type HubParticipant = { userId: number, displayName: string }
+export type HubState = {
+	tradeId: string,
+	revision: number,
+	phase: string,
+	expiresAt: number?,
+	players: { HubParticipant },
+	offers: { [string]: HubOffer },
+	locks: { [string]: boolean },
+	confirms: { [string]: boolean },
+}
+export type View = {
+	viewerUserId: number,
+	coin: number,
+	items: { HubItem },
+	state: HubState | false,
+	pendingId: string | false,
+	reply: HubReply | false,
+}
+export type HubDependencies<P, Surface> = Dependencies<P, Surface> & {
+	read itemFor: (string) -> { read label: string }?,
+	read nameFor: ((number) -> string?)?,
+	read absentName: string?,
+	read unknownItem: string?,
+}
+export type Hub = {
+	read projection: (number) -> View?,
+	read intent: (Subject, unknown) -> Result,
+	read forget: (number, Subject) -> (),
+}
 
 local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surface>
 	config = table.freeze(table.clone(config))
+	assert(
+		config.intentRemote == nil or (type(config.intentRemote) == "string" and config.intentRemote ~= ""),
+		"invalid trade remote"
+	)
 	for _, value in
 		{
 			config.maxUserId,
@@ -1212,6 +1263,228 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			end,
 		}),
 			nil
+	end
+
+	local INTENT_REMOTE = config.intentRemote or "TradeIntent"
+
+	function TradeService.mount(depsValue: MountDependencies<P, Surface>): (Mounted?, string?)
+		local deps = depsValue
+		if type(deps) ~= "table" then
+			return nil, "dependencies_invalid"
+		end
+		local service, reason = TradeService.create(deps)
+		if service == nil then
+			return nil, reason
+		end
+		if
+			type(deps.bus) ~= "table"
+			or type(deps.bus.serve) ~= "function"
+			or type(deps.result) ~= "function"
+			or type(deps.onProfileAdmitted) ~= "function"
+			or type(deps.onPlayerRemoving) ~= "function"
+			or type(deps.schedule) ~= "function"
+		then
+			return nil, "remote_unavailable"
+		end
+		local paused = deps.paused
+		local disposeRemote = deps.bus.serve(INTENT_REMOTE, function(player: Subject, request: unknown)
+			if paused ~= nil and paused() then
+				deps.result(player, { ok = false, reason = "trade_paused" })
+				return
+			end
+			deps.result(player, service.intent(player, request))
+		end)
+		local disposeAdmission = deps.onProfileAdmitted(service.admit)
+		local disposeRemoving = deps.onPlayerRemoving(service.playerRemoving)
+		local function dispose()
+			disposeRemote()
+			disposeAdmission()
+			disposeRemoving()
+		end
+		return table.freeze({ service = service, dispose = dispose }), nil
+	end
+
+	function TradeService.hub(deps: HubDependencies<P, Surface>): Hub
+		assert(type(deps) == "table" and type(deps.itemFor) == "function", "trade hub requires itemFor")
+		local nameFor: (number) -> string? = deps.nameFor or function(_userId: number): string?
+			return nil
+		end
+		local absentName = deps.absentName or "Absent player"
+		local unknownItem = deps.unknownItem or "Unknown item"
+		local service = assert(TradeService.create(deps))
+		local contexts: { [number]: Context } = {}
+		local replies: { [number]: HubReply } = {}
+		local lastTrades: { [number]: string } = {}
+		local admitting: { [number]: boolean } = {}
+		local function identity(player: Subject): number?
+			return Value.whole(
+				if deps.identity ~= nil then deps.identity(player) else player.UserId,
+				1,
+				config.maxUserId
+			)
+		end
+		local function viewerProfile(userId: number): (Profile?, Context?)
+			return config.profileFor(deps.profiles, deps.contextFor, userId)
+		end
+		local function bind(userId: number): boolean
+			local profile, context = viewerProfile(userId)
+			if profile == nil or context == nil then
+				return false
+			end
+			if contexts[userId] ~= context and not admitting[userId] then
+				local player = deps.playerFor(userId)
+				if contexts[userId] ~= nil and player ~= nil then
+					service.playerRemoving(player)
+				end
+				contexts[userId], replies[userId] = context, nil
+				lastTrades[userId] = nil
+				admitting[userId] = true
+				local ran, result = pcall(service.admit, userId)
+				admitting[userId] = nil
+				if deps.contextFor(userId) == context and (not ran or not result.ok) then
+					replies[userId] = { ok = false, pending = true, reason = "recovery_pending" }
+				end
+			end
+			return deps.contextFor(userId) == context
+		end
+		local function rendered(state: State): HubState
+			local out: HubState = {
+				tradeId = state.tradeId,
+				revision = state.revision,
+				phase = state.phase,
+				expiresAt = state.expiresAt,
+				players = {},
+				offers = {},
+				locks = {},
+				confirms = {},
+			}
+			for _, id in state.players do
+				local present = deps.playerFor(id) ~= nil
+				local key = tostring(id)
+				out.players[#out.players + 1] = {
+					userId = id,
+					displayName = if present then nameFor(id) or absentName else absentName,
+				}
+				local offer = state.offers[id]
+				local items: { HubItem } = {}
+				for _, stack in offer.items do
+					local item = deps.itemFor(stack.itemId)
+					items[#items + 1] = {
+						itemId = stack.itemId,
+						count = stack.count,
+						label = if item ~= nil then item.label else unknownItem,
+					}
+				end
+				out.offers[key] = { coin = offer.coin, items = items }
+				out.locks[key], out.confirms[key] = state.locks[id] == true, state.confirms[id] == true
+			end
+			return out
+		end
+		local function projection(userId: number): View?
+			if not bind(userId) then
+				return nil
+			end
+			local profile, context = viewerProfile(userId)
+			if profile == nil or contexts[userId] ~= context then
+				return nil
+			end
+			local state = service.stateFor(userId)
+			if state ~= nil then
+				lastTrades[userId] = state.tradeId
+			end
+			local reply = replies[userId]
+			local prior = if lastTrades[userId] ~= nil then service.state(lastTrades[userId]) else nil
+			if
+				state == nil
+				and reply ~= nil
+				and reply.ok
+				and prior ~= nil
+				and (prior.phase == "settled" or prior.phase == "cancelled")
+			then
+				local terminal: HubReply = { ok = true, pending = false, phase = prior.phase, reason = nil }
+				reply = terminal
+			end
+			local account = accountOf(profile)
+			local pointers = account.pending
+			local pendingId = if pointers ~= nil then next(pointers) else nil
+			local out: View = {
+				viewerUserId = userId,
+				coin = account.coin,
+				items = {},
+				state = if state ~= nil then rendered(state) else false,
+				pendingId = pendingId or false,
+				reply = reply or false,
+			}
+			for itemId, count in account.inventory do
+				local item = deps.itemFor(itemId)
+				if item ~= nil and deps.tradeable(userId, profile, itemId, 1) then
+					table.insert(out.items, {
+						itemId = itemId,
+						label = item.label,
+						count = math.min(count, config.unboundCount(profile, itemId)),
+					})
+				end
+			end
+			table.sort(out.items, function(a: HubItem, b: HubItem): boolean
+				return a.itemId < b.itemId
+			end)
+			return out
+		end
+		local function retry(userId: number, request: { [unknown]: unknown }): Result
+			for key in request do
+				if key ~= "kind" and key ~= "tradeId" then
+					return { ok = false, reason = "request_invalid" }
+				end
+			end
+			local tradeId = request.tradeId
+			if type(tradeId) ~= "string" then
+				return { ok = false, reason = "trade_unknown" }
+			end
+			local profile = viewerProfile(userId)
+			local state = service.stateFor(userId)
+			local pending: { [string]: ReceiptTypes.Pointer } = if profile ~= nil
+				then accountOf(profile).pending or {}
+				else {}
+			if not ((state ~= nil and state.tradeId == tradeId) or pending[tradeId] ~= nil) then
+				return { ok = false, reason = "trade_unknown" }
+			end
+			return service.recover(tradeId, userId)
+		end
+		local function intent(player: Subject, raw: unknown): Result
+			local request = Value.raw(raw)
+			local userId = identity(player)
+			if userId == nil or deps.playerFor(userId) ~= player or not bind(userId) then
+				return { ok = false, reason = "session_unavailable" }
+			end
+			local context = deps.contextFor(userId)
+			local ran, received = pcall(function(): Result
+				if request ~= nil and request.kind == "retry" then
+					return retry(userId, request)
+				end
+				return service.intent(player, raw)
+			end)
+			local result: Result = if ran then received else { ok = false, pending = true, reason = "recovery_pending" }
+			if deps.contextFor(userId) == context then
+				local tradeId = if request ~= nil then request.tradeId else nil
+				local state = if type(tradeId) == "string" then service.state(tradeId) else result.state
+				replies[userId] = {
+					ok = result.ok,
+					pending = result.pending == true,
+					reason = result.reason,
+					phase = if state ~= nil then state.phase else nil,
+				}
+			end
+			return result
+		end
+		return table.freeze({
+			projection = projection,
+			intent = intent,
+			forget = function(userId: number, player: Subject)
+				service.playerRemoving(player)
+				contexts[userId], replies[userId] = nil, nil
+				lastTrades[userId] = nil
+			end,
+		})
 	end
 
 	TradeService.MAX_DISTANCE = MAX_DISTANCE
