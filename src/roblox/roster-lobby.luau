@@ -1,6 +1,7 @@
 --!strict
 
 local Codec = require("../kernel/codec")
+local RosterKernel = require("../core/identity/roster")
 local Routing = require("../core/identity/routing")
 local Value = require("../kernel/value")
 
@@ -22,12 +23,8 @@ export type Lease = {
 	read acquisitionId: string,
 	read revision: number,
 }
-export type Card = {
-	read characterId: string,
-	read realmId: string,
-	read lastDestinationId: string | false,
-}
-export type Roster = { read characters: { Card } }
+export type Card = RosterKernel.CharacterIdentity
+export type Roster = RosterKernel.Roster
 export type Selected = { read characterId: string, read realmId: string, read level: number }
 export type Choice = {
 	read realmId: string,
