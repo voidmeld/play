@@ -5,6 +5,15 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.party-run`: run a party through a group instance. `ledger(config)` keeps accepted rosters and run
+  states over the run core with exact replay, conflicting-roster refusal, planned seat replacement, restore that
+  keeps newer revisions and retirement after every recovery window. `journey(config)` admits the leader's party,
+  moves members through wipes, disconnects, rejoin windows, departures and leader succession, holds phases for
+  the host's settlement, replaces lapsed seats with deferred member events and restores released runs from saved
+  rows, generic over records, seats, readiness, projections, run extensions and acceptances. Specs cover both,
+  the run core's start bounds, ordering, replay, wipes, rejoin windows and succession, and the reserved-server
+  claim records, which had no spec before.
+
 - Add `roblox.roster-lobby-assembly`: bind the persistence half of a roster lobby in one call. `assemble(config)`
   returns the lobby's `accounts` and `admission` ports, creation `submit` and deletion operations over one atomic
   store, taking over a lapsed lease only once its holder's profile session ends and an unexpired lease only once

@@ -2262,6 +2262,75 @@ collaborator that could not be assembled.
 - An unreadable profile is never replaced by a seeded one.
 - A retired character leaves the roster only through a sealed, tombstoned deletion.
 
+## roblox-party-run
+
+Run a party through a group instance: admission, phase progress, wipes, disconnects, departures, leader
+succession, seat replacement, restore after a server move and retirement. Import
+[roblox/party-run](../src/roblox/party-run.luau). `ledger(config)` keeps the accepted rosters and run states over
+the [run](#quest) core; `journey(config)` coordinates the party around one ledger and tells the game whom to move,
+where and why. Your game supplies the admission rules, the readiness and projection shapes, the reward settlement
+and the native moves; the journey is generic over the member record, the seat row, the readiness, the projection,
+the per-run extension, the acceptance and the accepted member.
+
+### State shape
+
+The ledger holds, per run id, the frozen acceptance and the current run state, and per request id the accepted
+fingerprint. The journey holds open and retained runs (`runId`, `partyId`, `readiness`, `rejoinable` users,
+`closed` and your `extension`), the run each user belongs to, and the member events deferred during a seat
+replacement. Nothing is persisted by the journey; `restore` rebuilds a run from saved rows and the ledger's state.
+
+### Operations and host requirements
+
+- `ledger(config)` takes the run `core` and its `package`, the `recoveryWindowSec`, whether the run is `instanced`
+  (replaceable and retirable), and `admit`, `identity`, `memberId` and `substitute` ports over your acceptance.
+  `accept` replays an identical request and refuses a changed roster under the same request or run
+  (`acceptance_conflict`). `enter` starts an accepted run; `transition` refuses runs it never entered and any event
+  while a replacement is pending. `replacementPlan`, `beginReplacement`, `commitReplacement` and `endReplacement`
+  swap one member at a planned revision. `restore` installs a saved run unless it holds a newer revision.
+  `retire` forgets a completed run once every disconnected seat's recovery window has passed
+  (`reconnect_reserved`, `clock_invalid`, `run_not_settled`).
+- `journey(config)` takes the ledger, `returnId`, `recoveryWindowSec`, `instanced`, the ordered `phaseIds`, a
+  `runPrefix`, and ports for the party projection, member records, seat accessors, readiness, saved rows,
+  admission, replacement members, projection, publishing, recovery moves and the clock. Optional hooks:
+  `replacementSafe` and `commitReplacement` gate and persist a seat replacement, `beforeComplete` holds a phase
+  until your settlement is durable, `completed` runs once when the last phase completes and `pending` keeps a
+  finished run from retiring while your settlement still owes something.
+- `start` admits the party leader's party through `admit`, refuses when any member already runs
+  (`run_already_active`, `party_member_run_active`) and publishes the refusal to the requester. `readiness`
+  previews the same admission without starting.
+- `wipe`, `disconnect`, `reconnect` and `depart` move members through the run core. A disconnecting leader
+  departs and leadership passes to the next connected member; a reconnect after the recovery window departs the
+  member. `expireLapsed` and `verifyParty` depart lapsed seats and connected members who left the party, and keep
+  a disconnected member rejoinable. `leave` closes the run for everyone; `stop` closes every open run.
+- `observeWorldOutcome(runId, phaseId, outcomeId)` completes the current phase once `beforeComplete` allows it,
+  calls `completed` at the end and frees every member.
+- `replacementSeat` and `replace` let the leader fill a lapsed seat with a grouped newcomer at a safe checkpoint.
+  Member events arriving during the replacement are deferred and replayed after it settles.
+- `restore`, `release`, `retireSettled`, `memberUserIds`, `activeUserIds`, `openRunIds`, `runs`, `runForUser` and
+  `project` expose and recover runs for your host.
+
+Keep admission rules, roles, reward plans, feedback copy, saved row schemas and native teleports in the game.
+
+### Runnable example
+
+```sh
+lute run tools/gate.luau --file src/roblox/party-run.verify.luau
+```
+
+The [executable fixture](../src/roblox/party-run.verify.luau) runs a neutral three-phase delve over the actual run
+core. It accepts and replays rosters, restores and retires runs, admits and refuses parties, wipes, departs,
+passes leadership, lapses and rejoins seats, checks party membership, holds a phase for settlement, completes and
+retires runs, replaces a lapsed seat with deferred events and restores a released run from saved rows. The
+[run](../src/core/quest/run.verify.luau) and [claims](../src/core/quest/claims.verify.luau) specs cover the core
+transitions and the reserved-server claim records beneath it.
+
+### Invariants
+
+- A member belongs to at most one open run, and a departed member is never projected to or restored into it.
+- A phase never completes while `beforeComplete` refuses it, and `completed` runs once per run.
+- A replacement never commits at a stale revision, and events arriving during it are applied after it settles.
+- A finished run is retired only when no seat may still reconnect and the host reports nothing pending.
+
 ## roblox-chat
 
 Bind admitted users to native channels and check platform privacy.
@@ -4626,6 +4695,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-character-deletion | [Contract](#roblox-character-deletion) |
 | roblox-roster-lobby | [Contract](#roblox-roster-lobby) |
 | roblox-roster-lobby-assembly | [Contract](#roblox-roster-lobby-assembly) |
+| roblox-party-run | [Contract](#roblox-party-run) |
 | roblox-chat | [Contract](#roblox-chat) |
 | roblox-consumables | [Contract](#roblox-consumables) |
 | roblox-contact-markers | [Contract](#roblox-contact-markers) |
@@ -25880,6 +25950,345 @@ plan = function plan(
 		target: Planar?,
 		dt: number
 	): (Projection, Changes)
+```
+
+## `roblox.party-run`
+
+[Source](../src/roblox/party-run.luau)
+
+```luau
+local Codec = require("../kernel/codec")
+```
+
+```luau
+local Run = require("../core/quest/run")
+```
+
+```luau
+local Value = require("../kernel/value")
+```
+
+### `roblox.party-run.RunState`
+
+```luau
+export type RunState = Run.RunState
+```
+
+### `roblox.party-run.TransitionResult`
+
+```luau
+export type TransitionResult = Run.TransitionResult
+```
+
+### `roblox.party-run.Refused`
+
+```luau
+export type Refused = { ok: false, reason: string }
+```
+
+### `roblox.party-run.Rejected`
+
+```luau
+export type Rejected<S> = { ok: false, reason: string, state: S? }
+```
+
+### `roblox.party-run.Refusal`
+
+```luau
+export type Refusal = { ok: false, reason: string, state: unknown }
+```
+
+### `roblox.party-run.Applied`
+
+```luau
+export type Applied<V> = { ok: true, value: V, replayed: boolean }
+```
+
+### `roblox.party-run.Identity`
+
+```luau
+export type Identity = {
+	read requestId: string,
+	read runId: string,
+	read leaderId: string,
+	read fingerprint: string,
+	read memberIds: { string },
+}
+```
+
+### `roblox.party-run.Plan`
+
+```luau
+export type Plan<A> = {
+	state: RunState,
+	acceptance: A,
+	expectedRevision: number,
+}
+```
+
+### `roblox.party-run.Planned`
+
+```luau
+export type Planned<A> = {
+	ok: true,
+	state: RunState,
+	acceptance: A,
+	expectedRevision: number,
+}
+```
+
+### `roblox.party-run.Retired`
+
+```luau
+export type Retired = { ok: true, replayed: boolean }
+```
+
+### `roblox.party-run.Steps`
+
+```luau
+export type Steps<A, M> = {
+	read accept: (unknown) -> Applied<A> | Refusal,
+	read enter: (string, string, number) -> TransitionResult,
+	read transition: (string, unknown, number) -> TransitionResult,
+	read replacementPlan: (string, string, M, number) -> Planned<A> | Rejected<RunState>,
+	read beginReplacement: (Plan<A>) -> boolean,
+	read endReplacement: (string) -> (),
+	read commitReplacement: (Plan<A>) -> { ok: true, state: RunState } | Rejected<RunState>,
+	read runState: (string) -> RunState?,
+	read retire: (string, number) -> Retired | Rejected<RunState>,
+}
+```
+
+### `roblox.party-run.Ledger`
+
+```luau
+export type Ledger<A, M> = Steps<A, M> & {
+	read acceptance: (string) -> A?,
+	read restore: (unknown, unknown) -> Applied<RunState> | Refusal,
+}
+```
+
+### `roblox.party-run.LedgerConfig`
+
+```luau
+export type LedgerConfig<A, M> = {
+	read core: Run.Core,
+	read package: unknown,
+	read recoveryWindowSec: number,
+	read instanced: boolean,
+	read admit: (unknown) -> (A?, string?),
+	read identity: (A) -> Identity,
+	read memberId: (M) -> string,
+	read substitute: (A, string, M, string) -> (A?, string?),
+}
+```
+
+### `roblox.party-run.PartyMember`
+
+```luau
+export type PartyMember = {
+	userId: number,
+	displayName: string,
+	present: boolean,
+}
+```
+
+### `roblox.party-run.Party`
+
+```luau
+export type Party = {
+	read partyId: string,
+	read leaderUserId: number,
+	read members: { PartyMember },
+}
+```
+
+### `roblox.party-run.PartyProjection`
+
+```luau
+export type PartyProjection = { party: Party | false | nil }
+```
+
+### `roblox.party-run.Run`
+
+```luau
+export type Run<Rd, X> = {
+	runId: string,
+	partyId: string,
+	readiness: Rd,
+	rejoinable: { [number]: boolean },
+	closed: boolean,
+	extension: X,
+}
+```
+
+### `roblox.party-run.Admission`
+
+```luau
+export type Admission<Rd> = {
+	read ok: boolean,
+	read reason: string?,
+	read readiness: Rd?,
+	read runId: string?,
+	read request: unknown,
+}
+```
+
+### `roblox.party-run.Replacement`
+
+```luau
+export type Replacement<M, Row> = { ok: true, member: M, row: Row } | Refused
+```
+
+### `roblox.party-run.ViewKind`
+
+```luau
+export type ViewKind = "run" | "ready" | "refused"
+```
+
+### `roblox.party-run.View`
+
+```luau
+export type View<Rd, Row, X> = {
+	kind: ViewKind,
+	userId: number,
+	readiness: Rd,
+	state: RunState?,
+	run: Run<Rd, X>?,
+	feedbackId: string?,
+	reason: string?,
+	seats: { Row }?,
+	candidates: { PartyMember }?,
+	replacementReady: boolean?,
+	leaderUserId: number?,
+}
+```
+
+### `roblox.party-run.Seat`
+
+```luau
+export type Seat<Row> = {
+	read user: (Row) -> number,
+	read character: (Row) -> string?,
+}
+```
+
+### `roblox.party-run.JourneyConfig`
+
+```luau
+export type JourneyConfig<R, Row, Rd, P, X, A, M> = {
+	read ledger: Steps<A, M>,
+	read returnId: string,
+	read recoveryWindowSec: number,
+	read instanced: boolean,
+	read phaseIds: { string },
+	read runPrefix: string,
+	read party: (number) -> PartyProjection,
+	read recordFor: (number) -> R?,
+	read seat: Seat<Row>,
+	read members: (Rd) -> { Row },
+	read readiness: ({ Row }, number) -> Rd,
+	read readRows: (unknown) -> { Row }?,
+	read admit: (number, PartyProjection, { [number]: R }, string, string, unknown?) -> Admission<Rd>,
+	read replacement: (number, R) -> Replacement<M, Row>,
+	read project: (View<Rd, Row, X>) -> P,
+	read publish: (number, P) -> (),
+	read recover: ({ string }, string, string) -> (),
+	read clock: () -> number,
+	read extension: () -> X,
+	read replacementSafe: ((string) -> boolean)?,
+	read commitReplacement: ((Run<Rd, X>, Plan<A>, { Row }, number, number) -> boolean)?,
+	read beforeComplete: ((Run<Rd, X>, RunState, string, string) -> Refused?)?,
+	read completed: ((Run<Rd, X>) -> ())?,
+	read pending: ((Run<Rd, X>) -> boolean)?,
+}
+```
+
+### `roblox.party-run.Started`
+
+```luau
+export type Started = { ok: true, runId: string, state: RunState }
+```
+
+### `roblox.party-run.StartResult`
+
+```luau
+export type StartResult = Refused | Started
+```
+
+### `roblox.party-run.ReplacementSeatResult`
+
+```luau
+export type ReplacementSeatResult<Rd, X> = Refused | { ok: true, run: Run<Rd, X>, state: RunState }
+```
+
+### `roblox.party-run.ReplacementResult`
+
+```luau
+export type ReplacementResult = Refused | { ok: true, state: RunState }
+```
+
+### `roblox.party-run.MemberResult`
+
+```luau
+export type MemberResult = TransitionResult | Refused | { ok: true, pending: true } | { ok: true, closed: true }
+```
+
+### `roblox.party-run.RestoreResult`
+
+```luau
+export type RestoreResult = Refused | { ok: true, replayed: boolean }
+```
+
+### `roblox.party-run.LeaveResult`
+
+```luau
+export type LeaveResult = Refused | { ok: true }
+```
+
+### `roblox.party-run.Journey`
+
+```luau
+export type Journey<Rd, P, X> = {
+	read readiness: (number, unknown?) -> P,
+	read project: (Run<Rd, X>, number, string?) -> P,
+	read start: (number, unknown?) -> StartResult,
+	read replacementSeat: (number, number, string) -> ReplacementSeatResult<Rd, X>,
+	read replace: (number, number, string) -> ReplacementResult,
+	read observeWorldOutcome: (string, string, string) -> TransitionResult | Refused,
+	read wipe: (number) -> MemberResult,
+	read disconnect: (number) -> MemberResult,
+	read reconnect: (number) -> MemberResult,
+	read depart: (number) -> MemberResult,
+	read expireLapsed: (string) -> (),
+	read restore: (unknown) -> RestoreResult,
+	read release: (string) -> boolean,
+	read retireSettled: () -> number,
+	read memberUserIds: (string) -> { number },
+	read openRunIds: () -> { string },
+	read runs: () -> { Run<Rd, X> },
+	read leave: (number) -> LeaveResult,
+	read verifyParty: (number) -> boolean,
+	read activeUserIds: (string) -> { number },
+	read runForUser: (number) -> Run<Rd, X>?,
+	read stop: () -> (),
+}
+```
+
+### `roblox.party-run.Reason`
+
+Exported value; see its declaration in [source](../src/roblox/party-run.luau).
+
+### `roblox.party-run.journey`
+
+```luau
+function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P, X, A, M>): (Journey<Rd, P, X>?, string?)
+```
+
+### `roblox.party-run.ledger`
+
+```luau
+function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?)
 ```
 
 ## `roblox.party`

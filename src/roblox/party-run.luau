@@ -467,9 +467,7 @@ end
 
 type Deferred = "wipe" | "disconnect" | "reconnect" | "depart"
 
-local function journey<R, Row, Rd, P, X, A, M>(
-	deps: JourneyConfig<R, Row, Rd, P, X, A, M>
-): (Journey<Rd, P, X>?, string?)
+local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P, X, A, M>): (Journey<Rd, P, X>?, string?)
 	if not usable(deps) then
 		return nil, Reason.journeyDependenciesInvalid
 	end

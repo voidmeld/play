@@ -38,6 +38,7 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | Professions | Skills, gathering, harvest, fishing, crafting sessions, recipes | [`professions`](docs/api.md#professions), [`craft`](docs/api.md#craft) |
 | Combat | Threat tables and contribution, cast queues, contact resolution, hit resolution (miss curve, crits, dodge, parry, block, weapon skill) with keyed rolls, timed effects, crowd control with diminishing returns | [`threat`](docs/api.md#threat), [`cast`](docs/api.md#cast), [`combat`](docs/api.md#combat), [`effects`](docs/api.md#effects), [`control`](docs/api.md#control) |
 | Actors | Hostile leash and pursuit timeouts, evade home, level-scaled aggro radius, alert windows, pack support, respawn timers and returning-player grace | [`actors`](docs/api.md#actors) |
+| Instances | Party runs through group instances with admission, wipes, rejoin windows, leader succession, seat replacement, restore and retirement, over the run core and reserved-server claims | [`party-run`](docs/api.md#roblox-party-run), [`quest`](docs/api.md#quest) |
 | Social | Groups, parties, proximity-based XP and contribution sharing, fellowships, warbands, formations, membership, guild bank, guild home, guild ledger, allies, notes, chronicle | [`social`](docs/api.md#social) |
 | Communication | Chat channels, scheduled world events with watches | [`chat`](docs/api.md#chat), [`events`](docs/api.md#events) |
 | Death | Release timing, respawn choice, ally revive windows, experience debt with echo recovery, authored recovery places and forward posts | [`death`](docs/api.md#death) |
@@ -52,7 +53,7 @@ Every family lives at `src/core/<family>` and exports an `API` type with its com
 The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine: DataStore
 sessions and profile transfer, remote events, character admission, character creation with its account repository, character deletion and restore, the roster lobby, travel placement,
 movement intake and sending, equipment rigs, input profiles and bindings, thumbstick,
-target selection, screen labels, cue playback, chat, party and social hosts, trade with its
+target selection, screen labels, cue playback, chat, party and social hosts, party runs through group instances, trade with its
 remote mount and viewer panel, mail with its inbox store and viewer panel,
 market settlement with its order book store, the personal bank with its viewer panel, and the guild bank with its store. See [host operations](docs/api.md#host-operations).
 
