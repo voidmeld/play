@@ -144,15 +144,6 @@ local MAX_SAFE_INTEGER = 9007199254740991
 local DEPENDENCY_FIELDS = { store = true, leaseKeyFor = true, tombstoneKeyFor = true, clock = true }
 local AUTHORITY_FIELDS = { repository = true, persistence = true, now = true, identity = true }
 local REQUEST_FIELDS = { characterId = true }
-local LEASE_FIELDS = {
-	schemaVersion = true,
-	userId = true,
-	revision = true,
-	fence = true,
-	sessionId = true,
-	acquisitionId = true,
-	expiresAtUnix = true,
-}
 local TOMBSTONE_FIELDS = {
 	schemaVersion = true,
 	userId = true,
@@ -221,64 +212,6 @@ end
 local function validRequest(payload: unknown): boolean
 	local raw = Value.record(payload, REQUEST_FIELDS, true, true)
 	return raw ~= nil and type(raw.characterId) == "string" and #raw.characterId > 0 and #raw.characterId <= 128
-end
-
-local function leaseRecord(value: unknown): boolean
-	return exact(value, LEASE_FIELDS)
-end
-
-local function liveLease(
-	outcome: Result.Result<Lease>,
-	userId: number,
-	operationId: string,
-	now: number
-): (Lease?, string?)
-	if type(outcome) ~= "table" or getmetatable(outcome) ~= nil then
-		return nil, "lease_readback_invalid"
-	end
-	if not outcome.ok then
-		return nil, outcome.reason
-	end
-	local value = outcome.value
-	if
-		not leaseRecord(value)
-		or value.schemaVersion ~= 1
-		or value.userId ~= userId
-		or not whole(value.revision, 1, MAX_SAFE_INTEGER)
-		or not whole(value.fence, 1, MAX_SAFE_INTEGER)
-		or value.sessionId ~= operationId
-		or value.acquisitionId ~= operationId
-		or type(value.expiresAtUnix) ~= "number"
-		or value.expiresAtUnix <= now
-	then
-		return nil, "lease_readback_invalid"
-	end
-	return value, nil
-end
-
-local function releasedLease(
-	outcome: Result.Result<Lease>,
-	userId: number,
-	revision: number,
-	fence: number
-): (boolean, string?)
-	if type(outcome) ~= "table" or not outcome.ok then
-		return false, reasonOf(outcome, "lease_readback_invalid")
-	end
-	local value = outcome.value
-	if
-		not leaseRecord(value)
-		or value.schemaVersion ~= 1
-		or value.userId ~= userId
-		or value.revision ~= revision + 1
-		or value.fence ~= fence
-		or value.sessionId ~= false
-		or value.acquisitionId ~= false
-		or value.expiresAtUnix ~= 0
-	then
-		return false, "lease_readback_invalid"
-	end
-	return true, nil
 end
 
 local function ordered(left: Tombstone, right: Tombstone): boolean
@@ -901,7 +834,7 @@ local function create<E>(config: Config<E>): Family<E>
 
 		local function acquired(userId: number, operationId: string): (Lease?, string?)
 			local at = now()
-			return liveLease(
+			return AccountLease.held(
 				repo.acquireAccountLease(userId, operationId, operationId, at, leaseSeconds),
 				userId,
 				operationId,
@@ -1035,7 +968,7 @@ local function create<E>(config: Config<E>): Family<E>
 			end
 
 			local function releaseLease(): (boolean, string?)
-				return releasedLease(
+				return AccountLease.cleared(
 					repo.releaseAccountLease(
 						userId,
 						state.operationId,
@@ -1363,7 +1296,7 @@ local function create<E>(config: Config<E>): Family<E>
 				return restoreRefused(leaseReason)
 			end
 			local function settle(reason: string?): RestoreResult
-				local released, releaseReason = releasedLease(
+				local released, releaseReason = AccountLease.cleared(
 					repo.releaseAccountLease(userId, operationId, operationId, leased.revision, leased.fence),
 					userId,
 					leased.revision,
