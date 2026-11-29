@@ -154,6 +154,16 @@ remain shared within the detached result. Cycles, metatables and executable or u
 leaves refuse with `value_invalid`. These are the existing fake storage host's value rules;
 native storage limits remain the host's responsibility.
 
+`storable(limits)` returns a copier for data bound for a key-value store that serializes
+records as JSON-like trees. Besides the `copyData` rules it refuses the shapes such stores drop
+or reject: keys that are not nonempty strings or whole numbers from one, tables that mix string
+and numeric keys, and arrays with holes (`key_invalid`, `table_invalid`). It also enforces the
+supplied limits on table entries in the whole tree, table nesting depth, string value length,
+key length and total string bytes in keys and values (`entries_exceeded`, `depth_exceeded`,
+`string_exceeded`, `key_invalid`, `bytes_exceeded`). Run it before an update transform so an
+oversized or unserializable checkpoint is refused locally instead of failing or being silently
+truncated by the backend. Shared references are copied separately, as a store would write them.
+
 `equalData` compares all admitted data fields. Invalid data compares false even against
 itself. It is for complete stored-data snapshots; domain-specific equality belongs in
 `Record<T>.equal`.
@@ -166,7 +176,7 @@ lute run tools/gate.luau --only specs --file src/kernel/codec.verify.luau
 
 The [specification](../src/kernel/codec.verify.luau) proves migration before version
 admission, detached field policy, decoder refusals, shared-reference copying, rejection
-of invalid graphs and complete equality. Account and character records use versioned
+of invalid graphs, storable shapes and limits, and complete equality. Account and character records use versioned
 admission; storage hosts use the same data primitives.
 
 ## kernel-lease
@@ -22053,6 +22063,18 @@ export type Versioned<T> = {
 }
 ```
 
+### `kernel.codec.Limits`
+
+```luau
+export type Limits = {
+	read maxEntries: number,
+	read maxDepth: number,
+	read maxString: number,
+	read maxKey: number,
+	read maxBytes: number,
+}
+```
+
 ### `kernel.codec.API`
 
 ```luau
@@ -22060,6 +22082,7 @@ export type API = {
 	read versioned: typeof(versioned),
 	read copyData: typeof(copyData),
 	read equalData: typeof(equalData),
+	read storable: typeof(storable),
 }
 ```
 
@@ -22073,6 +22096,12 @@ function copyData(value: unknown): Result.Result<unknown>
 
 ```luau
 function equalData(left: unknown, right: unknown): boolean
+```
+
+### `kernel.codec.storable`
+
+```luau
+function storable(limits: Limits): (unknown) -> Result.Result<unknown>
 ```
 
 ### `kernel.codec.versioned`

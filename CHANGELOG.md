@@ -5,6 +5,9 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `kernel.codec.storable(limits)`: copy data bound for a key-value store and refuse what such stores drop or
+  reject (mixed or sparse arrays, empty or fractional keys) along with entry, depth, string, key and total byte
+  limits, so an unserializable checkpoint is refused before the write rather than truncated or failed by the backend.
 - Add an opt-in fencing token to `kernel.lease`. A state that stores `fence = 0` gets a `fence` that advances only
   when a new owner acquires the lease and survives replay, renewal and release, so work stamped by an owner can be
   refused once ownership has moved on without comparing identity strings or tying it to the per-write revision.
