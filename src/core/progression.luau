@@ -5,6 +5,7 @@ local Consumables = require("./progression/consumables")
 local FingerprintedTransactions = require("./progression/fingerprinted-transactions")
 local Grants = require("./progression/grants")
 local Hearth = require("./progression/hearth")
+local HearthHost = require("./progression/hearth-host")
 local Levels = require("./progression/levels")
 local Recovery = require("./progression/recovery")
 local Reputation = require("./progression/reputation")
@@ -44,6 +45,13 @@ export type HearthBind = Hearth.Bind
 export type HearthState = Hearth.State
 export type HearthBoundState = Hearth.BoundState
 export type HearthConfig = Hearth.Config
+export type HearthHostPoint = HearthHost.Point
+export type HearthHostAnchor<F> = HearthHost.Anchor<F>
+export type HearthHostObservation = HearthHost.Observation
+export type HearthHostStatus = HearthHost.Status
+export type HearthHostRules = HearthHost.Rules
+export type HearthHostDependencies<P, C, R, B, F, S> = HearthHost.Dependencies<P, C, R, B, F, S>
+export type HearthHostHost<P, S> = HearthHost.Host<P, S>
 export type LevelsCurveRow = Levels.CurveRow
 export type LevelsCurve = Levels.Curve
 export type LevelsConfig = Levels.Config
@@ -111,6 +119,7 @@ export type API = {
 	read grants: typeof(Grants),
 	read fingerprinted_transactions: typeof(FingerprintedTransactions),
 	read hearth: typeof(Hearth),
+	read hearth_host: typeof(HearthHost),
 	read levels: typeof(Levels),
 	read recovery: typeof(Recovery),
 	read reputation: typeof(Reputation),
@@ -129,6 +138,7 @@ local api: API = {
 	grants = Grants,
 	fingerprinted_transactions = FingerprintedTransactions,
 	hearth = Hearth,
+	hearth_host = HearthHost,
 	levels = Levels,
 	recovery = Recovery,
 	reputation = Reputation,

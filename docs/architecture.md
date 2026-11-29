@@ -74,7 +74,7 @@ Public API is namespaced: `Play.economy.trade`, `Play.social.party`. Each entry 
 
 | Domain | Systems |
 | --- | --- |
-| character | roster and identity (claims, creation, deletion, retirement), stats and attributes (new), respawn |
+| character | roster and identity (claims, creation, deletion, retirement), stats and attributes (new), respawn, death (release, revive, experience debt, recovery places) |
 | combat | abilities and cast queues, resolution and contact timing (new, extracted from a consumer), effects, control (diminishing returns), threat, targeting |
 | progression | levels, talents, reputation, seasons, action bars, consumables, recovery |
 | items | item model (stacks, equipment slots, wear), inventory, loot |
@@ -99,7 +99,7 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | World | map and discovery, world state (time, weather), scheduled world events | partial (map, events) |
 | Character | creation, roster and names, appearance, classes and races | have (identity) |
 | Character | stats and attributes with a modifier pipeline (base, gear, effects, derived) | missing |
-| Character | experience and levels, talents, death, respawn and resurrection, rested recovery | partial (levels, talents, respawn, recovery; no death or resurrection) |
+| Character | experience and levels, talents, death, respawn and resurrection, rested recovery | partial (levels, talents, respawn, recovery, death release, revive and experience debt; no rested recovery) |
 | Combat | ability definitions, costs, cooldowns, global cooldown, cast, channel and interrupt | partial (cast queues and cooldowns) |
 | Combat | targeting and area shapes, hit and damage/heal resolution, mitigation and crits | partial (immutable contact admission/lifetime and custody/spatial fencing; target selection UI; consequence policy remains in adopters) |
 | Combat | auras and status effects, crowd control with diminishing returns | have (effects, control) |
@@ -122,7 +122,7 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | LiveOps | remote config and flags, moderation (mute, ban, report), telemetry, kill switches | missing |
 | Client | input bindings, camera, cues, labels, settings persistence | partial (no settings persistence) |
 
-Gap priority follows current consumer needs: stats and attributes; combat resolution and death;
+Gap priority follows current consumer needs: stats and attributes; combat resolution;
 actor, spawner and encounter lifecycle; instance lifecycle and lockouts; territory control (realm
 war); then achievements, presence and ignore, settings persistence and LiveOps moderation.
 Build gaps only when a consumer needs them, by moving and generalising code from an adopting game, never speculatively.
@@ -141,7 +141,7 @@ and crash recovery. Two consumers (a game plus the verification fixture) must us
 3. Session: collapse the persistence and lease variants onto lease plus session.
 4. Re-home: move roblox adapters into domain folders, merge party and social-party and craft and
    professions, introduce namespaced entries, and split out the client layer.
-5. Gaps, in the priority above: stats and attributes, combat resolution and death (with the
+5. Gaps, in the priority above: stats and attributes, combat resolution (with the
    consuming game's combat owner), actor, spawner and encounter lifecycle, instance lifecycle and lockouts,
    territory control, then the rest as consumers need them.
 
