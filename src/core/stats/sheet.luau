@@ -4,7 +4,7 @@ local Value = require("../../kernel/value")
 
 export type Values = { [string]: number }
 export type Equipment = { [string]: string }
-export type Contribution = { slot: string, stats: { [unknown]: unknown }? }
+export type Contribution = { slot: string, stats: unknown }
 export type Resolver = (itemId: string) -> unknown
 export type Term = { stat: string?, input: string?, per: number?, scale: number? }
 export type Formula = { base: number?, terms: { Term }, mean: boolean?, scale: number?, cap: number? }

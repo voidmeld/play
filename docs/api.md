@@ -19516,7 +19516,7 @@ export type Equipment = { [string]: string }
 ### `core.stats.sheet.Contribution`
 
 ```luau
-export type Contribution = { slot: string, stats: { [unknown]: unknown }? }
+export type Contribution = { slot: string, stats: unknown }
 ```
 
 ### `core.stats.sheet.Resolver`
