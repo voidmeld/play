@@ -9,6 +9,7 @@ local Lobby = require("./roster-lobby")
 local ProfileAdmission = require("./character-profile-admission")
 local Result = require("../kernel/result")
 local Roster = require("../core/identity/roster")
+local Routing = require("../core/identity/routing")
 local Store = require("../kernel/store")
 local Value = require("../kernel/value")
 
@@ -47,6 +48,11 @@ export type RetiringDependencies<E> = {
 	read tombstoneFor: (unknown, unknown) -> Deletion.TombstoneResult,
 	read accountLimit: number,
 	read retirement: Retirement,
+}
+export type Destinations = {
+	read destinations: { Routing.DestinationProjection },
+	read resolve: (Lobby.Selected, { string }, string) -> unknown,
+	read homeZone: (unknown) -> string?,
 }
 export type Config<E, S, F> = {
 	read repository: Creation.Repository<E>,
@@ -171,6 +177,67 @@ local function retiring<E>(deps: RetiringDependencies<E>): (number) -> Result.Re
 		end
 		return Result.fail("retirement_incomplete")
 	end
+end
+
+local function unlocksFor(
+	rows: { Routing.DestinationProjection },
+	destinationId: string,
+	saved: string | false | nil
+): { string }
+	local unlocks: { string } = {}
+	for _, row in rows do
+		if row.id == destinationId and row.requiresUnlock and saved == destinationId and row.unlockId ~= "" then
+			table.insert(unlocks, row.unlockId)
+		end
+	end
+	return table.freeze(unlocks)
+end
+
+local function chooseDestination(
+	config: Destinations,
+	selected: Lobby.Selected,
+	saved: string | false | nil,
+	profile: unknown,
+	requested: string
+): string?
+	local rows = config.destinations
+	local function resolved(destinationId: string): boolean
+		return config.resolve(selected, unlocksFor(rows, destinationId, saved), destinationId) ~= nil
+	end
+	if saved == false then
+		return requested
+	end
+	if saved == requested and resolved(requested) then
+		return requested
+	end
+	local home = config.homeZone(profile)
+	if home ~= nil then
+		for _, row in rows do
+			if row.isStarter and string.lower(row.zoneId) == string.lower(home) and resolved(row.id) then
+				return row.id
+			end
+		end
+	end
+	for _, row in rows do
+		if row.isStarter and resolved(row.id) then
+			return row.id
+		end
+	end
+	return nil
+end
+
+local function destinations(config: Destinations): Lobby.Destinations
+	local function saved(card: Lobby.Card?): string | false | nil
+		return if card ~= nil then card.lastDestinationId else nil
+	end
+	return table.freeze({
+		choose = function(selected: Lobby.Selected, card: Lobby.Card?, profile: unknown, requested: string): string?
+			return chooseDestination(config, selected, saved(card), profile, requested)
+		end,
+		resolve = function(selected: Lobby.Selected, card: Lobby.Card?, destinationId: string): unknown
+			return config.resolve(selected, unlocksFor(config.destinations, destinationId, saved(card)), destinationId)
+		end,
+	})
 end
 
 local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, string?)
@@ -423,6 +490,16 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 	return table.freeze(assembly), nil
 end
 
-export type API = { read assemble: typeof(assemble), read retiring: typeof(retiring) }
-local api: API = { assemble = assemble, retiring = retiring }
+export type API = {
+	read assemble: typeof(assemble),
+	read retiring: typeof(retiring),
+	read destinations: typeof(destinations),
+	read chooseDestination: typeof(chooseDestination),
+}
+local api: API = {
+	assemble = assemble,
+	retiring = retiring,
+	destinations = destinations,
+	chooseDestination = chooseDestination,
+}
 return table.freeze(api)

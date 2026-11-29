@@ -6,8 +6,10 @@ local Bdd = require("@verify/src/bdd")
 local CoreDeletion = require("../core/identity/deletion")
 local Creation = require("./character-creation")
 local Deletion = require("./character-deletion")
+local Lobby = require("./roster-lobby")
 local Result = require("../kernel/result")
 local Roster = require("../core/identity/roster")
+local Routing = require("../core/identity/routing")
 local Store = require("../kernel/store")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
@@ -371,6 +373,85 @@ return function(suite: Verify.Harness)
 			expect(Result.unwrap(load(USER))):toBe(account)
 			expect(refusals):toEqual({})
 			expect(submits()):toBe(0)
+		end)
+	end)
+
+	describe("roster lobby assembly destinations", function()
+		local function door(
+			id: string,
+			zoneId: string,
+			starter: boolean,
+			unlockId: string
+		): Routing.DestinationProjection
+			return {
+				id = id,
+				zoneId = zoneId,
+				realm = "Red",
+				isStarter = starter,
+				requiresUnlock = unlockId ~= "",
+				unlockId = unlockId,
+				minLevel = 1,
+			}
+		end
+		local rows = {
+			door("door.vault", "vault", false, "vault.key"),
+			door("door.harbor", "harbor", true, ""),
+			door("door.meadow", "meadow", true, ""),
+		}
+		local selected: Lobby.Selected = { characterId = FIRST, realmId = "red", level = 1 }
+		local function over(open: { [string]: boolean })
+			local seen: { string } = {}
+			local config: Assembly.Destinations = {
+				destinations = rows,
+				resolve = function(_selected: Lobby.Selected, unlocks: { string }, destinationId: string): unknown
+					table.insert(seen, destinationId .. ":" .. table.concat(unlocks, ","))
+					return if open[destinationId] or table.find(unlocks, "vault.key") ~= nil
+						then { destinationId = destinationId }
+						else nil
+				end,
+				homeZone = function(profile: unknown): string?
+					local fields = Value.raw(profile)
+					local zone = if fields ~= nil then fields.home else nil
+					return if type(zone) == "string" then zone else nil
+				end,
+			}
+			return config, seen
+		end
+
+		it("sends a never-departed character where it asked and a returning one back to its saved door", function()
+			local config = over({ ["door.harbor"] = true, ["door.meadow"] = true })
+			expect(Assembly.chooseDestination(config, selected, false, nil, "door.meadow")):toBe("door.meadow")
+			expect(Assembly.chooseDestination(config, selected, "door.meadow", nil, "door.meadow")):toBe("door.meadow")
+		end)
+
+		it("falls back from a stale saved door to the profile's home starter, then the first starter", function()
+			local config = over({ ["door.harbor"] = true, ["door.meadow"] = true })
+			local home = { home = "MEADOW" }
+			expect(Assembly.chooseDestination(config, selected, "door.gone", home, "door.gone")):toBe("door.meadow")
+			expect(Assembly.chooseDestination(config, selected, "door.gone", nil, "door.gone")):toBe("door.harbor")
+			local closed = over({})
+			expect(Assembly.chooseDestination(closed, selected, "door.gone", home, "door.gone")):toBeNil()
+		end)
+
+		it("offers an unlock only for the door the character last left through", function()
+			local config, seen = over({})
+			local port = Assembly.destinations(config)
+			local card: Lobby.Card = {
+				characterId = FIRST,
+				displayName = "First Hero",
+				realmId = "red",
+				peopleId = "first",
+				classId = "fighter",
+				appearancePresetId = "preset.first",
+				createdAtUnix = 1,
+				lastPlayedAtUnix = 1,
+				level = 1,
+				lastDestinationId = "door.vault",
+			}
+			expect(port.choose(selected, card, nil, "door.vault")):toBe("door.vault")
+			expect(port.resolve(selected, card, "door.vault") ~= nil):toBe(true)
+			expect(port.resolve(selected, nil, "door.vault")):toBeNil()
+			expect(seen[#seen]):toBe("door.vault:")
 		end)
 	end)
 
