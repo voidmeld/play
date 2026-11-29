@@ -1990,6 +1990,74 @@ throwing collaborators and checks the repository's replay, collision, lease and 
 - Every resume reuses the stored operation identity; a name, profile or roster entry is never applied twice.
 - A committed request replays its receipt and never allocates a second character.
 
+## roblox-character-profile-admission
+
+Admit a committed character into a zone: check the request against the account, take the character lease, then
+read the character's profile or seed it from the committed creation record. Import
+[roblox/character-profile-admission](../src/roblox/character-profile-admission.luau) and call `create(config)` with
+the configured account aggregate (`identity.account.create(policy, extension)`), seed hooks, the character lease
+store kernel (`identity.character-lease-store.create`) and the lease duration. The family is generic over the
+account extension and your profile shape, and its `binding(...)` supplies the `character` and `fence` ports that
+[character admission](#roblox-character-admission) consumes, so the runtime admits your profiles unchanged.
+
+### State shape
+
+The family keeps no state. Each admission reads the account (or uses one the caller already holds), the character
+lease record under `leaseKey(characterId)` and the profile record under `profiles.key(characterId)`. An admitted
+outcome carries the profile, the exact lease `{ characterId, sessionId, acquisitionId, revision }` and the frozen
+context `{ userId, characterId, key, sessionId, acquisitionId, leaseRevision }` that profile sessions bind.
+
+### Operations and host requirements
+
+Configuration supplies `seed.offered(seed)` (is the committed choice still in your catalog), `seed.project(blank,
+seed)` (write the creation choice into a blank profile) and `seed.matches(profile, seed)` (does a stored profile
+still belong to this seed). Profile ports supply `key`, `context` (accept or refuse the proposed context),
+`normalize(raw, context, now)` returning the profile or a refusal with an optional `{ reason, field }` detail, and
+`blank(context, now)`.
+
+- `validateRequest(raw)` accepts exactly `{ userId, characterId, sessionId, acquisitionId, account? }`.
+- `admitter(ports)` returns `admit(request, phase?)` over injected `loadAccount`, `acquireLease`, `releaseLease`,
+  `readProfile`, `createProfile`, `clock` and `profiles`. Before any lease it refuses `request_invalid`,
+  `account_read_failed`, `account_invalid` (not this user's valid account), `character_unowned` (not on a settled
+  roster) and `selection_invalid` (unsettled account, ambiguous seed or a choice no longer offered). A refused
+  lease answers `lease_held` or `lease_unavailable`; a lease for another session answers `lease_invalid`. After the
+  lease is held every refusal releases it exactly once and reports `releaseReason = "release_failed"` when that
+  release is not confirmed: `context_invalid`, `clock_invalid`, `profile_read_failed`, `profile_invalid`,
+  `profile_mismatch`, `profile_projection_failed`, `profile_create_failed` and `profile_collision`. Only
+  `not_found` seeds a profile; any other read refusal never becomes a create. A create that answers
+  `already_exists` rereads the winner and admits it.
+- `binding({ loadAccount, store, leaseKey, profiles, liveHolder, clock })` runs the admitter over one atomic store
+  (`kernel.store` port) and returns `admit`, `release`, `fence` (consume a departure fence once through the lease
+  store's `arrive`) and `lease` (`acquire`, `renew`, `release`). A lapsed lease is kept while `liveHolder(profile,
+  now)` names its holder's session as still live (or throws), and taken over once it does not. The holder's profile is read
+  before the atomic lease update, never inside it. A create writes only into an empty key and answers
+  `already_exists` when a concurrent writer won.
+- `carrier(account, profile)` derives `{ userId, characterId }` from a settled account and a frozen stored profile
+  that matches exactly one seed, refusing `account_invalid`, `account_unsettled`, `profile_invalid` or
+  `selection_invalid`.
+
+Keep store names, key scoping, profile schemas, migrations and content catalogs in the game.
+
+### Runnable example
+
+```sh
+lute run tools/gate.luau --file src/roblox/character-profile-admission.verify.luau
+```
+
+The [executable fixture](../src/roblox/character-profile-admission.verify.luau) commits characters through the
+neutral [account fixture](../tools/fixtures/character-accounts.luau), whose profile ports describe a small
+versioned profile with a session lock. It traces every port call through the refusals before the lease, the lease
+matrix, release-once after each post-lease failure, collisions, floors, unknown fields and seed drift, then runs
+the store binding through renewal, live-holder takeover, departure fence replay, read failure and a concurrent
+create winner.
+
+### Invariants
+
+- No lease is taken for a request, account or selection that cannot be admitted.
+- Every refusal after the lease is held releases that exact lease revision once.
+- A stored profile is never overwritten: a blank profile is written only into an empty key.
+- A read failure never becomes a fresh profile, and a lock held by a live session keeps its lease.
+
 ## roblox-character-deletion
 
 Delete a committed character with a durable, restorable tombstone and a bounded recently deleted list.
@@ -4408,6 +4476,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-camera | [Contract](#roblox-camera) |
 | roblox-character-admission | [Contract](#roblox-character-admission) |
 | roblox-character-creation | [Contract](#roblox-character-creation) |
+| roblox-character-profile-admission | [Contract](#roblox-character-profile-admission) |
 | roblox-character-deletion | [Contract](#roblox-character-deletion) |
 | roblox-chat | [Contract](#roblox-chat) |
 | roblox-consumables | [Contract](#roblox-consumables) |
@@ -22979,6 +23048,224 @@ export type API = { read create: typeof(create) }
 
 ```luau
 function create<E>(config: Config<E>): Family<E>
+```
+
+## `roblox.character-profile-admission`
+
+[Source](../src/roblox/character-profile-admission.luau)
+
+```luau
+local Account = require("../core/identity/account")
+```
+
+```luau
+local Atomic = require("../kernel/store")
+```
+
+```luau
+local CreationRecord = require("../core/identity/creation-record")
+```
+
+```luau
+local LeaseStore = require("../core/identity/character-lease-store")
+```
+
+```luau
+local Value = require("../kernel/value")
+```
+
+### `roblox.character-profile-admission.Context`
+
+```luau
+export type Context = {
+	read userId: number,
+	read characterId: string,
+	read key: string,
+	read sessionId: string,
+	read acquisitionId: string,
+	read leaseRevision: number,
+}
+```
+
+### `roblox.character-profile-admission.Lease`
+
+```luau
+export type Lease = {
+	read characterId: string,
+	read sessionId: string,
+	read acquisitionId: string,
+	read revision: number,
+}
+```
+
+### `roblox.character-profile-admission.Invalid`
+
+```luau
+export type Invalid = { reason: string, field: string? }
+```
+
+### `roblox.character-profile-admission.Outcome`
+
+```luau
+export type Outcome<F> = {
+	read ok: boolean,
+	read reason: string?,
+	read profile: F?,
+	read lease: Lease?,
+	read context: Context?,
+	read releaseReason: string?,
+	read profileInvalid: Invalid?,
+}
+```
+
+### `roblox.character-profile-admission.Request`
+
+```luau
+export type Request = {
+	read userId: number,
+	read characterId: string,
+	read sessionId: string,
+	read acquisitionId: string,
+	read account: unknown,
+}
+```
+
+### `roblox.character-profile-admission.Carrier`
+
+```luau
+export type Carrier = { read userId: number, read characterId: string }
+```
+
+### `roblox.character-profile-admission.Released`
+
+```luau
+export type Released = { read ok: boolean, read reason: string? }
+```
+
+### `roblox.character-profile-admission.Admit`
+
+```luau
+export type Admit<F> = (unknown, ((string) -> ())?) -> Outcome<F>
+```
+
+### `roblox.character-profile-admission.AccountKernel`
+
+```luau
+export type AccountKernel<E> = { read validate: (unknown) -> Account.Account<E>? }
+```
+
+### `roblox.character-profile-admission.Seeding`
+
+```luau
+export type Seeding<F> = {
+	read offered: (Seed) -> boolean,
+	read project: (F, Seed) -> F?,
+	read matches: (unknown, Seed) -> boolean,
+}
+```
+
+### `roblox.character-profile-admission.Profiles`
+
+```luau
+export type Profiles<F> = {
+	read key: (string) -> string?,
+	read context: (Context?) -> Context?,
+	read normalize: (unknown, Context?, number) -> (F?, string?, Invalid?),
+	read blank: (Context?, number) -> (F?, string?),
+}
+```
+
+### `roblox.character-profile-admission.Ports`
+
+```luau
+export type Ports<F> = {
+	read loadAccount: (number) -> unknown,
+	read acquireLease: (number, string, string, string) -> unknown,
+	read releaseLease: (number, string, string, string, number) -> unknown,
+	read readProfile: (Context) -> unknown,
+	read createProfile: (Context, F) -> unknown,
+	read clock: () -> number,
+	read profiles: Profiles<F>,
+}
+```
+
+### `roblox.character-profile-admission.StoreDependencies`
+
+```luau
+export type StoreDependencies<F> = {
+	read loadAccount: (number) -> unknown,
+	read store: Atomic.Port,
+	read leaseKey: (string) -> string,
+	read profiles: Profiles<F>,
+	read liveHolder: (unknown, number) -> string?,
+	read clock: () -> number,
+}
+```
+
+### `roblox.character-profile-admission.LeaseBinding`
+
+```luau
+export type LeaseBinding = {
+	read acquire: (string, string, string, number, number) -> LeaseStore.Outcome,
+	read renew: (string, string, string, number) -> LeaseStore.Outcome,
+	read release: (string, string, string, number) -> LeaseStore.Outcome,
+}
+```
+
+### `roblox.character-profile-admission.Binding`
+
+```luau
+export type Binding<F> = {
+	read admit: Admit<F>,
+	read release: (number, string, string, string, number) -> Released,
+	read fence: (unknown) -> Released,
+	read lease: LeaseBinding,
+}
+```
+
+### `roblox.character-profile-admission.Config`
+
+```luau
+export type Config<E, F> = {
+	read account: AccountKernel<E>,
+	read seed: Seeding<F>,
+	read leases: LeaseStore.API,
+	read leaseSeconds: number,
+}
+```
+
+### `roblox.character-profile-admission.Family`
+
+```luau
+export type Family<F> = {
+	read LEASE_SECONDS: number,
+	read validateRequest: (unknown) -> Request?,
+	read carrier: (unknown, unknown) -> (Carrier?, string?),
+	read admitter: (Ports<F>) -> Admit<F>,
+	read binding: (StoreDependencies<F>) -> Binding<F>,
+}
+```
+
+### `roblox.character-profile-admission.API`
+
+```luau
+export type API = { read create: typeof(create) }
+```
+
+### `roblox.character-profile-admission.create`
+
+```luau
+function create<E, F>(config: Config<E, F>): Family<F>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+LEASE_SECONDS = leaseSeconds
+validateRequest = function validRequest(raw: unknown): Request?
+carrier = function carrier(rawAccount: unknown, storedProfile: unknown): (Carrier?, string?)
+admitter = function admitter(ports: Ports<F>): Admit<F>
+binding = function binding(deps: StoreDependencies<F>): Binding<F>
 ```
 
 ## `roblox.chat`

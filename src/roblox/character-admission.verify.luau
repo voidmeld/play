@@ -277,6 +277,45 @@ local function rig()
 	return { start = start, subject = subject, control = control, trace = trace, pending = pending, deps = deps }
 end
 
+local function refusals(r: typeof(rig())): { string }
+	local reasons: { string } = {}
+	r.deps.refuse = function(_subject, reason: string): boolean
+		table.insert(reasons, reason)
+		return true
+	end
+	return reasons
+end
+
+local function count(trace: { string }, name: string): number
+	local total = 0
+	for _, step in trace do
+		if step == name then
+			total += 1
+		end
+	end
+	return total
+end
+
+local function routed(characterId: string, fence: number): Host.Route
+	return { userId = 41, characterId = characterId, destinationId = "hub:entry", routeId = "route", fence = fence }
+end
+
+local STAGES = {
+	"callback_entered",
+	"preflight_passed",
+	"join_data_returned",
+	"route_accepted",
+	"roster_departed",
+	"character_admitted",
+	"fenced",
+	"profile_loaded",
+	"session_bound",
+	"actor_admitted",
+	"body_admitted",
+	"movement_admitted",
+	"receipt_written",
+}
+
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
@@ -424,6 +463,344 @@ return function(suite: Verify.Harness)
 			expect(r.start().phase):toBe("character_admission_refused")
 			expect(table.concat(r.trace, ",")):toBe("disconnectRemoving")
 			expect(r.control.releases):toBe(0)
+		end)
+	end)
+	describe("character admission setup", function()
+		it("refuses an unusable zone key before touching any host operation", function()
+			for _, zoneKey in { "", "Sector", "sector zone" } do
+				local r = rig()
+				r.deps.zoneKey = zoneKey
+				expect(r.start()):toEqual({ phase = "character_admission_refused", reason = "zone_key_invalid" })
+				expect(r.trace):toEqual({})
+			end
+		end)
+		it("starts at place zero only with an explicit local scenario capability", function()
+			local capabilities: { boolean? } = { false, nil }
+			for index = 1, 2 do
+				local r = rig()
+				r.deps.placeId = 0
+				r.deps.localScenarioCapability = capabilities[index]
+				expect(r.start()):toEqual({ phase = "character_admission_refused", reason = "place_identity_invalid" })
+			end
+			for _, placeId in { -1, 0.5 } do
+				local r = rig()
+				r.deps.placeId = placeId
+				r.deps.localScenarioCapability = true
+				expect(r.start()):toEqual({ phase = "character_admission_refused", reason = "place_identity_invalid" })
+			end
+			local r = rig()
+			r.deps.placeId = 0
+			r.deps.localScenarioCapability = true
+			r.deps.players.getPlayers = function(): { Host.Subject }
+				return {}
+			end
+			expect(r.start().phase):toBe("character_admission_started")
+		end)
+		it("attempts every connection disposer when player enumeration fails", function()
+			local r = rig()
+			local disposed: { string } = {}
+			r.deps.players.connectRemoving = function(_callback): () -> ()
+				return function(): ()
+					table.insert(disposed, "removing")
+					error("removing cleanup failed")
+				end
+			end
+			r.deps.players.connectAdded = function(_callback)
+				return function()
+					table.insert(disposed, "added")
+				end
+			end
+			r.deps.players.getPlayers = function(): { Host.Subject }
+				error("enumeration failed")
+			end
+			expect(r.start()):toEqual({ phase = "character_admission_refused", reason = "connection_cleanup_failed" })
+			expect(disposed):toEqual({ "removing", "added" })
+		end)
+		it("clears admitted subjects and reports failure while a connection disposer raises", function()
+			local r = rig()
+			local trace: { string } = {}
+			r.deps.players.connectRemoving = function(_callback): () -> ()
+				return function(): ()
+					table.insert(trace, "removing")
+					error("removing cleanup failed")
+				end
+			end
+			r.deps.players.connectAdded = function(_callback)
+				return function()
+					table.insert(trace, "added")
+				end
+			end
+			r.deps.clear = function(_subject): boolean
+				table.insert(trace, "subject")
+				return true
+			end
+			local runtime = r.start()
+			assert(runtime.phase == "character_admission_started")
+			expect(runtime.dispose()):toBe(false)
+			expect(trace):toEqual({ "subject", "removing", "added", "subject" })
+			expect(runtime.dispose()):toBe(false)
+		end)
+		it("keeps admission when every timing hook raises", function()
+			for _, failing in { "clock", "publish" } do
+				local r = rig()
+				r.deps.timing = {
+					clock = function(): number
+						if failing == "clock" then
+							error("timing clock failed")
+						end
+						return 0
+					end,
+					observe = function(_sink): () -> ()
+						error("timing observe failed")
+					end,
+					publish = function(_subject, _record): ()
+						error("timing publish failed")
+					end,
+				}
+				local runtime = r.start()
+				assert(runtime.phase == "character_admission_started")
+				expect(runtime.isAdmitted(r.subject)):toBe(true)
+				expect(r.trace[#r.trace]):toBe("receipt")
+			end
+		end)
+	end)
+
+	describe("character admission stages", function()
+		it("reports every stage in order without changing admission", function()
+			local r = rig()
+			local stages: { string } = {}
+			r.deps.stage = function(_subject, stage: string)
+				table.insert(stages, stage)
+			end
+			local runtime = r.start()
+			assert(runtime.phase == "character_admission_started")
+			expect(stages):toEqual(STAGES)
+			expect(runtime.isAdmitted(r.subject)):toBe(true)
+		end)
+		it("keeps admission and refusal when stage observation raises", function()
+			local admitted = rig()
+			admitted.deps.stage = function(_subject, _stage): ()
+				error("observer failed")
+			end
+			local runtime = admitted.start()
+			assert(runtime.phase == "character_admission_started")
+			expect(runtime.isAdmitted(admitted.subject)):toBe(true)
+			local refused = rig()
+			local stages: { string } = {}
+			refused.deps.preflight = function(_subject): boolean
+				return false
+			end
+			refused.deps.stage = function(_subject, stage: string)
+				table.insert(stages, stage)
+			end
+			expect(refused.start().phase):toBe("character_admission_started")
+			expect(stages):toEqual({ "callback_entered", "refused" })
+		end)
+		it("refuses a subject the identity mapping cannot place and admits a transparent one", function()
+			local transparent = rig()
+			transparent.deps.identity = function(subject: Host.Subject): unknown
+				return subject.UserId
+			end
+			local runtime = transparent.start()
+			assert(runtime.phase == "character_admission_started")
+			expect(runtime.isAdmitted(transparent.subject)):toBe(true)
+			for _, mapped in { 0, -1, -1.5, 9007199254740992 } do
+				local r = rig()
+				local reasons = refusals(r)
+				r.deps.identity = function(_subject): unknown
+					return mapped
+				end
+				expect(r.start().phase):toBe("character_admission_started")
+				expect(reasons):toEqual({ "identity_invalid" })
+				expect(count(r.trace, "lease")):toBe(0)
+			end
+			local raising = rig()
+			local reasons = refusals(raising)
+			raising.deps.identity = function(_subject): unknown
+				error("identity failed")
+			end
+			expect(raising.start().phase):toBe("character_admission_started")
+			expect(reasons):toEqual({ "identity_invalid" })
+		end)
+		it("refuses a missing route or a fence no lease could have written before any lease", function()
+			local missing = rig()
+			local reasons = refusals(missing)
+			missing.deps.route.arrive = function(_carrier, _expectation): Host.Route?
+				return nil
+			end
+			expect(missing.start().phase):toBe("character_admission_started")
+			expect(reasons):toEqual({ "route_shape_invalid" })
+			expect(count(missing.trace, "lease")):toBe(0)
+			for _, fence in { 0, -1, 1.5 } do
+				local r = rig()
+				local refused = refusals(r)
+				r.deps.route.arrive = function(_carrier, _expectation): Host.Route?
+					return routed("subject", fence)
+				end
+				expect(r.start().phase):toBe("character_admission_started")
+				expect(refused):toEqual({ "route_shape_invalid" })
+				expect(count(r.trace, "lease")):toBe(0)
+			end
+		end)
+		it("refuses a routed character the subject no longer owns before any lease", function()
+			local unowned = rig()
+			local reasons = refusals(unowned)
+			unowned.deps.roster.owns = function(_id, _character): (boolean, unknown)
+				return false, nil
+			end
+			expect(unowned.start().phase):toBe("character_admission_started")
+			local raising = rig()
+			local raised = refusals(raising)
+			raising.deps.roster.owns = function(_id, _character): (boolean, unknown)
+				error("roster unavailable")
+			end
+			expect(raising.start().phase):toBe("character_admission_started")
+			local foreign = rig()
+			local foreignReasons = refusals(foreign)
+			foreign.deps.route.arrive = function(_carrier, _expectation): Host.Route?
+				return routed("other", 1)
+			end
+			foreign.deps.roster.owns = function(_id, character: string): (boolean, unknown)
+				return character == "subject", {}
+			end
+			expect(foreign.start().phase):toBe("character_admission_started")
+			for _, case in { { unowned, reasons }, { raising, raised }, { foreign, foreignReasons } } do
+				expect(case[2]):toEqual({ "roster_ownership_refused" })
+			end
+			for _, r in { unowned, raising, foreign } do
+				expect(count(r.trace, "lease")):toBe(0)
+			end
+		end)
+		it("releases the lease it took when the departure fence refuses or raises", function()
+			for _, raises in { false, true } do
+				local r = rig()
+				local reasons = refusals(r)
+				r.deps.fence = function(_raw): { read ok: boolean }
+					if raises then
+						error("lease store unavailable")
+					end
+					return { ok = false }
+				end
+				local runtime = r.start()
+				assert(runtime.phase == "character_admission_started")
+				expect(reasons):toEqual({ "fence_refused" })
+				expect(r.control.releases):toBe(1)
+				expect(count(r.trace, "load")):toBe(0)
+				expect(runtime.isAdmitted(r.subject)):toBe(false)
+			end
+		end)
+		it("names the failing owner and its host reason when an owner refuses or raises", function()
+			for _, seam in { "actor", "body", "movement" } do
+				for _, raises in { false, true } do
+					local r = rig()
+					local reasons = refusals(r)
+					local function fail(): (boolean, string?)
+						if raises then
+							error(seam .. " unavailable", 0)
+						end
+						return false, "host:detail"
+					end
+					if seam == "actor" then
+						r.deps.actor.admitPlayer = function(_subject, _model)
+							return fail()
+						end
+					elseif seam == "body" then
+						r.deps.body.admitPlayer = function(_subject, _destination)
+							return fail()
+						end
+					else
+						r.deps.movement.admitPlayer = function(_subject)
+							return fail()
+						end
+					end
+					expect(r.start().phase):toBe("character_admission_started")
+					local detail = if raises then seam .. " unavailable" else "host:detail"
+					expect(reasons):toEqual({ seam .. "_admit_failed:" .. detail })
+					expect(r.control.releases):toBe(1)
+				end
+			end
+		end)
+		it("keeps every admitted owner when the receipt refuses or raises", function()
+			for _, raises in { false, true } do
+				local r = rig()
+				local reasons = refusals(r)
+				r.deps.receipt = function(_subject, _receipt): (boolean, string?)
+					if raises then
+						error("receipt unavailable", 0)
+					end
+					return false, "attribute_write_refused"
+				end
+				local runtime = r.start()
+				assert(runtime.phase == "character_admission_started")
+				expect(runtime.isAdmitted(r.subject)):toBe(true)
+				expect(reasons):toEqual({})
+				expect(r.control.releases):toBe(0)
+				expect(r.trace[#r.trace]):toBe("movement")
+			end
+		end)
+		it("restores a prepared return on the same session without routing again", function()
+			local r = rig()
+			local routes = 0
+			r.deps.route.arrive = function(_carrier, _expectation): Host.Route?
+				routes += 1
+				return routed("subject", 3)
+			end
+			local fences: { unknown } = {}
+			r.deps.fence = function(raw): { read ok: boolean }
+				table.insert(fences, assert(Value.raw(raw)).fence)
+				return { ok = true }
+			end
+			local runtime = r.start()
+			assert(runtime.phase == "character_admission_started")
+			local prepared = runtime.prepareReturn(r.subject)
+			local snapshot = assert(prepared)
+			expect(snapshot.userId):toBe(41)
+			expect(snapshot.characterId):toBe("subject")
+			expect(snapshot.fence):toBe(1)
+			expect(runtime.recover(r.subject, snapshot)):toBe(true)
+			expect(routes):toBe(1)
+			expect(fences):toEqual({ 3, 1 })
+			expect(count(r.trace, "lease")):toBe(2)
+			expect(count(r.trace, "release")):toBe(1)
+			expect(count(r.trace, "unbind")):toBe(1)
+			expect(runtime.isAdmitted(r.subject)):toBe(true)
+		end)
+		it("admits a subject once when its join signal fires while the first admission yields", function()
+			local r = rig()
+			local added: ((Host.Subject) -> ())? = nil
+			r.deps.players.connectAdded = function(callback)
+				added = callback
+				return function() end
+			end
+			local admits = 0
+			local resume: (() -> ())? = nil
+			local admit = r.deps.character.admit
+			r.deps.character.admit = function(raw: unknown): Host.CharacterOutcome<Profile>
+				admits += 1
+				if admits == 1 then
+					local thread = coroutine.running()
+					resume = function()
+						assert(coroutine.resume(thread))
+					end
+					coroutine.yield()
+				end
+				return admit(raw)
+			end
+			local started: (Host.Runtime<Host.Subject> | Host.Refused)? = nil
+			local runner = coroutine.create(function()
+				started = r.start()
+			end)
+			assert(coroutine.resume(runner))
+			local join = assert(added)
+			join(r.subject)
+			expect(admits):toBe(1)
+			assert(resume)()
+			local runtime = assert(started)
+			assert(runtime.phase == "character_admission_started")
+			expect(admits):toBe(1)
+			join(r.subject)
+			expect(admits):toBe(1)
+			expect(runtime.isAdmitted(r.subject)):toBe(true)
 		end)
 	end)
 end

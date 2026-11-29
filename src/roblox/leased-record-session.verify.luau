@@ -405,6 +405,42 @@ return function(suite: Verify.Harness)
 				expect(opened.session.leaseLost):toBe(true)
 			end)
 		end
+		it("renews through a short delay at either write and leaves the saved session clean", function()
+			for _, boundary in { "lease:subject", "sector:subject" } do
+				local deps, _, control = rig()
+				local opened = host.acquireAndHydrate(deps, "sector", "subject", "session", "attempt")
+				assert(opened.ok)
+				control.now = 1
+				control.delay = boundary
+				control.delaySeconds = 2
+				local saved = host.savePayload(deps, opened.session, opened.lease, opened.zoneSnapshot, 9)
+				assert(saved.ok)
+				expect(opened.session.leaseExpiresAt):toBe(saved.lease.expiresAt)
+				expect(opened.session.leaseExpiresAt):toBe(21)
+				expect(opened.session.dirty):toBe(false)
+			end
+		end)
+		it("fences the whole partition family before admitting over an expired holder with no partition", function()
+			local deps, values, control = rig()
+			local prior = leaseStore.acquire(deps.store, leaseKey, "subject", "old", "old-attempt", 0, 20)
+			expect(prior.ok):toBe(true)
+			control.now = 21
+			local opened = host.acquireAndHydrate(deps, "next", "subject", "new", "new-attempt")
+			assert(opened.ok)
+			expect(opened.lease.sessionId):toBe("new")
+			expect(assert(copy(values["sector:subject"])).generation):toBe(1)
+			expect(values["next:subject"]):toBe(nil)
+		end)
+		it("refuses a stored record of another subject and releases the acquired lease", function()
+			local deps, values = rig()
+			local foreign = { bucket = "sector", owner = "other", generation = 0, content = 3, tag = "private" }
+			values["sector:subject"] = foreign
+			local opened = host.acquireAndHydrate(deps, "sector", "subject", "session", "attempt")
+			expect(opened.ok):toBe(false)
+			expect(opened.reason):toBe("identity_mismatch")
+			expect(values["sector:subject"]):toBe(foreign)
+			expect(assert(leases.copy(values["lease:subject"])).sessionId):toBe(nil)
+		end)
 		it("retains the renewed lease and dirty state when game payload validation fails", function()
 			local deps = rig()
 			local opened = host.acquireAndHydrate(deps, "sector", "subject", "session", "attempt")
