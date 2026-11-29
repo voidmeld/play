@@ -11,6 +11,11 @@ release may change a public contract.
   `roblox.character-admission`, keeps a lapsed lease while the holder's profile session is live, consumes departure
   fences once and never writes a blank profile over a stored one. The spec covers refusals before the lease,
   release-once after it, collisions, floors, seed drift, takeover, renewal, fence replay and concurrent creates.
+- Extend the `roblox.character-admission` spec with setup refusals (zone key, place identity, connection
+  cleanup), stage reporting, identity mapping, route and roster refusals before any lease, fence refusal release,
+  named owner failures, receipt failures that keep authority, same-session return recovery and a duplicate join
+  during a yielding admission. Extend the `roblox.leased-record-session` spec with short-delay renewal, family
+  fencing over a holder with no partition and foreign-record refusal that releases its lease.
 - Add `roblox.character-creation`: a resumable, fenced character creation authority over an account repository
   with exact compare-and-swap, guarded amendments, a global name registry with orphaned-claim replacement and
   account lease acquire, renew and release, generic over the account extension and the presented selection. Add
