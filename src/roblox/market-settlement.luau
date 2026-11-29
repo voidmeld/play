@@ -38,6 +38,17 @@ export type Config = {
 	read healRetentionSec: number,
 }
 export type Host = { read create: (Dependencies?) -> (Service?, string?) }
+export type BookCore = {
+	read emptyState: (unknown, unknown, unknown) -> Book.State?,
+	read projectState: (unknown) -> Book.State?,
+	read apply: (unknown, unknown, unknown) -> Book.Result,
+}
+export type LedgerDependencies = {
+	read store: Records.Store,
+	read keyFor: (string, string) -> string,
+	read clock: () -> number,
+}
+type Subject = { realmId: string, materialId: string }
 
 local function configure(config: Config): Host
 	config = table.freeze(table.clone(config))
@@ -332,4 +343,39 @@ local function configure(config: Config): Host
 	return table.freeze(MarketSettlement)
 end
 
-return table.freeze({ configure = configure })
+local function bookLedger(core: BookCore, deps: LedgerDependencies): (BookService?, string?)
+	if type(deps) ~= "table" or type(deps.keyFor) ~= "function" then
+		return nil, "dependencies_invalid"
+	end
+	local ledger, reason = Records.ledger({
+		store = deps.store,
+		keyFor = function(subject: Subject): string
+			return deps.keyFor(subject.realmId, subject.materialId)
+		end,
+		clock = deps.clock,
+		core = {
+			empty = function(subject: Subject): Book.State?
+				return core.emptyState(subject.realmId, subject.materialId, nil)
+			end,
+			project = core.projectState,
+			apply = function(state: Book.State, command: unknown, now: number): Book.Result
+				return core.apply(state, command, now)
+			end,
+			invalid = "book_invalid",
+		},
+	})
+	if ledger == nil then
+		return nil, reason
+	end
+	local service: BookService = {
+		read = function(realmId: string, materialId: string): BookResult
+			return ledger.read({ realmId = realmId, materialId = materialId })
+		end,
+		apply = function(realmId: string, materialId: string, command: unknown): BookResult
+			return ledger.apply({ realmId = realmId, materialId = materialId }, command)
+		end,
+	}
+	return table.freeze(service), nil
+end
+
+return table.freeze({ configure = configure, bookLedger = bookLedger })

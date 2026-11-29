@@ -65,6 +65,16 @@ export type Config<P> = {
 	read logRows: number,
 }
 export type API<P> = { read mount: (Dependencies<P>) -> (Handle?, string?) }
+export type BankCore = {
+	read emptyState: (unknown) -> BankTypes.State?,
+	read projectState: (unknown) -> BankTypes.State?,
+	read apply: (unknown, unknown, unknown) -> BankTypes.Result,
+}
+export type LedgerDependencies = {
+	read store: Records.Store,
+	read keyFor: (string) -> string,
+	read clock: () -> number,
+}
 local function configure<P>(config: Config<P>): API<P>
 	config = table.freeze(table.clone(config))
 	for _, value in { config.maxItemCount, config.maxMove, config.logRows } do
@@ -519,4 +529,25 @@ local function configure<P>(config: Config<P>): API<P>
 	return table.freeze(GuildBankService)
 end
 
-return table.freeze({ configure = configure })
+local function bankLedger(core: BankCore, deps: LedgerDependencies): (Bank?, string?)
+	if type(deps) ~= "table" then
+		return nil, "dependencies_invalid"
+	end
+	return Records.ledger({
+		store = deps.store,
+		keyFor = deps.keyFor,
+		clock = deps.clock,
+		core = {
+			empty = function(fellowshipId: string): BankTypes.State?
+				return core.emptyState(fellowshipId)
+			end,
+			project = core.projectState,
+			apply = function(state: BankTypes.State, command: unknown, now: number): BankTypes.Result
+				return core.apply(state, command, now)
+			end,
+			invalid = "bank_invalid",
+		},
+	})
+end
+
+return table.freeze({ configure = configure, bankLedger = bankLedger })

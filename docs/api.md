@@ -2260,7 +2260,8 @@ Refused or throwing attempts roll back. Stale external results are disposed. Slo
 
 Settle authoritative profile inventory against a shared guild bank with durable holds and receipts.
 Import [roblox/guild-bank](../src/roblox/guild-bank.luau), configure profile/ledger projections
-and limits, then call `mount(dependencies)`.
+and limits, then call `mount(dependencies)`. Call `bankLedger(core, dependencies)` to bind each
+guild's bank to one atomic store.
 
 ### State shape
 
@@ -2283,6 +2284,11 @@ The final callback acceptance governs saving; a missing callback cannot authoriz
 Store replies must describe committed readback and distinguish uncertainty from definitive refusal.
 Keep catalogs, profile schema, storage scope, role policy, session authority and native UI in the game.
 
+`bankLedger(core, dependencies)` returns a `Bank` keeping one bank per fellowship under
+`keyFor(fellowshipId)` in the supplied atomic `Store`. `core` is the configured guild bank
+(`emptyState`, `projectState`, `apply`). Exact replays answer without writing, bank refusals are
+definitive, any storage failure is ambiguous, and an unreadable stored bank refuses as `bank_invalid`.
+
 ### Runnable example
 
 ```sh
@@ -2292,6 +2298,11 @@ lute run tools/gate.luau --file src/roblox/guild-bank.verify.luau
 The [executable fixture](../src/roblox/guild-bank.verify.luau) composes actual bank and profile
 ledger rules with neutral accounts. It checks deposits/claims, replay, member limits, lost replies,
 callback retries, missing callbacks and missing bank readback.
+The [durability fixture](../src/roblox/guild-bank-durability.verify.luau) mounts the host on a
+`bankLedger` over a faulting store. It restarts the server between deposit and withdrawal, loses
+withdrawal acknowledgements and deposit replies, races members for the last stock, rereads
+membership before every move, expires a departed member's receipt and settles a former guild's
+receipt once, checking that every unit is in a bag, a hold, the stock or an unclaimed receipt.
 
 ### Invariants
 
@@ -2522,6 +2533,7 @@ partition-family and retirement bindings; these fixtures do not certify native s
 
 Coordinate receipt-backed mail delivery between authoritative profiles and an envelope store.
 Import [roblox/mail](../src/roblox/mail.luau), call `configure(config)`, then `create(dependencies)`.
+Call `inbox` to bind envelopes and per-player indexes to one store, and `hub` for a per-viewer mailbox panel.
 
 ### State shape
 
@@ -2547,6 +2559,35 @@ Store updates must return the committed readback; uncertain writes are reconcile
 Use comparable persisted timestamps. Keep native player decoding, names, schemas and storage scope
 in the game. When session fencing is enabled, both profile and envelope character identities must match.
 
+`inbox(dependencies)` returns an `Inbox` over one atomic `Store`: envelopes under `envelopeKey(id)`
+and a bounded per-player index under `indexKey(userId)` holding at most `limit` envelopes, which may
+not exceed `maxPointers`. `reserve` adds an envelope to the sender's and recipient's indexes, answers
+a replay of the same request, and refuses a changed replay as `request_conflict` or a full index.
+`release` and `releaseRecipient` free the slots; `list` reads one player's index. The stored envelope
+key must be the `envelopeKey` prefix followed by the id. Invalid dependencies return `dependencies_invalid`.
+
+`hub(dependencies)` creates the service over `HubDependencies.inbox` and returns a `Hub`.
+`projection(userId)` binds the viewer's current session and returns a `HubView`: availability,
+`HubRow`s for the viewer's character, the used index count against `maxEntries`, the latest
+`HubReply`, coin and tradeable stacks (capped by the optional `unboundCount`), a fresh `requestId`
+from `newId` and the recipients found by the last lookup. The first projection after a session change
+reloads the inbox. Loading admits the viewer, re-reserves an envelope found only in the index (or
+cancels it when the recipient's index is full), recovers each entry, and lists what is still open:
+mail in transit or being decided, and expired mail for its sender only. A row reports `canClaim` for
+the recipient before expiry, `canReclaim` for the sender of expired mail, `stored` once the
+`returnWindowSec` after expiry or return has passed, whole `daysLeft`, a subject from the first item
+label or `coinSubject`, and character names from `characterName` or `unknownName`.
+
+`intent(player, request)` decodes the subject, requires the viewer's current session and its own
+player from `playerFor`, enforces the configured rate window, and accepts exactly these shapes:
+`{ kind = "send", requestId, recipientId, recipientCharacterId, attachments }`,
+`{ kind = "lookup", characterName }` (through the optional `recipients` resolver),
+`{ kind = "refresh" }`, and `{ kind = "claim" | "return" | "retry", id }`. A retry recovers only mail the
+viewer can read. Unknown fields refuse as `request_invalid`; a busy or flooded viewer gets `mail_busy`;
+a replaced session gets `session_replaced`; a thrown dependency becomes a pending `mail_unavailable`.
+Each reply reloads the inbox and stays on the view until the next session. `refresh` reloads directly;
+`forget` drops the viewer's panel state. `account` projects coin and inventory from a profile.
+
 ### Runnable example
 
 ```sh
@@ -2561,6 +2602,10 @@ stops the process at the hold, accept, grant and terminal boundaries, and races 
 expiry. It shows an inbox cap and expired mail held for its sender after the return window. It also
 retries a terminal cleanup save without a second refund and refuses an attachment bound after the
 inbox reservation.
+The [hub fixture](../src/roblox/mail-hub.verify.luau) runs the panel over a real `inbox` store.
+It stops the process at every send and claim write and recovers through a fresh hub, replaces the
+sender's session during a read or the hold, suspends a claim while the recipient returns the mail,
+hides mail for another character on the same account, and holds the index cap and request conflicts.
 
 ### Invariants
 
@@ -2571,6 +2616,7 @@ inbox reservation.
 - Replacement characters cannot receive another character's attachment.
 - Inbox release and pointer cleanup remain recoverable after the transfer settles.
 - A claimed envelope never returns or expires, and a returned envelope never delivers.
+- A panel lists and acts only for the viewer's current character and session.
 
 ## roblox-market-profile-wallet
 
@@ -2618,7 +2664,8 @@ capacity, callback retries and uncertain saves.
 
 Coordinate an authoritative wallet with a shared order book without assuming cross-store atomicity.
 Import [roblox/market-settlement](../src/roblox/market-settlement.luau) and call
-`configure(config).create(dependencies)`.
+`configure(config).create(dependencies)`. Call `bookLedger(core, dependencies)` to bind the order
+book's `BookService` to one atomic store.
 
 ### State shape
 
@@ -2639,6 +2686,14 @@ refund; an uncertain outcome must remain pending. Only one coordinator may own a
 Wallet writes must report settled durability and preserve the profile transaction/lease policy.
 The game retains catalog policy, realm admission, storage namespaces, wallet projection and native UI.
 
+`bookLedger(core, dependencies)` returns a `BookService` that keeps one order book per realm and
+material under `keyFor(realm, material)` in the supplied atomic `Store`. `core` is the configured
+order book (`emptyState`, `projectState`, `apply`). An exact command replay answers without writing;
+a book refusal is definitive and writes nothing; any storage failure, including one after the write
+landed or a retried transform that refuses after an earlier attempt produced a state, is ambiguous.
+An unreadable stored book is refused as `book_invalid`. Missing dependencies return
+`dependencies_invalid`.
+
 ### Runnable example
 
 ```sh
@@ -2648,6 +2703,10 @@ lute run tools/gate.luau --file src/roblox/market-settlement.verify.luau
 The [executable fixture](../src/roblox/market-settlement.verify.luau) binds pure configured book
 and wallet transitions to in-memory ports. It checks conservation through fees, duplicate claim
 recovery, lost replies, failed wallet saves, void fences and retention-bound audit holds.
+The [recovery fixture](../src/roblox/market-recovery.verify.luau) runs four wallets against a
+`bookLedger` over a store that fails before a write, loses the reply after one, or runs a transform
+twice. It stops at every single point between debit, book write, settle, claim and acknowledgment,
+races buyers and cancels, and audits that no coin or unit appears or vanishes.
 
 ### Invariants
 
@@ -2692,6 +2751,10 @@ lute run tools/gate.luau --file src/roblox/market.verify.luau
 The [executable fixture](../src/roblox/market.verify.luau) binds real order-book, wallet and
 settlement systems to neutral catalogs. It exercises item purchases, custom rarity projections,
 merchant prices, refused filters, permission loss and cache readmission.
+The [durability fixture](../src/roblox/market-durability.verify.luau) mounts the host on live
+profiles through `market-profile-wallet` and a faulting `bookLedger`. It restarts the server between
+listing, sale and payout, loses listing replies, races buyers and cancels for single items, expires
+listings, holds sellers to the cross-book cap and audits conservation after each step.
 
 ### Invariants
 
@@ -22875,6 +22938,50 @@ export type Config<P> = {
 export type API<P> = { read mount: (Dependencies<P>) -> (Handle?, string?) }
 ```
 
+### `roblox.guild-bank.BankCore`
+
+```luau
+export type BankCore = {
+	read emptyState: (unknown) -> BankTypes.State?,
+	read projectState: (unknown) -> BankTypes.State?,
+	read apply: (unknown, unknown, unknown) -> BankTypes.Result,
+}
+```
+
+### `roblox.guild-bank.LedgerDependencies`
+
+```luau
+export type LedgerDependencies = {
+	read store: Records.Store,
+	read keyFor: (string) -> string,
+	read clock: () -> number,
+}
+```
+
+### `roblox.guild-bank.bankLedger`
+
+```luau
+function bankLedger(core: BankCore, deps: LedgerDependencies): (Bank?, string?)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+store = deps.store
+keyFor = deps.keyFor
+clock = deps.clock
+core = {
+			empty = function(fellowshipId: string): BankTypes.State?
+				return core.emptyState(fellowshipId)
+			end,
+			project = core.projectState,
+			apply = function(state: BankTypes.State, command: unknown, now: number): BankTypes.Result
+				return core.apply(state, command, now)
+			end,
+			invalid = "bank_invalid",
+		}
+```
+
 ### `roblox.guild-bank.configure`
 
 ```luau
@@ -23305,6 +23412,10 @@ local Mail = require("../core/mail/mailbox")
 ```
 
 ```luau
+local Records = require("./social-records")
+```
+
+```luau
 local Transfer = require("./profile-transfer")
 ```
 
@@ -23420,7 +23531,163 @@ export type Config<P, Surface> = {
 ```luau
 export type Host<P, Surface> = {
 	read create: (Dependencies<P, Surface>?) -> (Service?, string?),
+	read hub: (HubDependencies<P, Surface>) -> (Hub?, string?),
+	read inbox: (InboxDependencies) -> (Inbox?, string?),
 	read RATE_LIMIT: number,
+}
+```
+
+### `roblox.mail.InboxList`
+
+```luau
+export type InboxList = { ok: boolean, entries: { [string]: Envelope }?, reason: string? }
+```
+
+### `roblox.mail.Inbox`
+
+```luau
+export type Inbox = {
+	read envelopes: {
+		read getOutcome: (string) -> Outcome,
+		read updateOutcome: (string, (Envelope?) -> Envelope?) -> Outcome,
+	},
+	read reserve: (number, string, Envelope) -> (boolean, string?),
+	read release: (number, string, Envelope) -> boolean,
+	read releaseRecipient: ((number, string, Envelope) -> boolean)?,
+	read list: (number) -> InboxList,
+}
+```
+
+### `roblox.mail.InboxDependencies`
+
+```luau
+export type InboxDependencies = {
+	read store: Records.Store,
+	read envelopeKey: (string) -> string,
+	read indexKey: (number) -> string,
+	read limit: number,
+}
+```
+
+### `roblox.mail.HubItem`
+
+```luau
+export type HubItem = { itemId: string, label: string, count: number }
+```
+
+### `roblox.mail.HubRecipient`
+
+```luau
+export type HubRecipient = { userId: number, characterId: string, displayName: string }
+```
+
+### `roblox.mail.HubRow`
+
+```luau
+export type HubRow = {
+	id: string,
+	senderId: number,
+	recipientId: number,
+	senderCharacterId: string?,
+	recipientCharacterId: string?,
+	senderName: string,
+	recipientName: string,
+	subject: string,
+	daysLeft: number,
+	phase: string,
+	expiresAt: number,
+	coin: number,
+	items: { HubItem },
+	incoming: boolean,
+	canClaim: boolean,
+	canReclaim: boolean,
+	stored: boolean,
+}
+```
+
+### `roblox.mail.HubReply`
+
+```luau
+export type HubReply = {
+	ok: boolean,
+	pending: boolean?,
+	reason: string?,
+	action: unknown,
+	envelope: Envelope?,
+	outcomes: { [string]: Result }?,
+}
+```
+
+### `roblox.mail.HubInbox`
+
+```luau
+export type HubInbox = {
+	ok: boolean,
+	pending: boolean?,
+	reason: string?,
+	rows: { HubRow }?,
+	used: number?,
+	reply: HubReply?,
+}
+```
+
+### `roblox.mail.HubAccount`
+
+```luau
+export type HubAccount = { read coin: number, read inventory: { [string]: number } }
+```
+
+### `roblox.mail.HubDependencies`
+
+```luau
+export type HubDependencies<P, Surface> = {
+	profiles: Surface,
+	inbox: Inbox,
+	contextFor: (number) -> Context?,
+	identity: ((unknown) -> unknown)?,
+	resolveRecipient: (number, unknown, number) -> unknown,
+	tradeable: (number, P, string, number) -> boolean,
+	allowed: (number, number) -> boolean,
+	clock: () -> number,
+	ttlSec: number,
+	requireSessions: boolean?,
+	playerFor: (number) -> unknown,
+	account: (P) -> HubAccount,
+	unboundCount: ((P, string) -> number)?,
+	itemFor: (string) -> { read label: string }?,
+	recipients: ((unknown, number) -> { HubRecipient }?)?,
+	characterName: ((number, string) -> string?)?,
+	newId: () -> string,
+	returnWindowSec: number,
+	unknownName: string?,
+	coinSubject: string?,
+}
+```
+
+### `roblox.mail.HubView`
+
+```luau
+export type HubView = {
+	available: boolean,
+	rows: { HubRow },
+	used: number,
+	reply: HubReply | false,
+	coin: number,
+	items: { HubItem },
+	requestId: string,
+	maxEntries: number,
+	recipients: { HubRecipient },
+}
+```
+
+### `roblox.mail.Hub`
+
+```luau
+export type Hub = {
+	read projection: (number) -> HubView?,
+	read intent: (unknown, unknown) -> Result,
+	read refresh: (number) -> HubInbox,
+	read forget: (number) -> (),
 }
 ```
 
@@ -23434,6 +23701,8 @@ Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
 create = function MailService.create(depsValue: Deps?): (Service?, string?)
+hub = function MailService.hub(depsValue: HubDependencies<P, Surface>): (Hub?, string?)
+inbox = function MailService.inbox(deps: InboxDependencies): (Inbox?, string?)
 ```
 
 ## `roblox.market-profile-wallet`
@@ -23624,6 +23893,32 @@ export type Config = {
 
 ```luau
 export type Host = { read create: (Dependencies?) -> (Service?, string?) }
+```
+
+### `roblox.market-settlement.BookCore`
+
+```luau
+export type BookCore = {
+	read emptyState: (unknown, unknown, unknown) -> Book.State?,
+	read projectState: (unknown) -> Book.State?,
+	read apply: (unknown, unknown, unknown) -> Book.Result,
+}
+```
+
+### `roblox.market-settlement.LedgerDependencies`
+
+```luau
+export type LedgerDependencies = {
+	read store: Records.Store,
+	read keyFor: (string, string) -> string,
+	read clock: () -> number,
+}
+```
+
+### `roblox.market-settlement.bookLedger`
+
+```luau
+function bookLedger(core: BookCore, deps: LedgerDependencies): (BookService?, string?)
 ```
 
 ### `roblox.market-settlement.configure`

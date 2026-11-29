@@ -5,6 +5,18 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.guild-bank` `bankLedger`: one atomic store per guild bank with exact replay and ambiguous storage
+  outcomes. A new guild bank durability spec covers restarts, lost acknowledgements and replies, racing members,
+  membership rereads, daily limits, receipt expiry and former-guild receipts with unit conservation.
+- Add `roblox.mail` `inbox` and `hub`: `inbox` binds envelopes and a bounded per-player index to one store with
+  replay-safe reservations. `hub` gives each viewer a mailbox panel: rows for the current character with claim,
+  reclaim, stored and days-left flags, character names, tradeable stacks, recipient lookup and the latest reply,
+  with rate limits and session fencing. A new hub spec covers write-boundary crashes, session replacement,
+  suspended claims racing returns, other characters on one account and the index cap.
+- Add `roblox.market-settlement` `bookLedger`: one atomic store per realm and material book with exact replay,
+  definitive refusals and ambiguous storage outcomes. New market durability and recovery specs run the market
+  host on live profiles across restarts, lost replies, doubled transforms, racing buyers and cancels, expiry,
+  listing caps and merchant trades, auditing coin and goods after every step.
 - Specify `roblox.mail` delivery against offline recipients, process stops at every hold, accept, grant and
   terminal boundary, claim and expiry races, inbox caps and failed cleanup saves.
 - Add `roblox.trade` `mount` and `hub`: `mount` serves the trade intent remote with a pause switch and
