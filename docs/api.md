@@ -3348,6 +3348,48 @@ This example exercises: echoes the acknowledged body epoch and clears held movem
 
 Placement invalidation clears held movement. Acknowledgments reclaim only admitted samples. Invalid authority stops submission.
 
+## roblox-nameplates
+
+Decide how overhead name plates look, fade, size and share the screen, and cache the costly sight checks behind them.
+
+### State shape
+
+`Meta` names a plate's text, tone, level and role line. `ToneStyle` configures each tone's size, range, health bar and
+the narrower ambient band a hostile tone uses until focused. `Layout` is the resolved plate size and line split.
+
+Types and configuration are exported from [src/roblox/nameplates.luau](../src/roblox/nameplates.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [nameplates](../src/roblox/nameplates.luau) | `model`, `screen`, `sightCache`, `passGate`, `admitsToScreen`, `fade`, `sameDistanceView`, `defaultMeasure`, `labelWidthPx`, `roleLineTopPx`, `secondaryTextSizeFor`, `maxLabelWidthFor` | `Meta`, `ToneStyle`, `HealthBar`, `ModelConfig`, `Model`, `Layout`, `Measure`, `DistanceView`, `Sight`, `SightCache`, `PassGate`, `Admission`, `ScreenConfig`, `Screen`, `ScreenRect`, `ScreenPlate`, `ScreenPlacement` |
+
+Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
+
+### Required host operations
+
+Supply the tones, health bar metrics and an optional text measure and role-line decorator; render plates in the game,
+probe line of sight inside `SightCache.read` and pass clock times to the cache and pass gate.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/roblox/nameplates.verify.luau --name "keeps a focused or homeward hostile plate up past the ambient engagement band"
+```
+
+The [executable specification](../src/roblox/nameplates.verify.luau) supplies complete configured inputs, fake host
+operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
+
+This example exercises: keeps a focused or homeward hostile plate up past the ambient engagement band.
+
+### Invariants
+
+Plates fade only in the last part of their range and never past it. Focused plates are placed before ambient ones.
+Each plate's sight is measured at most once per refresh interval, and recomputation waits for the pass gate.
+
 ## roblox-npc-motion
 
 Project bounded planar movement and repair externally displaced bodies.
@@ -4804,6 +4846,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-messaging | [Contract](#roblox-messaging) |
 | roblox-movement-intake | [Contract](#roblox-movement-intake) |
 | roblox-movement-sender | [Contract](#roblox-movement-sender) |
+| roblox-nameplates | [Contract](#roblox-nameplates) |
 | roblox-npc-motion | [Contract](#roblox-npc-motion) |
 | roblox-party | [Contract](#roblox-party) |
 | roblox-professions | [Contract](#roblox-professions) |
@@ -26016,6 +26059,328 @@ export type Dependencies = {
 
 ```luau
 function MovementSender.start(dependencies: Dependencies): StartResult
+```
+
+## `roblox.nameplates`
+
+[Source](../src/roblox/nameplates.luau)
+
+```luau
+local Labels = require("./screen-labels")
+```
+
+### `roblox.nameplates.ScreenRect`
+
+```luau
+export type ScreenRect = Labels.ScreenRect
+```
+
+### `roblox.nameplates.ScreenPlate`
+
+```luau
+export type ScreenPlate = Labels.ScreenPlate
+```
+
+### `roblox.nameplates.ScreenPlacement`
+
+```luau
+export type ScreenPlacement = Labels.ScreenPlacement
+```
+
+### `roblox.nameplates.DistanceView`
+
+```luau
+export type DistanceView = { visible: boolean, transparency: number }
+```
+
+### `roblox.nameplates.Meta`
+
+```luau
+export type Meta = {
+	read displayName: string,
+	read tone: string,
+	read displayLevel: number?,
+	read secondaryLine: string?,
+}
+```
+
+### `roblox.nameplates.Layout`
+
+```luau
+export type Layout = {
+	widthPx: number,
+	heightPx: number,
+	nameHeightPx: number,
+	nameTextSizePx: number,
+	nameLines: number,
+	secondaryTextSizePx: number,
+	secondaryHeightPx: number,
+	secondaryLine: string?,
+}
+```
+
+### `roblox.nameplates.Measure`
+
+```luau
+export type Measure = (text: string, textSizePx: number, widthPx: number?) -> (number, number?)
+```
+
+### `roblox.nameplates.ToneStyle`
+
+```luau
+export type ToneStyle = {
+	widthPx: number,
+	heightPx: number,
+	nameTextSizePx: number,
+	minimumTextHeightPx: number,
+	maxDistance: number,
+	showsHealth: boolean?,
+	unfocusedRange: number?,
+	unfocusedFadeStart: number?,
+	returningRange: number?,
+}
+```
+
+### `roblox.nameplates.HealthBar`
+
+```luau
+export type HealthBar = { heightPx: number, gapPx: number, textSizePx: number, levelWidthPx: number }
+```
+
+### `roblox.nameplates.ModelConfig`
+
+```luau
+export type ModelConfig = {
+	tones: { [string]: ToneStyle },
+	healthBar: HealthBar,
+	fallbackViewportWidthPx: number?,
+	maxPlateWidthPx: number?,
+	maxCuedPlateWidthPx: number?,
+	maxPlateHeightPx: number?,
+	maxNameTextSizePx: number?,
+	reachMarginStuds: number?,
+	decorate: ((meta: Meta) -> string?)?,
+}
+```
+
+### `roblox.nameplates.Model`
+
+```luau
+export type Model = {
+	maxVisibleDistance: number,
+	style: (tone: string) -> ToneStyle,
+	meta: (displayName: unknown, tone: unknown, displayLevel: unknown, secondaryLine: unknown) -> Meta?,
+	viewForDistance: (tone: string, distanceStuds: number, focused: boolean?, returning: boolean?) -> DistanceView,
+	beyondEveryRange: (distanceStuds: number) -> boolean,
+	shouldShowHealth: (tone: string, currentHp: number, maxHp: number, hasThreat: boolean) -> boolean,
+	nameplateHeightPx: (tone: string, showingHealth: boolean) -> number,
+	screenHeightPx: (layout: Layout, tone: string) -> number,
+	layoutFor: (meta: Meta, viewportWidthPx: number?, measure: Measure?, barLabel: string?) -> Layout,
+}
+```
+
+### `roblox.nameplates.Sight`
+
+```luau
+export type Sight = { occluded: boolean }
+```
+
+### `roblox.nameplates.SightCache`
+
+```luau
+export type SightCache = {
+	read: (id: string, probed: boolean, now: number, measure: () -> Sight) -> Sight,
+	prune: (seen: { [string]: boolean }) -> (),
+	size: () -> number,
+}
+```
+
+### `roblox.nameplates.PassGate`
+
+```luau
+export type PassGate = { due: (now: number, key: { number }, forced: boolean) -> boolean }
+```
+
+### `roblox.nameplates.Admission`
+
+```luau
+export type Admission = { visibleAtDistance: boolean, occluded: boolean, focused: boolean }
+```
+
+### `roblox.nameplates.ScreenConfig`
+
+```luau
+export type ScreenConfig = {
+	maximum: number,
+	farDistance: number,
+	farCount: number,
+	focusPriority: number,
+	defaultPriority: number,
+}
+```
+
+### `roblox.nameplates.Screen`
+
+```luau
+export type Screen = {
+	placementForScreen: (
+		plates: { ScreenPlate },
+		hudReserves: { ScreenRect }?,
+		topbarFloorY: number?,
+		screenBounds: ScreenRect?
+	) -> { [string]: ScreenPlacement },
+}
+```
+
+### `roblox.nameplates.MIN_LABEL_WIDTH_PX`
+
+Exported value; see its declaration in [source](../src/roblox/nameplates.luau).
+
+### `roblox.nameplates.MIN_SAFE_LABEL_WIDTH_PX`
+
+Exported value; see its declaration in [source](../src/roblox/nameplates.luau).
+
+### `roblox.nameplates.MOVING_INTERVAL_SECONDS`
+
+Exported value; see its declaration in [source](../src/roblox/nameplates.luau).
+
+### `roblox.nameplates.NAME_HORIZONTAL_PADDING_PX`
+
+Exported value; see its declaration in [source](../src/roblox/nameplates.luau).
+
+### `roblox.nameplates.SAFE_GUTTER_PX`
+
+Exported value; see its declaration in [source](../src/roblox/nameplates.luau).
+
+### `roblox.nameplates.SIGHT_REFRESH_SECONDS`
+
+Exported value; see its declaration in [source](../src/roblox/nameplates.luau).
+
+### `roblox.nameplates.STILL_INTERVAL_SECONDS`
+
+Exported value; see its declaration in [source](../src/roblox/nameplates.luau).
+
+### `roblox.nameplates.admitsToScreen`
+
+```luau
+function Nameplates.admitsToScreen(admission: Admission): boolean
+```
+
+### `roblox.nameplates.defaultMeasure`
+
+```luau
+function Nameplates.defaultMeasure(text: string, textSizePx: number): number
+```
+
+### `roblox.nameplates.fade`
+
+```luau
+function Nameplates.fade(distanceStuds: number, fadeStart: number, cutoff: number): DistanceView
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+visible = true
+transparency = math.clamp(progress * FADE_EDGE_TRANSPARENCY, 0, FADE_EDGE_TRANSPARENCY)
+```
+
+### `roblox.nameplates.labelWidthPx`
+
+```luau
+function Nameplates.labelWidthPx(text: string, textSizePx: number, measure: Measure?): number
+```
+
+### `roblox.nameplates.maxLabelWidthFor`
+
+```luau
+function Nameplates.maxLabelWidthFor(viewportWidthPx: number): number
+```
+
+### `roblox.nameplates.model`
+
+```luau
+function Nameplates.model(config: ModelConfig): Model
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+maxVisibleDistance = maxVisible
+style = function style(tone: string): ToneStyle
+meta = function(displayName: unknown, tone: unknown, displayLevel: unknown, secondaryLine: unknown): Meta?
+viewForDistance = function(
+			tone: string,
+			distanceStuds: number,
+			focused: boolean?,
+			returning: boolean?
+		): DistanceView
+beyondEveryRange = function(distanceStuds: number): boolean
+shouldShowHealth = function(tone: string, currentHp: number, maxHp: number, hasThreat: boolean): boolean
+nameplateHeightPx = function(tone: string, showingHealth: boolean): number
+screenHeightPx = function screenHeight(layout: Layout, tone: string): number
+layoutFor = function(meta: Meta, viewportWidthPx: number?, measure: Measure?, barLabel: string?): Layout
+```
+
+### `roblox.nameplates.passGate`
+
+```luau
+function Nameplates.passGate(movingInterval: number?, stillInterval: number?): PassGate
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+due = function(now: number, key: { number }, forced: boolean): boolean
+```
+
+### `roblox.nameplates.roleLineTopPx`
+
+```luau
+function Nameplates.roleLineTopPx(nameTextSizePx: number, nameLines: number): number
+```
+
+### `roblox.nameplates.sameDistanceView`
+
+```luau
+function Nameplates.sameDistanceView(left: DistanceView?, right: DistanceView?): boolean
+```
+
+### `roblox.nameplates.screen`
+
+```luau
+function Nameplates.screen(config: ScreenConfig): Screen
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+placementForScreen = function(
+			plates: { ScreenPlate },
+			hudReserves: { ScreenRect }?,
+			topbarFloorY: number?,
+			screenBounds: ScreenRect?
+		): { [string]: ScreenPlacement }
+```
+
+### `roblox.nameplates.secondaryTextSizeFor`
+
+```luau
+function Nameplates.secondaryTextSizeFor(nameTextSizePx: number): number
+```
+
+### `roblox.nameplates.sightCache`
+
+```luau
+function Nameplates.sightCache(refreshSeconds: number?): SightCache
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+read = function(id: string, probed: boolean, now: number, measure: () -> Sight): Sight
+prune = function(seen: { [string]: boolean })
+size = function(): number
 ```
 
 ## `roblox.npc-motion`

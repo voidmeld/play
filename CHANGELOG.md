@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.nameplates`: a configurable overhead name plate model (per-tone range, fade, health bar, focused and
+  homeward hostile bands, measured layout with wrapping and viewport budgets), focused-first screen placement over
+  `screen-labels`, a staggered line-of-sight cache and a moving/still recompute gate, so games stop re-deriving the
+  same plate policy and its frame budget.
 - Add `roblox.social-panel`: one pure view model for a social window over the party, warband, rally, guild,
   formation, notes, whisper, mail, bank, trade, market and guild bank projections. `rows(input)` returns pane-tagged
   label, button, input, slot, navigation, letter and trade-exchange rows whose buttons send typed intents, asks for a
