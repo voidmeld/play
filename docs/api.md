@@ -3983,6 +3983,52 @@ coordination with neutral phrases, a three-second throttle and a fifty-second li
 - Read acknowledgment changes durable inbox state before cache replacement.
 - Forgetting a subject discards its throttle and inbox caches.
 
+## roblox-social-panel
+
+Turn the social families' client projections into one pure list of panel rows with ready-built server intents.
+
+### State shape
+
+`Projection` reads the party, warband, rally, fellowship, formation, notes, whisper, mail, bank, trade, market and
+guild bank views those families already publish. `State` holds the pane, chat scope, drafts, selections and pending
+review. `Row` is a label, button, input, slot grid, navigation strip, letter or trade exchange tagged with its pane.
+
+Types and configuration are exported from [src/roblox/social-panel.luau](../src/roblox/social-panel.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [social-panel](../src/roblox/social-panel.luau) | `rows`, `say`, `summary`, `inviteable`, `guildInviteable`, `noteComposer`, `founded`, `creedText`, `creedNext`, `amount`, `marketDraft`, `marketOffer`, `marketSearchOffer`, `marketSearchNext`, `itemFilterLabel`, `itemFilterNext`, `itemFilterPage`, `itemDraft` | `Projection`, `State`, `Host`, `Content`, `Builder`, `Input`, `Row`, `RowKind`, `RowAction`, `Slot`, `TradeSide`, `Review`, `Intent`, `MailIntent`, `TradeIntent`, `CreedIntent`, `MaterialIntent`, `MailCommand`, `TradeCommand`, `TradeOffer`, `BankTransfer`, `ItemFilters`, `MarketItems`, `MailDraft`, `Creed`, `CreedDraft` |
+
+Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
+
+### Required host operations
+
+Supply `Host.send` for the returned intents, local selection and draft setters, a review setter and mute and block
+actions. `Content.text` overrides any default English line or refusal by key, and names guilds (`guild.<id>`),
+rallies (`rally.<id>`), places (`place.<id>`), realms (`realm.<id>`), creed choices and classes. `Content.extend`
+appends the adopter's own sections before panes are chosen.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/roblox/social-panel.verify.luau --name "builds the wire intent for each choice and shows the consumer's refusal text"
+```
+
+The [executable specification](../src/roblox/social-panel.verify.luau) supplies complete configured inputs, fake host
+operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
+
+This example exercises: builds the wire intent for each choice and shows the consumer's refusal text.
+
+### Invariants
+
+Rows are a pure function of the projection, state and content. Every spending choice asks for a review first and
+commits only on confirm. Only the current pane's rows and global rows are returned, or only the review while one is
+pending for that pane.
+
 ## roblox-social-party
 
 Compose durable membership with invitation tracking, projections, reconnect/succession and rally admission.
@@ -4770,6 +4816,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-social-formation | [Contract](#roblox-social-formation) |
 | roblox-social-host | [Contract](#roblox-social-host) |
 | roblox-social-notes | [Contract](#roblox-social-notes) |
+| roblox-social-panel | [Contract](#roblox-social-panel) |
 | roblox-social-party | [Contract](#roblox-social-party) |
 | roblox-social-records | [Contract](#roblox-social-records) |
 | roblox-social-warband | [Contract](#roblox-social-warband) |
@@ -28849,6 +28896,586 @@ create = function create(
 		candidateProjection: (number) -> { Candidate },
 		memberNameFor: (number) -> string?
 	): Service
+```
+
+## `roblox.social-panel`
+
+[Source](../src/roblox/social-panel.luau)
+
+```luau
+local BankHub = require("./bank")
+```
+
+```luau
+local Fellowship = require("./social-fellowship")
+```
+
+```luau
+local Formation = require("./social-formation")
+```
+
+```luau
+local GuildBank = require("./guild-bank")
+```
+
+```luau
+local MailHub = require("./mail")
+```
+
+```luau
+local Market = require("./market")
+```
+
+```luau
+local Notes = require("./social-notes")
+```
+
+```luau
+local Party = require("./social-party")
+```
+
+```luau
+local Rally = require("../core/social/rally")
+```
+
+```luau
+local TradeHub = require("./trade")
+```
+
+```luau
+local Vault = require("../core/bank/vault")
+```
+
+```luau
+local Warband = require("./social-warband")
+```
+
+```luau
+local Whispers = require("./social-whispers")
+```
+
+### `roblox.social-panel.CreedDraft`
+
+```luau
+export type CreedDraft = { read pursuits: { string }?, read pace: string?, read welcome: string? }
+```
+
+### `roblox.social-panel.Creed`
+
+```luau
+export type Creed = { pursuits: { string }, pace: string, welcome: string }
+```
+
+### `roblox.social-panel.BankTransfer`
+
+```luau
+export type BankTransfer = Vault.Request
+```
+
+### `roblox.social-panel.ItemFilters`
+
+```luau
+export type ItemFilters = {
+	bookId: string?,
+	slot: string?,
+	rarity: string?,
+	family: string?,
+	minLevel: number?,
+	maxLevel: number?,
+	ceilingUnitPrice: number?,
+	classId: string?,
+	page: number?,
+}
+```
+
+### `roblox.social-panel.MarketItems`
+
+```luau
+export type MarketItems = {
+	read filters: ItemFilters,
+	read rows: { read [number]: Market.ItemRow<string> },
+	read total: number,
+	read pageSize: number,
+	read own: { read [number]: Market.ItemRow<string> },
+	read inventory: { read [number]: Market.ListableItem<string> },
+}
+```
+
+### `roblox.social-panel.Projection`
+
+```luau
+export type Projection = {
+	read purse: number?,
+	read candidates: { Party.CandidateView }?,
+	read incoming: (Party.PendingPartyInvite | false)?,
+	read party: Party.PartyView | false | nil,
+	read joinedRallyObjectiveId: (string | false)?,
+	read rallies: { Rally.Row }?,
+	read warband: Warband.Projection?,
+	read refusalId: (string | false)?,
+	read fellowship: (Fellowship.FellowshipView | false)?,
+	read pendingFellowshipInvite: (Fellowship.PendingFellowshipInviteView | false)?,
+	read formation: (Formation.FormationView | false)?,
+	read notes: (Notes.Projection | false)?,
+	read noteRecipients: { Notes.Recipient }?,
+	read market: Market.Projection?,
+	read marketItems: MarketItems?,
+	read guildBank: (GuildBank.Projection | false)?,
+	read personalBank: BankHub.View?,
+	read directTrade: TradeHub.View?,
+	read mail: MailHub.HubView?,
+	read whispers: { Whispers.View }?,
+}
+```
+
+### `roblox.social-panel.TradeOffer`
+
+```luau
+export type TradeOffer = { coin: number, items: { { itemId: string, count: number } } }
+```
+
+### `roblox.social-panel.TradeCommand`
+
+```luau
+export type TradeCommand = {
+	kind: string,
+	tradeId: string?,
+	revision: number?,
+	targetUserId: number?,
+	offer: TradeOffer?,
+}
+```
+
+### `roblox.social-panel.MailCommand`
+
+```luau
+export type MailCommand =
+	{ kind: "refresh" }
+	| { kind: "lookup", characterName: string }
+	| { kind: "claim" | "return" | "retry", id: string }
+	| {
+		kind: "send",
+		requestId: string,
+		recipientId: number,
+		recipientCharacterId: string,
+		attachments: { coin: number, items: { { itemId: string, count: number } } },
+	}
+```
+
+### `roblox.social-panel.MailIntent`
+
+```luau
+export type MailIntent = { kind: "attachment_mail", command: MailCommand }
+```
+
+### `roblox.social-panel.TradeIntent`
+
+```luau
+export type TradeIntent = { kind: "direct_trade", command: TradeCommand }
+```
+
+### `roblox.social-panel.CreedIntent`
+
+```luau
+export type CreedIntent = { kind: "fellowship_creed", pursuits: { string }, pace: string, welcome: string }
+```
+
+### `roblox.social-panel.MaterialIntent`
+
+```luau
+export type MaterialIntent = {
+	kind: "market_npc_sell" | "market_npc_buy" | "guild_bank_deposit" | "guild_bank_withdraw",
+	materialId: string,
+	count: number,
+}
+```
+
+### `roblox.social-panel.Intent`
+
+```luau
+export type Intent =
+	{
+		kind: "refresh"
+			| "market_refresh"
+			| "party_accept"
+			| "party_decline"
+			| "party_leave"
+			| "party_disband"
+			| "party_accept_leader_transfer"
+			| "rally_leave"
+			| "fellowship_accept"
+			| "fellowship_decline"
+			| "fellowship_leave"
+			| "fellowship_claim"
+			| "formation_consent"
+			| "formation_decline"
+			| "formation_withdraw"
+			| "formation_complete",
+	}
+	| {
+		kind: "party_invite"
+			| "party_remove"
+			| "party_transfer_leader"
+			| "fellowship_invite"
+			| "fellowship_remove"
+			| "fellowship_promote"
+			| "fellowship_demote"
+			| "fellowship_transfer"
+			| "formation_invite"
+			| "whisper_open",
+		targetUserId: number,
+	}
+	| { kind: "fellowship_create" | "formation_start", nameId: string }
+	| { kind: "rally_join", objectiveId: string }
+	| {
+		kind: "warband_command",
+		command: string,
+		targetUserId: number,
+		expectedRevision: number,
+		objectiveId: string,
+	}
+	| CreedIntent
+	| { kind: "note_send", targetUserId: number, phraseId: string }
+	| { kind: "note_read", noteId: string }
+	| { kind: "personal_bank_transfer", transfer: BankTransfer }
+	| TradeIntent
+	| MailIntent
+	| { kind: "market_list", materialId: string, count: number, unitPrice: number }
+	| { kind: "market_buy", materialId: string, quantity: number, ceilingUnitPrice: number }
+	| { kind: "market_cancel", materialId: string, listingId: string }
+	| { kind: "market_item_list", itemId: string, count: number, unitPrice: number }
+	| { kind: "market_item_buy", itemId: string, quantity: number, ceilingUnitPrice: number }
+	| { kind: "market_item_search", filters: ItemFilters }
+	| { kind: "market_search", materialId: string, ceilingUnitPrice: number }
+	| MaterialIntent
+```
+
+### `roblox.social-panel.Review`
+
+```luau
+export type Review = { pane: string, title: string, lines: { string }, confirm: string, commit: () -> () }
+```
+
+### `roblox.social-panel.Slot`
+
+```luau
+export type Slot = {
+	key: string,
+	itemId: string,
+	label: string,
+	count: number,
+	selected: boolean?,
+	activated: (() -> ())?,
+}
+```
+
+### `roblox.social-panel.TradeSide`
+
+```luau
+export type TradeSide = {
+	key: string,
+	label: string,
+	coin: number,
+	locked: boolean,
+	confirmed: boolean,
+	slots: { Slot },
+}
+```
+
+### `roblox.social-panel.RowAction`
+
+```luau
+export type RowAction = { key: string, text: string, selected: boolean, activated: () -> () }
+```
+
+### `roblox.social-panel.RowKind`
+
+```luau
+export type RowKind =
+	"label"
+	| "button"
+	| "presetLabel"
+	| "presetButton"
+	| "input"
+	| "navigation"
+	| "slots"
+	| "letter"
+	| "exchange"
+	| "progress"
+```
+
+### `roblox.social-panel.Row`
+
+```luau
+export type Row = {
+	key: string,
+	kind: RowKind,
+	section: string?,
+	text: string,
+	progress: number?,
+	slots: { Slot }?,
+	sides: { TradeSide }?,
+	itemId: string?,
+	detail: string?,
+	aside: string?,
+	actions: { RowAction }?,
+	activated: (() -> ())?,
+	changed: ((string) -> ())?,
+	placeholder: string?,
+	focused: ((boolean) -> ())?,
+}
+```
+
+### `roblox.social-panel.MailDraft`
+
+```luau
+export type MailDraft = { userText: string?, characterId: string?, itemId: string?, count: number, coin: number }
+```
+
+### `roblox.social-panel.State`
+
+```luau
+export type State = {
+	pane: string,
+	chatScope: string,
+	mailDraft: MailDraft,
+	mailOpen: boolean,
+	marketDrafts: { [string]: { count: number, price: number } },
+	noteRecipientId: number | false,
+	bankCategory: string,
+	bankOpen: boolean,
+	selectedMail: string,
+	selectedBank: string,
+	selectedTrade: string,
+	review: Review?,
+}
+```
+
+### `roblox.social-panel.Host`
+
+```luau
+export type Host = {
+	send: (Intent) -> (),
+	review: (Review?) -> (),
+	selectMail: (string) -> (),
+	selectBank: (string) -> (),
+	selectTrade: (string) -> (),
+	selectNoteRecipient: (number) -> (),
+	bankCategory: (string) -> (),
+	toggleBank: () -> (),
+	toggleMail: () -> (),
+	mailDraft: (string, string | number | false | nil) -> (),
+	mailFocus: (boolean) -> (),
+	marketDraft: (string, number, number) -> (),
+	chatScope: (string) -> (),
+	selectAlly: ((number) -> ())?,
+	muted: (number) -> boolean,
+	toggleMute: (number, string) -> (),
+	block: (number) -> (),
+}
+```
+
+### `roblox.social-panel.Builder`
+
+```luau
+export type Builder = {
+	section: (string) -> (),
+	append: (Row) -> (),
+	label: (string, string) -> (),
+	button: (string, string, () -> ()) -> (),
+	ask: (string, string, string, { string }, string, () -> ()) -> (),
+	say: (string, string, ...string | number) -> string,
+}
+```
+
+### `roblox.social-panel.Content`
+
+```luau
+export type Content = {
+	text: { [string]: string },
+	coin: (number) -> string,
+	purse: (number) -> string,
+	guildNames: { string },
+	creed: { pursuits: { string }, paces: { string }, welcomes: { string }, default: Creed },
+	itemFilters: { [string]: { string | number } },
+	extend: ((Builder) -> ())?,
+}
+```
+
+### `roblox.social-panel.Input`
+
+```luau
+export type Input = { projection: Projection, state: State, host: Host, content: Content }
+```
+
+### `roblox.social-panel.amount`
+
+```luau
+function Panel.amount(text: string, current: number, minimum: number, maximum: number): number
+```
+
+### `roblox.social-panel.creedNext`
+
+```luau
+function Panel.creedNext(content: Content, value: CreedDraft | false | nil, field: string): Creed
+```
+
+### `roblox.social-panel.creedText`
+
+```luau
+function Panel.creedText(content: Content, value: CreedDraft | false | nil): string
+```
+
+### `roblox.social-panel.founded`
+
+```luau
+function Panel.founded(epochSec: number?): string?
+```
+
+### `roblox.social-panel.guildInviteable`
+
+```luau
+function Panel.guildInviteable(projection: Projection): { Candidate }?
+```
+
+### `roblox.social-panel.inviteable`
+
+```luau
+function Panel.inviteable(projection: Projection): { Candidate }?
+```
+
+### `roblox.social-panel.itemDraft`
+
+```luau
+function Panel.itemDraft(
+	row: { read count: number, read suggestedPrice: number },
+	draft: { read count: number?, read price: number? }?
+): { count: number, price: number }
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+count = math.clamp(count, 1, row.count)
+price = math.clamp(price, 1, 1000000)
+```
+
+### `roblox.social-panel.itemFilterLabel`
+
+```luau
+function Panel.itemFilterLabel(content: Content, filters: ItemFilters, field: string): string
+```
+
+### `roblox.social-panel.itemFilterNext`
+
+```luau
+function Panel.itemFilterNext(content: Content, filters: ItemFilters?, field: string): ItemFilters
+```
+
+### `roblox.social-panel.itemFilterPage`
+
+```luau
+function Panel.itemFilterPage(filters: ItemFilters?, delta: number, total: number, pageSize: number): ItemFilters?
+```
+
+### `roblox.social-panel.marketDraft`
+
+```luau
+function Panel.marketDraft(
+	material: MaterialDraft,
+	draft: { read count: number?, read price: number? }?,
+	market: { read maxQuantity: number?, read maxUnitPrice: number? }
+): { count: number, price: number, canList: boolean }
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+count = math.clamp(count, 1, math.max(countCap, 1))
+price = math.clamp(price, 1, market.maxUnitPrice or 1)
+canList = countCap >= 1
+```
+
+### `roblox.social-panel.marketOffer`
+
+```luau
+function Panel.marketOffer(listings: { read [number]: Listing }, quantity: number): Offer?
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+quantity = quantity
+ceilingUnitPrice = ceiling
+maxCoin = quantity * ceiling
+```
+
+### `roblox.social-panel.marketSearchNext`
+
+```luau
+function Panel.marketSearchNext(
+	search: Search,
+	materialIds: { string },
+	maxUnitPrice: number,
+	field: "material" | "ceiling"
+): Search
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+materialId = search.materialId
+ceilingUnitPrice = cycle(steps, search.ceilingUnitPrice)
+```
+
+### `roblox.social-panel.marketSearchOffer`
+
+```luau
+function Panel.marketSearchOffer(
+	row: { read own: boolean, read count: number, read unitPrice: number },
+	quantity: number,
+	coin: number
+): Offer?
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+quantity = quantity
+ceilingUnitPrice = row.unitPrice
+maxCoin = quantity * row.unitPrice
+```
+
+### `roblox.social-panel.noteComposer`
+
+```luau
+function Panel.noteComposer(projection: Projection, recipientUserId: number | false)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+recipients = recipients
+selected = selected
+phrases = phrases
+```
+
+### `roblox.social-panel.rows`
+
+```luau
+function Panel.rows(input: Input): { Row }
+```
+
+### `roblox.social-panel.say`
+
+```luau
+function say(text: { [string]: string }, key: string, default: string, ...: string | number): string
+```
+
+### `roblox.social-panel.summary`
+
+```luau
+function Panel.summary(what: string, whom: string?, price: string?, fee: string?): { string }
 ```
 
 ## `roblox.social-party`
