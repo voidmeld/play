@@ -2556,6 +2556,11 @@ lute run tools/gate.luau --file src/roblox/mail.verify.luau
 The [executable fixture](../src/roblox/mail.verify.luau) uses neutral accounts and injectable
 faults. It demonstrates uncertain writes, repeated requests, one-time delivery, interrupted claim
 admission, unreadable decisions, character replacement and return to sender.
+The [durability fixture](../src/roblox/mail-durability.verify.luau) mails an offline recipient,
+stops the process at the hold, accept, grant and terminal boundaries, and races a claim against
+expiry. It shows an inbox cap and expired mail held for its sender after the return window. It also
+retries a terminal cleanup save without a second refund and refuses an attachment bound after the
+inbox reservation.
 
 ### Invariants
 
@@ -2565,6 +2570,7 @@ admission, unreadable decisions, character replacement and return to sender.
 - Unreadable decisions remain pending without authorizing new effects.
 - Replacement characters cannot receive another character's attachment.
 - Inbox release and pointer cleanup remain recoverable after the transfer settles.
+- A claimed envelope never returns or expires, and a returned envelope never delivers.
 
 ## roblox-market-profile-wallet
 

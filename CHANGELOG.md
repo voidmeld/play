@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Specify `roblox.mail` delivery against offline recipients, process stops at every hold, accept, grant and
+  terminal boundary, claim and expiry races, inbox caps and failed cleanup saves.
 - Add `roblox.trade` `mount` and `hub`: `mount` serves the trade intent remote with a pause switch and
   wires profile admission and departure. `hub` gives each viewer a trade panel: coin and tradeable stacks,
   the labeled exchange, a pending receipt, a terminal settled or cancelled reply, and a fenced retry.
