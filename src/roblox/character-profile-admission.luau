@@ -521,7 +521,7 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 							return true
 						end
 						local called, holder = pcall(liveHolder, profileRecord, now)
-						return called and holder ~= nil and holder == holderSessionId
+						return not called or (holder ~= nil and holder == holderSessionId)
 					end
 				)
 			end,

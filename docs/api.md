@@ -2029,7 +2029,7 @@ still belong to this seed). Profile ports supply `key`, `context` (accept or ref
 - `binding({ loadAccount, store, leaseKey, profiles, liveHolder, clock })` runs the admitter over one atomic store
   (`kernel.store` port) and returns `admit`, `release`, `fence` (consume a departure fence once through the lease
   store's `arrive`) and `lease` (`acquire`, `renew`, `release`). A lapsed lease is kept while `liveHolder(profile,
-  now)` names its holder's session as still live, and taken over once it does not. The holder's profile is read
+  now)` names its holder's session as still live (or throws), and taken over once it does not. The holder's profile is read
   before the atomic lease update, never inside it. A create writes only into an empty key and answers
   `already_exists` when a concurrent writer won.
 - `carrier(account, profile)` derives `{ userId, characterId }` from a settled account and a frozen stored profile

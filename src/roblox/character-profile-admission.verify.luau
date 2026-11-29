@@ -593,6 +593,28 @@ return function(suite: Verify.Harness)
 			expect(leaseRow(world).sessionId):toBe("foreign")
 		end)
 
+		it("keeps a lapsed lease when the live-holder hook throws", function()
+			local world = memoryWorld()
+			expect(world.admission().admit(REQUEST).ok):toBe(true)
+			lockedProfile(world, "session.1", 200)
+			local binding = Accounts.admission.binding({
+				loadAccount = function(userId: number): unknown
+					return world.repository.loadAccount(userId)
+				end,
+				store = world.scene.store,
+				leaseKey = Accounts.leaseKey,
+				profiles = Accounts.profiles,
+				liveHolder = function(): string?
+					error("holder unavailable")
+				end,
+				clock = function(): number
+					return 300
+				end,
+			})
+			expect(binding.lease.acquire(CHARACTER, "foreign", "foreign", 300, 180).ok):toBe(false)
+			expect(leaseRow(world).sessionId):toBe("session.1")
+		end)
+
 		it("reads the holder's profile outside the atomic lease update", function()
 			local world = memoryWorld()
 			local inside = false
