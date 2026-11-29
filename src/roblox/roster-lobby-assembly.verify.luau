@@ -3,6 +3,7 @@
 local Accounts = require("../../tools/fixtures/character-accounts")
 local Assembly = require("./roster-lobby-assembly")
 local Bdd = require("@verify/src/bdd")
+local CoreDeletion = require("../core/identity/deletion")
 local Creation = require("./character-creation")
 local Deletion = require("./character-deletion")
 local Result = require("../kernel/result")
@@ -29,6 +30,44 @@ local SECOND = "character.b"
 local LEASE_SECONDS = 180
 
 local roster = Roster.create(Accounts.policy)
+local transactions = CoreDeletion.create(Accounts.policy)
+
+local function retiringOver(account: State, submitError: string?)
+	local refusals: { string } = {}
+	local reports: { string } = {}
+	local submits = 0
+	local load = Assembly.retiring({
+		loadAccount = function(): Result.Result<State>
+			return Result.ok(account)
+		end,
+		submit = function(): Deletion.SubmitResult
+			submits += 1
+			if submitError ~= nil then
+				return { ok = false, error = submitError }
+			end
+			return { ok = true, deletion = { deleted = true, characterId = FIRST, name = "First Hero" } }
+		end,
+		tombstoneFor = function(): Deletion.TombstoneResult
+			return { ok = false, reason = "tombstone_absent" }
+		end,
+		accountLimit = roster.ACCOUNT_LIMIT,
+		retirement = {
+			prefix = Accounts.sealed,
+			retiredId = function(row: Roster.CharacterIdentity): string?
+				return if row.characterId == FIRST then "retired.preset" else nil
+			end,
+			refused = function(_userId: number, characterId: string, reason: string)
+				table.insert(refusals, characterId .. ":" .. reason)
+			end,
+			retired = function(_userId: number, characterId: string)
+				table.insert(reports, characterId)
+			end,
+		},
+	})
+	return load, refusals, reports, function(): number
+		return submits
+	end
+end
 
 local function arrived(record: unknown, userId: number, characterId: string, acquisitionId: string): boolean
 	local fields = Value.raw(record)
@@ -288,6 +327,54 @@ return function(suite: Verify.Harness)
 			expect(#assert(loaded.value).roster.characters):toBe(1)
 			expect(scene.refused):toEqual({ FIRST .. ":lease_unavailable" })
 			expect(scene.retired):toEqual({})
+		end)
+	end)
+
+	describe("roster lobby assembly retirement loader", function()
+		it("keeps the retired character on the roster when its retirement is refused", function()
+			local world = Accounts.new()
+			world.commit(USER, FIRST, "First Hero")
+			world.commit(USER, SECOND, "Second Hero")
+			local load, refusals, reports, submits =
+				retiringOver(Result.unwrap(world.repository.loadAccount(USER)), "phase_order")
+			local loaded = load(USER)
+			expect(loaded.ok):toBe(true)
+			expect(#assert(loaded.value).roster.characters):toBe(2)
+			expect(refusals):toEqual({ FIRST .. ":phase_order" })
+			expect(reports):toEqual({})
+			expect(submits()):toBe(1)
+		end)
+
+		it("settles a stranded deletion view so the other characters stay selectable", function()
+			local world = Accounts.new()
+			world.commit(USER, SECOND, "Second Hero")
+			local account = Result.unwrap(world.repository.loadAccount(USER))
+			local prepared = transactions.prepare(nil, {
+				userId = USER,
+				operationId = "delete:1",
+				characterId = SECOND,
+				displayName = "Second Hero",
+				requestedAtUnix = 90,
+				fence = 30,
+				leaseRevision = 1,
+			})
+			local stranded = assert(Accounts.accounts.transitionDeletion(account, prepared.state))
+			local load, refusals = retiringOver(stranded, "phase_order")
+			local loaded = load(USER)
+			expect(loaded.ok):toBe(true)
+			expect(assert(loaded.value).activeDeletion):toBe(false)
+			expect(stranded.activeDeletion ~= false):toBe(true)
+			expect(refusals):toEqual({ SECOND .. ":phase_order" })
+		end)
+
+		it("returns the untouched account when nothing is retired", function()
+			local world = Accounts.new()
+			world.commit(USER, SECOND, "Second Hero")
+			local account = Result.unwrap(world.repository.loadAccount(USER))
+			local load, refusals, _, submits = retiringOver(account, nil)
+			expect(load(USER).value):toBe(account)
+			expect(refusals):toEqual({})
+			expect(submits()):toBe(0)
 		end)
 	end)
 
