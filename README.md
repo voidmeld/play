@@ -29,12 +29,12 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 
 | Family | Systems | Entry |
 | --- | --- | --- |
-| Characters | Account and character leases, creation, naming, deletion, retirement, rosters, routing between places | [`identity`](docs/api.md#identity), [`character`](docs/api.md#character) |
+| Characters | Account and character leases, creation, naming, deletion with a restorable tombstone ledger, retirement, rosters, routing between places | [`identity`](docs/api.md#identity), [`character`](docs/api.md#character), [`character-deletion`](docs/api.md#roblox-character-deletion) |
 | Progression | Levels and XP, talents and ranks with typed role lookup, action bar, consumables, reputation, seasons, recovery, bind and hearth, settlement of pending grants, fingerprinted transaction receipts | [`progression`](docs/api.md#progression) |
 | Quests | Journal, objectives, counters, claims, markers, lifecycle and runs | [`quest`](docs/api.md#quest) |
 | Items | Stacks, equipment slots, carried cargo | [`inventory`](docs/api.md#inventory) |
 | Loot | Roll tables and loot decisions | [`loot`](docs/api.md#loot) |
-| Economy | Player trade with receipts, mail with attachments, order book market with wallets and conservation, vendors, work orders, bank vaults | [`trade`](docs/api.md#trade), [`mail`](docs/api.md#mail), [`market`](docs/api.md#market), [`vendors`](docs/api.md#vendors), [`orders`](docs/api.md#orders), [`bank`](docs/api.md#bank) |
+| Economy | Player trade with receipts, mail with attachments, order book market with wallets and conservation, vendors, work orders, bank vaults with a banker panel | [`trade`](docs/api.md#trade), [`mail`](docs/api.md#mail), [`market`](docs/api.md#market), [`vendors`](docs/api.md#vendors), [`orders`](docs/api.md#orders), [`bank`](docs/api.md#bank) |
 | Professions | Skills, gathering, harvest, fishing, crafting sessions, recipes | [`professions`](docs/api.md#professions), [`craft`](docs/api.md#craft) |
 | Combat | Threat tables and contribution, cast queues, contact resolution, hit resolution (miss curve, crits, dodge, parry, block, weapon skill) with keyed rolls, timed effects, crowd control with diminishing returns | [`threat`](docs/api.md#threat), [`cast`](docs/api.md#cast), [`combat`](docs/api.md#combat), [`effects`](docs/api.md#effects), [`control`](docs/api.md#control) |
 | Actors | Hostile leash and pursuit timeouts, evade home, level-scaled aggro radius, alert windows, pack support, respawn timers and returning-player grace | [`actors`](docs/api.md#actors) |
@@ -50,11 +50,11 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 Every family lives at `src/core/<family>` and exports an `API` type with its components.
 
 The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine: DataStore
-sessions and profile transfer, remote events, character admission and travel placement,
+sessions and profile transfer, remote events, character admission, character deletion and restore, travel placement,
 movement intake and sending, equipment rigs, input profiles and bindings, thumbstick,
 target selection, screen labels, cue playback, chat, party and social hosts, trade with its
 remote mount and viewer panel, mail with its inbox store and viewer panel,
-market settlement with its order book store, and the guild bank with its store. See [host operations](docs/api.md#host-operations).
+market settlement with its order book store, the personal bank with its viewer panel, and the guild bank with its store. See [host operations](docs/api.md#host-operations).
 
 The kernel at `src/kernel` holds the primitives everything else shares: value admission,
 codecs, result envelopes, leases and atomic stores.

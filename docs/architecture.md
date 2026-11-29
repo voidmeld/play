@@ -97,7 +97,7 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | Foundation | interest management and replication, server clock, request validation and rate limits | partial (rate limits, movement replication) |
 | World | zone routing and travel with state handoff, instances and phases, lockouts | partial (route admission, travel placement) |
 | World | map and discovery, world state (time, weather), scheduled world events | partial (map, events) |
-| Character | creation, roster and names, appearance, classes and races | have (identity) |
+| Character | creation, roster and names, deletion and restore, appearance, classes and races | have (identity, character deletion with a tombstone ledger and restore window) |
 | Character | stats and attributes with a modifier pipeline (base, gear, effects, derived) | have (stats) |
 | Character | experience and levels, talents, death, respawn and resurrection, rested recovery | partial (levels, talents, respawn, recovery, death release, revive and experience debt; no rested recovery) |
 | Combat | ability definitions, costs, cooldowns, global cooldown, cast, channel and interrupt | partial (cast queues and cooldowns) |
@@ -109,7 +109,7 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | Items | item definitions, rarity, affixes, binding, unique instances | missing (stacks only) |
 | Items | inventory and bags, equipment slots applying stats, durability and repair | partial (inventory, equipment wear) |
 | Items | loot tables and group distribution | have (loot) |
-| Economy | currencies, wallet and ledger, vendors and buyback, trade, mail, market, bank | have, but each reimplements custody (trade and mail also serve viewer panels; market settlement and the guild bank bind their books to one store) |
+| Economy | currencies, wallet and ledger, vendors and buyback, trade, mail, market, bank | have, but each reimplements custody (trade, mail and the personal bank also serve viewer panels; market settlement and the guild bank bind their books to one store) |
 | Economy | crafting, gathering and professions | have, split (craft and professions) |
 | Economy | faucet and sink monitoring, anti-duplication guarantees | partial (custody per system, no monitoring) |
 | Progression | quests (chains, repeatables, journal, tracking, markers) | have |

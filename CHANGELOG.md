@@ -5,6 +5,14 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.bank` `hub`: a per-viewer banker panel with the local banker, labelled stacks, reach, slot use,
+  server request tokens, the exact pending transfer kept through uncertain saves and the latest reply, fenced to
+  one character session. The hub spec covers restarts, refused and ambiguous saves, yielding saves, departures,
+  other characters and replacement sessions.
+- Add `roblox.character-deletion`: delete a committed character through the account deletion transaction with a
+  per-user tombstone ledger, lease retirement, resumable phases and a restore window, generic over the account
+  extension. The spec strands the deletion after every write, loses committed replies, rolls back refused removals,
+  restores the exact card, profile and receipt, purges past the window and hides operator-sealed deletions.
 - Add `roblox.guild-bank` `bankLedger`: one atomic store per guild bank with exact replay and ambiguous storage
   outcomes. A new guild bank durability spec covers restarts, lost acknowledgements and replies, racing members,
   membership rereads, daily limits, receipt expiry and former-guild receipts with unit conservation.
