@@ -81,7 +81,7 @@ Public API is namespaced: `Play.economy.trade`, `Play.social.party`. Each entry 
 | economy | ledger and wallet, bank, vendors, trade, mail, market, crafting and professions (craft merged into professions) |
 | social | group (party and warband as one system with sizes), guild (fellowship, guild bank, ledger, home, formation), chat, whispers and notes, allies, chronicle |
 | quest | journals, objectives, prerequisites, markers, run history, claims |
-| world | map and discovery, travel and zone routing, instances and dungeons lifecycle (new), spawning and encounters (new), events, orders, NPC motion |
+| world | map and discovery, travel and zone routing, instances and dungeons lifecycle (new), spawning and encounters (new), hostile actor leash, aggro and respawn, events, orders, NPC motion |
 | net | remote channels, rate limits, movement replication (intake and sender) |
 | client | camera, conversation camera, cue mixer and playback, screen labels, input bindings, contexts and profiles, thumbstick, target selection UI |
 
@@ -103,8 +103,8 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | Combat | ability definitions, costs, cooldowns, global cooldown, cast, channel and interrupt | partial (cast queues and cooldowns) |
 | Combat | targeting and area shapes, hit and damage/heal resolution, mitigation and crits | partial (immutable contact admission/lifetime and custody/spatial fencing; target selection UI; consequence policy remains in adopters) |
 | Combat | auras and status effects, crowd control with diminishing returns | have (effects, control) |
-| Combat | threat and aggro, combat state, contribution and kill credit, PvP flagging | partial (threat and contribution) |
-| NPC and AI | behaviors, leash and reset, spawners and respawn timers, encounters and boss phases | missing (NPC motion only) |
+| Combat | threat and aggro, combat state, contribution and kill credit, PvP flagging | partial (threat, contribution and actors aggro) |
+| NPC and AI | behaviors, leash and reset, spawners and respawn timers, encounters and boss phases | partial (actors: leash, pursuit timeouts, evade, aggro radius, alerts, pack support, respawn timers and grace; NPC motion; no behaviors, spawners or boss phases) |
 | NPC and AI | interaction and dialogue (vendors, trainers, quest givers) | have (dialogue conversations, sessions and choice routing) |
 | Items | item definitions, rarity, affixes, binding, unique instances | missing (stacks only) |
 | Items | inventory and bags, equipment slots applying stats, durability and repair | partial (inventory, equipment wear) |
@@ -123,7 +123,7 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | Client | input bindings, camera, cues, labels, settings persistence | partial (no settings persistence) |
 
 Gap priority follows current consumer needs: combat resolution;
-actor, spawner and encounter lifecycle; instance lifecycle and lockouts; territory control (realm
+spawner and encounter lifecycle; instance lifecycle and lockouts; territory control (realm
 war); then achievements, presence and ignore, settings persistence and LiveOps moderation.
 Build gaps only when a consumer needs them, by moving and generalising code from an adopting game, never speculatively.
 
@@ -142,7 +142,7 @@ and crash recovery. Two consumers (a game plus the verification fixture) must us
 4. Re-home: move roblox adapters into domain folders, merge party and social-party and craft and
    professions, introduce namespaced entries, and split out the client layer.
 5. Gaps, in the priority above: combat resolution (with the
-   consuming game's combat owner), actor, spawner and encounter lifecycle, instance lifecycle and lockouts,
+   consuming game's combat owner), spawner and encounter lifecycle, instance lifecycle and lockouts,
    territory control, then the rest as consumers need them.
 
 Each step is a small gated, squash-merged PR. The adopting game repins and deletes its replaced code in the same
