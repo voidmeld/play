@@ -120,6 +120,7 @@ return table.freeze {
 	"src/roblox/inventory.verify.luau",
 	"src/roblox/leased-record-session.verify.luau",
 	"src/roblox/mail-durability.verify.luau",
+	"src/roblox/mail-hub.verify.luau",
 	"src/roblox/mail.verify.luau",
 	"src/roblox/market-durability.verify.luau",
 	"src/roblox/market-profile-wallet.verify.luau",

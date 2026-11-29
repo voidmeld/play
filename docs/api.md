@@ -2522,6 +2522,7 @@ partition-family and retirement bindings; these fixtures do not certify native s
 
 Coordinate receipt-backed mail delivery between authoritative profiles and an envelope store.
 Import [roblox/mail](../src/roblox/mail.luau), call `configure(config)`, then `create(dependencies)`.
+Call `inbox` to bind envelopes and per-player indexes to one store, and `hub` for a per-viewer mailbox panel.
 
 ### State shape
 
@@ -2547,6 +2548,35 @@ Store updates must return the committed readback; uncertain writes are reconcile
 Use comparable persisted timestamps. Keep native player decoding, names, schemas and storage scope
 in the game. When session fencing is enabled, both profile and envelope character identities must match.
 
+`inbox(dependencies)` returns an `Inbox` over one atomic `Store`: envelopes under `envelopeKey(id)`
+and a bounded per-player index under `indexKey(userId)` holding at most `limit` envelopes, which may
+not exceed `maxPointers`. `reserve` adds an envelope to the sender's and recipient's indexes, answers
+a replay of the same request, and refuses a changed replay as `request_conflict` or a full index.
+`release` and `releaseRecipient` free the slots; `list` reads one player's index. The stored envelope
+key must be the `envelopeKey` prefix followed by the id. Invalid dependencies return `dependencies_invalid`.
+
+`hub(dependencies)` creates the service over `HubDependencies.inbox` and returns a `Hub`.
+`projection(userId)` binds the viewer's current session and returns a `HubView`: availability,
+`HubRow`s for the viewer's character, the used index count against `maxEntries`, the latest
+`HubReply`, coin and tradeable stacks (capped by the optional `unboundCount`), a fresh `requestId`
+from `newId` and the recipients found by the last lookup. The first projection after a session change
+reloads the inbox. Loading admits the viewer, re-reserves an envelope found only in the index (or
+cancels it when the recipient's index is full), recovers each entry, and lists what is still open:
+mail in transit or being decided, and expired mail for its sender only. A row reports `canClaim` for
+the recipient before expiry, `canReclaim` for the sender of expired mail, `stored` once the
+`returnWindowSec` after expiry or return has passed, whole `daysLeft`, a subject from the first item
+label or `coinSubject`, and character names from `characterName` or `unknownName`.
+
+`intent(player, request)` decodes the subject, requires the viewer's current session and its own
+player from `playerFor`, enforces the configured rate window, and accepts exactly these shapes:
+`{ kind = "send", requestId, recipientId, recipientCharacterId, attachments }`,
+`{ kind = "lookup", characterName }` (through the optional `recipients` resolver),
+`{ kind = "refresh" }`, and `{ kind = "claim" | "return" | "retry", id }`. A retry recovers only mail the
+viewer can read. Unknown fields refuse as `request_invalid`; a busy or flooded viewer gets `mail_busy`;
+a replaced session gets `session_replaced`; a thrown dependency becomes a pending `mail_unavailable`.
+Each reply reloads the inbox and stays on the view until the next session. `refresh` reloads directly;
+`forget` drops the viewer's panel state. `account` projects coin and inventory from a profile.
+
 ### Runnable example
 
 ```sh
@@ -2561,6 +2591,10 @@ stops the process at the hold, accept, grant and terminal boundaries, and races 
 expiry. It shows an inbox cap and expired mail held for its sender after the return window. It also
 retries a terminal cleanup save without a second refund and refuses an attachment bound after the
 inbox reservation.
+The [hub fixture](../src/roblox/mail-hub.verify.luau) runs the panel over a real `inbox` store.
+It stops the process at every send and claim write and recovers through a fresh hub, replaces the
+sender's session during a read or the hold, suspends a claim while the recipient returns the mail,
+hides mail for another character on the same account, and holds the index cap and request conflicts.
 
 ### Invariants
 
@@ -2571,6 +2605,7 @@ inbox reservation.
 - Replacement characters cannot receive another character's attachment.
 - Inbox release and pointer cleanup remain recoverable after the transfer settles.
 - A claimed envelope never returns or expires, and a returned envelope never delivers.
+- A panel lists and acts only for the viewer's current character and session.
 
 ## roblox-market-profile-wallet
 
@@ -23322,6 +23357,10 @@ local Mail = require("../core/mail/mailbox")
 ```
 
 ```luau
+local Records = require("./social-records")
+```
+
+```luau
 local Transfer = require("./profile-transfer")
 ```
 
@@ -23437,7 +23476,163 @@ export type Config<P, Surface> = {
 ```luau
 export type Host<P, Surface> = {
 	read create: (Dependencies<P, Surface>?) -> (Service?, string?),
+	read hub: (HubDependencies<P, Surface>) -> (Hub?, string?),
+	read inbox: (InboxDependencies) -> (Inbox?, string?),
 	read RATE_LIMIT: number,
+}
+```
+
+### `roblox.mail.InboxList`
+
+```luau
+export type InboxList = { ok: boolean, entries: { [string]: Envelope }?, reason: string? }
+```
+
+### `roblox.mail.Inbox`
+
+```luau
+export type Inbox = {
+	read envelopes: {
+		read getOutcome: (string) -> Outcome,
+		read updateOutcome: (string, (Envelope?) -> Envelope?) -> Outcome,
+	},
+	read reserve: (number, string, Envelope) -> (boolean, string?),
+	read release: (number, string, Envelope) -> boolean,
+	read releaseRecipient: ((number, string, Envelope) -> boolean)?,
+	read list: (number) -> InboxList,
+}
+```
+
+### `roblox.mail.InboxDependencies`
+
+```luau
+export type InboxDependencies = {
+	read store: Records.Store,
+	read envelopeKey: (string) -> string,
+	read indexKey: (number) -> string,
+	read limit: number,
+}
+```
+
+### `roblox.mail.HubItem`
+
+```luau
+export type HubItem = { itemId: string, label: string, count: number }
+```
+
+### `roblox.mail.HubRecipient`
+
+```luau
+export type HubRecipient = { userId: number, characterId: string, displayName: string }
+```
+
+### `roblox.mail.HubRow`
+
+```luau
+export type HubRow = {
+	id: string,
+	senderId: number,
+	recipientId: number,
+	senderCharacterId: string?,
+	recipientCharacterId: string?,
+	senderName: string,
+	recipientName: string,
+	subject: string,
+	daysLeft: number,
+	phase: string,
+	expiresAt: number,
+	coin: number,
+	items: { HubItem },
+	incoming: boolean,
+	canClaim: boolean,
+	canReclaim: boolean,
+	stored: boolean,
+}
+```
+
+### `roblox.mail.HubReply`
+
+```luau
+export type HubReply = {
+	ok: boolean,
+	pending: boolean?,
+	reason: string?,
+	action: unknown,
+	envelope: Envelope?,
+	outcomes: { [string]: Result }?,
+}
+```
+
+### `roblox.mail.HubInbox`
+
+```luau
+export type HubInbox = {
+	ok: boolean,
+	pending: boolean?,
+	reason: string?,
+	rows: { HubRow }?,
+	used: number?,
+	reply: HubReply?,
+}
+```
+
+### `roblox.mail.HubAccount`
+
+```luau
+export type HubAccount = { read coin: number, read inventory: { [string]: number } }
+```
+
+### `roblox.mail.HubDependencies`
+
+```luau
+export type HubDependencies<P, Surface> = {
+	profiles: Surface,
+	inbox: Inbox,
+	contextFor: (number) -> Context?,
+	identity: ((unknown) -> unknown)?,
+	resolveRecipient: (number, unknown, number) -> unknown,
+	tradeable: (number, P, string, number) -> boolean,
+	allowed: (number, number) -> boolean,
+	clock: () -> number,
+	ttlSec: number,
+	requireSessions: boolean?,
+	playerFor: (number) -> unknown,
+	account: (P) -> HubAccount,
+	unboundCount: ((P, string) -> number)?,
+	itemFor: (string) -> { read label: string }?,
+	recipients: ((unknown, number) -> { HubRecipient }?)?,
+	characterName: ((number, string) -> string?)?,
+	newId: () -> string,
+	returnWindowSec: number,
+	unknownName: string?,
+	coinSubject: string?,
+}
+```
+
+### `roblox.mail.HubView`
+
+```luau
+export type HubView = {
+	available: boolean,
+	rows: { HubRow },
+	used: number,
+	reply: HubReply | false,
+	coin: number,
+	items: { HubItem },
+	requestId: string,
+	maxEntries: number,
+	recipients: { HubRecipient },
+}
+```
+
+### `roblox.mail.Hub`
+
+```luau
+export type Hub = {
+	read projection: (number) -> HubView?,
+	read intent: (unknown, unknown) -> Result,
+	read refresh: (number) -> HubInbox,
+	read forget: (number) -> (),
 }
 ```
 
@@ -23451,6 +23646,8 @@ Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
 create = function MailService.create(depsValue: Deps?): (Service?, string?)
+hub = function MailService.hub(depsValue: HubDependencies<P, Surface>): (Hub?, string?)
+inbox = function MailService.inbox(deps: InboxDependencies): (Inbox?, string?)
 ```
 
 ## `roblox.market-profile-wallet`
