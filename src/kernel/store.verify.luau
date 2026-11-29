@@ -174,6 +174,16 @@ return function(suite: Verify.Harness)
 				end,
 			}
 			expect(Result.reason(Store.transactor(divergent)("record", write))):toBe("readback_mismatch")
+			local writeOnly = Native.new({
+				updateOutcome = function(_key: string, transform: Store.Transform): Backend.Outcome
+					return { ok = true, value = transform(nil) }
+				end,
+			})
+			expect(Result.reason(writeOnly.read("record"))):toBe("read_unavailable")
+			expect(Result.unwrap(Store.transactor(writeOnly)("record", write))):toEqual({
+				revision = 1,
+				payload = "saved",
+			})
 		end)
 		it("rejects valid divergent readback and detaches successful values from storage", function()
 			local scene = Scene.new(clock)

@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Let the native store binding take a write-only backend: `getUncachedOutcome` is optional and `read` refuses
+  `read_unavailable` without it, so a transactor can wrap a backend that only exposes atomic updates.
 - Add `persistence.session_lock.copy(raw)`: decode a stored lock record into a `LockState`, reading a missing or
   damaged lock as unlocked so every adopter does not need its own tolerant decoder in front of `tryAcquire`.
 - Add `kernel.store.transactor(writer, clock?)`: run a read-modify-write change in one atomic update, cancel with the

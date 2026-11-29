@@ -295,7 +295,8 @@ after the backend may have committed must be reconciled by reading durable state
 The [native binding](../src/roblox/persistence/store.luau) wraps the existing
 budgeted storage backend's uncached read and atomic update operations. It exposes
 `read` and `update` through the kernel port, refuses malformed backend envelopes and
-gives backend refusals a reason.
+gives backend refusals a reason. A write-only backend may omit `getUncachedOutcome`; `read` then
+refuses `read_unavailable`, which suits a transactor that only writes.
 An uncertain backend failure may follow a committed write; a caller must reconcile
 durable state rather than infer that nothing happened.
 
@@ -26521,7 +26522,7 @@ export type Port = Store.Port
 
 ```luau
 export type Backend = {
-	read getUncachedOutcome: (string) -> Host.Outcome,
+	read getUncachedOutcome: ((string) -> Host.Outcome)?,
 	read updateOutcome: (string, Store.Transform) -> Host.Outcome,
 }
 ```
