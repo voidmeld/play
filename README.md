@@ -54,7 +54,7 @@ sessions and profile transfer, remote events, character admission and travel pla
 movement intake and sending, equipment rigs, input profiles and bindings, thumbstick,
 target selection, screen labels, cue playback, chat, party and social hosts, trade with its
 remote mount and viewer panel, mail,
-market settlement and the guild bank. See [host operations](docs/api.md#host-operations).
+market settlement with its order book store, and the guild bank. See [host operations](docs/api.md#host-operations).
 
 The kernel at `src/kernel` holds the primitives everything else shares: value admission,
 codecs, result envelopes, leases and atomic stores.

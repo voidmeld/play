@@ -2618,7 +2618,8 @@ capacity, callback retries and uncertain saves.
 
 Coordinate an authoritative wallet with a shared order book without assuming cross-store atomicity.
 Import [roblox/market-settlement](../src/roblox/market-settlement.luau) and call
-`configure(config).create(dependencies)`.
+`configure(config).create(dependencies)`. Call `bookLedger(core, dependencies)` to bind the order
+book's `BookService` to one atomic store.
 
 ### State shape
 
@@ -2639,6 +2640,14 @@ refund; an uncertain outcome must remain pending. Only one coordinator may own a
 Wallet writes must report settled durability and preserve the profile transaction/lease policy.
 The game retains catalog policy, realm admission, storage namespaces, wallet projection and native UI.
 
+`bookLedger(core, dependencies)` returns a `BookService` that keeps one order book per realm and
+material under `keyFor(realm, material)` in the supplied atomic `Store`. `core` is the configured
+order book (`emptyState`, `projectState`, `apply`). An exact command replay answers without writing;
+a book refusal is definitive and writes nothing; any storage failure, including one after the write
+landed or a retried transform that refuses after an earlier attempt produced a state, is ambiguous.
+An unreadable stored book is refused as `book_invalid`. Missing dependencies return
+`dependencies_invalid`.
+
 ### Runnable example
 
 ```sh
@@ -2648,6 +2657,10 @@ lute run tools/gate.luau --file src/roblox/market-settlement.verify.luau
 The [executable fixture](../src/roblox/market-settlement.verify.luau) binds pure configured book
 and wallet transitions to in-memory ports. It checks conservation through fees, duplicate claim
 recovery, lost replies, failed wallet saves, void fences and retention-bound audit holds.
+The [recovery fixture](../src/roblox/market-recovery.verify.luau) runs four wallets against a
+`bookLedger` over a store that fails before a write, loses the reply after one, or runs a transform
+twice. It stops at every single point between debit, book write, settle, claim and acknowledgment,
+races buyers and cancels, and audits that no coin or unit appears or vanishes.
 
 ### Invariants
 
@@ -2692,6 +2705,10 @@ lute run tools/gate.luau --file src/roblox/market.verify.luau
 The [executable fixture](../src/roblox/market.verify.luau) binds real order-book, wallet and
 settlement systems to neutral catalogs. It exercises item purchases, custom rarity projections,
 merchant prices, refused filters, permission loss and cache readmission.
+The [durability fixture](../src/roblox/market-durability.verify.luau) mounts the host on live
+profiles through `market-profile-wallet` and a faulting `bookLedger`. It restarts the server between
+listing, sale and payout, loses listing replies, races buyers and cancels for single items, expires
+listings, holds sellers to the cross-book cap and audits conservation after each step.
 
 ### Invariants
 
@@ -23624,6 +23641,32 @@ export type Config = {
 
 ```luau
 export type Host = { read create: (Dependencies?) -> (Service?, string?) }
+```
+
+### `roblox.market-settlement.BookCore`
+
+```luau
+export type BookCore = {
+	read emptyState: (unknown, unknown, unknown) -> Book.State?,
+	read projectState: (unknown) -> Book.State?,
+	read apply: (unknown, unknown, unknown) -> Book.Result,
+}
+```
+
+### `roblox.market-settlement.LedgerDependencies`
+
+```luau
+export type LedgerDependencies = {
+	read store: Records.Store,
+	read keyFor: (string, string) -> string,
+	read clock: () -> number,
+}
+```
+
+### `roblox.market-settlement.bookLedger`
+
+```luau
+function bookLedger(core: BookCore, deps: LedgerDependencies): (BookService?, string?)
 ```
 
 ### `roblox.market-settlement.configure`

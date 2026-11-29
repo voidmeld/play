@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.market-settlement` `bookLedger`: one atomic store per realm and material book with exact replay,
+  definitive refusals and ambiguous storage outcomes. New market durability and recovery specs run the market
+  host on live profiles across restarts, lost replies, doubled transforms, racing buyers and cancels, expiry,
+  listing caps and merchant trades, auditing coin and goods after every step.
 - Specify `roblox.mail` delivery against offline recipients, process stops at every hold, accept, grant and
   terminal boundary, claim and expiry races, inbox caps and failed cleanup saves.
 - Add `roblox.trade` `mount` and `hub`: `mount` serves the trade intent remote with a pause switch and
