@@ -107,6 +107,7 @@ return table.freeze {
 	"src/roblox/bank.verify.luau",
 	"src/roblox/camera.verify.luau",
 	"src/roblox/character-admission.verify.luau",
+	"src/roblox/character-deletion.verify.luau",
 	"src/roblox/chat.verify.luau",
 	"src/roblox/consumables.verify.luau",
 	"src/roblox/contact-markers.verify.luau",

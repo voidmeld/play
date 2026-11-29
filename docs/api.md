@@ -1905,6 +1905,64 @@ fencing and subscription setup failure. Consumer tests exercise real routing/pro
 - Old scheduled callbacks cannot advance a replacement admission or a disposed runtime.
 - Native projection, persistence, routing and gameplay operations remain injected and host-owned.
 
+## roblox-character-deletion
+
+Delete a committed character with a durable, restorable tombstone and a bounded recently deleted list.
+Import [roblox/character-deletion](../src/roblox/character-deletion.luau) and call `create(config)` with the
+identity policy, the configured account aggregate (`identity.account.create(policy, extension)`), the character
+lease record and store kernels and the retirement planner. The family is generic over the account extension, so
+adopter fields on the account survive deletion and restore unchanged.
+
+### State shape
+
+The account owns the roster, profiles, receipts and the single live deletion transaction. Each user has one
+tombstone ledger: an ordered, deduplicated array of at most `ledgerLimit` (default 24) tombstones, each the exact
+roster card, creation profile and receipt of one owned character plus the deletion operation, fingerprint and fence.
+A deleted character's lease record carries a retirement, so no session can lease it until it is restored.
+
+### Operations and host requirements
+
+`persistence({ store, leaseKeyFor, tombstoneKeyFor, clock })` binds the ledger and lease records to one atomic
+`Store`. `retireCharacter` and `restoreCharacter` stamp or lift the lease retirement. `entombCharacter` records a
+tombstone, answering an exact replay without writing. `tombstoneFor`, `recentlyDeleted` and `exhumeCharacter` purge
+expired rows before they answer. `reconcile(account, characterId)` repairs the lease record from the account alone:
+it retires a row whose deletion is live and restores a row whose retirement no roster or deletion explains.
+
+`authority({ repository, persistence, now, identity })` returns `submit`, `restore` and `recentlyDeleted`. The
+repository supplies `loadAccount`, `compareAndSwapAccount`, `claimName`, `releaseName`, `acquireAccountLease` and
+`releaseAccountLease` with committed readbacks. `submit(userId, { characterId })` takes the account lease, prepares
+the deletion, writes the tombstone and the lease retirement before it removes the roster entry, then releases the
+name and the lease. A later `submit` resumes a stranded deletion from its stored phase under the same operation,
+taking over an expired lease fence first. Before the roster removal is durable, any refusal rolls back; after it,
+the deletion only moves forward. `restore` reclaims the name, lifts the retirement, appends the tombstoned card,
+profile and receipt to the roster and drops the tombstone, inside `retentionSeconds` (default 90 days).
+
+`sealed(operationId)` marks deletions that the operator performed rather than the player: they stay in the
+ledger for recovery tooling but are hidden from `recentlyDeleted` and refuse `restore` as `tombstone_sealed`.
+Refusals name their cause (`character_absent`, `creation_in_progress`, `deletion_in_progress`,
+`tombstone_absent`, `tombstone_expired`, `name_taken`, storage reasons); a throwing collaborator becomes
+`authority_callback_failed`. Keep store names, keys, account extension, naming rules and remotes in the game.
+
+### Runnable example
+
+```sh
+lute run tools/gate.luau --file src/roblox/character-deletion.verify.luau
+```
+
+The [executable fixture](../src/roblox/character-deletion.verify.luau) runs the authority over a neutral
+in-memory account repository and a faulting atomic store. It traces every account write, strands the deletion
+after each write with and without a refused retirement, loses the reply of each committed write, rolls back
+refused removals and unwritable tombstones, takes over a lapsed lease, restores inside the window with the exact
+card, profile and receipt, refuses a reclaimed name, purges past the window, hides sealed deletions and checks
+the ledger's ordering, replay, conflict and eviction rules.
+
+### Invariants
+
+- The tombstone and the lease retirement are durable before the roster entry disappears.
+- A deletion is compensated only before its roster removal is durable; afterwards it only completes.
+- Every resume reuses the stored operation identity; no consequence is applied twice.
+- A restore returns the exact stored card, profile and receipt, or leaves the account unchanged.
+
 ## roblox-chat
 
 Bind admitted users to native channels and check platform privacy.
@@ -4264,6 +4322,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-bank | [Contract](#roblox-bank) |
 | roblox-camera | [Contract](#roblox-camera) |
 | roblox-character-admission | [Contract](#roblox-character-admission) |
+| roblox-character-deletion | [Contract](#roblox-character-deletion) |
 | roblox-chat | [Contract](#roblox-chat) |
 | roblox-consumables | [Contract](#roblox-consumables) |
 | roblox-contact-markers | [Contract](#roblox-contact-markers) |
@@ -22213,6 +22272,321 @@ export type API = { read start: typeof(start) }
 
 ```luau
 function start<P, F>(config: Config<F>, deps: Dependencies<P, F>): Runtime<P & Subject> | Refused
+```
+
+## `roblox.character-deletion`
+
+[Source](../src/roblox/character-deletion.luau)
+
+```luau
+local Account = require("../core/identity/account")
+```
+
+```luau
+local AccountLease = require("../core/identity/account-lease")
+```
+
+```luau
+local CharacterLease = require("../core/identity/character-lease")
+```
+
+```luau
+local CharacterLeaseStore = require("../core/identity/character-lease-store")
+```
+
+```luau
+local CreationRecord = require("../core/identity/creation-record")
+```
+
+```luau
+local Deletion = require("../core/identity/deletion")
+```
+
+```luau
+local NameRecord = require("../core/identity/name-record")
+```
+
+```luau
+local Policy = require("../core/identity/policy")
+```
+
+```luau
+local Result = require("../kernel/result")
+```
+
+```luau
+local Retirement = require("../core/identity/retirement")
+```
+
+```luau
+local Roster = require("../core/identity/roster")
+```
+
+```luau
+local Shape = require("../core/social/shape")
+```
+
+```luau
+local Store = require("../kernel/store")
+```
+
+```luau
+local Value = require("../kernel/value")
+```
+
+### `roblox.character-deletion.Tombstone`
+
+```luau
+export type Tombstone = {
+	read schemaVersion: number,
+	read userId: number,
+	read characterId: string,
+	read deletedAtUnix: number,
+	read operationId: string,
+	read fingerprint: string,
+	read fence: number,
+	read character: Character,
+	read profile: Seed,
+	read receipt: Receipt,
+}
+```
+
+### `roblox.character-deletion.Ledger`
+
+```luau
+export type Ledger = {
+	read schemaVersion: number,
+	read userId: number,
+	read revision: number,
+	read tombstones: { Tombstone },
+}
+```
+
+### `roblox.character-deletion.Recent`
+
+```luau
+export type Recent = {
+	read characterId: string,
+	read displayName: string,
+	read realmId: string,
+	read level: number,
+	read deletedAtUnix: number,
+	read restorableUntilUnix: number,
+	read daysRemaining: number,
+}
+```
+
+### `roblox.character-deletion.Reconciled`
+
+```luau
+export type Reconciled = { read ok: boolean, read action: string, read reason: string, read lease: unknown }
+```
+
+### `roblox.character-deletion.LedgerResult`
+
+```luau
+export type LedgerResult = { read ok: boolean, read reason: string, read ledger: Ledger? }
+```
+
+### `roblox.character-deletion.RecentResult`
+
+```luau
+export type RecentResult = { read ok: boolean, read reason: string, read entries: { Recent }? }
+```
+
+### `roblox.character-deletion.TombstoneResult`
+
+```luau
+export type TombstoneResult = { read ok: boolean, read reason: string, read tombstone: Tombstone? }
+```
+
+### `roblox.character-deletion.Persistence`
+
+```luau
+export type Persistence = {
+	read retireCharacter: (unknown) -> CharacterLeaseStore.Outcome,
+	read restoreCharacter: (unknown) -> CharacterLeaseStore.Outcome,
+	read reconcile: (unknown, unknown) -> Reconciled,
+	read entombCharacter: (unknown, unknown) -> LedgerResult,
+	read recentlyDeleted: (unknown) -> RecentResult,
+	read tombstoneFor: (unknown, unknown) -> TombstoneResult,
+	read exhumeCharacter: (unknown, unknown) -> TombstoneResult,
+}
+```
+
+### `roblox.character-deletion.PersistenceDependencies`
+
+```luau
+export type PersistenceDependencies = {
+	read store: Store.Port,
+	read leaseKeyFor: (string) -> string,
+	read tombstoneKeyFor: (number) -> string,
+	read clock: () -> number,
+}
+```
+
+### `roblox.character-deletion.Repository`
+
+```luau
+export type Repository<E> = {
+	read loadAccount: (unknown) -> Result.Result<Account.Account<E>>,
+	read compareAndSwapAccount: (unknown, unknown) -> Result.Result<Account.Account<E>>,
+	read claimName: (unknown) -> Result.Result<Names>,
+	read releaseName: (unknown, unknown, unknown) -> Result.Result<Names>,
+	read acquireAccountLease: (unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
+	read releaseAccountLease: (unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
+}
+```
+
+### `roblox.character-deletion.AuthorityDependencies`
+
+```luau
+export type AuthorityDependencies<E> = {
+	read repository: Repository<E>,
+	read persistence: Persistence,
+	read now: () -> number,
+	read identity: () -> string,
+}
+```
+
+### `roblox.character-deletion.Deleted`
+
+```luau
+export type Deleted = { read deleted: true, read characterId: string, read name: string }
+```
+
+### `roblox.character-deletion.Restored`
+
+```luau
+export type Restored = { read restored: true, read characterId: string, read name: string }
+```
+
+### `roblox.character-deletion.SubmitAccepted`
+
+```luau
+export type SubmitAccepted = { read ok: true, read error: nil, read deletion: Deleted }
+```
+
+### `roblox.character-deletion.SubmitRefused`
+
+```luau
+export type SubmitRefused = { read ok: false, read error: string, read deletion: nil }
+```
+
+### `roblox.character-deletion.SubmitResult`
+
+```luau
+export type SubmitResult = SubmitAccepted | SubmitRefused
+```
+
+### `roblox.character-deletion.RestoreAccepted`
+
+```luau
+export type RestoreAccepted = { read ok: true, read error: nil, read restoration: Restored }
+```
+
+### `roblox.character-deletion.RestoreRefused`
+
+```luau
+export type RestoreRefused = { read ok: false, read error: string, read restoration: nil }
+```
+
+### `roblox.character-deletion.RestoreResult`
+
+```luau
+export type RestoreResult = RestoreAccepted | RestoreRefused
+```
+
+### `roblox.character-deletion.ListAccepted`
+
+```luau
+export type ListAccepted = { read ok: true, read error: nil, read entries: { Recent } }
+```
+
+### `roblox.character-deletion.ListRefused`
+
+```luau
+export type ListRefused = { read ok: false, read error: string, read entries: nil }
+```
+
+### `roblox.character-deletion.ListResult`
+
+```luau
+export type ListResult = ListAccepted | ListRefused
+```
+
+### `roblox.character-deletion.Authority`
+
+```luau
+export type Authority = {
+	read submit: (unknown, unknown) -> SubmitResult,
+	read restore: (unknown, unknown) -> RestoreResult,
+	read recentlyDeleted: (unknown) -> ListResult,
+}
+```
+
+### `roblox.character-deletion.AccountKernel`
+
+```luau
+export type AccountKernel<E> = {
+	read SCHEMA_VERSION: number,
+	read MAX_REVISION: number,
+	read validate: (unknown) -> Account.Account<E>?,
+	read validateStored: (unknown) -> Account.Account<E>?,
+	read equalStored: (unknown, unknown) -> boolean,
+	read transitionDeletion: (unknown, unknown) -> (Account.Account<E>?, string?),
+	read clearDeletionTerminal: (unknown) -> (Account.Account<E>?, string?),
+}
+```
+
+### `roblox.character-deletion.Config`
+
+```luau
+export type Config<E> = {
+	read policy: Policy.Policy,
+	read account: AccountKernel<E>,
+	read lease: CharacterLease.API,
+	read leases: CharacterLeaseStore.API,
+	read retirement: Retirement.API,
+	read retentionSeconds: number?,
+	read ledgerLimit: number?,
+	read accountLeaseSeconds: number?,
+	read sealed: ((string) -> boolean)?,
+}
+```
+
+### `roblox.character-deletion.Family`
+
+```luau
+export type Family<E> = {
+	read SCHEMA_VERSION: number,
+	read RETENTION_SECONDS: number,
+	read LEDGER_LIMIT: number,
+	read tombstone: (unknown) -> Tombstone?,
+	read emptyLedger: (unknown) -> Ledger?,
+	read ledger: (unknown) -> Ledger?,
+	read restorable: (Tombstone, unknown) -> boolean,
+	read purged: (unknown, unknown) -> (Ledger?, boolean),
+	read entombed: (unknown, unknown, unknown) -> (Ledger?, string?),
+	read exhumed: (unknown, unknown, unknown) -> (Tombstone?, Ledger?, string?),
+	read recently: (unknown, unknown) -> { Recent },
+	read witnessFor: (unknown, unknown, unknown) -> (Witness?, string?),
+	read viewFor: (unknown, unknown, unknown) -> (Retirement.View?, string?),
+	read persistence: (PersistenceDependencies) -> (Persistence?, string?),
+	read authority: (AuthorityDependencies<E>) -> (Authority?, string?),
+}
+```
+
+### `roblox.character-deletion.API`
+
+```luau
+export type API = { read create: typeof(create) }
+```
+
+### `roblox.character-deletion.create`
+
+```luau
+function create<E>(config: Config<E>): Family<E>
 ```
 
 ## `roblox.chat`

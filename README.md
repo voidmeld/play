@@ -29,7 +29,7 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 
 | Family | Systems | Entry |
 | --- | --- | --- |
-| Characters | Account and character leases, creation, naming, deletion, retirement, rosters, routing between places | [`identity`](docs/api.md#identity), [`character`](docs/api.md#character) |
+| Characters | Account and character leases, creation, naming, deletion with a restorable tombstone ledger, retirement, rosters, routing between places | [`identity`](docs/api.md#identity), [`character`](docs/api.md#character), [`character-deletion`](docs/api.md#roblox-character-deletion) |
 | Progression | Levels and XP, talents and ranks with typed role lookup, action bar, consumables, reputation, seasons, recovery, bind and hearth, settlement of pending grants, fingerprinted transaction receipts | [`progression`](docs/api.md#progression) |
 | Quests | Journal, objectives, counters, claims, markers, lifecycle and runs | [`quest`](docs/api.md#quest) |
 | Items | Stacks, equipment slots, carried cargo | [`inventory`](docs/api.md#inventory) |
@@ -50,7 +50,7 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 Every family lives at `src/core/<family>` and exports an `API` type with its components.
 
 The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine: DataStore
-sessions and profile transfer, remote events, character admission and travel placement,
+sessions and profile transfer, remote events, character admission, character deletion and restore, travel placement,
 movement intake and sending, equipment rigs, input profiles and bindings, thumbstick,
 target selection, screen labels, cue playback, chat, party and social hosts, trade with its
 remote mount and viewer panel, mail with its inbox store and viewer panel,
