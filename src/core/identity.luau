@@ -12,6 +12,7 @@ local NameRecord = require("./identity/name-record")
 local Policy = require("./identity/policy")
 local Retirement = require("./identity/retirement")
 local Roster = require("./identity/roster")
+local RosterSelection = require("./identity/roster-selection")
 local Routing = require("./identity/routing")
 
 export type AccountLeaseLease = AccountLease.Lease
@@ -68,6 +69,19 @@ export type RetirementConfig = Retirement.Config
 export type RetirementAPI = Retirement.API
 export type RosterCharacterIdentity = Roster.CharacterIdentity
 export type RosterRoster = Roster.Roster
+export type RosterSelectionCharacterIdentity = RosterSelection.CharacterIdentity
+export type RosterSelectionProjection = RosterSelection.Projection
+export type RosterSelectionIntent = RosterSelection.Intent
+export type RosterSelectionOpening = RosterSelection.Opening
+export type RosterSelectionStarterProfile = RosterSelection.StarterProfile
+export type RosterSelectionSelected = RosterSelection.Selected
+export type RosterSelectionReady = RosterSelection.Ready
+export type RosterSelectionChosen = RosterSelection.Chosen
+export type RosterSelectionRefused = RosterSelection.Refused
+export type RosterSelectionState = RosterSelection.State
+export type RosterSelectionAccountKernel<E> = RosterSelection.AccountKernel<E>
+export type RosterSelectionKernel = RosterSelection.Kernel
+export type RosterSelectionAPI = RosterSelection.API
 export type RoutingDestinationProjection = Routing.DestinationProjection
 export type RoutingPlaceBinding = Routing.PlaceBinding
 export type RoutingBinding = Routing.Binding
@@ -98,6 +112,7 @@ export type API = {
 	read policy: typeof(Policy),
 	read retirement: typeof(Retirement),
 	read roster: typeof(Roster),
+	read roster_selection: typeof(RosterSelection),
 	read routing: typeof(Routing),
 }
 
@@ -114,6 +129,7 @@ local api: API = {
 	policy = Policy,
 	retirement = Retirement,
 	roster = Roster,
+	roster_selection = RosterSelection,
 	routing = Routing,
 }
 
