@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.trade` `mount` and `hub`: `mount` serves the trade intent remote with a pause switch and
+  wires profile admission and departure. `hub` gives each viewer a trade panel: coin and tradeable stacks,
+  the labeled exchange, a pending receipt, a terminal settled or cancelled reply, and a fenced retry.
+  New durability and panel specs cover crash boundaries, cross-server grants and yielding policy checks.
 - Add `combat.hits`: deterministic keyed rolls, a level and weapon-skill miss curve with hit bonus, weapon skill
   caps, favored floors and training, crit chance with per-kind multipliers, dodge, parry and block ordering over
   stats chances, and flat misses for unskilled attackers.

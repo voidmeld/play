@@ -3710,6 +3710,7 @@ Dead-zone input yields zero. Movement magnitude and knob displacement clamp at t
 
 Coordinate a durable, revisioned two-profile exchange over injected profile and receipt stores.
 Import [roblox/trade](../src/roblox/trade.luau), call `configure(config)`, then `create(dependencies)`.
+Call `mount` to serve the intent remote, or `hub` for a per-viewer trade panel over the same service.
 
 ### State shape
 
@@ -3724,6 +3725,24 @@ The game retains its profile schema, storage namespaces, migration and item poli
 `recover` reconciles a durable decision; `admit` recovers pointers for an arriving character.
 `playerRemoving` cancels an active exchange; `sweepExpired` cancels expired offers.
 `state` and `stateFor` expose the current exchange view.
+
+`mount(dependencies)` creates the service and serves one remote named by `intentRemote`
+(default `TradeIntent`) through `Bus.serve`. Each request's `Result` goes to `result`; while
+`paused` returns true, requests receive `trade_paused` and nothing changes. It also subscribes
+`admit` and `playerRemoving` to the host's profile admission and departure signals. `Mounted.dispose`
+releases all three subscriptions. A missing bus, result sink, signal or `schedule` returns
+`remote_unavailable`.
+
+`hub(dependencies)` returns a `Hub` for a trade panel. `projection(userId)` binds the viewer's
+current session and returns a `View`: coin, tradeable unbound stacks with labels, the open exchange
+as a `HubState` keyed by stringified user id, a pending receipt id and the latest `HubReply`. The
+first projection after a session change admits that character, so interrupted receipts recover
+before the panel renders. A settled or cancelled exchange stays visible as the terminal reply after
+the state clears. `intent` accepts the same requests as the service plus `{ kind = "retry", tradeId }`,
+which recovers only a trade the viewer is in or holds a pointer for. A replaced session clears the
+viewer's earlier reply. `forget` cancels the viewer's exchange and drops their panel state.
+`HubDependencies` adds `itemFor` labels, optional `nameFor` display names, and the
+`absentName` and `unknownItem` fallbacks.
 
 Supply pure exchange and receipt codecs, account projection, capacity and unbound-item rules,
 profile lookup, related-profile policy and transaction receipt admission. Supply a profile commit
@@ -3745,6 +3764,12 @@ lute run tools/gate.luau --file src/roblox/trade.verify.luau
 The [executable fixture](../src/roblox/trade.verify.luau) uses two neutral profile accounts,
 an idempotent commit port and a receipt map. It tests conservation, repeated recovery, failed grants,
 uncertain receipt writes, unreadable decisions, replacement sessions and expiry.
+The [durability fixture](../src/roblox/trade-durability.verify.luau) stops the process at each hold,
+decision and grant boundary, crashes after the decision, and grants players admitted on two servers.
+It refuses forged, distant, unrelated and rate-flooded requests, then shows the mounted remote. The
+[hub fixture](../src/roblox/trade-hub.verify.luau) yields inside the policy check while offers
+change, sessions are replaced, partners leave or exchanges expire. Panels never confirm an unseen
+revision, revive a cancelled exchange or deliver into another character on the same account.
 
 ### Invariants
 
@@ -3754,6 +3779,8 @@ uncertain receipt writes, unreadable decisions, replacement sessions and expiry.
 - Unreadable or malformed decisions never authorize moving either account.
 - Profile transaction replay cannot duplicate holds, grants or refunds.
 - Game policy, profile projection and native remote lifetime remain outside the coordinator.
+- Pausing the mounted remote refuses requests without touching any exchange.
+- A panel confirms only the revision it saw, and a retry recovers only the viewer's own trade.
 
 ## roblox-travel-placement
 
@@ -26962,6 +26989,7 @@ export type Config<P, Surface> = {
 	read rateWindowSec: number,
 	read rateLimit: number,
 	read tradeTtlSec: number,
+	read intentRemote: string?,
 }
 ```
 
@@ -26970,9 +26998,110 @@ export type Config<P, Surface> = {
 ```luau
 export type Host<P, Surface> = {
 	read create: (Dependencies<P, Surface>) -> (Service?, string?),
+	read mount: (MountDependencies<P, Surface>) -> (Mounted?, string?),
+	read hub: (HubDependencies<P, Surface>) -> Hub,
 	read MAX_DISTANCE: number,
 	read RATE_LIMIT: number,
 	read TRADE_TTL_SEC: number,
+}
+```
+
+### `roblox.trade.Bus`
+
+```luau
+export type Bus = {
+	read serve: (string, (Subject, unknown) -> ()) -> () -> (),
+}
+```
+
+### `roblox.trade.MountDependencies`
+
+```luau
+export type MountDependencies<P, Surface> = Dependencies<P, Surface> & {
+	read bus: Bus,
+	read result: (Subject, Result) -> (),
+	read onProfileAdmitted: ((number) -> Result) -> () -> (),
+	read onPlayerRemoving: ((Subject) -> Result) -> () -> (),
+	read paused: (() -> boolean)?,
+}
+```
+
+### `roblox.trade.Mounted`
+
+```luau
+export type Mounted = { read service: Service, read dispose: () -> () }
+```
+
+### `roblox.trade.HubItem`
+
+```luau
+export type HubItem = { itemId: string, label: string, count: number }
+```
+
+### `roblox.trade.HubOffer`
+
+```luau
+export type HubOffer = { coin: number, items: { HubItem } }
+```
+
+### `roblox.trade.HubReply`
+
+```luau
+export type HubReply = { ok: boolean, pending: boolean?, reason: string?, phase: string? }
+```
+
+### `roblox.trade.HubParticipant`
+
+```luau
+export type HubParticipant = { userId: number, displayName: string }
+```
+
+### `roblox.trade.HubState`
+
+```luau
+export type HubState = {
+	tradeId: string,
+	revision: number,
+	phase: string,
+	expiresAt: number?,
+	players: { HubParticipant },
+	offers: { [string]: HubOffer },
+	locks: { [string]: boolean },
+	confirms: { [string]: boolean },
+}
+```
+
+### `roblox.trade.View`
+
+```luau
+export type View = {
+	viewerUserId: number,
+	coin: number,
+	items: { HubItem },
+	state: HubState | false,
+	pendingId: string | false,
+	reply: HubReply | false,
+}
+```
+
+### `roblox.trade.HubDependencies`
+
+```luau
+export type HubDependencies<P, Surface> = Dependencies<P, Surface> & {
+	read itemFor: (string) -> { read label: string }?,
+	read nameFor: ((number) -> string?)?,
+	read absentName: string?,
+	read unknownItem: string?,
+}
+```
+
+### `roblox.trade.Hub`
+
+```luau
+export type Hub = {
+	read projection: (number) -> View?,
+	read intent: (Subject, unknown) -> Result,
+	read forget: (number, Subject) -> (),
 }
 ```
 
@@ -26986,6 +27115,8 @@ Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
 create = function TradeService.create(depsValue: Deps): (Service?, string?)
+mount = function TradeService.mount(depsValue: MountDependencies<P, Surface>): (Mounted?, string?)
+hub = function TradeService.hub(deps: HubDependencies<P, Surface>): Hub
 ```
 
 ## `roblox.travel-placement`

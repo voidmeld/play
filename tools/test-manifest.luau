@@ -143,6 +143,8 @@ return table.freeze {
 	"src/roblox/social-records.verify.luau",
 	"src/roblox/social-warband.verify.luau",
 	"src/roblox/target-selection.verify.luau",
+	"src/roblox/trade-durability.verify.luau",
+	"src/roblox/trade-hub.verify.luau",
 	"src/roblox/trade.verify.luau",
 	"src/roblox/travel-placement.verify.luau",
 	"tools/fixtures/engine.verify.luau",
