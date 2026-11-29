@@ -117,6 +117,7 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | Progression | reputation and factions, seasons, leaderboards | partial (reputation, seasons; no leaderboards) |
 | Social | chat channels, whispers, friends, ignore and block, presence | partial (chat, whispers, allies, notes; no presence or ignore) |
 | Social | parties and raids, ready checks, loot rules, group finder | partial (party, warband; no finder or ready check) |
+| Instances | group instance runs, recovery, seat replacement, server claims, lockouts | partial (party run ledger and journey, run core, reserved-server claims; no lockouts) |
 | Social | guilds with ranks, permissions, bank, message of the day | have (fellowship, guild bank, ledger) |
 | PvP | duels, battlegrounds and arenas with matchmaking and ratings, territory control | missing |
 | LiveOps | remote config and flags, moderation (mute, ban, report), telemetry, kill switches | missing |
