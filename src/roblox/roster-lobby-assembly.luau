@@ -103,7 +103,7 @@ local function unsettled<E>(account: Account.Account<E>): Account.Account<E>
 	return view
 end
 
-local function retiring<E>(deps: RetiringDependencies<E>): (number) -> Loaded<Account.Account<E>>
+local function retiring<E>(deps: RetiringDependencies<E>): (number) -> Result.Result<Account.Account<E>>
 	local retirement = deps.retirement
 	local prefix = retirement.prefix
 	local function refused(userId: number, characterId: string, reason: string)
@@ -139,18 +139,17 @@ local function retiring<E>(deps: RetiringDependencies<E>): (number) -> Loaded<Ac
 		end
 		return held.tombstone.character, true
 	end
-	return function(userId: number): Loaded<Account.Account<E>>
+	return function(userId: number): Result.Result<Account.Account<E>>
 		for _ = 1, deps.accountLimit + 1 do
 			local read = deps.loadAccount(userId)
 			if not read.ok then
-				local failure: Loaded<Account.Account<E>> = { ok = false, reason = read.reason }
-				return failure
+				return read
 			end
 			local account = read.value
 			local row, pending = retiredRow(account, userId)
 			local deletionState = account.activeDeletion
 			if not pending then
-				return { ok = true, value = if deletionState == false then account else unsettled(account) }
+				return Result.ok(if deletionState == false then account else unsettled(account))
 			end
 			local characterId = if deletionState ~= false then deletionState.characterId else assert(row).characterId
 			local outcome = deps.submit(userId, { characterId = characterId })
@@ -159,7 +158,7 @@ local function retiring<E>(deps: RetiringDependencies<E>): (number) -> Loaded<Ac
 			end
 			if not outcome.ok then
 				refused(account.userId, characterId, outcome.error or "retirement_refused")
-				return { ok = true, value = unsettled(account) }
+				return Result.ok(unsettled(account))
 			end
 			local retired = retirement.retired
 			if row ~= nil and retired ~= nil then
@@ -170,8 +169,7 @@ local function retiring<E>(deps: RetiringDependencies<E>): (number) -> Loaded<Ac
 				end
 			end
 		end
-		local incomplete: Loaded<Account.Account<E>> = { ok = false, reason = "retirement_incomplete" }
-		return incomplete
+		return Result.fail("retirement_incomplete")
 	end
 end
 
@@ -327,17 +325,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 		return nil, deletionReason or "deletion_authority"
 	end
 
-	local function loadAccount(userId: number): Loaded<Account.Account<E>>
-		local read = repository.loadAccount(userId)
-		if not read.ok then
-			local refused: Loaded<Account.Account<E>> = { ok = false, reason = read.reason }
-			return refused
-		end
-		local account: Account.Account<E> = read.value
-		return { ok = true, value = account }
-	end
-
-	local load = loadAccount
+	local load: (number) -> Result.Result<Account.Account<E>> = repository.loadAccount
 	local retirement = config.retirement
 	if retirement ~= nil then
 		local prefix = retirement.prefix
@@ -359,6 +347,16 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 			accountLimit = roster.ACCOUNT_LIMIT,
 			retirement = retirement,
 		})
+	end
+
+	local function loadAccount(userId: number): Loaded<Account.Account<E>>
+		local read = load(userId)
+		if not read.ok then
+			local refused: Loaded<Account.Account<E>> = { ok = false, reason = read.reason }
+			return refused
+		end
+		local account: Account.Account<E> = read.value
+		return { ok = true, value = account }
 	end
 
 	local function listed(userId: number): { unknown }?
@@ -383,7 +381,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 
 	local assembly: Assembly<E, S, F> = {
 		accounts = {
-			load = load,
+			load = loadAccount,
 			validate = roster.validate,
 			releaseLease = releaseLease,
 			acknowledgeRetirement = function(account: Account.Account<E>): (Account.Account<E>?, string?)
@@ -420,7 +418,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 		},
 		admit = admit,
 		persistence = persistence,
-		loadAccount = load,
+		loadAccount = loadAccount,
 	}
 	return table.freeze(assembly), nil
 end
