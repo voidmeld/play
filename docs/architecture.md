@@ -97,7 +97,7 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | Foundation | interest management and replication, server clock, request validation and rate limits | partial (rate limits, movement replication) |
 | World | zone routing and travel with state handoff, instances and phases, lockouts | partial (route admission, travel placement) |
 | World | map and discovery, world state (time, weather), scheduled world events | partial (map, events) |
-| Character | creation, roster and names, deletion and restore, appearance, classes and races | have (identity, resumable character creation over a fenced account repository, character deletion with a tombstone ledger and restore window) |
+| Character | creation, roster and names, deletion and restore, appearance, classes and races | have (identity, resumable character creation over a fenced account repository, character deletion with a tombstone ledger and restore window, a roster lobby that admits, creates, deletes and departs characters) |
 | Character | stats and attributes with a modifier pipeline (base, gear, effects, derived) | have (stats) |
 | Character | experience and levels, talents, death, respawn and resurrection, rested recovery | partial (levels, talents, respawn, recovery, death release, revive and experience debt; no rested recovery) |
 | Combat | ability definitions, costs, cooldowns, global cooldown, cast, channel and interrupt | partial (cast queues and cooldowns) |

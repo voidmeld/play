@@ -144,6 +144,7 @@ return table.freeze {
 	"src/roblox/quest-durability.verify.luau",
 	"src/roblox/remote-admission.verify.luau",
 	"src/roblox/remote-events.verify.luau",
+	"src/roblox/roster-lobby.verify.luau",
 	"src/roblox/screen-labels.verify.luau",
 	"src/roblox/social-fellowship.verify.luau",
 	"src/roblox/social-host.verify.luau",
