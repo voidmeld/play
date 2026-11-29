@@ -43,6 +43,7 @@ type Overrides = {
 	serveDeletion: ((Lobby.Handler<Player>) -> Lobby.Subscription)?,
 }
 
+local UNIVERSE = 101
 local SOURCE_PLACE = 202
 local HARBOR = "door.harbor"
 local HARBOR_PLACE = 303
@@ -80,7 +81,7 @@ local function policyFor(): Routing.Policy
 	local policy = routing.projectPolicy({
 		binding = {
 			channel = "main",
-			universeId = 101,
+			universeId = UNIVERSE,
 			sourcePlaceId = SOURCE_PLACE,
 			places = { { destinationId = HARBOR, placeId = HARBOR_PLACE } },
 		},
