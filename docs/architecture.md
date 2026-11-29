@@ -101,7 +101,7 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | Character | stats and attributes with a modifier pipeline (base, gear, effects, derived) | have (stats) |
 | Character | experience and levels, talents, death, respawn and resurrection, rested recovery | partial (levels, talents, respawn, recovery, death release, revive and experience debt; no rested recovery) |
 | Combat | ability definitions, costs, cooldowns, global cooldown, cast, channel and interrupt | partial (cast queues and cooldowns) |
-| Combat | targeting and area shapes, hit and damage/heal resolution, mitigation and crits | partial (immutable contact admission/lifetime and custody/spatial fencing; target selection UI; consequence policy remains in adopters) |
+| Combat | targeting and area shapes, hit and damage/heal resolution, mitigation and crits | partial (contact admission and fencing; hit resolution with miss curve, crits, avoidance, block and weapon skill; stats mitigation; target selection UI; damage and heal application remain in adopters) |
 | Combat | auras and status effects, crowd control with diminishing returns | have (effects, control) |
 | Combat | threat and aggro, combat state, contribution and kill credit, PvP flagging | partial (threat, contribution and actors aggro) |
 | NPC and AI | behaviors, leash and reset, spawners and respawn timers, encounters and boss phases | partial (actors: leash, pursuit timeouts, evade, aggro radius, alerts, pack support, respawn timers and grace; NPC motion; no behaviors, spawners or boss phases) |
@@ -122,7 +122,7 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | LiveOps | remote config and flags, moderation (mute, ban, report), telemetry, kill switches | missing |
 | Client | input bindings, camera, cues, labels, settings persistence | partial (no settings persistence) |
 
-Gap priority follows current consumer needs: combat resolution;
+Gap priority follows current consumer needs: damage and heal application;
 spawner and encounter lifecycle; instance lifecycle and lockouts; territory control (realm
 war); then achievements, presence and ignore, settings persistence and LiveOps moderation.
 Build gaps only when a consumer needs them, by moving and generalising code from an adopting game, never speculatively.
@@ -141,7 +141,7 @@ and crash recovery. Two consumers (a game plus the verification fixture) must us
 3. Session: collapse the persistence and lease variants onto lease plus session.
 4. Re-home: move roblox adapters into domain folders, merge party and social-party and craft and
    professions, introduce namespaced entries, and split out the client layer.
-5. Gaps, in the priority above: combat resolution (with the
+5. Gaps, in the priority above: damage and heal application (with the
    consuming game's combat owner), spawner and encounter lifecycle, instance lifecycle and lockouts,
    territory control, then the rest as consumers need them.
 

@@ -9,6 +9,7 @@ return table.freeze {
 	"src/core/character/respawn-host.verify.luau",
 	"src/core/chat/channels.verify.luau",
 	"src/core/combat/contact.verify.luau",
+	"src/core/combat/hits.verify.luau",
 	"src/core/control/diminishing.verify.luau",
 	"src/core/craft/recipes.verify.luau",
 	"src/core/death/debt.verify.luau",

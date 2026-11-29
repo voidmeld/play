@@ -14,6 +14,7 @@ The hand-written sections explain how to use those declarations.
 | Coordinate atomic writes and leases | [Kernel store](#kernel-store), [lease](#kernel-lease) and [persistence](#persistence) |
 | Bind clocks, storage and native effects | [Host operations](#host-operations) |
 | Select and update a target | [Threat](#threat) |
+| Resolve misses, crits, dodges, parries, blocks and weapon skill | [Combat hit resolution](#hit-resolution) |
 | Leash, notice, reset and respawn hostile actors | [Actors](#actors) |
 | Admit and recover transactions | [Trade](#trade), [mail](#mail) and [market](#market) |
 | Decode requests and apply state | [Inventory](#inventory), [progression](#progression) and [quest](#quest) |
@@ -628,10 +629,66 @@ and sender/recipient session changes during filtering at the consumer's transpor
 
 ## combat
 
-Admit an immutable attack snapshot, reserve one contact after anticipation, recheck current custody
-and spatial evidence, and retain recovery until its deadline. Import `src/core/combat/contact` and use
-`configure(config)`. The combat family exposes it as `contact`; cast retry windows remain a separate
-[cast](api.md#cast) concern.
+The combat family has two components. `contact` decides whether an attack connects at all: admit an
+immutable attack snapshot, reserve one contact after anticipation, recheck current custody and spatial
+evidence, and retain recovery until its deadline. `hits` decides what a connecting attack does: whether it
+misses, crits, is dodged, parried or blocked, and whether the attacker's weapon skill improves. Import
+`src/core/combat/contact` and use `configure(config)`, or `src/core/combat/hits` and use `rules(config)`.
+Cast retry windows remain a separate [cast](api.md#cast) concern.
+
+### Hit resolution
+
+Every action game with levels and gear needs the same table of chances, and players notice the moment it is
+unfair or inconsistent: a miss chance that ignores level gaps, crits that differ between server and replay,
+a block that sometimes runs before a dodge. `hits` owns that arithmetic and its order of checks so the
+authoritative simulation, client previews, balance tools and tests share one definition.
+
+`Config` sets the `Miss` curve (`base` chance, `perLevelAbove` for each level the defender leads,
+`perSkillBelowCap` for each weapon skill point short of the cap, and a `max` ceiling), the `Skill` progression
+(`perLevel` cap growth, `upFloor` minimum gain chance below the cap, and `favoredGap` that lifts a favored
+weapon to within that many points of its cap), the `Crit` base `chance` and a multiplier for each damage kind
+the game names (for example physical and spell), the `blockFraction` of damage a block lets through, the
+`flatMiss` chance for attackers that have no weapon skill, and an optional keyed `Roll`.
+
+A `Roll` receives a `Stream` (`miss`, `crit`, `skill`, `avoid`, `block` or `flat`) and the caller's key, and
+returns a number in `[0, 1)`. The default hashes the stream and key with `hash`, so the same attack key always
+produces the same outcome on every machine; inject a different source to share an existing roll stream or to
+force outcomes in tests. Build keys from data that identifies one attack, such as tick, attacker, target,
+ability and current health, so retries and replays agree.
+
+| Operation | Purpose |
+| --- | --- |
+| `skillCap(level)` | Weapon skill ceiling for a level; nonsense levels read as level one |
+| `skill(stored, level, favored)` | Current skill from a stored value, clamped to `[1, cap]` and lifted for a favored weapon |
+| `missChance(attackerLevel, defenderLevel, skill, cap, hitBonus?)` | Miss chance after the ceiling, less any hit bonus, never negative |
+| `skillUpChance(skill, cap)` and `train(skill, cap, key)` | Gain chance and the gained value, or nil |
+| `critMultiplier(kind)` | Configured multiplier; an unknown kind is a programming error |
+| `strike(Strike)` | Miss roll, then crit roll, returning `StrikeResult` `{ outcome, damage }` |
+| `defend(Defend)` | One avoidance roll for dodge then parry, then a block roll, returning `DefendResult` |
+| `flatMiss(key)` | Flat miss test for attackers without weapon skill |
+
+A `Strike` carries the incoming `damage`, its `kind`, an optional `miss` chance (omit it for attacks that cannot
+miss, such as spells), `critBonus` added to the base chance, `crit = false` for periodic ticks, and `StrikeKeys`.
+A `Defend` carries `damage`, the defender's `dodge`, `parry` and `block` chances and `DefendKeys`; read those
+chances from the [stats](#stats) sheet's `chances`. Missing, negative or non-finite chances and bonuses read as
+zero.
+
+The game keeps everything that is content: which abilities count as spells, which weapon a class favors, base
+damage and weapon cadence, armor and resistances (use the stats sheet's `mitigate`), threat, presentation and
+side effects. It stores the skill `train` returns.
+
+```sh
+lute run tools/gate.luau --file src/core/combat/hits.verify.luau
+```
+
+The [specification](../src/core/combat/hits.verify.luau) covers stable keyed rolls, skill caps and favored
+floors, training odds, the miss curve and ceiling, hit bonus, roll order, crit multipliers and rounding,
+periodic opt-out, avoidance ordering, block fractions, flat misses and construction refusals. A miss consumes
+no crit roll, a dodge or parry consumes no block roll, and rules are pure and keep no state.
+
+### Contact
+
+Import `src/core/combat/contact` and use `configure(config)`. The combat family exposes it as `contact`.
 
 ### State and operations
 
@@ -5162,6 +5219,168 @@ advance = function advance(raw: unknown, observation: unknown): Transition<P>
 resolve = function resolve(raw: unknown, observation: unknown): Transition<P>
 ```
 
+## `core.combat.hits`
+
+[Source](../src/core/combat/hits.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.combat.hits.Stream`
+
+```luau
+export type Stream = "miss" | "crit" | "skill" | "avoid" | "block" | "flat"
+```
+
+### `core.combat.hits.Roll`
+
+```luau
+export type Roll = (stream: Stream, key: string) -> number
+```
+
+### `core.combat.hits.Miss`
+
+```luau
+export type Miss = { base: number, perLevelAbove: number, perSkillBelowCap: number, max: number }
+```
+
+### `core.combat.hits.Skill`
+
+```luau
+export type Skill = { perLevel: number, upFloor: number, favoredGap: number }
+```
+
+### `core.combat.hits.Crit`
+
+```luau
+export type Crit = { chance: number, multipliers: { [string]: number } }
+```
+
+### `core.combat.hits.Config`
+
+```luau
+export type Config = {
+	miss: Miss,
+	skill: Skill,
+	crit: Crit,
+	blockFraction: number,
+	flatMiss: number,
+	roll: Roll?,
+}
+```
+
+### `core.combat.hits.StrikeKeys`
+
+```luau
+export type StrikeKeys = { miss: string?, crit: string? }
+```
+
+### `core.combat.hits.Strike`
+
+```luau
+export type Strike = {
+	damage: number,
+	kind: string,
+	miss: number?,
+	crit: boolean?,
+	critBonus: number?,
+	keys: StrikeKeys,
+}
+```
+
+### `core.combat.hits.StrikeOutcome`
+
+```luau
+export type StrikeOutcome = "miss" | "crit" | "hit"
+```
+
+### `core.combat.hits.StrikeResult`
+
+```luau
+export type StrikeResult = { outcome: StrikeOutcome, damage: number }
+```
+
+### `core.combat.hits.DefendKeys`
+
+```luau
+export type DefendKeys = { avoid: string, block: string }
+```
+
+### `core.combat.hits.Defend`
+
+```luau
+export type Defend = { damage: number, dodge: number?, parry: number?, block: number?, keys: DefendKeys }
+```
+
+### `core.combat.hits.DefendOutcome`
+
+```luau
+export type DefendOutcome = "dodge" | "parry" | "block"
+```
+
+### `core.combat.hits.DefendResult`
+
+```luau
+export type DefendResult = { damage: number, outcome: DefendOutcome? }
+```
+
+### `core.combat.hits.Rules`
+
+```luau
+export type Rules = {
+	read roll: Roll,
+	read skillCap: (level: number?) -> number,
+	read skill: (stored: unknown, level: number?, favored: boolean) -> number,
+	read missChance: (
+		attackerLevel: number,
+		defenderLevel: number,
+		skill: number,
+		cap: number,
+		hitBonus: number?
+	) -> number,
+	read skillUpChance: (skill: number, cap: number) -> number,
+	read train: (skill: number, cap: number, key: string) -> number?,
+	read critMultiplier: (kind: string) -> number,
+	read strike: (input: Strike) -> StrikeResult,
+	read defend: (input: Defend) -> DefendResult,
+	read flatMiss: (key: string) -> boolean,
+}
+```
+
+### `core.combat.hits.hash`
+
+```luau
+function System.hash(key: string): number
+```
+
+### `core.combat.hits.rules`
+
+```luau
+function System.rules(config: Config): Rules
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+roll = roll
+skillCap = function skillCap(level: number?): number
+skill = function skill(stored: unknown, level: number?, favored: boolean): number
+missChance = function missChance(
+		attackerLevel: number,
+		defenderLevel: number,
+		current: number,
+		cap: number,
+		hitBonus: number?
+	): number
+skillUpChance = function skillUpChance(current: number, cap: number): number
+train = function train(current: number, cap: number, key: string): number?
+critMultiplier = function critMultiplier(kind: string): number
+strike = function strike(input: Strike): StrikeResult
+defend = function defend(input: Defend): DefendResult
+flatMiss = function flatMiss(key: string): boolean
+```
+
 ## `core.combat`
 
 [Source](../src/core/combat.luau)
@@ -5170,13 +5389,111 @@ resolve = function resolve(raw: unknown, observation: unknown): Transition<P>
 local Contact = require("./combat/contact")
 ```
 
+```luau
+local Hits = require("./combat/hits")
+```
+
+### `core.combat.HitsStream`
+
+```luau
+export type HitsStream = Hits.Stream
+```
+
+### `core.combat.HitsRoll`
+
+```luau
+export type HitsRoll = Hits.Roll
+```
+
+### `core.combat.HitsMiss`
+
+```luau
+export type HitsMiss = Hits.Miss
+```
+
+### `core.combat.HitsSkill`
+
+```luau
+export type HitsSkill = Hits.Skill
+```
+
+### `core.combat.HitsCrit`
+
+```luau
+export type HitsCrit = Hits.Crit
+```
+
+### `core.combat.HitsConfig`
+
+```luau
+export type HitsConfig = Hits.Config
+```
+
+### `core.combat.HitsStrikeKeys`
+
+```luau
+export type HitsStrikeKeys = Hits.StrikeKeys
+```
+
+### `core.combat.HitsStrike`
+
+```luau
+export type HitsStrike = Hits.Strike
+```
+
+### `core.combat.HitsStrikeOutcome`
+
+```luau
+export type HitsStrikeOutcome = Hits.StrikeOutcome
+```
+
+### `core.combat.HitsStrikeResult`
+
+```luau
+export type HitsStrikeResult = Hits.StrikeResult
+```
+
+### `core.combat.HitsDefendKeys`
+
+```luau
+export type HitsDefendKeys = Hits.DefendKeys
+```
+
+### `core.combat.HitsDefend`
+
+```luau
+export type HitsDefend = Hits.Defend
+```
+
+### `core.combat.HitsDefendOutcome`
+
+```luau
+export type HitsDefendOutcome = Hits.DefendOutcome
+```
+
+### `core.combat.HitsDefendResult`
+
+```luau
+export type HitsDefendResult = Hits.DefendResult
+```
+
+### `core.combat.HitsRules`
+
+```luau
+export type HitsRules = Hits.Rules
+```
+
 ### `core.combat.API`
 
 ```luau
-export type API = { read contact: typeof(Contact) }
+export type API = { read contact: typeof(Contact), read hits: typeof(Hits) }
 ```
 
 ### `core.combat.contact`
+
+Exported value; see its declaration in [source](../src/core/combat.luau).
+
+### `core.combat.hits`
 
 Exported value; see its declaration in [source](../src/core/combat.luau).
 
