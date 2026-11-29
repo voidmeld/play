@@ -7,6 +7,8 @@ release may change a public contract.
 
 - Add the `death` family: release timing and respawn choice, ally revive windows with ordered refusals,
   experience debt with echo settlement, and authored recovery places with faction forward posts.
+- Add `progression.hearth_host`: a bind and hearth coordinator over the hearth rules with durable travel
+  writes, rollback, cross-zone departure, lease-checked recovery and one request per subject at a time.
 - Add the `dialogue` family: conversation admission with configured service handoffs, a per-actor
   session coordinator with speaker reach, host offers and ordered refusals, and a one-send client
   choice sender.

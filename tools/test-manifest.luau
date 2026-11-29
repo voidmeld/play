@@ -53,6 +53,7 @@ return table.freeze {
 	"src/core/progression/consumables.verify.luau",
 	"src/core/progression/fingerprinted-transactions.verify.luau",
 	"src/core/progression/grants.verify.luau",
+	"src/core/progression/hearth-host.verify.luau",
 	"src/core/progression/hearth.verify.luau",
 	"src/core/progression/levels.verify.luau",
 	"src/core/progression/recovery.verify.luau",

@@ -1420,7 +1420,7 @@ Failed crafting spends nothing. Interrupted sessions cannot complete. Node claim
 
 ## progression
 
-Compose levels, talents, recovery, consumables, action bars, reputation, seasons and reward settlement.
+Compose levels, talents, recovery, bind and hearth, consumables, action bars, reputation, seasons and reward settlement.
 
 ### State shape
 
@@ -1436,6 +1436,7 @@ Types and configuration are exported from [src/core/progression.luau](../src/cor
 | [consumables](../src/core/progression/consumables.luau) | `activeStats`, `advance`, `begin`, `copy`, `create`, `eligibility`, `interrupt`, `interruptActor`, `item`, `register`, `registerAll` | `Buff`, `Item`, `Channel`, `ActiveBuff`, `State`, `Actor`, `ActorView`, `Mob`, `Config` |
 | [grants](../src/core/progression/grants.luau) | `compileProductionRegistry`, `forClass`, `gateFor`, `grantedIds`, `grants`, `indexOf`, `isGranted`, `problemsFor`, `problemsForClassSchema` | `Grant`, `GrantIndex`, `ProductionRegistry`, `ProductionRegistryResult`, `Config` |
 | [hearth](../src/core/progression/hearth.luau) | `arrived`, `bind`, `destination`, `hearth`, `homeZone`, `normalize` | `Destination`, `Bind`, `State`, `BoundState`, `Config` |
+| [hearth-host](../src/core/progression/hearth-host.luau) | `new`, `debounce`; hosts return `bind`, `hearth`, `resume`, `status`, `recover`, `forget` | `Point`, `Anchor`, `Observation`, `Status`, `Rules`, `Dependencies`, `Host` |
 | [levels](../src/core/progression/levels.luau) | `awardXp`, `levelForXp`, `levels`, `resolveLevel`, `rewardProjection`, `snapshotFromValues`, `validateCurve`, `xpBracket`, `xpForLevel` | `CurveRow`, `Curve`, `Config`, `Progression`, `Snapshot`, `RewardProjection` |
 | [recovery](../src/core/progression/recovery.luau) | `anchorPosition`, `anchoredLastPosition`, `decodeEcho`, `die`, `echoDistance`, `encodeEcho`, `lowHealth`, `recover`, `recovery`, `release` | `Point`, `Cost`, `Death`, `Position`, `AnchoredPosition`, `Config` |
 | [reputation](../src/core/progression/reputation.luau) | `apply`, `create`, `emptyState`, `pointsFor`, `projectEvent`, `projectLadder`, `projectState`, `rankFor`, `standings` | `EventKind`, `Event`, `State`, `ApplyResult`, `Ladder`, `Standing`, `Config` |
@@ -1483,6 +1484,16 @@ Exact signatures and returned operations are in the [signature appendix](#signat
 ### Required host operations
 
 Supply curves, class/resource/admission policy, catalogs, numeric/time bounds and pure account/profile projectors. Standing-credit coordinates injected authority/readiness/write callbacks.
+
+Use `hearth_host.new` to run bind and hearth for live players over the configured `hearth` rules. Supply
+subject, session context, saved record and body readers, `admit` for item or character refusals, `travel` and
+`withTravel` to read and replace the saved travel value, `update` and `save` for the durable write, `observe` for
+the body's position, life and combat state, optional `restriction` for game refusals such as instance exits,
+optional `departsFrom` for zones that may hearth across zones, `anchor`, `place` and `depart` for arrival and
+cross-zone travel, `clock`, optional `resumes` to accept a rejoined lease, and optional `notify` for player notices.
+Each request runs once per subject at a time; a failed save rolls the travel value back and a thrown host operation
+reports `request_failed`. Call `resume` after a cross-zone arrival, `recover` when a departure must be undone and
+`forget` when the subject leaves. See the [hearth host specification](../src/core/progression/hearth-host.verify.luau).
 
 Use `settlement.rewardQueue` when several participants earn a reward from one event.
 Stage every eligible member before draining. Call the supplied confirmation inside the accepted
@@ -13463,6 +13474,121 @@ compileProductionRegistry = function compileProductionRegistry(
 	): ProductionRegistryResult
 ```
 
+## `core.progression.hearth-host`
+
+[Source](../src/core/progression/hearth-host.luau)
+
+```luau
+local Hearth = require("./hearth")
+```
+
+### `core.progression.hearth-host.Point`
+
+```luau
+export type Point = { x: number, y: number, z: number }
+```
+
+### `core.progression.hearth-host.Anchor`
+
+```luau
+export type Anchor<F> = { position: Point, frame: F }
+```
+
+### `core.progression.hearth-host.Observation`
+
+```luau
+export type Observation = { position: Point?, alive: boolean, inCombat: boolean }
+```
+
+### `core.progression.hearth-host.Status`
+
+```luau
+export type Status = { bindName: string?, bindZoneId: string?, hearthReadyAt: number, returning: boolean }
+```
+
+### `core.progression.hearth-host.Rules`
+
+```luau
+export type Rules = {
+	read destination: (zoneId: unknown, npcId: unknown) -> Hearth.Destination?,
+	read homeZone: (faction: unknown) -> string?,
+	read normalize: (raw: unknown) -> Hearth.State,
+	read bind: (
+		state: unknown,
+		zoneId: unknown,
+		npcId: unknown,
+		distance: unknown,
+		alive: boolean
+	) -> (Hearth.BoundState?, string?),
+	read hearth: (state: unknown, now: unknown, alive: boolean, inCombat: boolean) -> (Hearth.BoundState?, string?),
+	read arrived: (state: unknown) -> Hearth.State,
+}
+```
+
+### `core.progression.hearth-host.Dependencies`
+
+```luau
+export type Dependencies<P, C, R, B, F, S> = {
+	rules: Rules,
+	present: (P) -> boolean,
+	context: (P) -> C?,
+	record: (C) -> R?,
+	body: (P) -> B?,
+	admit: (R) -> string?,
+	travel: (R) -> unknown,
+	withTravel: (R, unknown) -> R,
+	faction: (R) -> unknown,
+	update: (C, (R) -> R) -> (),
+	save: (C) -> boolean,
+	zoneId: () -> string,
+	observe: (P, B, zoneId: string) -> Observation?,
+	restriction: ((P, zoneId: string) -> string?)?,
+	departsFrom: ((zoneId: string) -> boolean)?,
+	anchor: (zoneId: string, npcId: string) -> Anchor<F>?,
+	place: (B, F) -> (),
+	depart: (P, zoneId: string) -> boolean,
+	clock: () -> number,
+	resumes: ((departed: C, current: C, snapshot: S) -> boolean)?,
+	notify: ((P, accepted: boolean, reason: string, remainingSec: number) -> ())?,
+}
+```
+
+### `core.progression.hearth-host.Host`
+
+```luau
+export type Host<P, S> = {
+	read bind: (P, npcId: unknown) -> (boolean, string),
+	read hearth: (P) -> (boolean, string),
+	read resume: (P) -> (boolean, string),
+	read status: (P) -> Status,
+	read recover: (P, snapshot: S?) -> (),
+	read forget: (P) -> (),
+}
+```
+
+### `core.progression.hearth-host.debounce`
+
+```luau
+function System.debounce<P>(intervalSec: number): (subject: P, now: number) -> boolean
+```
+
+### `core.progression.hearth-host.new`
+
+```luau
+function System.new<P, C, R, B, F, S>(deps: Dependencies<P, C, R, B, F, S>): Host<P, S>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+bind = function(subject: P, npcId: unknown): (boolean, string)
+hearth = function(subject: P): (boolean, string)
+resume = function(subject: P): (boolean, string)
+status = function status(subject: P): Status
+recover = function recover(subject: P, snapshot: S?)
+forget = function(subject: P)
+```
+
 ## `core.progression.hearth`
 
 [Source](../src/core/progression/hearth.luau)
@@ -14510,6 +14636,10 @@ local Hearth = require("./progression/hearth")
 ```
 
 ```luau
+local HearthHost = require("./progression/hearth-host")
+```
+
+```luau
 local Levels = require("./progression/levels")
 ```
 
@@ -14715,6 +14845,48 @@ export type HearthBoundState = Hearth.BoundState
 
 ```luau
 export type HearthConfig = Hearth.Config
+```
+
+### `core.progression.HearthHostPoint`
+
+```luau
+export type HearthHostPoint = HearthHost.Point
+```
+
+### `core.progression.HearthHostAnchor`
+
+```luau
+export type HearthHostAnchor<F> = HearthHost.Anchor<F>
+```
+
+### `core.progression.HearthHostObservation`
+
+```luau
+export type HearthHostObservation = HearthHost.Observation
+```
+
+### `core.progression.HearthHostStatus`
+
+```luau
+export type HearthHostStatus = HearthHost.Status
+```
+
+### `core.progression.HearthHostRules`
+
+```luau
+export type HearthHostRules = HearthHost.Rules
+```
+
+### `core.progression.HearthHostDependencies`
+
+```luau
+export type HearthHostDependencies<P, C, R, B, F, S> = HearthHost.Dependencies<P, C, R, B, F, S>
+```
+
+### `core.progression.HearthHostHost`
+
+```luau
+export type HearthHostHost<P, S> = HearthHost.Host<P, S>
 ```
 
 ### `core.progression.LevelsCurveRow`
@@ -15086,6 +15258,7 @@ export type API = {
 	read grants: typeof(Grants),
 	read fingerprinted_transactions: typeof(FingerprintedTransactions),
 	read hearth: typeof(Hearth),
+	read hearth_host: typeof(HearthHost),
 	read levels: typeof(Levels),
 	read recovery: typeof(Recovery),
 	read reputation: typeof(Reputation),
@@ -15116,6 +15289,10 @@ Exported value; see its declaration in [source](../src/core/progression.luau).
 Exported value; see its declaration in [source](../src/core/progression.luau).
 
 ### `core.progression.hearth`
+
+Exported value; see its declaration in [source](../src/core/progression.luau).
+
+### `core.progression.hearth_host`
 
 Exported value; see its declaration in [source](../src/core/progression.luau).
 
