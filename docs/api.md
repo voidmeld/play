@@ -2260,7 +2260,8 @@ Refused or throwing attempts roll back. Stale external results are disposed. Slo
 
 Settle authoritative profile inventory against a shared guild bank with durable holds and receipts.
 Import [roblox/guild-bank](../src/roblox/guild-bank.luau), configure profile/ledger projections
-and limits, then call `mount(dependencies)`.
+and limits, then call `mount(dependencies)`. Call `bankLedger(core, dependencies)` to bind each
+guild's bank to one atomic store.
 
 ### State shape
 
@@ -2283,6 +2284,11 @@ The final callback acceptance governs saving; a missing callback cannot authoriz
 Store replies must describe committed readback and distinguish uncertainty from definitive refusal.
 Keep catalogs, profile schema, storage scope, role policy, session authority and native UI in the game.
 
+`bankLedger(core, dependencies)` returns a `Bank` keeping one bank per fellowship under
+`keyFor(fellowshipId)` in the supplied atomic `Store`. `core` is the configured guild bank
+(`emptyState`, `projectState`, `apply`). Exact replays answer without writing, bank refusals are
+definitive, any storage failure is ambiguous, and an unreadable stored bank refuses as `bank_invalid`.
+
 ### Runnable example
 
 ```sh
@@ -2292,6 +2298,11 @@ lute run tools/gate.luau --file src/roblox/guild-bank.verify.luau
 The [executable fixture](../src/roblox/guild-bank.verify.luau) composes actual bank and profile
 ledger rules with neutral accounts. It checks deposits/claims, replay, member limits, lost replies,
 callback retries, missing callbacks and missing bank readback.
+The [durability fixture](../src/roblox/guild-bank-durability.verify.luau) mounts the host on a
+`bankLedger` over a faulting store. It restarts the server between deposit and withdrawal, loses
+withdrawal acknowledgements and deposit replies, races members for the last stock, rereads
+membership before every move, expires a departed member's receipt and settles a former guild's
+receipt once, checking that every unit is in a bag, a hold, the stock or an unclaimed receipt.
 
 ### Invariants
 
@@ -22925,6 +22936,50 @@ export type Config<P> = {
 
 ```luau
 export type API<P> = { read mount: (Dependencies<P>) -> (Handle?, string?) }
+```
+
+### `roblox.guild-bank.BankCore`
+
+```luau
+export type BankCore = {
+	read emptyState: (unknown) -> BankTypes.State?,
+	read projectState: (unknown) -> BankTypes.State?,
+	read apply: (unknown, unknown, unknown) -> BankTypes.Result,
+}
+```
+
+### `roblox.guild-bank.LedgerDependencies`
+
+```luau
+export type LedgerDependencies = {
+	read store: Records.Store,
+	read keyFor: (string) -> string,
+	read clock: () -> number,
+}
+```
+
+### `roblox.guild-bank.bankLedger`
+
+```luau
+function bankLedger(core: BankCore, deps: LedgerDependencies): (Bank?, string?)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+store = deps.store
+keyFor = deps.keyFor
+clock = deps.clock
+core = {
+			empty = function(fellowshipId: string): BankTypes.State?
+				return core.emptyState(fellowshipId)
+			end,
+			project = core.projectState,
+			apply = function(state: BankTypes.State, command: unknown, now: number): BankTypes.Result
+				return core.apply(state, command, now)
+			end,
+			invalid = "bank_invalid",
+		}
 ```
 
 ### `roblox.guild-bank.configure`

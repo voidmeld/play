@@ -5,6 +5,9 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.guild-bank` `bankLedger`: one atomic store per guild bank with exact replay and ambiguous storage
+  outcomes. A new guild bank durability spec covers restarts, lost acknowledgements and replies, racing members,
+  membership rereads, daily limits, receipt expiry and former-guild receipts with unit conservation.
 - Add `roblox.mail` `inbox` and `hub`: `inbox` binds envelopes and a bounded per-player index to one store with
   replay-safe reservations. `hub` gives each viewer a mailbox panel: rows for the current character with claim,
   reclaim, stored and days-left flags, character names, tradeable stacks, recipient lookup and the latest reply,
