@@ -16,6 +16,7 @@ The hand-written sections explain how to use those declarations.
 | Select and update a target | [Threat](#threat) |
 | Admit and recover transactions | [Trade](#trade), [mail](#mail) and [market](#market) |
 | Decode requests and apply state | [Inventory](#inventory), [progression](#progression) and [quest](#quest) |
+| Talk to NPCs and route their choices | [Dialogue](#dialogue) |
 | Divide rewards among nearby party members | [Party reward sharing](#party-reward-sharing) |
 | Select another area | [Area index](#area-index) |
 
@@ -679,6 +680,66 @@ This example exercises: projects a frozen recipe and rejects malformed authored 
 ### Invariants
 
 Malformed rows refuse. Accepted recipes are detached and frozen. Material requirements come from game data.
+
+## dialogue
+
+Admit NPC conversations, hold one open conversation per actor and route each choice to the host.
+
+### State shape
+
+`ConversationConversation` is the published conversation: title, body, choices, speaker `npcId`, optional
+`ConversationPage` rows, `ConversationRewards` with `ConversationRewardItem` rows, a trainer flag, a service
+handoff and a turn-in choice. `ConversationPageKind` separates story pages from task pages.
+`ConversationRequest` is a decoded client choice; `ConversationPoint` is a position for reach checks.
+`ConversationConfig` names the admitted service handoffs and the page, reward item, choice index and speaker ID
+limits; `ConversationRules` holds the configured `admit`, `choosable` and `request` operations.
+`SessionConfig` binds admission, speaker reach, an optional `prepare` hook that appends host offers, and an
+optional `changed` observer. `SessionSessions` is the coordinator. `SessionSelection` is either an accepted
+`SessionChoice` (conversation, index, the offer at that index and the opening `SessionToken`) or a
+`SessionRefusal`. `ChoiceSender` deduplicates client choice sends.
+
+Types and configuration are exported from [src/core/dialogue.luau](../src/core/dialogue.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [conversation](../src/core/dialogue/conversation.luau) | `rules`, `within`; rules return `admit`, `choosable`, `request` | `PageKind`, `Page`, `RewardItem`, `Rewards`, `Conversation`, `Request`, `Point`, `Config`, `Rules` |
+| [session](../src/core/dialogue/session.luau) | `new`; sessions return `open`, `refresh`, `close`, `current`, `speaker`, `token`, `offer`, `reachable`, `matches`, `select`, `sweep`, `active` | `Token`, `Refusal`, `Choice`, `Selection`, `Config`, `Sessions` |
+| [choice](../src/core/dialogue/choice.luau) | `once`; senders return `send`, `refused` | `Sender` |
+
+Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
+
+### Required host operations
+
+Supply the speaker reach test, for example `Conversation.within` against a prompt position and radius.
+Use `prepare` to append service and quest offers to the authored choices; the session returns the offer
+attached to a selected index and the host performs it. Use `changed` to replicate the open conversation.
+Call `sweep` on a heartbeat to close conversations whose speaker is out of reach, and `close` when the actor
+leaves. Decode remote choices with `request`, check `matches` against the open speaker, then `select`.
+Compare `token` before and after running an offer to learn whether the offer opened a new conversation.
+On the client, wrap the choice remote with `Choice.once` and call `refused` when the server refuses.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/core/dialogue/session.verify.luau --name "refuses selections in order of reach, open conversation and choice bounds"
+```
+
+The [executable specification](../src/core/dialogue/session.verify.luau) supplies complete configured inputs, fake host
+operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
+The [conversation specification](../src/core/dialogue/conversation.verify.luau) covers admission and request decoding;
+the [choice specification](../src/core/dialogue/choice.verify.luau) covers client deduplication.
+
+### Invariants
+
+Admission never trusts the wire: malformed required fields refuse the conversation, malformed optional rows are
+dropped, caps hold and counts round down. A service handoff outside the configured list refuses the conversation.
+Selections refuse in a fixed order: out of reach (which closes the session), no open conversation, then an
+invalid index. A conversation without a bound speaker has no reach limit. Each opening issues a new token;
+refresh keeps it. `changed` fires once per publish and once per close of an open session.
 
 ## effects
 
@@ -4784,6 +4845,367 @@ export type API = {
 ### `core.craft.recipes`
 
 Exported value; see its declaration in [source](../src/core/craft.luau).
+
+## `core.dialogue.choice`
+
+[Source](../src/core/dialogue/choice.luau)
+
+### `core.dialogue.choice.Sender`
+
+```luau
+export type Sender<P> = {
+	read send: (conversation: P, index: number) -> boolean,
+	read refused: () -> (),
+}
+```
+
+### `core.dialogue.choice.once`
+
+```luau
+function Choice.once<P>(fire: (P, number) -> ()): Sender<P>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+send = function(conversation: P, index: number): boolean
+refused = function()
+```
+
+## `core.dialogue.conversation`
+
+[Source](../src/core/dialogue/conversation.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.dialogue.conversation.PageKind`
+
+```luau
+export type PageKind = "story" | "tasks"
+```
+
+### `core.dialogue.conversation.Page`
+
+```luau
+export type Page = {
+	body: string,
+	kind: PageKind,
+	objectives: { string }?,
+}
+```
+
+### `core.dialogue.conversation.RewardItem`
+
+```luau
+export type RewardItem = { id: string, name: string, count: number, iconAssetId: number? }
+```
+
+### `core.dialogue.conversation.Rewards`
+
+```luau
+export type Rewards = { xp: number?, gold: number?, items: { RewardItem } }
+```
+
+### `core.dialogue.conversation.Conversation`
+
+```luau
+export type Conversation = {
+	title: string,
+	body: string,
+	choices: { string },
+	npcId: string,
+	audioAssetId: number?,
+	rewardText: string?,
+	trainer: boolean?,
+	service: string?,
+	turnInChoiceIndex: number?,
+	pages: { Page }?,
+	rewards: Rewards?,
+	rewardsGranted: boolean?,
+}
+```
+
+### `core.dialogue.conversation.Request`
+
+```luau
+export type Request =
+	{ read kind: "choice", read npcId: string, read index: number }
+	| { read kind: "refused", read npcId: unknown, read index: unknown }
+```
+
+### `core.dialogue.conversation.Point`
+
+```luau
+export type Point = { x: number, y: number, z: number }
+```
+
+### `core.dialogue.conversation.Config`
+
+```luau
+export type Config = {
+	services: { string }?,
+	maxPages: number?,
+	maxRewardItems: number?,
+	maxChoiceIndex: number?,
+	maxNpcIdLength: number?,
+}
+```
+
+### `core.dialogue.conversation.Rules`
+
+```luau
+export type Rules = {
+	read admit: (raw: unknown) -> Conversation?,
+	read choosable: (conversation: Conversation, index: unknown) -> boolean,
+	read request: (npcId: unknown, index: unknown) -> Request,
+}
+```
+
+### `core.dialogue.conversation.rules`
+
+```luau
+function Conversation.rules(config: Config?): Rules
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+admit = function admit(raw: unknown): Conversation?
+choosable = function choosable(conversation: Conversation, index: unknown): boolean
+request = function request(npcId: unknown, index: unknown): Request
+```
+
+### `core.dialogue.conversation.within`
+
+```luau
+function Conversation.within(actor: Point?, speaker: Point?, radius: number): boolean
+```
+
+## `core.dialogue.session`
+
+[Source](../src/core/dialogue/session.luau)
+
+```luau
+local Conversation = require("./conversation")
+```
+
+### `core.dialogue.session.Token`
+
+```luau
+export type Token = { read actor: unknown }
+```
+
+### `core.dialogue.session.Refusal`
+
+```luau
+export type Refusal = "out_of_range" | "no_active_dialogue" | "invalid_choice_index" | "npc_mismatch"
+```
+
+### `core.dialogue.session.Choice`
+
+```luau
+export type Choice<O> = {
+	read conversation: Conversation,
+	read index: number,
+	read offer: O?,
+	read token: Token,
+}
+```
+
+### `core.dialogue.session.Selection`
+
+```luau
+export type Selection<O> = { read ok: true, read choice: Choice<O> } | { read ok: false, read reason: Refusal }
+```
+
+### `core.dialogue.session.Config`
+
+```luau
+export type Config<A, S, O> = {
+	admit: (raw: unknown) -> Conversation?,
+	reach: (actor: A, speaker: S) -> boolean,
+	prepare: ((actor: A, conversation: Conversation) -> (Conversation, { [number]: O }?))?,
+	changed: ((actor: A, conversation: Conversation?) -> ())?,
+}
+```
+
+### `core.dialogue.session.Sessions`
+
+```luau
+export type Sessions<A, S, O> = {
+	read open: (actor: A, raw: unknown, speaker: S?) -> Conversation?,
+	read refresh: (actor: A, raw: unknown) -> (boolean, Refusal?),
+	read close: (actor: A) -> (),
+	read current: (actor: A) -> Conversation?,
+	read speaker: (actor: A) -> S?,
+	read token: (actor: A) -> Token?,
+	read offer: (actor: A, index: number) -> O?,
+	read reachable: (actor: A) -> boolean,
+	read matches: (actor: A, npcId: string) -> (boolean, Refusal?),
+	read select: (actor: A, index: unknown) -> Selection<O>,
+	read sweep: () -> { A },
+	read active: () -> { [A]: Conversation },
+}
+```
+
+### `core.dialogue.session.new`
+
+```luau
+function Session.new<A, S, O>(config: Config<A, S, O>): Sessions<A, S, O>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+open = function open(actor: A, raw: unknown, speaker: S?): Conversation?
+refresh = function refresh(actor: A, raw: unknown): (boolean, Refusal?)
+close = function close(actor: A)
+current = function current(actor: A): Conversation?
+speaker = function speaker(actor: A): S?
+token = function token(actor: A): Token?
+offer = function offer(actor: A, index: number): O?
+reachable = function reachable(actor: A): boolean
+matches = function matches(actor: A, npcId: string): (boolean, Refusal?)
+select = function select(actor: A, index: unknown): Selection<O>
+sweep = function sweep(): { A }
+active = function active(): { [A]: Conversation }
+```
+
+## `core.dialogue`
+
+[Source](../src/core/dialogue.luau)
+
+```luau
+local Choice = require("./dialogue/choice")
+```
+
+```luau
+local Conversation = require("./dialogue/conversation")
+```
+
+```luau
+local Session = require("./dialogue/session")
+```
+
+### `core.dialogue.ChoiceSender`
+
+```luau
+export type ChoiceSender<P> = Choice.Sender<P>
+```
+
+### `core.dialogue.ConversationPageKind`
+
+```luau
+export type ConversationPageKind = Conversation.PageKind
+```
+
+### `core.dialogue.ConversationPage`
+
+```luau
+export type ConversationPage = Conversation.Page
+```
+
+### `core.dialogue.ConversationRewardItem`
+
+```luau
+export type ConversationRewardItem = Conversation.RewardItem
+```
+
+### `core.dialogue.ConversationRewards`
+
+```luau
+export type ConversationRewards = Conversation.Rewards
+```
+
+### `core.dialogue.ConversationConversation`
+
+```luau
+export type ConversationConversation = Conversation.Conversation
+```
+
+### `core.dialogue.ConversationRequest`
+
+```luau
+export type ConversationRequest = Conversation.Request
+```
+
+### `core.dialogue.ConversationPoint`
+
+```luau
+export type ConversationPoint = Conversation.Point
+```
+
+### `core.dialogue.ConversationConfig`
+
+```luau
+export type ConversationConfig = Conversation.Config
+```
+
+### `core.dialogue.ConversationRules`
+
+```luau
+export type ConversationRules = Conversation.Rules
+```
+
+### `core.dialogue.SessionToken`
+
+```luau
+export type SessionToken = Session.Token
+```
+
+### `core.dialogue.SessionRefusal`
+
+```luau
+export type SessionRefusal = Session.Refusal
+```
+
+### `core.dialogue.SessionChoice`
+
+```luau
+export type SessionChoice<O> = Session.Choice<O>
+```
+
+### `core.dialogue.SessionSelection`
+
+```luau
+export type SessionSelection<O> = Session.Selection<O>
+```
+
+### `core.dialogue.SessionConfig`
+
+```luau
+export type SessionConfig<A, S, O> = Session.Config<A, S, O>
+```
+
+### `core.dialogue.SessionSessions`
+
+```luau
+export type SessionSessions<A, S, O> = Session.Sessions<A, S, O>
+```
+
+### `core.dialogue.API`
+
+```luau
+export type API = {
+	read choice: typeof(Choice),
+	read conversation: typeof(Conversation),
+	read session: typeof(Session),
+}
+```
+
+### `core.dialogue.choice`
+
+Exported value; see its declaration in [source](../src/core/dialogue.luau).
+
+### `core.dialogue.conversation`
+
+Exported value; see its declaration in [source](../src/core/dialogue.luau).
+
+### `core.dialogue.session`
+
+Exported value; see its declaration in [source](../src/core/dialogue.luau).
 
 ## `core.effects.timed`
 

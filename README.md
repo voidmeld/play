@@ -3,7 +3,7 @@
 Reusable MMORPG game systems for Roblox, written in strict Luau.
 
 Play is the gameplay layer under a persistent-world game: quests, inventory and equipment,
-loot, trade, mail, an auction market, a bank, guilds and parties, levels and talents,
+loot, trade, mail, an auction market, a bank, guilds and parties, NPC dialogue, levels and talents,
 professions and crafting, threat and targeting, combat effects, chat, the world map,
 and the persistence that keeps all of it safe across servers. Every rule is a pure Luau
 function with no engine dependency, so it runs and is tested without Roblox Studio.
@@ -39,6 +39,7 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | Combat | Threat tables and contribution, cast queues, contact resolution, timed effects, crowd control with diminishing returns | [`threat`](docs/api.md#threat), [`cast`](docs/api.md#cast), [`combat`](docs/api.md#combat), [`effects`](docs/api.md#effects), [`control`](docs/api.md#control) |
 | Social | Groups, parties, proximity-based XP and contribution sharing, fellowships, warbands, formations, membership, guild bank, guild home, guild ledger, allies, notes, chronicle | [`social`](docs/api.md#social) |
 | Communication | Chat channels, scheduled world events with watches | [`chat`](docs/api.md#chat), [`events`](docs/api.md#events) |
+| Dialogue | NPC conversations with pages and rewards, per-actor sessions with speaker reach, host offers for services and quests, one-send client choices | [`dialogue`](docs/api.md#dialogue) |
 | World | Map geometry, coordinates, exploration, viewports and map updates | [`map`](docs/api.md#map) |
 | Networking | Rate limits, bounded payload graphs, aggregate remote admission with handler lanes and deduplicated refusal notices | [`net`](docs/api.md#net), [`remote-admission`](docs/api.md#roblox-remote-admission) |
 | Persistence | Profile sessions, session locks, record stores, store hosts, generic typed event logs, durable profile transactions with conditional rollback | [`persistence`](docs/api.md#persistence), [`event-log`](docs/api.md#kernel-event-log), [`profile-transaction`](docs/api.md#roblox-profile-transaction) |
