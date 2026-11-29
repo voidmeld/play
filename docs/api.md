@@ -1066,6 +1066,7 @@ Types and configuration are exported from [src/core/identity.luau](../src/core/i
 | [policy](../src/core/identity/policy.luau) |  | `Policy` |
 | [retirement](../src/core/identity/retirement.luau) | `create`, `view`, `decide` | `Config`, `API`, `View`, `Decision`, `Deletion`, `Retirement` |
 | [roster](../src/core/identity/roster.luau) | `add`, `create`, `markDeparted`, `markLevel`, `markPlayed`, `realmCards`, `remove`, `removeStored`, `validate`, `validateStored` | `CharacterIdentity`, `Roster` |
+| [roster-selection](../src/core/identity/roster-selection.luau) | `create`, `initial`, `load`, `select`, `revalidateSelected`, `opening`, `owned` | `AccountKernel`, `Kernel`, `API`, `State`, `Ready`, `Chosen`, `Refused`, `Projection`, `Intent`, `Opening`, `Selected`, `StarterProfile`, `CharacterIdentity` |
 | [routing](../src/core/identity/routing.luau) | `create`, `projectPolicy`, `decide`, `refuse`, `accept`, `boundPlaceIds` | `Config`, `API`, `Policy`, `Binding`, `PlaceBinding`, `Budget`, `Handoff`, `DestinationProjection`, `RefusalRow`, `Session`, `Character`, `Request`, `Route`, `Refusal`, `Decision`, `Arrival` |
 
 Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
@@ -1073,6 +1074,14 @@ Exact signatures and returned operations are in the [signature appendix](#signat
 ### Required host operations
 
 Supply `policy.Policy`, pure extension projectors and identity/key/destination validation. Apply transaction plans through ordered durable operations and return actual readbacks.
+
+`roster-selection.create(policy, accounts)` is the default `selection` port of the
+[roster lobby](#roblox-roster-lobby). `load` projects a settled account into frozen card lists for every realm in
+`policy.realms`, `select` admits only a frozen pick of a currently owned character at the projected revision
+(refusing `revision_stale`, `intent_stale`, `character_unowned`, `aggregate_unsettled` and malformed or
+expanded intents), `revalidateSelected` confirms a frozen starter profile still matches the pick before
+departure, `opening` chooses the most recently played character or the create affordance, and `owned`
+answers ownership for a settled account. It reads back only exact frozen states it could have produced.
 
 [Route admission](api.md#route-admission) covers configured destination bindings, request/held-session
 fencing, attempt/deadline budgets and arrival source checks. It has no native service dependency.
@@ -2187,6 +2196,71 @@ direct launch channels.
 - Every holding is released before a teleport, and a lease is kept when the profile save before it fails.
 - A teleport failure is honoured only for the carrier the lobby issued.
 - A failed send is never counted as delivered.
+
+## roblox-roster-lobby-assembly
+
+Bind the persistence half of a [roster lobby](#roblox-roster-lobby) in one call. Import
+[roblox/roster-lobby-assembly](../src/roblox/roster-lobby-assembly.luau) and call `assemble(config)` with your account
+repository, one atomic store for lease records, tombstones and profiles, the character lease store and record
+kernels, your profile admission, creation and deletion factories, and the roster kernel. It returns the lobby's
+`accounts` and `admission` ports, the creation `submit`, and the deletion `recent`, `delete` and `restore`
+operations, so your game writes only its wire format, catalogs, destinations, channels and telemetry. The assembly
+is generic over the account extension, the creation selection and your profile shape.
+
+### State shape
+
+The assembly keeps no state of its own. Character leases live under `keys.lease(characterId)` and the tombstone
+ledger under `keys.tombstone(userId)` in `store`; profiles are read and created through `records` (default
+`store`) under `profiles.key(characterId)`. Identities it mints are `character:<guid>` with operation
+`create:<guid>` for creation, `delete:<guid>` for a player's deletion and `<retirement.prefix><guid>` for a
+catalog retirement.
+
+### Operations and host requirements
+
+- `assemble(config)` returns the assembly, or `nil` and the reason a factory gave (`character`, `authorship`,
+  `deletion_persistence`, `deletion_authority`, `retirement_authority` when it gave none).
+- `admission.admit` runs your profile admission over leases taken for `leaseSeconds`. A lapsed lease is kept while
+  `profiles.live(record, now)` says its holder's profile session is live and taken over once it is not; an
+  unreadable profile counts as live. An unexpired lease is taken over only when its arrival has settled:
+  the lease names an arrival by its own session and `profiles.arrived(record, userId, characterId,
+  acquisitionId)` confirms the stored profile committed that arrival and holds no session. `leaseHeldSeconds`
+  answers the time left on a held lease for the client's retry hint.
+- A profile read failure answers `store_failure`, never `not_found`, so admission never seeds over an
+  unreadable profile. A create writes only into an empty key.
+- `accounts.load` runs the retirement loader when `retirement` is configured. `accounts.acknowledgeRetirement`
+  clears the account's `retirementNotice` with one revision-checked compare and swap.
+- `retiring(deps)` is the retirement loader on its own: before the roster is read it retires every character
+  whose `retirement.retiredId(card)` names content you stopped offering, through a deletion sealed by
+  `retirement.prefix`, and resumes a stranded retirement from its tombstone. A refused retirement keeps the
+  roster readable with the deletion view settled and reports `retirement.refused`; each completed one reports
+  `retirement.retired` once. It answers `retirement_incomplete` after `accountLimit + 1` passes.
+- `deletion.recent` lists recently deleted characters with only `characterId`, `displayName`, `realmId`, `level`
+  and `daysRemaining`; sealed retirements stay hidden.
+- `destinations(config)` returns the lobby's `destinations` port over your destination rows, a
+  `resolve(selected, unlockIds, destinationId)` check and a `homeZone(profile)` reader. A never-departed
+  character goes where it asked; a returning one goes back to its saved door when it still resolves, else to
+  the starter in its profile's home zone, else to the first starter that resolves. An unlock is offered only for
+  the door the character last left through. `chooseDestination` exposes the same choice directly.
+
+Keep store names, key scoping, profile schemas, catalogs and the retired-content rule in the game.
+
+### Runnable example
+
+```sh
+lute run tools/gate.luau --file src/roblox/roster-lobby-assembly.verify.luau
+```
+
+The [executable fixture](../src/roblox/roster-lobby-assembly.verify.luau) assembles the neutral
+[account fixture](../tools/fixtures/character-accounts.luau) over one in-memory store. It admits and seeds a
+committed character, keeps and takes over lapsed and arrived leases, refuses unreadable profiles, acknowledges a
+retirement notice, retires and refuses retirements, deletes and restores, chooses destinations and names the
+collaborator that could not be assembled.
+
+### Invariants
+
+- A lease held by a live session, or by an arrival not yet settled into the profile, is never taken over.
+- An unreadable profile is never replaced by a seeded one.
+- A retired character leaves the roster only through a sealed, tombstoned deletion.
 
 ## roblox-chat
 
@@ -4551,6 +4625,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-character-profile-admission | [Contract](#roblox-character-profile-admission) |
 | roblox-character-deletion | [Contract](#roblox-character-deletion) |
 | roblox-roster-lobby | [Contract](#roblox-roster-lobby) |
+| roblox-roster-lobby-assembly | [Contract](#roblox-roster-lobby-assembly) |
 | roblox-chat | [Contract](#roblox-chat) |
 | roblox-consumables | [Contract](#roblox-consumables) |
 | roblox-contact-markers | [Contract](#roblox-contact-markers) |
@@ -8727,6 +8802,142 @@ view = function Plan.view(raw: unknown): (View?, string?)
 decide = function Plan.decide(raw: unknown): Decision
 ```
 
+## `core.identity.roster-selection`
+
+[Source](../src/core/identity/roster-selection.luau)
+
+```luau
+local Account = require("./account")
+```
+
+```luau
+local Policy = require("./policy")
+```
+
+```luau
+local Roster = require("./roster")
+```
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.identity.roster-selection.CharacterIdentity`
+
+```luau
+export type CharacterIdentity = Roster.CharacterIdentity
+```
+
+### `core.identity.roster-selection.Projection`
+
+```luau
+export type Projection = {
+	schemaVersion: number,
+	userId: number,
+	accountRevision: number,
+	realms: { [string]: { CharacterIdentity } },
+}
+```
+
+### `core.identity.roster-selection.Intent`
+
+```luau
+export type Intent = { kind: "select_character", accountRevision: number, characterId: string }
+```
+
+### `core.identity.roster-selection.Opening`
+
+```luau
+export type Opening = { kind: "create", characterId: false } | { kind: "character", characterId: string }
+```
+
+### `core.identity.roster-selection.StarterProfile`
+
+```luau
+export type StarterProfile = { characterId: string, realmId: string, level: number }
+```
+
+### `core.identity.roster-selection.Selected`
+
+```luau
+export type Selected = { read userId: number, read accountRevision: number, read characterId: string }
+```
+
+### `core.identity.roster-selection.Ready`
+
+```luau
+export type Ready = { phase: "ready", projection: Projection }
+```
+
+### `core.identity.roster-selection.Chosen`
+
+```luau
+export type Chosen = { read phase: "selected", read selection: Selected }
+```
+
+### `core.identity.roster-selection.Refused`
+
+```luau
+export type Refused = { phase: "refused", reason: string }
+```
+
+### `core.identity.roster-selection.State`
+
+```luau
+export type State = { phase: "unloaded" } | Ready | Chosen | Refused
+```
+
+### `core.identity.roster-selection.AccountKernel`
+
+```luau
+export type AccountKernel<E> = { read validate: (unknown) -> Account.Account<E>? }
+```
+
+### `core.identity.roster-selection.Kernel`
+
+```luau
+export type Kernel = {
+	read initial: () -> State,
+	read load: (unknown, unknown, unknown) -> State,
+	read select: (unknown, unknown, unknown, unknown) -> State,
+	read revalidateSelected: (unknown, unknown, unknown, unknown) -> StarterProfile?,
+	read opening: (unknown) -> Opening?,
+	read owned: (unknown, unknown, unknown) -> boolean,
+	read SCHEMA_VERSION: number,
+	read REALMS: { string },
+}
+```
+
+### `core.identity.roster-selection.API`
+
+```luau
+export type API = { read create: typeof(create) }
+```
+
+### `core.identity.roster-selection.create`
+
+```luau
+function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Kernel
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+initial = function initial(): State
+load = function load(raw: unknown, rawAccount: unknown, userId: unknown): State
+select = function select(raw: unknown, rawAccount: unknown, userId: unknown, rawIntent: unknown): State
+revalidateSelected = function revalidateSelected(
+		raw: unknown,
+		rawAccount: unknown,
+		userId: unknown,
+		rawStarter: unknown
+	): StarterProfile?
+opening = function opening(raw: unknown): Opening?
+owned = function owned(rawAccount: unknown, userId: unknown, rawId: unknown): boolean
+SCHEMA_VERSION = SCHEMA_VERSION
+REALMS = realmIds
+```
+
 ## `core.identity.roster`
 
 [Source](../src/core/identity/roster.luau)
@@ -9081,6 +9292,10 @@ local Roster = require("./identity/roster")
 ```
 
 ```luau
+local RosterSelection = require("./identity/roster-selection")
+```
+
+```luau
 local Routing = require("./identity/routing")
 ```
 
@@ -9408,6 +9623,84 @@ export type RosterCharacterIdentity = Roster.CharacterIdentity
 export type RosterRoster = Roster.Roster
 ```
 
+### `core.identity.RosterSelectionCharacterIdentity`
+
+```luau
+export type RosterSelectionCharacterIdentity = RosterSelection.CharacterIdentity
+```
+
+### `core.identity.RosterSelectionProjection`
+
+```luau
+export type RosterSelectionProjection = RosterSelection.Projection
+```
+
+### `core.identity.RosterSelectionIntent`
+
+```luau
+export type RosterSelectionIntent = RosterSelection.Intent
+```
+
+### `core.identity.RosterSelectionOpening`
+
+```luau
+export type RosterSelectionOpening = RosterSelection.Opening
+```
+
+### `core.identity.RosterSelectionStarterProfile`
+
+```luau
+export type RosterSelectionStarterProfile = RosterSelection.StarterProfile
+```
+
+### `core.identity.RosterSelectionSelected`
+
+```luau
+export type RosterSelectionSelected = RosterSelection.Selected
+```
+
+### `core.identity.RosterSelectionReady`
+
+```luau
+export type RosterSelectionReady = RosterSelection.Ready
+```
+
+### `core.identity.RosterSelectionChosen`
+
+```luau
+export type RosterSelectionChosen = RosterSelection.Chosen
+```
+
+### `core.identity.RosterSelectionRefused`
+
+```luau
+export type RosterSelectionRefused = RosterSelection.Refused
+```
+
+### `core.identity.RosterSelectionState`
+
+```luau
+export type RosterSelectionState = RosterSelection.State
+```
+
+### `core.identity.RosterSelectionAccountKernel`
+
+```luau
+export type RosterSelectionAccountKernel<E> = RosterSelection.AccountKernel<E>
+```
+
+### `core.identity.RosterSelectionKernel`
+
+```luau
+export type RosterSelectionKernel = RosterSelection.Kernel
+```
+
+### `core.identity.RosterSelectionAPI`
+
+```luau
+export type RosterSelectionAPI = RosterSelection.API
+```
+
 ### `core.identity.RoutingDestinationProjection`
 
 ```luau
@@ -9520,6 +9813,7 @@ export type API = {
 	read policy: typeof(Policy),
 	read retirement: typeof(Retirement),
 	read roster: typeof(Roster),
+	read roster_selection: typeof(RosterSelection),
 	read routing: typeof(Routing),
 }
 ```
@@ -9569,6 +9863,10 @@ Exported value; see its declaration in [source](../src/core/identity.luau).
 Exported value; see its declaration in [source](../src/core/identity.luau).
 
 ### `core.identity.roster`
+
+Exported value; see its declaration in [source](../src/core/identity.luau).
+
+### `core.identity.roster_selection`
 
 Exported value; see its declaration in [source](../src/core/identity.luau).
 
@@ -26747,6 +27045,247 @@ Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
 serve = function serve(name: string, event: Event, handler: Handler, options: Options?): () -> ()
+```
+
+## `roblox.roster-lobby-assembly`
+
+[Source](../src/roblox/roster-lobby-assembly.luau)
+
+```luau
+local Account = require("../core/identity/account")
+```
+
+```luau
+local CharacterLease = require("../core/identity/character-lease")
+```
+
+```luau
+local Creation = require("./character-creation")
+```
+
+```luau
+local Deletion = require("./character-deletion")
+```
+
+```luau
+local LeaseStore = require("../core/identity/character-lease-store")
+```
+
+```luau
+local Lobby = require("./roster-lobby")
+```
+
+```luau
+local ProfileAdmission = require("./character-profile-admission")
+```
+
+```luau
+local Result = require("../kernel/result")
+```
+
+```luau
+local Roster = require("../core/identity/roster")
+```
+
+```luau
+local Routing = require("../core/identity/routing")
+```
+
+```luau
+local Store = require("../kernel/store")
+```
+
+```luau
+local Value = require("../kernel/value")
+```
+
+### `roblox.roster-lobby-assembly.Loaded`
+
+```luau
+export type Loaded<T> = { read ok: boolean, read value: T?, read reason: string? }
+```
+
+### `roblox.roster-lobby-assembly.Keys`
+
+```luau
+export type Keys = {
+	read lease: (string) -> string,
+	read tombstone: (number) -> string,
+}
+```
+
+### `roblox.roster-lobby-assembly.Profiles`
+
+```luau
+export type Profiles = {
+	read key: (string) -> string?,
+	read live: (unknown, number) -> boolean,
+	read arrived: (unknown, number, string, string) -> boolean,
+}
+```
+
+### `roblox.roster-lobby-assembly.AdmitterPorts`
+
+```luau
+export type AdmitterPorts<F> = {
+	read loadAccount: (number) -> unknown,
+	read acquireLease: (number, string, string, string) -> Loaded<Lobby.Lease>,
+	read releaseLease: (number, string, string, string, number) -> Loaded<unknown>,
+	read readProfile: (ProfileAdmission.Context) -> Loaded<unknown>,
+	read createProfile: (ProfileAdmission.Context, F) -> Loaded<unknown>,
+	read clock: () -> number,
+}
+```
+
+### `roblox.roster-lobby-assembly.RosterKernel`
+
+```luau
+export type RosterKernel = {
+	read validate: (unknown) -> Roster.Roster,
+	read ACCOUNT_LIMIT: number,
+	read REALM_LIMIT: number,
+}
+```
+
+### `roblox.roster-lobby-assembly.Retirement`
+
+```luau
+export type Retirement = {
+	read prefix: string,
+	read retiredId: (Roster.CharacterIdentity) -> string?,
+	read refused: ((number, string, string) -> ())?,
+	read retired: ((number, string, string) -> ())?,
+}
+```
+
+### `roblox.roster-lobby-assembly.RetiringDependencies`
+
+```luau
+export type RetiringDependencies<E> = {
+	read loadAccount: (unknown) -> Result.Result<Account.Account<E>>,
+	read submit: (unknown, unknown) -> Deletion.SubmitResult,
+	read tombstoneFor: (unknown, unknown) -> Deletion.TombstoneResult,
+	read accountLimit: number,
+	read retirement: Retirement,
+}
+```
+
+### `roblox.roster-lobby-assembly.Destinations`
+
+```luau
+export type Destinations = {
+	read destinations: { Routing.DestinationProjection },
+	read resolve: (Lobby.Selected, { string }, string) -> unknown,
+	read homeZone: (unknown) -> string?,
+}
+```
+
+### `roblox.roster-lobby-assembly.Config`
+
+```luau
+export type Config<E, S, F> = {
+	read repository: Creation.Repository<E>,
+	read store: Store.Port,
+	read records: Store.Port?,
+	read keys: Keys,
+	read leases: LeaseStore.API,
+	read leaseRecord: CharacterLease.API,
+	read leaseSeconds: number,
+	read profiles: Profiles,
+	read admitter: (AdmitterPorts<F>) -> ProfileAdmission.Admit<F>?,
+	read creation: (Creation.AuthorityDependencies<E>) -> (Creation.Authority<S>?, string?),
+	read approveName: (number, string) -> (boolean, string?),
+	read persistence: (Deletion.PersistenceDependencies) -> (Deletion.Persistence?, string?),
+	read deletion: (Deletion.AuthorityDependencies<E>) -> (Deletion.Authority?, string?),
+	read retirement: Retirement?,
+	read roster: RosterKernel,
+	read guid: () -> string,
+	read clock: () -> number,
+}
+```
+
+### `roblox.roster-lobby-assembly.Listed`
+
+```luau
+export type Listed = {
+	read characterId: string,
+	read displayName: string,
+	read realmId: string,
+	read level: number,
+	read daysRemaining: number,
+}
+```
+
+### `roblox.roster-lobby-assembly.Deleting`
+
+```luau
+export type Deleting = {
+	read recent: (number) -> { unknown }?,
+	read delete: (number, string) -> unknown,
+	read restore: (number, string) -> unknown,
+}
+```
+
+### `roblox.roster-lobby-assembly.Assembly`
+
+```luau
+export type Assembly<E, S, F> = {
+	read accounts: Lobby.Accounts<Account.Account<E>>,
+	read admission: Lobby.Admission<Account.Account<E>>,
+	read submit: (number, unknown) -> Creation.Outcome<S>,
+	read deletion: Deleting,
+	read admit: ProfileAdmission.Admit<F>,
+	read persistence: Deletion.Persistence,
+	read loadAccount: (number) -> Loaded<Account.Account<E>>,
+}
+```
+
+### `roblox.roster-lobby-assembly.API`
+
+```luau
+export type API = {
+	read assemble: typeof(assemble),
+	read retiring: typeof(retiring),
+	read destinations: typeof(destinations),
+	read chooseDestination: typeof(chooseDestination),
+}
+```
+
+### `roblox.roster-lobby-assembly.assemble`
+
+```luau
+function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, string?)
+```
+
+### `roblox.roster-lobby-assembly.chooseDestination`
+
+```luau
+function chooseDestination(
+	config: Destinations,
+	selected: Lobby.Selected,
+	saved: string | false | nil,
+	profile: unknown,
+	requested: string
+): string?
+```
+
+### `roblox.roster-lobby-assembly.destinations`
+
+```luau
+function destinations(config: Destinations): Lobby.Destinations
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+choose = function(selected: Lobby.Selected, card: Lobby.Card?, profile: unknown, requested: string): string?
+resolve = function(selected: Lobby.Selected, card: Lobby.Card?, destinationId: string): unknown
+```
+
+### `roblox.roster-lobby-assembly.retiring`
+
+```luau
+function retiring<E>(deps: RetiringDependencies<E>): (number) -> Result.Result<Account.Account<E>>
 ```
 
 ## `roblox.roster-lobby`

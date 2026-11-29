@@ -5,6 +5,16 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.roster-lobby-assembly`: bind the persistence half of a roster lobby in one call. `assemble(config)`
+  returns the lobby's `accounts` and `admission` ports, creation `submit` and deletion operations over one atomic
+  store, taking over a lapsed lease only once its holder's profile session ends and an unexpired lease only once
+  its arrival has settled into the profile, never seeding over an unreadable profile, and acknowledging
+  retirement notices with one revision-checked write. `retiring(deps)` retires characters whose content the game
+  stopped offering through sealed, tombstoned deletions before the roster is read, and `destinations(config)`
+  returns characters to their saved door, their home starter or the first starter.
+- Add `identity.roster-selection`: the default selection port of the roster lobby. It projects a settled account
+  into frozen per-realm card lists, admits only a frozen pick of an owned character at the projected revision,
+  revalidates the pick before departure and opens on the most recently played character.
 - Add `roblox.roster-lobby`: a character lobby host that projects rosters, admits one pick by holding lease,
   profile, session and receipt in order, creates and deletes characters, and routes the admitted character through
   identity routing with an optional server reservation, releasing every holding before the teleport. It is
