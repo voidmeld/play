@@ -38,6 +38,8 @@ type Overrides = {
 	deletionOutcome: unknown?,
 	send: ((string, Player, unknown) -> ())?,
 	unbound: boolean?,
+	sessionRelease: (() -> boolean)?,
+	onLoad: (() -> ())?,
 	serveDeletion: ((Lobby.Handler<Player>) -> Lobby.Subscription)?,
 }
 
@@ -250,6 +252,9 @@ local function lobby(overrides: Overrides?)
 		},
 		accounts = {
 			load = function(userId: number): Lobby.Loaded<State>
+				if values.onLoad ~= nil then
+					values.onLoad()
+				end
 				local read = world.repository.loadAccount(userId)
 				return if read.ok then { ok = true, value = read.value } else { ok = false, reason = read.reason }
 			end,
@@ -307,6 +312,9 @@ local function lobby(overrides: Overrides?)
 				return true, nil
 			end,
 			release = function(player: Player): boolean
+				if values.sessionRelease ~= nil and not values.sessionRelease() then
+					return false
+				end
 				sessions[player] = nil
 				table.insert(trace, "session_release")
 				return true
@@ -1087,6 +1095,183 @@ return function(suite: Verify.Harness)
 			expect(scene.leases[FIRST]):toBeNil()
 			expect(scene.marks[player]):toBe("awaiting_selection")
 			expect(select(scene, player, FIRST).kind):toBe("accepted")
+		end)
+
+		it("lets the next pick succeed after a pick refused for a held lease", function()
+			local scene = lobby()
+			scene.world.commit(101, FIRST, "Example One")
+			scene.world.commit(101, SECOND, "Example Two")
+			local player = join(scene, 101)
+			project(scene, player)
+			scene.leases[FIRST] = true
+			expect(select(scene, player, FIRST).reason):toBe("selection_lease_held")
+			expect(select(scene, player, SECOND).kind):toBe("accepted")
+		end)
+
+		it("accepts a retry sent from inside the refusal of a failed receipt", function()
+			local failures = 1
+			local retried = false
+			local scene: Scene
+			scene = lobby({
+				receipt = function(_player: Player, receipt: Lobby.Receipt?): boolean
+					if receipt ~= nil and failures > 0 then
+						failures -= 1
+						return false
+					end
+					return true
+				end,
+				send = function(channel: string, player: Player, payload: unknown)
+					local fields = Value.raw(payload)
+					if channel == "selection" and fields ~= nil and fields.kind == "refused" and not retried then
+						retried = true
+						expect(scene.marks[player]):toBe("awaiting_selection")
+						expect(scene.leases[FIRST]):toBeNil()
+						select(scene, player, FIRST)
+					end
+				end,
+			})
+			scene.world.commit(101, FIRST, "Example One")
+			local player = join(scene, 101)
+			project(scene, player)
+			select(scene, player, FIRST)
+			expect(retried):toBe(true)
+			expect(scene.marks[player]):toBe("admitted")
+			expect(assert(scene.receipts[player]).characterId):toBe(FIRST)
+		end)
+
+		it("keeps a failed receipt cancelled while its session cannot release, until stop releases it", function()
+			local releasable = false
+			local scene = lobby({
+				receipt = function(_player: Player, receipt: Lobby.Receipt?): boolean
+					return receipt == nil
+				end,
+				sessionRelease = function(): boolean
+					return releasable
+				end,
+			})
+			scene.world.commit(101, FIRST, "Example One")
+			local player = join(scene, 101)
+			project(scene, player)
+			expect(select(scene, player, FIRST).reason):toBe("unavailable")
+			expect(scene.marks[player]):toBe("cleanup_refused")
+			expect(scene.leases[FIRST]):toBe(true)
+			expect(select(scene, player, FIRST).reason):toBe("selection_cancelled")
+			releasable = true
+			expect(assert(scene.outcome.stop)()):toBe("released")
+			expect(scene.leases[FIRST]):toBeNil()
+		end)
+
+		it("never revives a visit removed or stopped while its receipt was being published", function()
+			for _, stopping in { false, true } do
+				local scene: Scene
+				scene = lobby({
+					receipt = function(player: Player, receipt: Lobby.Receipt?): boolean
+						if receipt == nil then
+							return true
+						end
+						if stopping then
+							assert(scene.outcome.stop)()
+						else
+							scene.present[player] = nil
+							assert(scene.handlers.removing)(player)
+						end
+						return false
+					end,
+				})
+				scene.world.commit(101, FIRST, "Example One")
+				local player = join(scene, 101)
+				project(scene, player)
+				assert(scene.handlers.selection)(true, player, {
+					requestId = "select",
+					characterId = FIRST,
+					accountRevision = revision(scene, 101),
+				})
+				expect(scene.marks[player]):toBe("released")
+				expect(scene.leases[FIRST]):toBeNil()
+				for _, row in scene.sent do
+					expect(assert(Value.raw(row.payload)).kind == "accepted"):toBe(false)
+				end
+			end
+		end)
+
+		it("keeps the lease when a departure cannot save and admits again once saving recovers", function()
+			local saving = true
+			local scene = lobby({
+				unload = function(): boolean
+					return saving
+				end,
+			})
+			scene.world.commit(101, FIRST, "Example One")
+			local player = join(scene, 101)
+			project(scene, player)
+			select(scene, player, FIRST)
+			saving = false
+			expect(depart(scene, player).reason):toBe("handoff_refused")
+			expect(#scene.teleports):toBe(0)
+			expect(scene.leases[FIRST]):toBe(true)
+			expect(project(scene, player).kind):toBe("projected")
+			expect(select(scene, player, FIRST).reason):toBe("profile_still_leaving")
+			saving = true
+			expect(select(scene, player, FIRST).kind):toBe("accepted")
+			expect(depart(scene, player).kind):toBe("departed")
+			expect(scene.leases[FIRST]):toBeNil()
+		end)
+
+		it("abandons a departure whose player vanished mid-flight and lets the next attempt depart", function()
+			local vanishing: { Player } = {}
+			local scene: Scene
+			scene = lobby({
+				onLoad = function()
+					local leaving = table.remove(vanishing)
+					if leaving ~= nil then
+						scene.present[leaving] = nil
+					end
+				end,
+			})
+			scene.world.commit(101, FIRST, "Example One")
+			local player = join(scene, 101)
+			project(scene, player)
+			select(scene, player, FIRST)
+			local sent = #scene.sent
+			table.insert(vanishing, player)
+			assert(scene.handlers.departure)(true, player, { requestId = "depart", destinationId = HARBOR })
+			expect(#scene.sent):toBe(sent)
+			expect(scene.marks[player]):toBe("admitted")
+			expect(scene.leases[FIRST]):toBe(true)
+			scene.present[player] = true
+			expect(depart(scene, player).kind):toBe("departed")
+		end)
+
+		it("holds a pick while a departure is in flight and frees it once the carrier expires", function()
+			local scene, player = admitted()
+			depart(scene, player)
+			expect(select(scene, player, FIRST).reason):toBe("selection_departure_pending")
+			scene.advance(60)
+			expect(select(scene, player, FIRST).kind):toBe("accepted")
+		end)
+
+		it("reprojects the roster without releasing an admitted pick", function()
+			local scene, player = admitted()
+			expect(project(scene, player).kind):toBe("projected")
+			expect(scene.leases[FIRST]):toBe(true)
+			expect(scene.marks[player]):toBe("admitted")
+			expect(select(scene, player, FIRST).kind):toBe("accepted")
+		end)
+
+		it("refuses another account's character and another player's delete intent", function()
+			local scene, owner = admitted()
+			scene.world.commit(202, SECOND, "Example Two")
+			local intruder = join(scene, 202)
+			project(scene, intruder)
+			expect(select(scene, intruder, FIRST).reason):toBe("character_unowned")
+			assert(scene.handlers.deletion)(
+				true,
+				intruder,
+				{ requestId = "delete", kind = "delete", characterId = FIRST }
+			)
+			expect(last(scene, "deletion").reason):toBe("character_unowned")
+			expect(scene.leases[FIRST]):toBe(true)
+			expect(scene.marks[owner]):toBe("admitted")
 		end)
 
 		it("swallows a failed send without counting it as delivered", function()

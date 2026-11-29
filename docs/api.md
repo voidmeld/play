@@ -2175,8 +2175,10 @@ lute run tools/gate.luau --file src/roblox/roster-lobby.verify.luau
 
 The [executable fixture](../src/roblox/roster-lobby.verify.luau) commits characters through the neutral
 [account fixture](../tools/fixtures/character-accounts.luau) and routes them with a small identity routing policy.
-It traces holdings through admission, receipt failure, departure, a profile save that fails, teleport failures,
-reservations, creation refusals and resume, deletion publication and direct launch channels.
+It traces holdings through admission, receipt failures (including a retry from inside the refusal, a session that
+cannot release and a visit that ends mid-publication), departure, profile saves that fail, a player who vanishes
+mid-flight, carrier expiry, teleport failures, reservations, creation refusals and resume, deletion publication and
+direct launch channels.
 
 ### Invariants
 
