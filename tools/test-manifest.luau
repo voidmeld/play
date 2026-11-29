@@ -89,6 +89,7 @@ return table.freeze {
 	"src/core/social/shape.verify.luau",
 	"src/core/social/sharing.verify.luau",
 	"src/core/social/warband.verify.luau",
+	"src/core/stats/sheet.verify.luau",
 	"src/core/threat/contribution.verify.luau",
 	"src/core/threat/table.verify.luau",
 	"src/core/trade/exchange.verify.luau",

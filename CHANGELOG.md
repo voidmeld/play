@@ -5,6 +5,9 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add the `stats` family: configured stat keys, gear contribution with slot rules and duplicate guards,
+  base and effect layers, level-tier soft and hard caps, maximum health, armor mitigation, derived value
+  formulas and gated defensive chances.
 - Add the `death` family: release timing and respawn choice, ally revive windows with ordered refusals,
   experience debt with echo settlement, and authored recovery places with faction forward posts.
 - Add `progression.hearth_host`: a bind and hearth coordinator over the hearth rules with durable travel
