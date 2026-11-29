@@ -4,7 +4,7 @@ Reusable MMORPG game systems for Roblox, written in strict Luau.
 
 Play is the gameplay layer under a persistent-world game: quests, inventory and equipment,
 loot, trade, mail, an auction market, a bank, guilds and parties, NPC dialogue, stats, levels and talents,
-professions and crafting, threat and targeting, combat effects, chat, the world map,
+professions and crafting, threat and targeting, enemy leash, aggro and respawn, combat effects, chat, the world map,
 and the persistence that keeps all of it safe across servers. Every rule is a pure Luau
 function with no engine dependency, so it runs and is tested without Roblox Studio.
 A matching set of Roblox adapters binds those rules to DataStores, remotes, characters
@@ -37,6 +37,7 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | Economy | Player trade with receipts, mail with attachments, order book market with wallets and conservation, vendors, work orders, bank vaults | [`trade`](docs/api.md#trade), [`mail`](docs/api.md#mail), [`market`](docs/api.md#market), [`vendors`](docs/api.md#vendors), [`orders`](docs/api.md#orders), [`bank`](docs/api.md#bank) |
 | Professions | Skills, gathering, harvest, fishing, crafting sessions, recipes | [`professions`](docs/api.md#professions), [`craft`](docs/api.md#craft) |
 | Combat | Threat tables and contribution, cast queues, contact resolution, timed effects, crowd control with diminishing returns | [`threat`](docs/api.md#threat), [`cast`](docs/api.md#cast), [`combat`](docs/api.md#combat), [`effects`](docs/api.md#effects), [`control`](docs/api.md#control) |
+| Actors | Hostile leash and pursuit timeouts, evade home, level-scaled aggro radius, alert windows, pack support, respawn timers and returning-player grace | [`actors`](docs/api.md#actors) |
 | Social | Groups, parties, proximity-based XP and contribution sharing, fellowships, warbands, formations, membership, guild bank, guild home, guild ledger, allies, notes, chronicle | [`social`](docs/api.md#social) |
 | Communication | Chat channels, scheduled world events with watches | [`chat`](docs/api.md#chat), [`events`](docs/api.md#events) |
 | Death | Release timing, respawn choice, ally revive windows, experience debt with echo recovery, authored recovery places and forward posts | [`death`](docs/api.md#death) |

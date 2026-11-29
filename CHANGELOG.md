@@ -5,6 +5,9 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add the `actors` family: leash radius and pursuit verdicts (leash, unreachable and stray timeouts), evade
+  movement home, a level-scaled aggro radius with broad-phase reach, alert windows, pack support lookup, respawn
+  timers and returning-player grace.
 - Add the `stats` family: configured stat keys, gear contribution with slot rules and duplicate guards,
   base and effect layers, level-tier soft and hard caps, maximum health, armor mitigation, derived value
   formulas and gated defensive chances.

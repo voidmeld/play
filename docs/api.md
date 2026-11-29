@@ -14,6 +14,7 @@ The hand-written sections explain how to use those declarations.
 | Coordinate atomic writes and leases | [Kernel store](#kernel-store), [lease](#kernel-lease) and [persistence](#persistence) |
 | Bind clocks, storage and native effects | [Host operations](#host-operations) |
 | Select and update a target | [Threat](#threat) |
+| Leash, notice, reset and respawn hostile actors | [Actors](#actors) |
 | Admit and recover transactions | [Trade](#trade), [mail](#mail) and [market](#market) |
 | Decode requests and apply state | [Inventory](#inventory), [progression](#progression) and [quest](#quest) |
 | Release, revive and recover after a defeat | [Death](#death) |
@@ -313,6 +314,81 @@ does not retain a metatable or virtual fields, while plain-record admission stil
 rejects the original table. It also checks finite numbers, nonempty strings and
 whole-number bounds. Inventory cargo and identity records consume
 these same operations; their system specifications own domain invariants.
+
+## actors
+
+Keep hostile actors fair and predictable: how far a spawn notices a player by level difference, how long it
+warns before it attacks, when a chase breaks off and the enemy walks home, when a defeated spawn returns and how
+long it spares the player who just cleared it. These are the rules players test first in any open world, and the
+ones that are easiest to get subtly wrong: an enemy that can be dragged across the map, one that never gives up on
+an unreachable ledge, or one that respawns on top of the player who killed it.
+
+The game supplies every tuning value and every content lookup. Play owns the arithmetic and the order of checks,
+so the server simulation, client previews and tests share one definition of a leash.
+
+### State shape
+
+`LeashConfig` sets `pursuitTimeoutSec` (how long a chase may go without fresh pressure), `strayMultiplier` (how far
+past the aggro radius the target may stray from the engage point before that timeout counts), `unreachableSec` and
+`evadeSpeedMultiplier`. A `LeashPursuit` holds the running `idleSec`, `unreachableSec` and the engage `anchor`. A
+`LeashWatch` is one frame's observation: spawn `origin` and authored `radius`, current `position`, base
+`aggroRadius`, `target` position, and whether the target is `unreachable` or the actor is `fleeing`. `pursue`
+returns the next `LeashPursuit` and a `LeashVerdict`: `hold`, `leash`, `unreachable` or `timeout`.
+
+`AggroConfig` holds a level `AggroCurve` (`perLevel` fraction of the base radius per level of difference, clamped
+between `minFraction` and `maxFraction` of the base). An `AggroAlert` is a pending notice for one `actorId` with
+`remainingSec` and `totalSec`. `peer` reads members through an `AggroView` that returns the id, pack, position and
+whether the member can help, so it works over any actor record without copying it.
+
+`RespawnConfig` sets the default `delayTicks` and the returning-player `graceSec`. A `RespawnGrace` names the
+spared `actorId` and its `remainingSec`.
+
+Types and configuration are exported from [src/core/actors.luau](../src/core/actors.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [aggro](../src/core/actors/aggro.luau) | `rules`; rules return `radius`, `reach`, `alertSec`, `alert`, `advance`, `peer` | `Point`, `Alert`, `Curve`, `Config`, `View`, `Rules` |
+| [leash](../src/core/actors/leash.luau) | `rules`; rules return `radius`, `distance`, `inside`, `engage`, `pursue`, `evade` | `Point`, `Pursuit`, `Watch`, `Verdict`, `Config`, `Rules` |
+| [respawn](../src/core/actors/respawn.luau) | `rules`; rules return `delay`, `at`, `due`, `grace`, `hold` | `Config`, `Grace`, `Rules` |
+
+Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
+
+### Required host operations
+
+None. The game owns actor records, ticks and side effects. Each frame it calls `pursue` for engaged actors and
+starts an evade on any verdict other than `hold`; `evade` then returns the next planar position home and whether
+the actor arrived, where the game restores health and clears threat. Call `engage` whenever fresh threat lands so
+the pursuit clock restarts at the attacker. Use `reach` for a broad-phase query and `radius` for the exact notice
+test, and `alert` and `advance` for warn-then-attack enemies. On defeat, store `at(defeatTick, authored)`; on each
+tick, `due` says when to respawn, `grace(killerId)` spares the last killer, and `hold` keeps that grace only while
+the game says the player is alive and inside the leash. Feed `inside` to the [threat table](#threat)'s
+`insideLeash` candidate flag so leash pruning and pursuit agree. Content gates such as safe zones, quest-dormant
+spawns, encounter phases and faction rules stay in the game and decide what it passes in.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/core/actors/leash.verify.luau --name "times out a target that kites far from the engage point without fresh pressure"
+```
+
+The executable specifications for [leash](../src/core/actors/leash.verify.luau),
+[aggro](../src/core/actors/aggro.verify.luau) and [respawn](../src/core/actors/respawn.verify.luau) supply complete
+configurations and cover leash edges, pursuit verdicts, evade movement, the level curve, alert windows, pack
+support, respawn timers, returning-player grace and construction refusals.
+
+### Invariants
+
+A point on the leash rim is inside. A missing, zero or non-finite authored leash means unleashed. Leash breaks win
+over unreachable breaks, which win over pursuit timeouts; a fleeing actor keeps its pursuit clock still. Every
+scaled aggro radius stays within `reach` of its base, a non-positive base never notices anyone, and nonsense levels
+read as level one. An alert fires exactly once. Pack support scans members in sorted id order and never returns the
+asking member. Respawn falls back to the configured delay for missing or nonsense authored delays, and grace ends
+the moment the game reports it no longer holds. Malformed configuration refuses at construction. Rules are pure
+and keep no state.
 
 ## bank
 
@@ -4009,6 +4085,7 @@ The area table links each configured rule family and native adapter. Read only t
 | result | [Contract](#kernel-result) |
 | store | [Contract](#kernel-store) |
 | value | [Contract](#kernel-value) |
+| actors | [Contract](#actors) |
 | bank | [Contract](#bank) |
 | cast | [Contract](#cast) |
 | character-leases | [Contract](#character-leases) |
@@ -4090,6 +4167,332 @@ The gate checks exact declarations and factory return operations against source.
 
 <details>
 <summary>Exact declarations and factory returns</summary>
+
+## `core.actors.aggro`
+
+[Source](../src/core/actors/aggro.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.actors.aggro.Point`
+
+```luau
+export type Point = { x: number, z: number }
+```
+
+### `core.actors.aggro.Alert`
+
+```luau
+export type Alert = { actorId: string, remainingSec: number, totalSec: number }
+```
+
+### `core.actors.aggro.Curve`
+
+```luau
+export type Curve = { perLevel: number, minFraction: number, maxFraction: number }
+```
+
+### `core.actors.aggro.Config`
+
+```luau
+export type Config = { curve: Curve, epsilon: number? }
+```
+
+### `core.actors.aggro.View`
+
+```luau
+export type View<T> = (member: T) -> (string, string?, Point, boolean)
+```
+
+### `core.actors.aggro.Rules`
+
+```luau
+export type Rules = {
+	read radius: (base: number, ownLevel: number, otherLevel: number) -> number,
+	read reach: (base: number) -> number,
+	read alertSec: (authored: unknown) -> number,
+	read alert: (actorId: string, authored: unknown) -> Alert?,
+	read advance: (alert: Alert, dt: number) -> (Alert?, boolean),
+	read peer: <T>(member: T, members: { [string]: T }, radius: number, view: View<T>) -> T?,
+}
+```
+
+### `core.actors.aggro.rules`
+
+```luau
+function System.rules(config: Config): Rules
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+radius = function radius(base: number, ownLevel: number, otherLevel: number): number
+reach = function reach(base: number): number
+alertSec = function alertSec(authored: unknown): number
+alert = function alert(actorId: string, authored: unknown): Alert?
+advance = function advance(current: Alert, dt: number): (Alert?, boolean)
+peer = function peer<T>(member: T, members: { [string]: T }, within: number, view: View<T>): T?
+```
+
+## `core.actors.leash`
+
+[Source](../src/core/actors/leash.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.actors.leash.Point`
+
+```luau
+export type Point = { x: number, z: number }
+```
+
+### `core.actors.leash.Pursuit`
+
+```luau
+export type Pursuit = { idleSec: number?, unreachableSec: number?, anchor: Point? }
+```
+
+### `core.actors.leash.Watch`
+
+```luau
+export type Watch = {
+	origin: Point?,
+	radius: number?,
+	position: Point,
+	aggroRadius: number,
+	target: Point?,
+	unreachable: boolean,
+	fleeing: boolean,
+}
+```
+
+### `core.actors.leash.Verdict`
+
+```luau
+export type Verdict = "hold" | "leash" | "unreachable" | "timeout"
+```
+
+### `core.actors.leash.Config`
+
+```luau
+export type Config = {
+	pursuitTimeoutSec: number,
+	strayMultiplier: number,
+	unreachableSec: number,
+	evadeSpeedMultiplier: number,
+	epsilon: number?,
+}
+```
+
+### `core.actors.leash.Rules`
+
+```luau
+export type Rules = {
+	read radius: (authored: unknown) -> number?,
+	read distance: (a: Point, b: Point) -> number,
+	read inside: (origin: Point?, radius: number?, point: Point) -> boolean,
+	read engage: (at: Point?) -> Pursuit,
+	read pursue: (state: Pursuit, watch: Watch, dt: number) -> (Pursuit, Verdict),
+	read evade: (position: Point, origin: Point, moveSpeed: number, dt: number) -> (Point, boolean),
+}
+```
+
+### `core.actors.leash.rules`
+
+```luau
+function System.rules(config: Config): Rules
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+radius = function radius(authored: unknown): number?
+distance = function distance(a: Point, b: Point): number
+inside = function inside(origin: Point?, leash: number?, point: Point): boolean
+engage = function engage(at: Point?): Pursuit
+pursue = function pursue(state: Pursuit, watch: Watch, dt: number): (Pursuit, Verdict)
+evade = function evade(position: Point, origin: Point, moveSpeed: number, dt: number): (Point, boolean)
+```
+
+## `core.actors.respawn`
+
+[Source](../src/core/actors/respawn.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.actors.respawn.Config`
+
+```luau
+export type Config = { delayTicks: number, graceSec: number, epsilon: number? }
+```
+
+### `core.actors.respawn.Grace`
+
+```luau
+export type Grace = { actorId: string, remainingSec: number }
+```
+
+### `core.actors.respawn.Rules`
+
+```luau
+export type Rules = {
+	read delay: (authored: unknown) -> number,
+	read at: (defeatTick: number, authored: unknown) -> number,
+	read due: (nowTick: number, at: number?) -> boolean,
+	read grace: (killerId: string?) -> Grace?,
+	read hold: (grace: Grace?, dt: number, holds: boolean) -> Grace?,
+}
+```
+
+### `core.actors.respawn.rules`
+
+```luau
+function System.rules(config: Config): Rules
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+delay = function delay(authored: unknown): number
+at = function at(defeatTick: number, authored: unknown): number
+due = function due(nowTick: number, scheduled: number?): boolean
+grace = function grace(killerId: string?): Grace?
+hold = function hold(current: Grace?, dt: number, holds: boolean): Grace?
+```
+
+## `core.actors`
+
+[Source](../src/core/actors.luau)
+
+```luau
+local Aggro = require("./actors/aggro")
+```
+
+```luau
+local Leash = require("./actors/leash")
+```
+
+```luau
+local Respawn = require("./actors/respawn")
+```
+
+### `core.actors.AggroPoint`
+
+```luau
+export type AggroPoint = Aggro.Point
+```
+
+### `core.actors.AggroAlert`
+
+```luau
+export type AggroAlert = Aggro.Alert
+```
+
+### `core.actors.AggroCurve`
+
+```luau
+export type AggroCurve = Aggro.Curve
+```
+
+### `core.actors.AggroConfig`
+
+```luau
+export type AggroConfig = Aggro.Config
+```
+
+### `core.actors.AggroView`
+
+```luau
+export type AggroView<T> = Aggro.View<T>
+```
+
+### `core.actors.AggroRules`
+
+```luau
+export type AggroRules = Aggro.Rules
+```
+
+### `core.actors.LeashPoint`
+
+```luau
+export type LeashPoint = Leash.Point
+```
+
+### `core.actors.LeashPursuit`
+
+```luau
+export type LeashPursuit = Leash.Pursuit
+```
+
+### `core.actors.LeashWatch`
+
+```luau
+export type LeashWatch = Leash.Watch
+```
+
+### `core.actors.LeashVerdict`
+
+```luau
+export type LeashVerdict = Leash.Verdict
+```
+
+### `core.actors.LeashConfig`
+
+```luau
+export type LeashConfig = Leash.Config
+```
+
+### `core.actors.LeashRules`
+
+```luau
+export type LeashRules = Leash.Rules
+```
+
+### `core.actors.RespawnConfig`
+
+```luau
+export type RespawnConfig = Respawn.Config
+```
+
+### `core.actors.RespawnGrace`
+
+```luau
+export type RespawnGrace = Respawn.Grace
+```
+
+### `core.actors.RespawnRules`
+
+```luau
+export type RespawnRules = Respawn.Rules
+```
+
+### `core.actors.API`
+
+```luau
+export type API = {
+	read aggro: typeof(Aggro),
+	read leash: typeof(Leash),
+	read respawn: typeof(Respawn),
+}
+```
+
+### `core.actors.aggro`
+
+Exported value; see its declaration in [source](../src/core/actors.luau).
+
+### `core.actors.leash`
+
+Exported value; see its declaration in [source](../src/core/actors.luau).
+
+### `core.actors.respawn`
+
+Exported value; see its declaration in [source](../src/core/actors.luau).
 
 ## `core.bank.vault`
 
