@@ -8,6 +8,7 @@ local Retry = require("../../../src/roblox/data-store")
 export type Options = Host.TestOptions
 export type Scene = {
 	read store: Kernel.Port,
+	read backend: Host.Store,
 	read seed: (string, unknown) -> (),
 	read writes: () -> number,
 	read updates: () -> number,
@@ -55,6 +56,7 @@ local function new(clock: () -> number, options: Options?, initial: { [string]: 
 	end)
 	return table.freeze({
 		store = Atomic.new(backend),
+		backend = backend,
 		seed = function(key: string, value: unknown)
 			local outcome = backend.set(key, value)
 			assert(outcome.ok, outcome.reason)

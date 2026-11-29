@@ -5,6 +5,12 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.character-creation`: a resumable, fenced character creation authority over an account repository
+  with exact compare-and-swap, guarded amendments, a global name registry with orphaned-claim replacement and
+  account lease acquire, renew and release, generic over the account extension and the presented selection. Add
+  `identity.account-lease` `held` and `cleared` readback checks, now shared with `roblox.character-deletion`, whose
+  spec drives the same repository fixture. The creation spec refuses before and rolls back after each phase, loses
+  every committed reply, takes over lapsed leases, replaces orphaned claims and fills a roster to its cap.
 - Add `roblox.bank` `hub`: a per-viewer banker panel with the local banker, labelled stacks, reach, slot use,
   server request tokens, the exact pending transfer kept through uncertain saves and the latest reply, fenced to
   one character session. The hub spec covers restarts, refused and ambiguous saves, yielding saves, departures,

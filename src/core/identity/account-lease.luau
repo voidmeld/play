@@ -262,4 +262,55 @@ function Record.release(
 	return Record.validate(withState(current, released.value.state)), "released"
 end
 
+local function readback(outcome: unknown): (Lease?, string?)
+	local row = Value.raw(outcome)
+	if row == nil or Value.hasMetatable(outcome) then
+		return nil, "lease_readback_invalid"
+	end
+	if row.ok ~= true then
+		return nil, if type(row.reason) == "string" then row.reason else "lease_readback_invalid"
+	end
+	local lease = Record.validate(row.value)
+	if lease == nil then
+		return nil, "lease_readback_invalid"
+	end
+	return lease, nil
+end
+
+function Record.held(outcome: unknown, userId: number, operationId: string, now: number): (Lease?, string?)
+	local lease, reason = readback(outcome)
+	if lease == nil then
+		return nil, reason
+	end
+	if
+		lease.userId ~= userId
+		or lease.revision < 1
+		or lease.fence < 1
+		or lease.sessionId ~= operationId
+		or lease.acquisitionId ~= operationId
+		or lease.expiresAtUnix <= now
+	then
+		return nil, "lease_readback_invalid"
+	end
+	return lease, nil
+end
+
+function Record.cleared(outcome: unknown, userId: number, revision: number, fence: number): (boolean, string?)
+	local lease, reason = readback(outcome)
+	if lease == nil then
+		return false, reason
+	end
+	if
+		lease.userId ~= userId
+		or lease.revision ~= revision + 1
+		or lease.fence ~= fence
+		or lease.sessionId ~= false
+		or lease.acquisitionId ~= false
+		or lease.expiresAtUnix ~= 0
+	then
+		return false, "lease_readback_invalid"
+	end
+	return true, nil
+end
+
 return table.freeze(Record)

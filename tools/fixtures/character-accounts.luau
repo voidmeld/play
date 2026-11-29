@@ -1,19 +1,19 @@
 --!strict
 
 local Account = require("../../src/core/identity/account")
-local AccountLease = require("../../src/core/identity/account-lease")
 local Creation = require("../../src/core/identity/creation")
-local NameRecord = require("../../src/core/identity/name-record")
+local CreationHost = require("../../src/roblox/character-creation")
 local Policy = require("./identity")
 local Result = require("../../src/kernel/result")
 local Roster = require("../../src/core/identity/roster")
+local Scene = require("./persistence/store")
 local Value = require("../../src/kernel/value")
 
 export type Extra = { note: string }
 export type State = Account.Account<Extra>
+export type Selection = { characterId: string, name: string, realmId: string, classId: string }
 
 local creation = Creation.create(Policy)
-local names = NameRecord.create(Policy)
 local roster = Roster.create(Policy)
 local accounts = Account.create(Policy, {
 	fields = { note = true },
@@ -43,141 +43,61 @@ local function stepped(result: Creation.Result): Creation.State
 	return result.state
 end
 
-local function new()
-	local accountRows: { [number]: unknown } = {}
-	local nameRows: { [string]: unknown } = {}
-	local leaseRows: { [number]: unknown } = {}
+local CLASSES = { fighter = true, ranger = true, mystic = true }
+local catalog: CreationHost.Catalog<Selection> = {
+	offered = function(choice: CreationHost.Choice): boolean
+		return Policy.realms[choice.realmId] == true
+			and Policy.peoples[choice.peopleId] == true
+			and CLASSES[choice.classId] == true
+			and choice.appearancePresetId == "preset." .. choice.peopleId
+	end,
+	present = function(created: CreationHost.Created): Selection?
+		return {
+			characterId = created.characterId,
+			name = created.displayName,
+			realmId = created.realmId,
+			classId = created.classId,
+		}
+	end,
+}
+local config: CreationHost.Config<Extra, Selection> = { policy = Policy, account = accounts, catalog = catalog }
+local family = CreationHost.create(config)
 
-	local function loadAccount(userId: unknown): Result.Result<State>
-		if type(userId) ~= "number" then
-			return Result.fail("identity_invalid")
+local function keyOf(prefix: string): (unknown) -> string?
+	return function(value: unknown): string?
+		if type(value) == "number" then
+			return prefix .. tostring(value)
 		end
-		local stored = accountRows[userId]
-		local account = if stored == nil then accounts.empty(userId) else accounts.validateStored(stored)
-		if account == nil then
-			return Result.fail("account_readback_invalid")
-		end
-		accountRows[userId] = account
-		return Result.ok(account)
+		local key = Policy.registryKey(value)
+		return if key == nil then nil else prefix .. key
 	end
+end
 
-	local function compareAndSwapAccount(expectedRaw: unknown, desiredRaw: unknown): Result.Result<State>
-		local expected = accounts.validateStored(expectedRaw)
-		local desired = accounts.validateStored(desiredRaw)
-		if expected == nil or desired == nil or desired.revision ~= expected.revision + 1 then
-			return Result.fail("account_transition_invalid")
-		end
-		local existing = accounts.validateStored(accountRows[expected.userId])
-		if existing == nil or not accounts.equalStored(existing, expected) then
-			return Result.fail("account_conflict")
-		end
-		accountRows[expected.userId] = desired
-		return Result.ok(desired)
+local accountKey, nameKey, leaseKey = keyOf("account/"), keyOf("name/"), keyOf("lease/")
+
+local function new(options: Scene.Options?, clock: (() -> number)?)
+	local scene = Scene.new(clock or function(): number
+		return 10
+	end, options)
+	local repository = assert(family.repository({
+		accounts = scene.backend,
+		names = scene.backend,
+		leases = scene.backend,
+		accountKeyFor = accountKey,
+		nameKeyFor = nameKey,
+		leaseKeyFor = leaseKey,
+	}))
+	local function loadAccount(userId: number): State
+		return Result.unwrap(repository.loadAccount(userId))
 	end
-
-	local function nameKey(displayName: unknown): string?
-		local key = Policy.registryKey(displayName)
-		return key
-	end
-
-	local function claimName(requested: unknown): Result.Result<NameRecord.Record>
-		local row = Value.raw(requested)
-		local key = if row == nil then nil else nameKey(row.displayName)
-		if type(key) ~= "string" then
-			return Result.fail("name_claim_invalid")
-		end
-		local claimed = names.claim(nameRows[key], requested)
-		if claimed == nil then
-			return Result.fail("name_claim_invalid")
-		end
-		nameRows[key] = claimed
-		local claim = claimed.claim
-		if
-			type(claim) ~= "table"
-			or row == nil
-			or claim.userId ~= row.userId
-			or claim.characterId ~= row.characterId
-		then
-			return Result.fail("name_taken")
-		end
-		return Result.ok(claimed)
-	end
-
-	local function releaseName(
-		displayName: unknown,
-		userId: unknown,
-		characterId: unknown
-	): Result.Result<NameRecord.Record>
-		local key = nameKey(displayName)
-		if key == nil then
-			return Result.fail("name_release_invalid")
-		end
-		local current = nameRows[key] or names.empty(displayName)
-		local released = names.release(current, displayName, userId, characterId)
-		local record = names.validate(released or current)
-		if record == nil then
-			return Result.fail("name_readback_invalid")
-		end
-		nameRows[key] = record
-		if record.claim ~= false then
-			return Result.fail("name_not_owned")
-		end
-		return Result.ok(record)
-	end
-
-	local function acquireAccountLease(
-		userId: unknown,
-		sessionId: unknown,
-		acquisitionId: unknown,
-		now: unknown,
-		ttl: unknown
-	): Result.Result<AccountLease.Lease>
-		if type(userId) ~= "number" or type(now) ~= "number" then
-			return Result.fail("lease_request_invalid")
-		end
-		local nextRecord = AccountLease.acquire(leaseRows[userId], userId, sessionId, acquisitionId, now, ttl)
-		local readback = AccountLease.validate(nextRecord or leaseRows[userId])
-		if readback == nil then
-			return Result.fail("lease_request_invalid")
-		end
-		leaseRows[userId] = readback
-		if
-			readback.sessionId == sessionId
-			and readback.acquisitionId == acquisitionId
-			and readback.expiresAtUnix > now
-		then
-			return Result.ok(readback)
-		end
-		return Result.fail(if readback.sessionId ~= false then "lease_held" else "lease_conflict")
-	end
-
-	local function releaseAccountLease(
-		userId: unknown,
-		sessionId: unknown,
-		acquisitionId: unknown,
-		expectedRevision: unknown,
-		expectedFence: unknown
-	): Result.Result<AccountLease.Lease>
-		if type(userId) ~= "number" or type(expectedRevision) ~= "number" then
-			return Result.fail("lease_request_invalid")
-		end
-		local nextRecord =
-			AccountLease.release(leaseRows[userId], userId, sessionId, acquisitionId, expectedRevision, expectedFence)
-		local readback = AccountLease.validate(nextRecord or leaseRows[userId])
-		if readback == nil then
-			return Result.fail("lease_readback_invalid")
-		end
-		leaseRows[userId] = readback
-		if readback.sessionId == false and readback.revision == expectedRevision + 1 then
-			return Result.ok(readback)
-		end
-		return Result.fail(if readback.sessionId == false then "lease_absent" else "lease_not_owned")
+	local function store(userId: number, value: State)
+		scene.values[assert(accountKey(userId))] = value
 	end
 
 	local commits = 0
 	local function begin(userId: number, characterId: string, displayName: string, realmId: string?)
 		commits += 1
-		local current = Result.unwrap(loadAccount(userId))
+		local current = loadAccount(userId)
 		local state = stepped(creation.prepare(nil, {
 			userId = userId,
 			operationId = "create." .. tostring(commits),
@@ -192,14 +112,14 @@ local function new()
 			leaseRevision = commits,
 		}))
 		local value = assert(accounts.transition(current, state))
-		accountRows[userId] = value
+		store(userId, value)
 		return value, state
 	end
 
 	local function commit(userId: number, characterId: string, displayName: string, realmId: string?)
 		local value, state = begin(userId, characterId, displayName, realmId)
 		local claim = assert(creation.plan(state)).claim
-		assert(claimName(claim).ok, "name claim refused")
+		assert(repository.claimName(claim).ok, "name claim refused")
 		state = stepped(creation.observeName(state, {
 			expectedRevision = state.revision,
 			expectedFence = state.fence,
@@ -240,24 +160,25 @@ local function new()
 			},
 		}))
 		value = assert(accounts.transition(value, state))
-		accountRows[userId] = assert(accounts.clearTerminal(value))
+		store(userId, assert(accounts.clearTerminal(value)))
 	end
 
 	return {
-		repository = {
-			loadAccount = loadAccount,
-			compareAndSwapAccount = compareAndSwapAccount,
-			claimName = claimName,
-			releaseName = releaseName,
-			acquireAccountLease = acquireAccountLease,
-			releaseAccountLease = releaseAccountLease,
-		},
+		repository = repository,
 		commit = commit,
 		begin = begin,
-		accountRows = accountRows,
-		nameRows = nameRows,
-		leaseRows = leaseRows,
+		scene = scene,
+		accountKey = accountKey,
+		nameKey = nameKey,
+		leaseKey = leaseKey,
 	}
 end
 
-return table.freeze({ accounts = accounts, policy = Policy, new = new })
+return table.freeze({
+	accounts = accounts,
+	policy = Policy,
+	catalog = catalog,
+	config = config,
+	family = family,
+	new = new,
+})

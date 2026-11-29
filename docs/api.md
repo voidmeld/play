@@ -1925,6 +1925,71 @@ fencing and subscription setup failure. Consumer tests exercise real routing/pro
 - Old scheduled callbacks cannot advance a replacement admission or a disposed runtime.
 - Native projection, persistence, routing and gameplay operations remain injected and host-owned.
 
+## roblox-character-creation
+
+Create characters through one resumable, fenced transaction with a durable account, a global name registry and an
+account lease. Import [roblox/character-creation](../src/roblox/character-creation.luau) and call `create(config)`
+with the identity policy, the configured account aggregate (`identity.account.create(policy, extension)`) and a
+catalog of the choices you offer. The family is generic over the account extension and the selection you present,
+so adopter fields on the account survive every creation write and your client receives your own selection shape.
+
+### State shape
+
+The account owns the roster, the committed profiles and receipts and the single live creation transaction. The
+name registry holds one claim per canonical name across every account. The account lease holds one session and a
+fence per account; every creation phase is written under the fence that prepared or took over the transaction.
+
+### Operations and host requirements
+
+`repository({ accounts, names, leases, accountKeyFor, nameKeyFor, leaseKeyFor })` binds the three records to stores
+with `updateOutcome` and an optional uncached `getUncachedOutcome` read, such as `persistence.store-host` stores.
+The key functions own store keys and scoping; a nil or throwing key refuses as `identity_invalid`. It returns:
+
+- `loadAccount(userId)` creates an empty account on first read, applies `revive` to a stored row before validation
+  and writes `upgrade` once when it returns a newer account.
+- `compareAndSwapAccount(expected, desired)` writes exactly one revision, answers an exact replay as committed and
+  refuses a stale writer as `account_conflict`. `preserve(existing, desired)` keeps fields that other writers own,
+  such as quotas, out of the swap.
+- `amendAccount(userId, amend)` runs a guarded update for extension writes and returns the amendment's own refusal.
+- `claimName` and `releaseName` claim, replay, release and reclaim one canonical name. A claim left by the same
+  account's prepared creation is replaced, so a crash between the claim and its account write cannot strand a name.
+- `acquireAccountLease`, `renewAccountLease` and `releaseAccountLease` fence, renew, expire, take over and release
+  the account lease, refusing as `lease_held`, `lease_not_owned`, `lease_expired`, `lease_absent` or `lease_stale`.
+
+`authority({ repository, now, identity, approveName })` returns `submit` and `lookup`. `submit(userId, request)`
+takes `{ name, realmId, peopleId, classId, appearancePresetId }`, normalizes the name with `catalog.name` or the
+policy, checks `catalog.offered` and `approveName` before any write, then takes the account lease, prepares the
+transaction, claims the name, prepares the profile, commits the roster entry, releases the lease and clears the
+terminal state. Before the roster commit any refusal rolls back the name and the lease; after it the creation only
+moves forward. A later `submit` of the same request resumes a stranded creation under its stored operation,
+persisting a takeover of an expired lease fence first, and a committed request replays its receipt without a new
+identity. `lookup` answers a committed receipt or `receipt_absent`. `catalog.present` builds the selection; a
+creation it cannot present refuses as `invalid_authorship`. Refusals name their cause (`invalid_authorship`,
+`receipt_conflict`, `name_taken`, `creation_aborted`, lease and storage reasons); a throwing collaborator becomes
+`authority_callback_failed`. `identity.account-lease` `held` and `cleared` check the lease readbacks for this host
+and for [character deletion](#roblox-character-deletion), and its `authority` accepts this repository unchanged.
+Keep store names, keys, content catalogs, name moderation and remotes in the game.
+
+### Runnable example
+
+```sh
+lute run tools/gate.luau --file src/roblox/character-creation.verify.luau
+```
+
+The [executable fixture](../src/roblox/character-creation.verify.luau) runs the authority over the neutral
+[account fixture](../tools/fixtures/character-accounts.luau), whose repository is this host over one faulting
+in-memory store; the character deletion spec drives the same repository. It traces every account write, refuses
+before each phase and rolls back after each one, loses the reply of every committed write, takes over a lapsed
+lease, replaces orphaned name claims, fills a roster to its cap, refuses a conflicting pending request, contains
+throwing collaborators and checks the repository's replay, collision, lease and extension-preserving swap rules.
+
+### Invariants
+
+- Every creation write is fenced by the account lease that prepared or took over the transaction.
+- A creation is compensated only before its roster entry is durable; afterwards it only completes.
+- Every resume reuses the stored operation identity; a name, profile or roster entry is never applied twice.
+- A committed request replays its receipt and never allocates a second character.
+
 ## roblox-character-deletion
 
 Delete a committed character with a durable, restorable tombstone and a bounded recently deleted list.
@@ -4342,6 +4407,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-bank | [Contract](#roblox-bank) |
 | roblox-camera | [Contract](#roblox-camera) |
 | roblox-character-admission | [Contract](#roblox-character-admission) |
+| roblox-character-creation | [Contract](#roblox-character-creation) |
 | roblox-character-deletion | [Contract](#roblox-character-deletion) |
 | roblox-chat | [Contract](#roblox-chat) |
 | roblox-consumables | [Contract](#roblox-consumables) |
@@ -7451,6 +7517,12 @@ function Record.acquire(
 ): (Lease?, string)
 ```
 
+### `core.identity.account-lease.cleared`
+
+```luau
+function Record.cleared(outcome: unknown, userId: number, revision: number, fence: number): (boolean, string?)
+```
+
 ### `core.identity.account-lease.copy`
 
 ```luau
@@ -7479,6 +7551,12 @@ expiresAtUnix = 0
 
 ```luau
 function Record.equal(leftRaw: unknown, rightRaw: unknown): boolean
+```
+
+### `core.identity.account-lease.held`
+
+```luau
+function Record.held(outcome: unknown, userId: number, operationId: string, now: number): (Lease?, string?)
 ```
 
 ### `core.identity.account-lease.release`
@@ -22366,6 +22444,226 @@ export type API = { read start: typeof(start) }
 
 ```luau
 function start<P, F>(config: Config<F>, deps: Dependencies<P, F>): Runtime<P & Subject> | Refused
+```
+
+## `roblox.character-creation`
+
+[Source](../src/roblox/character-creation.luau)
+
+```luau
+local Account = require("../core/identity/account")
+```
+
+```luau
+local AccountLease = require("../core/identity/account-lease")
+```
+
+```luau
+local Creation = require("../core/identity/creation")
+```
+
+```luau
+local NameRecord = require("../core/identity/name-record")
+```
+
+```luau
+local Policy = require("../core/identity/policy")
+```
+
+```luau
+local Result = require("../kernel/result")
+```
+
+```luau
+local Roster = require("../core/identity/roster")
+```
+
+```luau
+local Shape = require("../core/social/shape")
+```
+
+```luau
+local Value = require("../kernel/value")
+```
+
+### `roblox.character-creation.StoreOutcome`
+
+```luau
+export type StoreOutcome = { read ok: boolean, read value: unknown, read reason: string? }
+```
+
+### `roblox.character-creation.Store`
+
+```luau
+export type Store = {
+	read getUncachedOutcome: ((string) -> StoreOutcome)?,
+	read updateOutcome: (string, (unknown) -> unknown) -> StoreOutcome,
+}
+```
+
+### `roblox.character-creation.Amend`
+
+```luau
+export type Amend = (unknown) -> (unknown, string?)
+```
+
+### `roblox.character-creation.Repository`
+
+```luau
+export type Repository<E> = {
+	read loadAccount: (unknown) -> Result.Result<Account.Account<E>>,
+	read compareAndSwapAccount: (unknown, unknown) -> Result.Result<Account.Account<E>>,
+	read amendAccount: (unknown, Amend) -> Result.Result<Account.Account<E>>,
+	read claimName: (unknown) -> Result.Result<Names>,
+	read releaseName: (unknown, unknown, unknown) -> Result.Result<Names>,
+	read acquireAccountLease: (unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
+	read renewAccountLease: (unknown, unknown, unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
+	read releaseAccountLease: (unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
+}
+```
+
+### `roblox.character-creation.Ledger`
+
+```luau
+export type Ledger<E> = {
+	read loadAccount: (unknown) -> Result.Result<Account.Account<E>>,
+	read compareAndSwapAccount: (unknown, unknown) -> Result.Result<Account.Account<E>>,
+	read claimName: (unknown) -> Result.Result<Names>,
+	read releaseName: (unknown, unknown, unknown) -> Result.Result<Names>,
+	read acquireAccountLease: (unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
+	read releaseAccountLease: (unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
+}
+```
+
+### `roblox.character-creation.RepositoryDependencies`
+
+```luau
+export type RepositoryDependencies = {
+	read accounts: Store,
+	read names: Store,
+	read leases: Store,
+	read accountKeyFor: (number) -> string?,
+	read nameKeyFor: (string) -> string?,
+	read leaseKeyFor: (number) -> string?,
+}
+```
+
+### `roblox.character-creation.Choice`
+
+```luau
+export type Choice = {
+	read displayName: string,
+	read realmId: string,
+	read peopleId: string,
+	read classId: string,
+	read appearancePresetId: string,
+}
+```
+
+### `roblox.character-creation.Created`
+
+```luau
+export type Created = Choice & { read characterId: string }
+```
+
+### `roblox.character-creation.Catalog`
+
+```luau
+export type Catalog<S> = {
+	read name: ((string) -> string?)?,
+	read offered: (Choice) -> boolean,
+	read present: (Created) -> S?,
+}
+```
+
+### `roblox.character-creation.Refused`
+
+```luau
+export type Refused = { read ok: false, read error: string, read selection: nil? }
+```
+
+### `roblox.character-creation.Accepted`
+
+```luau
+export type Accepted<S> = { read ok: true, read error: nil?, read selection: S }
+```
+
+### `roblox.character-creation.Outcome`
+
+```luau
+export type Outcome<S> = Refused | Accepted<S>
+```
+
+### `roblox.character-creation.Authority`
+
+```luau
+export type Authority<S> = {
+	read submit: (unknown, unknown) -> Outcome<S>,
+	read lookup: (unknown, unknown) -> Outcome<S>,
+}
+```
+
+### `roblox.character-creation.AuthorityDependencies`
+
+```luau
+export type AuthorityDependencies<E> = {
+	read repository: Ledger<E>,
+	read now: () -> number,
+	read identity: () -> (string, string),
+	read approveName: (number, string) -> (boolean, string?),
+}
+```
+
+### `roblox.character-creation.AccountKernel`
+
+```luau
+export type AccountKernel<E> = {
+	read MAX_REVISION: number,
+	read validate: (unknown) -> Account.Account<E>?,
+	read validateStored: (unknown) -> Account.Account<E>?,
+	read equal: (unknown, unknown) -> boolean,
+	read equalStored: (unknown, unknown) -> boolean,
+	read empty: (unknown) -> Account.Account<E>?,
+	read transition: (unknown, unknown) -> (Account.Account<E>?, string?),
+	read clearTerminal: (unknown) -> (Account.Account<E>?, string?),
+	read receiptFor: (unknown, unknown) -> Account.CreationReceipt?,
+}
+```
+
+### `roblox.character-creation.Config`
+
+```luau
+export type Config<E, S> = {
+	read policy: Policy.Policy,
+	read account: AccountKernel<E>,
+	read catalog: Catalog<S>?,
+	read accountLeaseSeconds: number?,
+	read revive: ((unknown) -> unknown)?,
+	read upgrade: ((Account.Account<E>) -> unknown)?,
+	read preserve: ((Account.Account<E>, Account.Account<E>) -> unknown)?,
+}
+```
+
+### `roblox.character-creation.Family`
+
+```luau
+export type Family<E, S> = {
+	read ACCOUNT_LEASE_SECONDS: number,
+	read repository: (RepositoryDependencies) -> (Repository<E>?, string?),
+	read authority: (AuthorityDependencies<E>) -> (Authority<S>?, string?),
+}
+```
+
+### `roblox.character-creation.API`
+
+```luau
+export type API = { read create: typeof(create) }
+```
+
+### `roblox.character-creation.create`
+
+```luau
+function create<E, S>(config: Config<E, S>): Family<E, S>
 ```
 
 ## `roblox.character-deletion`
