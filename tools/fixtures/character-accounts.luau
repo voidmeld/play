@@ -4,11 +4,13 @@ local Account = require("../../src/core/identity/account")
 local Creation = require("../../src/core/identity/creation")
 local CreationHost = require("../../src/roblox/character-creation")
 local CreationRecord = require("../../src/core/identity/creation-record")
+local Deletion = require("../../src/roblox/character-deletion")
 local Lease = require("../../src/core/identity/character-lease")
 local LeaseStore = require("../../src/core/identity/character-lease-store")
 local Policy = require("./identity")
 local ProfileAdmission = require("../../src/roblox/character-profile-admission")
 local Result = require("../../src/kernel/result")
+local Retirement = require("../../src/core/identity/retirement")
 local Roster = require("../../src/core/identity/roster")
 local Scene = require("./persistence/store")
 local Value = require("../../src/kernel/value")
@@ -25,6 +27,7 @@ export type Profile = {
 	read level: number,
 	read version: number,
 	read lock: { read sessionId: string, read expiresAt: number }?,
+	read admission: string?,
 }
 export type Context = ProfileAdmission.Context
 
@@ -88,6 +91,7 @@ local PROFILE_FIELDS = {
 	level = true,
 	version = true,
 	lock = true,
+	admission = true,
 }
 
 local function profileKey(characterId: string): string?
@@ -145,6 +149,7 @@ local function normalizeProfile(
 		lock = if type(sessionId) == "string" and type(expiresAt) == "number"
 			then table.freeze({ sessionId = sessionId, expiresAt = expiresAt })
 			else nil,
+		admission = if type(fields.admission) == "string" then fields.admission else nil,
 	}),
 		nil,
 		nil
@@ -235,6 +240,25 @@ local leaseRecord = Lease.create({
 	end,
 })
 local leases = LeaseStore.create({ record = leaseRecord, identityLimit = 64, zoneIdLimit = 32 })
+local SEALED = "sealed:"
+local deletion = Deletion.create({
+	policy = Policy,
+	account = accounts,
+	lease = leaseRecord,
+	leases = leases,
+	retirement = Retirement.create({
+		maxFence = 1000,
+		characterIdLimit = 64,
+		operationIdLimit = 64,
+		fingerprintLimit = 128,
+		phaseLimit = 64,
+		retiringPhases = { prepared = true, roster_removed = true, name_released = true, lease_released = true },
+		restoringPhases = { rolling_back = true, aborted = true },
+	}),
+	sealed = function(operationId: string): boolean
+		return string.sub(operationId, 1, #SEALED) == SEALED
+	end,
+})
 local admission = ProfileAdmission.create({
 	account = accounts,
 	seed = seeding,
@@ -384,6 +408,9 @@ return table.freeze({
 	seeding = seeding,
 	liveHolder = liveHolder,
 	leases = leases,
+	leaseRecord = leaseRecord,
+	deletion = deletion,
+	sealed = SEALED,
 	leaseKey = selectedLeaseKey,
 	new = new,
 })

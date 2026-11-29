@@ -3,6 +3,7 @@
 local Accounts = require("../../../tools/fixtures/character-accounts")
 local Bdd = require("@verify/src/bdd")
 local Deletion = require("./deletion")
+local Result = require("../../kernel/result")
 local Roster = require("./roster")
 local Selection = require("./roster-selection")
 local Value = require("../../kernel/value")
@@ -30,7 +31,7 @@ local function seeded()
 	world.commit(USER, SECOND, "Second Hero", "red")
 	world.commit(USER, FIRST, "First Hero", "red")
 	world.commit(USER, THIRD, "Third Hero", "green")
-	local value = assert(Accounts.accounts.validate(world.repository.loadAccount(USER).value))
+	local value = Result.unwrap(world.repository.loadAccount(USER))
 	local played = roster.markPlayed(value.roster, FIRST, 50)
 	played = roster.markPlayed(played, SECOND, 50)
 	return world, withRoster(value, played)
@@ -47,8 +48,9 @@ local function ready(value: unknown): Selection.Ready
 	return state
 end
 
-local function intent(revision: number, characterId: string): Selection.Intent
-	return table.freeze({ kind = "select_character", accountRevision = revision, characterId = characterId })
+local function intent(revision: number, characterId: string): unknown
+	local value: Selection.Intent = { kind = "select_character", accountRevision = revision, characterId = characterId }
+	return table.freeze(value)
 end
 
 local function reason(state: Selection.State): string?
@@ -64,7 +66,7 @@ end
 local function grown(): (State, State)
 	local world, value = seeded()
 	world.commit(USER, "character.d", "Fourth Hero", "blue")
-	return value, assert(Accounts.accounts.validate(world.repository.loadAccount(USER).value))
+	return value, Result.unwrap(world.repository.loadAccount(USER))
 end
 
 return function(suite: Verify.Harness)
@@ -87,7 +89,7 @@ return function(suite: Verify.Harness)
 			expect(table.isfrozen(projection)):toBe(true)
 			expect(table.isfrozen(projection.realms.red[1])):toBe(true)
 			local fields = 0
-			for _ in projection.realms.red[1] do
+			for _ in assert(Value.raw(projection.realms.red[1])) do
 				fields += 1
 			end
 			expect(fields):toBe(10)
@@ -212,26 +214,28 @@ return function(suite: Verify.Harness)
 			local value, changed = grown()
 			expect(reason(selection.select(selection.initial(), value, USER, {}))):toBe("selection_order")
 			local state = ready(value)
-			local hostile: { unknown } = {
-				{},
-				{ kind = "select_character", accountRevision = value.revision, characterId = FIRST },
-				table.freeze({
-					kind = "select_character",
-					accountRevision = value.revision,
-					characterId = FIRST,
-					classId = "forged",
-				}),
-				(setmetatable({ kind = "select_character", accountRevision = value.revision, characterId = FIRST }, {})),
-			}
+			local hostile: { unknown } =
+				{
+					{},
+					{ kind = "select_character", accountRevision = value.revision, characterId = FIRST },
+					table.freeze({
+						kind = "select_character",
+						accountRevision = value.revision,
+						characterId = FIRST,
+						classId = "forged",
+					}),
+					(setmetatable(
+						{ kind = "select_character", accountRevision = value.revision, characterId = FIRST },
+						{}
+					)),
+				}
 			for _, raw in hostile do
 				expect(reason(selection.select(state, value, USER, raw))):toBe("intent_invalid")
 			end
 			expect(reason(selection.select(state, value, USER, intent(value.revision, "foreign")))):toBe(
 				"character_unowned"
 			)
-			expect(reason(selection.select(state, changed, USER, intent(value.revision, FIRST)))):toBe(
-				"revision_stale"
-			)
+			expect(reason(selection.select(state, changed, USER, intent(value.revision, FIRST)))):toBe("revision_stale")
 			expect(reason(selection.select(state, value, USER, intent(value.revision - 1, FIRST)))):toBe("intent_stale")
 		end)
 
@@ -274,8 +278,10 @@ return function(suite: Verify.Harness)
 			local value, changed = grown()
 			local selected = selection.select(ready(value), value, USER, intent(value.revision, THIRD))
 			local profile = table.freeze({ characterId = THIRD, realmId = "green", level = 1 })
-			local revalidated = selection.revalidateSelected(selected, value, USER, profile)
-			expect(revalidated):toEqual(profile)
+			local revalidated = assert(selection.revalidateSelected(selected, value, USER, profile))
+			expect(revalidated.characterId):toBe(THIRD)
+			expect(revalidated.realmId):toBe("green")
+			expect(revalidated.level):toBe(1)
 			expect(table.isfrozen(revalidated)):toBe(true)
 			local forged = table.freeze({
 				phase = "selected",

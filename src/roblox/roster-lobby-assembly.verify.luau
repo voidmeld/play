@@ -1,0 +1,340 @@
+--!strict
+
+local Accounts = require("../../tools/fixtures/character-accounts")
+local Assembly = require("./roster-lobby-assembly")
+local Bdd = require("@verify/src/bdd")
+local Creation = require("./character-creation")
+local Deletion = require("./character-deletion")
+local Result = require("../kernel/result")
+local Roster = require("../core/identity/roster")
+local Store = require("../kernel/store")
+local Value = require("../kernel/value")
+local Verify = require("@verify/src/core")
+
+type State = Accounts.State
+type Profile = Accounts.Profile
+type Config = Assembly.Config<Accounts.Extra, Accounts.Selection, Profile>
+type Built = Assembly.Assembly<Accounts.Extra, Accounts.Selection, Profile>
+type Options = {
+	records: Store.Port?,
+	retired: { [string]: boolean }?,
+	refuseRetirement: string?,
+	creation: ((Creation.AuthorityDependencies<Accounts.Extra>) -> (Creation.Authority<Accounts.Selection>?, string?))?,
+	persistence: ((Deletion.PersistenceDependencies) -> (Deletion.Persistence?, string?))?,
+}
+
+local USER = 101
+local FIRST = "character.a"
+local SECOND = "character.b"
+local LEASE_SECONDS = 180
+
+local roster = Roster.create(Accounts.policy)
+
+local function arrived(record: unknown, userId: number, characterId: string, acquisitionId: string): boolean
+	local fields = Value.raw(record)
+	return fields ~= nil
+		and fields.userId == userId
+		and fields.characterId == characterId
+		and fields.lock == nil
+		and fields.admission == acquisitionId
+end
+
+local function harness(options: Options?)
+	local values: Options = options or {}
+	local clock = { now = 1000 }
+	local function now(): number
+		return clock.now
+	end
+	local world = Accounts.new(nil, now)
+	local serial = 0
+	local retired: { string } = {}
+	local refused: { string } = {}
+	local authorities = 0
+	local retiredClasses = values.retired
+	local config: Config = {
+		repository = world.repository,
+		store = world.scene.store,
+		records = values.records,
+		keys = {
+			lease = Accounts.leaseKey,
+			tombstone = function(userId: number): string
+				return "deleted/" .. tostring(userId)
+			end,
+		},
+		leases = Accounts.leases,
+		leaseRecord = Accounts.leaseRecord,
+		leaseSeconds = LEASE_SECONDS,
+		profiles = {
+			key = Accounts.profiles.key,
+			live = function(record: unknown, at: number): boolean
+				return Accounts.liveHolder(record, at) ~= nil
+			end,
+			arrived = arrived,
+		},
+		admitter = function(ports: Assembly.AdmitterPorts<Profile>)
+			return Accounts.admission.admitter({
+				loadAccount = ports.loadAccount,
+				acquireLease = ports.acquireLease,
+				releaseLease = ports.releaseLease,
+				readProfile = ports.readProfile,
+				createProfile = ports.createProfile,
+				clock = ports.clock,
+				profiles = Accounts.profiles,
+			})
+		end,
+		creation = values.creation or Accounts.family.authority,
+		approveName = function(): (boolean, string?)
+			return true, nil
+		end,
+		persistence = values.persistence or Accounts.deletion.persistence,
+		deletion = function(deps: Deletion.AuthorityDependencies<Accounts.Extra>): (Deletion.Authority?, string?)
+			authorities += 1
+			local authority = Accounts.deletion.authority(deps)
+			local reason = values.refuseRetirement
+			if authority ~= nil and authorities == 2 and reason ~= nil then
+				return {
+					submit = function(): Deletion.SubmitResult
+						return { ok = false, error = reason }
+					end,
+					restore = authority.restore,
+					recentlyDeleted = authority.recentlyDeleted,
+				},
+					nil
+			end
+			return authority, nil
+		end,
+		retirement = if retiredClasses ~= nil
+			then {
+				prefix = Accounts.sealed,
+				retiredId = function(row: Roster.CharacterIdentity): string?
+					return if retiredClasses[row.classId] then row.classId else nil
+				end,
+				refused = function(_userId: number, characterId: string, reason: string)
+					table.insert(refused, characterId .. ":" .. reason)
+				end,
+				retired = function(_userId: number, characterId: string, retiredId: string)
+					table.insert(retired, characterId .. ":" .. retiredId)
+				end,
+			}
+			else nil,
+		roster = roster,
+		guid = function(): string
+			serial += 1
+			return "g" .. tostring(serial)
+		end,
+		clock = now,
+	}
+	local built, reason = Assembly.assemble(config)
+	return {
+		world = world,
+		clock = clock,
+		built = built,
+		reason = reason,
+		retired = retired,
+		refused = refused,
+		config = config,
+	}
+end
+
+local function assembled(options: Options?)
+	local scene = harness(options)
+	return scene, assert(scene.built, scene.reason)
+end
+
+local function admitted(built: Built, characterId: string, sessionId: string)
+	return built.admission.admit({
+		userId = USER,
+		characterId = characterId,
+		sessionId = sessionId,
+		acquisitionId = "admit:" .. sessionId,
+		account = assert(built.accounts.load(USER).value),
+	})
+end
+
+local function edit(values: { [string]: unknown }, key: string, change: (Value.Raw) -> ())
+	local fields = assert(Value.raw(values[key]))
+	change(fields)
+	values[key] = fields
+end
+
+return function(suite: Verify.Harness)
+	local test = Bdd.create(suite)
+	local describe, it, expect = test.describe, test.it, test.expect
+
+	describe("roster lobby assembly admission", function()
+		it("admits a committed character, seeds its profile once and releases the exact lease", function()
+			local scene, built = assembled()
+			scene.world.commit(USER, FIRST, "First Hero")
+			local first = admitted(built, FIRST, "s1")
+			expect(first.ok):toBe(true)
+			local lease = assert(first.lease)
+			expect(lease.acquisitionId):toBe("admit:s1")
+			local profile = Value.raw(scene.world.scene.values["profile/" .. FIRST])
+			expect(assert(profile).name):toBe("First Hero")
+			expect(admitted(built, FIRST, "s2").reason):toBe("lease_held")
+			local released = built.accounts.releaseLease(USER, FIRST, "s1", lease.acquisitionId, lease.revision)
+			expect(released.ok):toBe(true)
+			local second = admitted(built, FIRST, "s2")
+			expect(second.ok):toBe(true)
+			expect(assert(Value.raw(scene.world.scene.values["profile/" .. FIRST])).name):toBe("First Hero")
+		end)
+
+		it("keeps a lapsed lease while its holder's profile session lives and takes it over once it ends", function()
+			local scene, built = assembled()
+			scene.world.commit(USER, FIRST, "First Hero")
+			expect(admitted(built, FIRST, "s1").ok):toBe(true)
+			local key = "profile/" .. FIRST
+			edit(scene.world.scene.values, key, function(fields: Value.Raw)
+				fields.lock = { sessionId = "s1", expiresAt = scene.clock.now + 600 }
+			end)
+			scene.clock.now += LEASE_SECONDS + 1
+			expect(admitted(built, FIRST, "s2").reason):toBe("lease_held")
+			expect(built.admission.leaseHeldSeconds(FIRST)):toBe(0)
+			edit(scene.world.scene.values, key, function(fields: Value.Raw)
+				fields.lock = nil
+			end)
+			expect(admitted(built, FIRST, "s2").ok):toBe(true)
+		end)
+
+		it("takes over an unexpired lease only once the holder's arrival has settled into the profile", function()
+			local scene, built = assembled()
+			scene.world.commit(USER, FIRST, "First Hero")
+			expect(admitted(built, FIRST, "s1").ok):toBe(true)
+			local values = scene.world.scene.values
+			local leaseKey, profileKey = Accounts.leaseKey(FIRST), "profile/" .. FIRST
+			edit(values, leaseKey, function(fields: Value.Raw)
+				fields.sessionId = "zone"
+				fields.acquisitionId = "arrival:zone"
+				fields.arrival = { sessionId = "zone", acquisitionId = "arrival:zone", fence = 1, arrivedAtUnix = 1000 }
+				fields.expiresAt = scene.clock.now + 1000
+			end)
+			edit(values, profileKey, function(fields: Value.Raw)
+				fields.admission = "arrival:zone"
+				fields.lock = { sessionId = "zone", expiresAt = scene.clock.now + 300 }
+			end)
+			local live = admitted(built, FIRST, "s2")
+			expect(live.reason):toBe("lease_held")
+			expect(built.admission.leaseHeldSeconds(FIRST)):toBe(1000)
+			edit(values, profileKey, function(fields: Value.Raw)
+				fields.lock = nil
+				fields.admission = "arrival:earlier"
+			end)
+			expect(admitted(built, FIRST, "s2").reason):toBe("lease_held")
+			expect(assert(Value.raw(values[leaseKey])).acquisitionId):toBe("arrival:zone")
+			edit(values, profileKey, function(fields: Value.Raw)
+				fields.admission = "arrival:zone"
+			end)
+			local taken = admitted(built, FIRST, "s2")
+			expect(taken.ok):toBe(true)
+			expect(assert(Value.raw(values[leaseKey])).acquisitionId):toBe("admit:s2")
+		end)
+
+		it("never turns an unreadable profile into a fresh one and releases the lease it took", function()
+			local failing: Store.Port = {
+				read = function(): Result.Result<unknown>
+					return Result.fail("read_failed")
+				end,
+				update = function(): Result.Result<unknown>
+					return Result.fail("store_failure")
+				end,
+			}
+			local scene, built = assembled({ records = failing })
+			scene.world.commit(USER, FIRST, "First Hero")
+			expect(admitted(built, FIRST, "s1").reason):toBe("profile_read_failed")
+			expect(scene.world.scene.values["profile/" .. FIRST]):toBeNil()
+			expect(admitted(built, FIRST, "s2").reason):toBe("profile_read_failed")
+			expect(built.admission.leaseHeldSeconds(FIRST)):toBeNil()
+		end)
+	end)
+
+	describe("roster lobby assembly accounts", function()
+		it("acknowledges a retirement notice with one revision-checked write", function()
+			local scene, built = assembled()
+			scene.world.commit(USER, FIRST, "First Hero")
+			local loaded = built.accounts.load(USER)
+			local account = assert(loaded.value)
+			local acknowledge = assert(built.accounts.acknowledgeRetirement)
+			local saved = assert(acknowledge(account))
+			expect(saved.revision):toBe(account.revision + 1)
+			scene.world.commit(USER, SECOND, "Second Hero")
+			local stale, reason = acknowledge(saved)
+			expect(stale):toBeNil()
+			expect(reason ~= nil):toBe(true)
+			expect(built.accounts.accountLimit):toBe(roster.ACCOUNT_LIMIT)
+			expect(built.accounts.realmLimit):toBe(roster.REALM_LIMIT)
+		end)
+
+		it("retires characters the catalog stopped offering before the roster is read and reports each once", function()
+			local scene, built = assembled({ retired = { fighter = true } })
+			scene.world.commit(USER, FIRST, "First Hero")
+			scene.world.commit(USER, SECOND, "Second Hero")
+			local loaded = built.accounts.load(USER)
+			expect(loaded.ok):toBe(true)
+			expect(#assert(loaded.value).roster.characters):toBe(0)
+			table.sort(scene.retired)
+			expect(scene.retired):toEqual({ FIRST .. ":fighter", SECOND .. ":fighter" })
+			expect(built.deletion.recent(USER)):toEqual({})
+			local tombstone = built.persistence.tombstoneFor(USER, FIRST)
+			expect(tombstone.ok):toBe(true)
+			expect(#assert(built.accounts.load(USER).value).roster.characters):toBe(0)
+			expect(#scene.retired):toBe(2)
+		end)
+
+		it("serves the roster when a retirement is refused, naming the refusal and settling nothing", function()
+			local scene, built = assembled({ retired = { fighter = true }, refuseRetirement = "lease_unavailable" })
+			scene.world.commit(USER, FIRST, "First Hero")
+			local loaded = built.accounts.load(USER)
+			expect(loaded.ok):toBe(true)
+			expect(#assert(loaded.value).roster.characters):toBe(1)
+			expect(scene.refused):toEqual({ FIRST .. ":lease_unavailable" })
+			expect(scene.retired):toEqual({})
+		end)
+	end)
+
+	describe("roster lobby assembly deletion", function()
+		it("deletes and restores through the player's authority and lists only the countdown fields", function()
+			local scene, built = assembled()
+			scene.world.commit(USER, FIRST, "First Hero")
+			local deleted = Value.raw(built.deletion.delete(USER, FIRST))
+			expect(assert(deleted).ok):toBe(true)
+			local rows = assert(built.deletion.recent(USER))
+			expect(#rows):toBe(1)
+			local row = assert(Value.raw(rows[1]))
+			expect(row.characterId):toBe(FIRST)
+			expect(row.displayName):toBe("First Hero")
+			expect(row.restorableUntilUnix):toBeNil()
+			expect(row.deletedAtUnix):toBeNil()
+			expect(type(row.daysRemaining)):toBe("number")
+			local restored = Value.raw(built.deletion.restore(USER, FIRST))
+			expect(assert(restored).ok):toBe(true)
+			expect(built.deletion.recent(USER)):toEqual({})
+			expect(#assert(built.accounts.load(USER).value).roster.characters):toBe(1)
+		end)
+
+		it("names the collaborator that could not be assembled", function()
+			local cases: { { options: Options, reason: string } } = {
+				{
+					options = {
+						creation = function(): (Creation.Authority<Accounts.Selection>?, string?)
+							return nil, nil
+						end,
+					},
+					reason = "authorship",
+				},
+				{
+					options = {
+						persistence = function(): (Deletion.Persistence?, string?)
+							return nil, "store_unbound"
+						end,
+					},
+					reason = "store_unbound",
+				},
+			}
+			for _, case in cases do
+				local scene = harness(case.options)
+				expect(scene.built):toBeNil()
+				expect(scene.reason):toBe(case.reason)
+			end
+		end)
+	end)
+end

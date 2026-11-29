@@ -67,12 +67,16 @@ local function frozenTable(raw: unknown): boolean
 	return type(raw) == "table" and table.isfrozen(raw)
 end
 
-local function counted(value: unknown, low: number): boolean
-	return type(value) == "number" and Value.whole(value, -math.huge, math.huge) ~= nil and value >= low
+local function counted(value: unknown, low: number): number?
+	return if type(value) == "number"
+			and Value.whole(value, -math.huge, math.huge) ~= nil
+			and value >= low
+		then value
+		else nil
 end
 
-local function characterId(value: unknown): boolean
-	return type(value) == "string" and #value > 0 and #value <= ID_LIMIT
+local function characterId(value: unknown): string?
+	return if type(value) == "string" and #value > 0 and #value <= ID_LIMIT then value else nil
 end
 
 local function refuse(reason: string): State
@@ -126,7 +130,7 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 	end
 
 	local function settled(raw: unknown, userId: unknown): (Account.Account<E>?, string?)
-		if not counted(userId, 1) then
+		if counted(userId, 1) == nil then
 			return nil, "user_invalid"
 		end
 		local account = accounts.validate(raw)
@@ -149,7 +153,7 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 		local cards = assert(Value.raw(rawCards))
 		local count = 0
 		for index in cards do
-			if not counted(index, 1) then
+			if counted(index, 1) == nil then
 				return nil
 			end
 			count += 1
@@ -180,8 +184,8 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 		if current == nil or not frozenTable(value.projection) or not exact(value.projection, PROJECTION_FIELDS) then
 			return nil
 		end
-		local userId, revision = current.userId, current.accountRevision
-		if current.schemaVersion ~= SCHEMA_VERSION or not counted(userId, 1) or not counted(revision, 0) then
+		local userId, revision = counted(current.userId, 1), counted(current.accountRevision, 0)
+		if current.schemaVersion ~= SCHEMA_VERSION or userId == nil or revision == nil then
 			return nil
 		end
 		local rawRealms = Value.raw(current.realms)
@@ -214,8 +218,9 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 		if selection == nil or not frozenTable(value.selection) or not exact(value.selection, SELECTED_FIELDS) then
 			return nil
 		end
-		local userId, revision, chosenId = selection.userId, selection.accountRevision, selection.characterId
-		if not counted(userId, 1) or not counted(revision, 0) or not characterId(chosenId) then
+		local userId, revision = counted(selection.userId, 1), counted(selection.accountRevision, 0)
+		local chosenId = characterId(selection.characterId)
+		if userId == nil or revision == nil or chosenId == nil then
 			return nil
 		end
 		local chosen: Selected = { userId = userId, accountRevision = revision, characterId = chosenId }
@@ -247,8 +252,8 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 			return nil
 		end
 		local value = assert(Value.raw(raw))
-		local revision, chosenId = value.accountRevision, value.characterId
-		if value.kind ~= "select_character" or not counted(revision, 0) or not characterId(chosenId) then
+		local revision, chosenId = counted(value.accountRevision, 0), characterId(value.characterId)
+		if value.kind ~= "select_character" or revision == nil or chosenId == nil then
 			return nil
 		end
 		return { kind = "select_character", accountRevision = revision, characterId = chosenId }
@@ -263,8 +268,9 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 		return false
 	end
 
-	local function owned(rawAccount: unknown, userId: unknown, chosenId: unknown): boolean
-		if type(chosenId) ~= "string" or not characterId(chosenId) then
+	local function owned(rawAccount: unknown, userId: unknown, rawId: unknown): boolean
+		local chosenId = characterId(rawId)
+		if chosenId == nil then
 			return false
 		end
 		local account = settled(rawAccount, userId)
@@ -389,11 +395,12 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 			return nil
 		end
 		local account = settled(rawAccount, userId)
+		local level = counted(starter.level, 1)
 		if
 			account == nil
+			or level == nil
 			or state.selection.userId ~= userId
 			or state.selection.accountRevision ~= account.revision
-			or not counted(starter.level, 1)
 			or starter.characterId ~= state.selection.characterId
 		then
 			return nil
@@ -403,7 +410,7 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 				return freeze({
 					characterId = character.characterId,
 					realmId = character.realmId,
-					level = starter.level,
+					level = level,
 				})
 			end
 		end
