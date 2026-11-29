@@ -7,6 +7,7 @@ local Deletion = require("./character-deletion")
 local LeaseStore = require("../core/identity/character-lease-store")
 local Lobby = require("./roster-lobby")
 local ProfileAdmission = require("./character-profile-admission")
+local Result = require("../kernel/result")
 local Roster = require("../core/identity/roster")
 local Store = require("../kernel/store")
 local Value = require("../kernel/value")
@@ -39,6 +40,13 @@ export type Retirement = {
 	read retiredId: (Roster.CharacterIdentity) -> string?,
 	read refused: ((number, string, string) -> ())?,
 	read retired: ((number, string, string) -> ())?,
+}
+export type RetiringDependencies<E> = {
+	read loadAccount: (unknown) -> Result.Result<Account.Account<E>>,
+	read submit: (unknown, unknown) -> Deletion.SubmitResult,
+	read tombstoneFor: (unknown, unknown) -> Deletion.TombstoneResult,
+	read accountLimit: number,
+	read retirement: Retirement,
 }
 export type Config<E, S, F> = {
 	read repository: Creation.Repository<E>,
@@ -93,6 +101,78 @@ local function unsettled<E>(account: Account.Account<E>): Account.Account<E>
 	local view = table.clone(account)
 	view.activeDeletion = false
 	return view
+end
+
+local function retiring<E>(deps: RetiringDependencies<E>): (number) -> Loaded<Account.Account<E>>
+	local retirement = deps.retirement
+	local prefix = retirement.prefix
+	local function refused(userId: number, characterId: string, reason: string)
+		if retirement.refused ~= nil then
+			local hook = retirement.refused
+			pcall(function()
+				hook(userId, characterId, reason)
+			end)
+		end
+	end
+	local function retiredRow(account: Account.Account<E>, userId: number): (Roster.CharacterIdentity?, boolean)
+		local pending = account.activeDeletion
+		if pending == false then
+			for _, row in account.roster.characters do
+				if retirement.retiredId(row) ~= nil then
+					return row, true
+				end
+			end
+			return nil, false
+		end
+		for _, row in account.roster.characters do
+			if row.characterId == pending.characterId then
+				return row, true
+			end
+		end
+		if not prefixed(pending.operationId, prefix) then
+			return nil, true
+		end
+		local held = deps.tombstoneFor(userId, pending.characterId)
+		if not held.ok or held.tombstone == nil then
+			refused(account.userId, pending.characterId, held.reason)
+			return nil, false
+		end
+		return held.tombstone.character, true
+	end
+	return function(userId: number): Loaded<Account.Account<E>>
+		for _ = 1, deps.accountLimit + 1 do
+			local read = deps.loadAccount(userId)
+			if not read.ok then
+				local failure: Loaded<Account.Account<E>> = { ok = false, reason = read.reason }
+				return failure
+			end
+			local account = read.value
+			local row, pending = retiredRow(account, userId)
+			local deletionState = account.activeDeletion
+			if not pending then
+				return { ok = true, value = if deletionState == false then account else unsettled(account) }
+			end
+			local characterId = if deletionState ~= false then deletionState.characterId else assert(row).characterId
+			local outcome = deps.submit(userId, { characterId = characterId })
+			if not outcome.ok and outcome.error == "deletion_aborted" then
+				continue
+			end
+			if not outcome.ok then
+				refused(account.userId, characterId, outcome.error or "retirement_refused")
+				return { ok = true, value = unsettled(account) }
+			end
+			local retired = retirement.retired
+			if row ~= nil and retired ~= nil then
+				local userIdOf, characterIdOf = account.userId, row.characterId
+				local named = retirement.retiredId(row)
+				if named ~= nil then
+					pcall(retired, userIdOf, characterIdOf, named)
+				end
+			end
+		end
+		local incomplete: Loaded<Account.Account<E>> = { ok = false, reason = "retirement_incomplete" }
+		return incomplete
+	end
 end
 
 local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, string?)
@@ -261,7 +341,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 	local retirement = config.retirement
 	if retirement ~= nil then
 		local prefix = retirement.prefix
-		local retiring = config.deletion({
+		local retirer = config.deletion({
 			repository = repository,
 			persistence = persistence,
 			now = clock,
@@ -269,77 +349,16 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 				return prefix .. config.guid()
 			end,
 		})
-		if retiring == nil then
+		if retirer == nil then
 			return nil, "retirement_authority"
 		end
-		local function refused(userId: number, characterId: string, reason: string)
-			if retirement.refused ~= nil then
-				local hook = retirement.refused
-				pcall(function()
-					hook(userId, characterId, reason)
-				end)
-			end
-		end
-		local function retiredRow(account: Account.Account<E>, userId: number): (Roster.CharacterIdentity?, boolean)
-			local pending = account.activeDeletion
-			if pending == false then
-				for _, row in account.roster.characters do
-					if retirement.retiredId(row) ~= nil then
-						return row, true
-					end
-				end
-				return nil, false
-			end
-			for _, row in account.roster.characters do
-				if row.characterId == pending.characterId then
-					return row, true
-				end
-			end
-			if not prefixed(pending.operationId, prefix) then
-				return nil, true
-			end
-			local held = persistence.tombstoneFor(userId, pending.characterId)
-			if not held.ok or held.tombstone == nil then
-				refused(account.userId, pending.characterId, held.reason)
-				return nil, false
-			end
-			return held.tombstone.character, true
-		end
-		load = function(userId: number): Loaded<Account.Account<E>>
-			for _ = 1, roster.ACCOUNT_LIMIT + 1 do
-				local current = loadAccount(userId)
-				local account = current.value
-				if not current.ok or account == nil then
-					return current
-				end
-				local row, pending = retiredRow(account, userId)
-				local deletionState = account.activeDeletion
-				if not pending then
-					return if deletionState == false then current else { ok = true, value = unsettled(account) }
-				end
-				local characterId = if deletionState ~= false
-					then deletionState.characterId
-					else assert(row).characterId
-				local outcome = retiring.submit(userId, { characterId = characterId })
-				if not outcome.ok and outcome.error == "deletion_aborted" then
-					continue
-				end
-				if not outcome.ok then
-					refused(account.userId, characterId, outcome.error or "retirement_refused")
-					return { ok = true, value = unsettled(account) }
-				end
-				local retired = retirement.retired
-				if row ~= nil and retired ~= nil then
-					local userIdOf, characterIdOf = account.userId, row.characterId
-					local named = retirement.retiredId(row)
-					if named ~= nil then
-						pcall(retired, userIdOf, characterIdOf, named)
-					end
-				end
-			end
-			local incomplete: Loaded<Account.Account<E>> = { ok = false, reason = "retirement_incomplete" }
-			return incomplete
-		end
+		load = retiring({
+			loadAccount = repository.loadAccount,
+			submit = retirer.submit,
+			tombstoneFor = persistence.tombstoneFor,
+			accountLimit = roster.ACCOUNT_LIMIT,
+			retirement = retirement,
+		})
 	end
 
 	local function listed(userId: number): { unknown }?
@@ -406,6 +425,6 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 	return table.freeze(assembly), nil
 end
 
-export type API = { read assemble: typeof(assemble) }
-local api: API = { assemble = assemble }
+export type API = { read assemble: typeof(assemble), read retiring: typeof(retiring) }
+local api: API = { assemble = assemble, retiring = retiring }
 return table.freeze(api)
