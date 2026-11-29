@@ -154,6 +154,16 @@ remain shared within the detached result. Cycles, metatables and executable or u
 leaves refuse with `value_invalid`. These are the existing fake storage host's value rules;
 native storage limits remain the host's responsibility.
 
+`storable(limits)` returns a copier for data bound for a key-value store that serializes
+records as JSON-like trees. Besides the `copyData` rules it refuses the shapes such stores drop
+or reject: keys that are not nonempty strings or whole numbers from one, tables that mix string
+and numeric keys, and arrays with holes (`key_invalid`, `table_invalid`). It also enforces the
+supplied limits on table entries in the whole tree, table nesting depth, string value length,
+key length and total string bytes in keys and values (`entries_exceeded`, `depth_exceeded`,
+`string_exceeded`, `key_invalid`, `bytes_exceeded`). Run it before an update transform so an
+oversized or unserializable checkpoint is refused locally instead of failing or being silently
+truncated by the backend. Shared references are copied separately, as a store would write them.
+
 `equalData` compares all admitted data fields. Invalid data compares false even against
 itself. It is for complete stored-data snapshots; domain-specific equality belongs in
 `Record<T>.equal`.
@@ -166,7 +176,7 @@ lute run tools/gate.luau --only specs --file src/kernel/codec.verify.luau
 
 The [specification](../src/kernel/codec.verify.luau) proves migration before version
 admission, detached field policy, decoder refusals, shared-reference copying, rejection
-of invalid graphs and complete equality. Account and character records use versioned
+of invalid graphs, storable shapes and limits, and complete equality. Account and character records use versioned
 admission; storage hosts use the same data primitives.
 
 ## kernel-lease
@@ -185,6 +195,19 @@ A confirmed live owner refuses takeover even after expiry. Unknown liveness uses
 Successful acquisition, renewal and release advance the revision. Renewal and release require
 both owner identities and the expected revision; renewal also requires an unexpired lease.
 
+A state may also carry a `fence`, a fencing token that advances only when ownership changes
+hands. Configure `fenced = true` to opt in; a record without a `fence` field then starts at zero.
+Without that option the kernel ignores any `fence` field, so a domain record may keep its own
+field of that name. Acquisition by a new owner, including
+takeover after expiry, advances it by one; a replay, renewal or release keeps it, so a released
+or expired owner's token is never issued again. Stamp the fence on work an owner hands to other
+systems, such as reserved slots or queued writes, and refuse work whose fence is older than the
+current one. Unlike the revision, the fence does not move on every renewal, so stamped work stays
+valid for the whole ownership. Copy refuses a fence
+that is not a whole number in the revision range and a held lease with fence zero; acquisition
+refuses `revision_max` when the fence would exceed the revision limit. `withState` leaves the
+fence to the domain adapter, which stores it under its own field name.
+
 The copy operation admits only the lease projection of a decoded domain record. Domain codecs
 own field sets and saved formats. Account leases retain their version, false owner sentinels,
 Unix expiry name and acquisition fence; their adapter maps those fields to the kernel state.
@@ -202,8 +225,8 @@ lute run tools/gate.luau --only specs --file src/kernel/lease.verify.luau
 ~~~
 
 The [specification](../src/kernel/lease.verify.luau) proves idempotent acquisition,
-generation fencing, detached transitions, live and uncertain ownership, and invalid state/time
-refusal. The identity account and character specifications prove their stored formats and host
+generation fencing, the opt-in fencing token across replay, renewal, release and takeover,
+detached transitions, live and uncertain ownership, and invalid state/time refusal. The identity account and character specifications prove their stored formats and host
 readback contracts while consuming these same rules.
 
 ## kernel-result
@@ -258,10 +281,24 @@ record against the desired value, refusing valid but divergent readback.
 stored value, including known absence. Invalid snapshots, unavailable reads and
 divergent rows refuse. Social membership, record, ledger and inbox replays share it.
 
+`transactor(writer, clock?)` returns a transaction function for read-modify-write records
+whose next value depends on the stored one, such as leases, admission slots or checkpoints.
+Each call runs `change(current, now)` inside one atomic update. The change returns the next
+value, or nil and a refusal reason to cancel; only the final attempt's refusal counts, since
+the backend may rerun the callback against a newer snapshot. The optional clock is read on
+every attempt and must be finite and never move backwards across the transactor's calls;
+otherwise the attempt cancels with `clock_invalid`, so a write never carries an earlier time
+than one the same owner already committed. A refusal wins over the backend's reason; otherwise
+a backend refusal keeps its reason and a thrown or malformed reply refuses `store_failed`.
+Success requires the committed readback to equal the final attempt's value as data, else
+`readback_mismatch`; the result carries that readback. Like any uncertain write, a refusal
+after the backend may have committed must be reconciled by reading durable state.
+
 The [native binding](../src/roblox/persistence/store.luau) wraps the existing
 budgeted storage backend's uncached read and atomic update operations. It exposes
 `read` and `update` through the kernel port, refuses malformed backend envelopes and
-gives backend refusals a reason.
+gives backend refusals a reason. A write-only backend may omit `getUncachedOutcome`; `read` then
+refuses `read_unavailable`, which suits a transactor that only writes.
 An uncertain backend failure may follow a committed write; a caller must reconcile
 durable state rather than infer that nothing happened.
 
@@ -278,8 +315,9 @@ lute run tools/gate.luau --only specs --file src/kernel/store.verify.luau
 ```
 
 The [specification](../src/kernel/store.verify.luau) checks absent reads, full
-record comparison, final-callback cancellation, failure after commit, exact readback
-and detached read values. It uses the real binding and fake backend, and does not
+record comparison, final-callback cancellation, failure after commit, exact readback,
+detached read values, and transactions with change refusals, clock regression, backend
+reasons and divergent readback. It uses the real binding and fake backend, and does not
 claim native cross-server or network proof.
 
 ## kernel-value
@@ -1427,7 +1465,9 @@ Provide session exclusion, profile save lifetime, ordered stores and bounded shu
 
 ### State shape
 
-`LockState` identifies a lease owner/expiry. Profile-session `State` tracks dirty/in-flight generations. Store queues retain per-key ordering and operation outcomes.
+`LockState` identifies a lease owner/expiry. `session_lock.copy` decodes a lock read back from storage: a
+nonempty string owner and a finite expiry are kept, and any other shape decodes as unlocked with expiry zero,
+so a damaged lock lets the next session take over instead of holding the profile forever. Profile-session `State` tracks dirty/in-flight generations. Store queues retain per-key ordering and operation outcomes.
 
 Types and configuration are exported from [src/core/persistence.luau](../src/core/persistence.luau).
 
@@ -1436,7 +1476,7 @@ Types and configuration are exported from [src/core/persistence.luau](../src/cor
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [profile-session](../src/core/persistence/profile-session.luau) | `begin`, `close`, `create`, `dirty`, `due`, `finish`, `open`, `openAcquired` | `FlightKind`, `State`, `Outcome`, `Config` |
-| [session-lock](../src/core/persistence/session-lock.luau) | `isLocked`, `release`, `tryAcquire` | `LockState`, `AcquireResult` |
+| [session-lock](../src/core/persistence/session-lock.luau) | `copy`, `isLocked`, `release`, `tryAcquire` | `LockState`, `AcquireResult` |
 | [record-store](../src/core/persistence/record-store.luau) | `configure`, `read`, `update` | `Accepted<R>`, `Refused`, `Outcome<R>`, `View`, `Config<R>`, `API<R>`, `Store`, `StoreOutcome` |
 | [store-host](../src/core/persistence/store-host.luau) | `create`, `drain`, `memory`, `real` | `Outcome`, `DrainOutcome`, `Operation`, `Observation`, `Observer`, `BudgetKind`, `QueuedWrite`, `Circuit`, `RawStore`, `RealDependencies`, `MemoryStore`, `TestOptions`, `Store`, `Config` |
 
@@ -12985,6 +13025,10 @@ update = function update(
 
 [Source](../src/core/persistence/session-lock.luau)
 
+```luau
+local Value = require("../../kernel/value")
+```
+
 ### `core.persistence.session-lock.LockState`
 
 ```luau
@@ -13004,6 +13048,10 @@ export type AcquireResult = {
 	reason: string,
 }
 ```
+
+### `core.persistence.session-lock.copy`
+
+Exported value; see its declaration in [source](../src/core/persistence/session-lock.luau).
 
 ### `core.persistence.session-lock.isLocked`
 
@@ -22042,6 +22090,18 @@ export type Versioned<T> = {
 }
 ```
 
+### `kernel.codec.Limits`
+
+```luau
+export type Limits = {
+	read maxEntries: number,
+	read maxDepth: number,
+	read maxString: number,
+	read maxKey: number,
+	read maxBytes: number,
+}
+```
+
 ### `kernel.codec.API`
 
 ```luau
@@ -22049,6 +22109,7 @@ export type API = {
 	read versioned: typeof(versioned),
 	read copyData: typeof(copyData),
 	read equalData: typeof(equalData),
+	read storable: typeof(storable),
 }
 ```
 
@@ -22062,6 +22123,12 @@ function copyData(value: unknown): Result.Result<unknown>
 
 ```luau
 function equalData(left: unknown, right: unknown): boolean
+```
+
+### `kernel.codec.storable`
+
+```luau
+function storable(limits: Limits): (unknown) -> Result.Result<unknown>
 ```
 
 ### `kernel.codec.versioned`
@@ -22147,15 +22214,21 @@ local Result = require("./result")
 local Value = require("./value")
 ```
 
-### `kernel.lease.State`
+### `kernel.lease.Ownership`
 
 ```luau
-export type State = {
+export type Ownership = {
 	revision: number,
 	sessionId: string?,
 	acquisitionId: string?,
 	expiresAt: number,
 }
+```
+
+### `kernel.lease.State`
+
+```luau
+export type State = Ownership & { fence: number? }
 ```
 
 ### `kernel.lease.Grant`
@@ -22203,6 +22276,7 @@ export type Config = {
 	read sessionIdLimit: number,
 	read acquisitionIdLimit: number,
 	read integerTime: boolean,
+	read fenced: boolean?,
 }
 ```
 
@@ -22241,7 +22315,7 @@ release = function release(raw: unknown, request: Expected): Result.Result<Grant
 ### `kernel.lease.withState`
 
 ```luau
-function withState<T>(record: T & State, state: State): T & State
+function withState<T>(record: T & Ownership, state: State): T & Ownership
 ```
 
 ## `kernel.result`
@@ -22328,6 +22402,10 @@ local Codec = require("./codec")
 local Result = require("./result")
 ```
 
+```luau
+local Value = require("./value")
+```
+
 ### `kernel.store.Readback`
 
 ```luau
@@ -22364,6 +22442,18 @@ export type Port = Reader & Writer
 export type Codec<T> = Codec.Record<T>
 ```
 
+### `kernel.store.Change`
+
+```luau
+export type Change = (current: unknown, now: number) -> (unknown, string?)
+```
+
+### `kernel.store.Transactor`
+
+```luau
+export type Transactor = (key: string, change: Change) -> Result.Result<Readback>
+```
+
 ### `kernel.store.API`
 
 ```luau
@@ -22371,6 +22461,7 @@ export type API = {
 	read compareAndSwap: typeof(compareAndSwap),
 	read committed: typeof(committed),
 	read confirm: typeof(confirm),
+	read transactor: typeof(transactor),
 }
 ```
 
@@ -22390,6 +22481,12 @@ function compareAndSwap<T>(found: boolean, expected: T, desired: T, codec: Codec
 
 ```luau
 function confirm(reader: Reader, key: string, expected: Result.Result<unknown>): Result.Result<Readback>
+```
+
+### `kernel.store.transactor`
+
+```luau
+function transactor(writer: Writer, clock: (() -> number)?): Transactor
 ```
 
 ## `kernel.value`
@@ -26428,7 +26525,7 @@ export type Port = Store.Port
 
 ```luau
 export type Backend = {
-	read getUncachedOutcome: (string) -> Host.Outcome,
+	read getUncachedOutcome: ((string) -> Host.Outcome)?,
 	read updateOutcome: (string, Store.Transform) -> Host.Outcome,
 }
 ```

@@ -40,6 +40,62 @@ return function(suite: Verify.Harness)
 			end
 		)
 
+		it("advances an opt-in fencing token only when ownership changes hands", function()
+			local rules = Lease.configure({
+				maxRevision = 10,
+				maxTime = 100,
+				sessionIdLimit = 16,
+				acquisitionIdLimit = 16,
+				integerTime = false,
+				fenced = true,
+			})
+			local initial: Lease.State = { revision = 0, expiresAt = 0 }
+			local first = { sessionId = "owner", acquisitionId = "first", now = 1, ttl = 10 }
+			local acquired = Result.unwrap(rules.acquire(initial, first)).state
+			expect(acquired.fence):toBe(1)
+			expect(Result.unwrap(rules.acquire(acquired, first)).state.fence):toBe(1)
+			local renewal = { sessionId = "owner", acquisitionId = "first", revision = 1, now = 2, ttl = 10 }
+			local renewed = Result.unwrap(rules.renew(acquired, renewal)).state
+			expect(renewed.revision):toBe(2)
+			expect(renewed.fence):toBe(1)
+			local released = Result.unwrap(
+				rules.release(renewed, { sessionId = "owner", acquisitionId = "first", revision = 2 })
+			).state
+			expect(released.sessionId):toBeNil()
+			expect(released.fence):toBe(1)
+			local next = { sessionId = "other", acquisitionId = "second", now = 3, ttl = 10 }
+			local takeover = Result.unwrap(rules.acquire(released, next)).state
+			expect(takeover.fence):toBe(2)
+			expect(takeover.revision):toBe(4)
+			local expired =
+				Result.unwrap(rules.acquire(takeover, { sessionId = "third", acquisitionId = "x", now = 20, ttl = 1 }))
+			expect(expired.state.fence):toBe(3)
+			local unfenced = Result.unwrap(rules.acquire({ revision = 0, expiresAt = 0, fence = 0 }, first)).state
+			expect(unfenced.fence):toBe(1)
+			local plain = Lease.configure({
+				maxRevision = 10,
+				maxTime = 100,
+				sessionIdLimit = 16,
+				acquisitionIdLimit = 16,
+				integerTime = false,
+			})
+			local domainFence = { revision = 1, expiresAt = 5, sessionId = "owner", acquisitionId = "first", fence = 0 }
+			expect(Result.unwrap(plain.copy(domainFence)).fence):toBeNil()
+			for _, value in
+				{
+					{ revision = 0, expiresAt = 0, fence = -1 },
+					{ revision = 0, expiresAt = 0, fence = 1.5 },
+					{ revision = 0, expiresAt = 0, fence = "1" },
+					{ revision = 1, expiresAt = 5, sessionId = "owner", acquisitionId = "first", fence = 0 },
+				}
+			do
+				expect(rules.copy(value).ok):toBe(false)
+			end
+			expect(Result.reason(rules.acquire({ revision = 0, expiresAt = 0, fence = 10 }, first))):toBe(
+				"revision_max"
+			)
+		end)
+
 		it("keeps uncertain ownership closed and rejects invalid state and time", function()
 			local held: Lease.State = { revision = 1, sessionId = "other", acquisitionId = "prior", expiresAt = 10 }
 			local request: {

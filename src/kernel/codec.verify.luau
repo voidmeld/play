@@ -66,6 +66,34 @@ return function(suite: Verify.Harness)
 			end
 			expect(Result.reason(Codec.copyData({ [math.huge] = "invalid" }))):toBe("value_invalid")
 		end)
+		it("copies data a key-value store can serialize and refuses shapes it would drop or reject", function()
+			local copy = Codec.storable({ maxEntries = 8, maxDepth = 2, maxString = 6, maxKey = 4, maxBytes = 16 })
+			local original = { door = { hp = 9, list = { "a", "b" } }, ok = true }
+			local copied = Result.unwrap(copy(original))
+			expect(copied):toEqual(original)
+			expect(copied).never:toBe(original)
+			local cycle: Value.Raw = {}
+			cycle.self = cycle
+			local cases: { { value: unknown, reason: string } } = {
+				{ value = { [1] = "a", name = "b" }, reason = "table_invalid" },
+				{ value = { [2] = "hole" }, reason = "table_invalid" },
+				{ value = { [1.5] = "a" }, reason = "key_invalid" },
+				{ value = { [""] = "a" }, reason = "key_invalid" },
+				{ value = { toolong = 1 }, reason = "key_invalid" },
+				{ value = { a = "seven77" }, reason = "string_exceeded" },
+				{ value = { a = "aaaaaa", b = "bbbbbb", c = "cc" }, reason = "bytes_exceeded" },
+				{ value = { a = { b = { c = { d = 1 } } } }, reason = "depth_exceeded" },
+				{ value = { 1, 2, 3, 4, 5, 6, 7, 8, 9 }, reason = "entries_exceeded" },
+				{ value = { a = math.huge }, reason = "value_invalid" },
+				{ value = { a = function() end }, reason = "value_invalid" },
+				{ value = setmetatable({}, {}), reason = "value_invalid" },
+				{ value = cycle, reason = "value_invalid" },
+			}
+			for _, case in cases do
+				expect(Result.reason(copy(case.value))):toBe(case.reason)
+			end
+			expect(Result.unwrap(copy("text"))):toBe("text")
+		end)
 		it("compares all admitted fields and refuses invalid data even against itself", function()
 			expect(Codec.equalData({ amount = 7 }, { amount = 7 })):toBe(true)
 			expect(Codec.equalData({ amount = 7 }, { amount = 8 })):toBe(false)

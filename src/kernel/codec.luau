@@ -89,10 +89,76 @@ local function equalData(left: unknown, right: unknown): boolean
 	return a.ok and b.ok and equal(a.value, b.value)
 end
 
+export type Limits = {
+	read maxEntries: number,
+	read maxDepth: number,
+	read maxString: number,
+	read maxKey: number,
+	read maxBytes: number,
+}
+
+local function storable(limits: Limits): (unknown) -> Result.Result<unknown>
+	limits = table.freeze(table.clone(limits))
+	for _, limit in { limits.maxEntries, limits.maxDepth, limits.maxString, limits.maxKey, limits.maxBytes } do
+		assert(Value.whole(limit, 0, 9007199254740991) ~= nil, "invalid storable limit")
+	end
+	return function(root: unknown): Result.Result<unknown>
+		local entries, bytes = 0, 0
+		local active: { [unknown]: boolean } = {}
+		local function visit(value: unknown, depth: number): Result.Result<unknown>
+			if value == nil or type(value) == "boolean" then
+				return Result.ok(value)
+			elseif type(value) == "string" then
+				bytes += #value
+				return if #value > limits.maxString
+					then Result.fail("string_exceeded")
+					elseif bytes > limits.maxBytes then Result.fail("bytes_exceeded")
+					else Result.ok(value)
+			elseif type(value) == "number" then
+				return if Value.finite(value) then Result.ok(value) else Result.fail("value_invalid")
+			elseif type(value) ~= "table" or getmetatable(value) ~= nil or active[value] then
+				return Result.fail("value_invalid")
+			elseif depth > limits.maxDepth then
+				return Result.fail("depth_exceeded")
+			end
+			active[value] = true
+			local result: Value.Raw = {}
+			local named, indexed, highest = 0, 0, 0
+			for key, child in value do
+				entries += 1
+				if entries > limits.maxEntries then
+					return Result.fail("entries_exceeded")
+				end
+				if type(key) == "string" and #key > 0 and #key <= limits.maxKey then
+					named += 1
+					bytes += #key
+				elseif Value.whole(key, 1, 9007199254740991) ~= nil and type(key) == "number" then
+					indexed += 1
+					highest = math.max(highest, key)
+				else
+					return Result.fail("key_invalid")
+				end
+				local copied = visit(child, depth + 1)
+				if not copied.ok then
+					return copied
+				end
+				result[key] = copied.value
+			end
+			active[value] = nil
+			if (named > 0 and indexed > 0) or highest ~= indexed then
+				return Result.fail("table_invalid")
+			end
+			return if bytes > limits.maxBytes then Result.fail("bytes_exceeded") else Result.ok(result)
+		end
+		return visit(root, 0)
+	end
+end
+
 export type API = {
 	read versioned: typeof(versioned),
 	read copyData: typeof(copyData),
 	read equalData: typeof(equalData),
+	read storable: typeof(storable),
 }
-local api: API = { versioned = versioned, copyData = copyData, equalData = equalData }
+local api: API = { versioned = versioned, copyData = copyData, equalData = equalData, storable = storable }
 return table.freeze(api)

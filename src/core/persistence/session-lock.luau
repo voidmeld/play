@@ -1,5 +1,7 @@
 --!strict
 
+local Value = require("../../kernel/value")
+
 local SessionLock = {}
 
 export type LockState = {
@@ -42,5 +44,22 @@ local function sl_isLocked(state: LockState, sessionId: string, now: number): bo
 	return state.sessionId == sessionId and state.lockExpiry > now
 end
 SessionLock.isLocked = sl_isLocked
+
+local function sl_copy(raw: unknown): LockState
+	local fields = if Value.hasMetatable(raw) then nil else Value.raw(raw)
+	if fields == nil then
+		return { sessionId = nil, lockExpiry = 0 }
+	end
+	local sessionId, lockExpiry = fields.sessionId, fields.lockExpiry
+	return {
+		sessionId = if type(sessionId) == "string" and #sessionId > 0 then sessionId else nil,
+		lockExpiry = if type(lockExpiry) == "number"
+				and lockExpiry == lockExpiry
+				and math.abs(lockExpiry) ~= math.huge
+			then lockExpiry
+			else 0,
+	}
+end
+SessionLock.copy = sl_copy
 
 return table.freeze(SessionLock)

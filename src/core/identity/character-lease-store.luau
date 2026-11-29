@@ -163,7 +163,7 @@ local function create(config: Config): API
 			if not (owned and prior.expiresAt > now) and heldByLiveSession(prior.sessionId, prior.expiresAt) then
 				return (Record.copy(prior))
 			end
-			local held: Kernel.State = if owned then prior else { revision = prior.revision, expiresAt = 0 }
+			local held: Kernel.Ownership = if owned then prior else { revision = prior.revision, expiresAt = 0 }
 			local acquired = kernel.acquire(
 				held,
 				{ sessionId = sessionId, acquisitionId = acquisitionId, now = now, ttl = ttl, liveness = "dead" }
