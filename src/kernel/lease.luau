@@ -3,12 +3,13 @@
 local Result = require("./result")
 local Value = require("./value")
 
-export type State = {
+export type Ownership = {
 	revision: number,
 	sessionId: string?,
 	acquisitionId: string?,
 	expiresAt: number,
 }
+export type State = Ownership & { fence: number? }
 export type Grant = { read state: State, read kind: "acquired" | "owned" | "renewed" | "released" }
 export type Liveness = "alive" | "dead" | "unknown"
 export type Acquire = {
@@ -34,7 +35,7 @@ export type Service = {
 	read release: (unknown, Expected) -> Result.Result<Grant>,
 }
 
-local function withState<T>(record: T & State, state: State): T & State
+local function withState<T>(record: T & Ownership, state: State): T & Ownership
 	local result = table.clone(record)
 	result.revision = state.revision
 	result.sessionId = state.sessionId
@@ -42,9 +43,20 @@ local function withState<T>(record: T & State, state: State): T & State
 	result.expiresAt = state.expiresAt
 	return result
 end
-local function nextState(revision: number, sessionId: string?, acquisitionId: string?, expiresAt: number): State
-	local state: State =
-		{ revision = revision, sessionId = sessionId, acquisitionId = acquisitionId, expiresAt = expiresAt }
+local function nextState(
+	revision: number,
+	sessionId: string?,
+	acquisitionId: string?,
+	expiresAt: number,
+	fence: number?
+): State
+	local state: State = {
+		revision = revision,
+		sessionId = sessionId,
+		acquisitionId = acquisitionId,
+		expiresAt = expiresAt,
+		fence = fence,
+	}
 	return state
 end
 
@@ -75,13 +87,19 @@ local function configure(config: Config): Service
 			return Result.fail("record_invalid")
 		end
 		local revision = Value.whole(fields.revision, 0, config.maxRevision)
+		local fence = if fields.fence == nil then nil else Value.whole(fields.fence, 0, config.maxRevision)
 		local expiresAt = fields.expiresAt
-		if revision == nil or type(expiresAt) ~= "number" or not time(expiresAt) then
+		if
+			revision == nil
+			or (fields.fence ~= nil and fence == nil)
+			or type(expiresAt) ~= "number"
+			or not time(expiresAt)
+		then
 			return Result.fail("record_invalid")
 		end
 		local sessionId, acquisitionId = fields.sessionId, fields.acquisitionId
 		if sessionId == nil and acquisitionId == nil and expiresAt == 0 then
-			return Result.ok(nextState(revision, nil, nil, 0))
+			return Result.ok(nextState(revision, nil, nil, 0, fence))
 		end
 		if
 			(sessionId ~= nil and Value.opaque(sessionId, config.sessionIdLimit) == nil)
@@ -89,10 +107,10 @@ local function configure(config: Config): Service
 		then
 			return Result.fail("record_invalid")
 		end
-		if type(sessionId) ~= "string" or type(acquisitionId) ~= "string" or expiresAt <= 0 then
+		if type(sessionId) ~= "string" or type(acquisitionId) ~= "string" or expiresAt <= 0 or fence == 0 then
 			return Result.fail("lease_invalid")
 		end
-		return Result.ok(nextState(revision, sessionId, acquisitionId, expiresAt))
+		return Result.ok(nextState(revision, sessionId, acquisitionId, expiresAt, fence))
 	end
 	local function grant(state: State, kind: "acquired" | "owned" | "renewed" | "released"): Result.Result<Grant>
 		return Result.ok(table.freeze({ state = state, kind = kind }))
@@ -130,11 +148,17 @@ local function configure(config: Config): Service
 		then
 			return Result.fail("lease_held")
 		end
-		if state.revision >= config.maxRevision then
+		if state.revision >= config.maxRevision or (state.fence ~= nil and state.fence >= config.maxRevision) then
 			return Result.fail("revision_max")
 		end
 		return grant(
-			nextState(state.revision + 1, request.sessionId, request.acquisitionId, request.now + request.ttl),
+			nextState(
+				state.revision + 1,
+				request.sessionId,
+				request.acquisitionId,
+				request.now + request.ttl,
+				if state.fence == nil then nil else state.fence + 1
+			),
 			"acquired"
 		)
 	end
@@ -173,7 +197,7 @@ local function configure(config: Config): Service
 			return Result.fail("revision_max")
 		end
 		return grant(
-			nextState(state.revision + 1, state.sessionId, state.acquisitionId, request.now + request.ttl),
+			nextState(state.revision + 1, state.sessionId, state.acquisitionId, request.now + request.ttl, state.fence),
 			"renewed"
 		)
 	end
@@ -185,7 +209,7 @@ local function configure(config: Config): Service
 		if matched.value.revision >= config.maxRevision then
 			return Result.fail("revision_max")
 		end
-		return grant(nextState(matched.value.revision + 1, nil, nil, 0), "released")
+		return grant(nextState(matched.value.revision + 1, nil, nil, 0, matched.value.fence), "released")
 	end
 	return table.freeze({ copy = copy, acquire = acquire, renew = renew, release = release })
 end

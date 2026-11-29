@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add an opt-in fencing token to `kernel.lease`. A state that stores `fence = 0` gets a `fence` that advances only
+  when a new owner acquires the lease and survives replay, renewal and release, so work stamped by an owner can be
+  refused once ownership has moved on without comparing identity strings or tying it to the per-write revision.
+  States without a fence are unchanged.
 - Add `roblox.party-run`: run a party through a group instance. `ledger(config)` keeps accepted rosters and run
   states over the run core with exact replay, conflicting-roster refusal, planned seat replacement, restore that
   keeps newer revisions and retirement after every recovery window. `journey(config)` admits the leader's party,

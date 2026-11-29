@@ -185,6 +185,17 @@ A confirmed live owner refuses takeover even after expiry. Unknown liveness uses
 Successful acquisition, renewal and release advance the revision. Renewal and release require
 both owner identities and the expected revision; renewal also requires an unexpired lease.
 
+A state may also carry a `fence`, a fencing token that advances only when ownership changes
+hands. Store `fence = 0` in the initial record to opt in. Acquisition by a new owner, including
+takeover after expiry, advances it by one; a replay, renewal or release keeps it, so a released
+or expired owner's token is never issued again. Stamp the fence on work an owner hands to other
+systems, such as reserved slots or queued writes, and refuse work whose fence is older than the
+current one. Unlike the revision, the fence does not move on every renewal, so stamped work stays
+valid for the whole ownership. A state without a fence stays without one. Copy refuses a fence
+that is not a whole number in the revision range and a held lease with fence zero; acquisition
+refuses `revision_max` when the fence would exceed the revision limit. `withState` leaves the
+fence to the domain adapter, which stores it under its own field name.
+
 The copy operation admits only the lease projection of a decoded domain record. Domain codecs
 own field sets and saved formats. Account leases retain their version, false owner sentinels,
 Unix expiry name and acquisition fence; their adapter maps those fields to the kernel state.
@@ -202,8 +213,8 @@ lute run tools/gate.luau --only specs --file src/kernel/lease.verify.luau
 ~~~
 
 The [specification](../src/kernel/lease.verify.luau) proves idempotent acquisition,
-generation fencing, detached transitions, live and uncertain ownership, and invalid state/time
-refusal. The identity account and character specifications prove their stored formats and host
+generation fencing, the opt-in fencing token across replay, renewal, release and takeover,
+detached transitions, live and uncertain ownership, and invalid state/time refusal. The identity account and character specifications prove their stored formats and host
 readback contracts while consuming these same rules.
 
 ## kernel-result
@@ -22147,15 +22158,21 @@ local Result = require("./result")
 local Value = require("./value")
 ```
 
-### `kernel.lease.State`
+### `kernel.lease.Ownership`
 
 ```luau
-export type State = {
+export type Ownership = {
 	revision: number,
 	sessionId: string?,
 	acquisitionId: string?,
 	expiresAt: number,
 }
+```
+
+### `kernel.lease.State`
+
+```luau
+export type State = Ownership & { fence: number? }
 ```
 
 ### `kernel.lease.Grant`
@@ -22241,7 +22258,7 @@ release = function release(raw: unknown, request: Expected): Result.Result<Grant
 ### `kernel.lease.withState`
 
 ```luau
-function withState<T>(record: T & State, state: State): T & State
+function withState<T>(record: T & Ownership, state: State): T & Ownership
 ```
 
 ## `kernel.result`
