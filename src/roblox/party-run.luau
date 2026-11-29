@@ -7,6 +7,7 @@ export type RunState = Run.RunState
 export type TransitionResult = Run.TransitionResult
 export type Refused = { ok: false, reason: string }
 export type Rejected<S> = { ok: false, reason: string, state: S? }
+export type Refusal = { ok: false, reason: string, state: unknown }
 export type Applied<V> = { ok: true, value: V, replayed: boolean }
 export type Identity = {
 	read requestId: string,
@@ -20,20 +21,27 @@ export type Plan<A> = {
 	acceptance: A,
 	expectedRevision: number,
 }
-export type Planned<A> = Plan<A> & { ok: true }
+export type Planned<A> = {
+	ok: true,
+	state: RunState,
+	acceptance: A,
+	expectedRevision: number,
+}
 export type Retired = { ok: true, replayed: boolean }
-export type Ledger<A, M> = {
-	read accept: (unknown) -> Applied<A> | Rejected<A>,
+export type Steps<A, M> = {
+	read accept: (unknown) -> Applied<A> | Refusal,
 	read enter: (string, string, number) -> TransitionResult,
 	read transition: (string, unknown, number) -> TransitionResult,
 	read replacementPlan: (string, string, M, number) -> Planned<A> | Rejected<RunState>,
 	read beginReplacement: (Plan<A>) -> boolean,
 	read endReplacement: (string) -> (),
 	read commitReplacement: (Plan<A>) -> { ok: true, state: RunState } | Rejected<RunState>,
-	read acceptance: (string) -> A?,
-	read restore: (unknown, unknown) -> Applied<RunState> | Rejected<A>,
 	read runState: (string) -> RunState?,
 	read retire: (string, number) -> Retired | Rejected<RunState>,
+}
+export type Ledger<A, M> = Steps<A, M> & {
+	read acceptance: (string) -> A?,
+	read restore: (unknown, unknown) -> Applied<RunState> | Refusal,
 }
 export type LedgerConfig<A, M> = {
 	read core: Run.Core,
@@ -65,9 +73,13 @@ export type Run<Rd, X> = {
 	closed: boolean,
 	extension: X,
 }
-export type Admission<Rd> =
-	{ ok: true, readiness: Rd, runId: string, request: unknown }
-	| { ok: false, reason: string, readiness: Rd? }
+export type Admission<Rd> = {
+	read ok: boolean,
+	read reason: string?,
+	read readiness: Rd?,
+	read runId: string?,
+	read request: unknown,
+}
 export type Replacement<M, Row> = { ok: true, member: M, row: Row } | Refused
 export type ViewKind = "run" | "ready" | "refused"
 export type View<Rd, Row, X> = {
@@ -88,7 +100,7 @@ export type Seat<Row> = {
 	read character: (Row) -> string?,
 }
 export type JourneyConfig<R, Row, Rd, P, X, A, M> = {
-	read ledger: Ledger<A, M>,
+	read ledger: Steps<A, M>,
 	read returnId: string,
 	read recoveryWindowSec: number,
 	read instanced: boolean,
@@ -189,8 +201,8 @@ local function copy<T>(value: T): T
 	return Value.freezeDeep(result)
 end
 
-local function rejected<S>(reason: string, state: S?): Rejected<S>
-	local result: Rejected<S> = { ok = false, reason = reason, state = state }
+local function refusal(reason: string, state: unknown): Refusal
+	local result: Refusal = { ok = false, reason = reason, state = state }
 	return copy(result)
 end
 
@@ -232,21 +244,21 @@ local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?
 		return acceptance, config.identity(acceptance), nil
 	end
 
-	local function accept(request: unknown): Applied<A> | Rejected<A>
+	local function accept(request: unknown): Applied<A> | Refusal
 		local acceptance, identity, reason = admitted(request)
 		if acceptance == nil or identity == nil then
-			return rejected(reason or Reason.invalidRequest, nil)
+			return refusal(reason or Reason.invalidRequest, nil)
 		end
 		local prior = receipts[identity.requestId]
 		if prior ~= nil then
 			if prior ~= identity.fingerprint then
-				return rejected(Reason.acceptanceConflict, acceptances[identity.runId])
+				return refusal(Reason.acceptanceConflict, acceptances[identity.runId])
 			end
 			return applied(acceptances[identity.runId], true)
 		end
 		local priorRun = acceptances[identity.runId]
 		if priorRun ~= nil and config.identity(priorRun).fingerprint ~= identity.fingerprint then
-			return rejected(Reason.acceptanceConflict, priorRun)
+			return refusal(Reason.acceptanceConflict, priorRun)
 		end
 		acceptances[identity.runId] = copy(acceptance)
 		receipts[identity.requestId] = identity.fingerprint
@@ -352,18 +364,18 @@ local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?
 		return acceptances[runId]
 	end
 
-	local function restore(request: unknown, stateValue: unknown): Applied<RunState> | Rejected<A>
+	local function restore(request: unknown, stateValue: unknown): Applied<RunState> | Refusal
 		local accepted, identity, reason = admitted(request)
 		if accepted == nil or identity == nil then
-			return rejected(reason or Reason.invalidRequest, nil)
+			return refusal(reason or Reason.invalidRequest, nil)
 		end
 		local state = core.projectRunState(package, stateValue)
 		if state == nil or state.runId ~= identity.runId then
-			return rejected(Reason.invalidRequest, nil)
+			return refusal(Reason.invalidRequest, nil)
 		end
 		local prior = acceptances[identity.runId]
 		if prior ~= nil and config.identity(prior).fingerprint ~= identity.fingerprint then
-			return rejected(Reason.acceptanceConflict, prior)
+			return refusal(Reason.acceptanceConflict, prior)
 		end
 		local current = runs[identity.runId]
 		if current ~= nil and current.revision > state.revision then
@@ -661,21 +673,18 @@ local function journey<R, Row, Rd, P, X, A, M>(
 			return { ok = false, reason = Reason.runAlreadyActive }
 		end
 		local derived = derive(userId, false, selection)
-		if not derived.ok then
-			if derived.readiness ~= nil then
+		local admitted, runId = derived.readiness, derived.runId
+		if not derived.ok or admitted == nil or runId == nil then
+			local reason = derived.reason or Reason.invalidRequest
+			if admitted ~= nil then
 				deps.publish(
 					userId,
-					deps.project({
-						kind = "refused",
-						userId = userId,
-						readiness = derived.readiness,
-						reason = derived.reason,
-					})
+					deps.project({ kind = "refused", userId = userId, readiness = admitted, reason = reason })
 				)
 			end
-			return { ok = false, reason = derived.reason }
+			return { ok = false, reason = reason }
 		end
-		for _, row in deps.members(derived.readiness) do
+		for _, row in deps.members(admitted) do
 			if runByUserId[seat.user(row)] ~= nil then
 				return { ok = false, reason = Reason.partyMemberRunActive }
 			end
@@ -684,16 +693,16 @@ local function journey<R, Row, Rd, P, X, A, M>(
 		if not accepted.ok then
 			return { ok = false, reason = accepted.reason }
 		end
-		local entered = ledgerPort.enter(derived.runId, "enter:" .. derived.runId, deps.clock())
+		local entered = ledgerPort.enter(runId, "enter:" .. runId, deps.clock())
 		if not entered.ok then
 			return { ok = false, reason = entered.reason }
 		end
 		local party = partyOf(deps.party(userId))
 		assert(party ~= nil, "party required after admission")
 		local run: Run<Rd, X> = {
-			runId = derived.runId,
+			runId = runId,
 			partyId = party.partyId,
-			readiness = derived.readiness,
+			readiness = admitted,
 			rejoinable = {},
 			closed = false,
 			extension = deps.extension(),
