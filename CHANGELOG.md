@@ -5,6 +5,9 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `combat.hits`: deterministic keyed rolls, a level and weapon-skill miss curve with hit bonus, weapon skill
+  caps, favored floors and training, crit chance with per-kind multipliers, dodge, parry and block ordering over
+  stats chances, and flat misses for unskilled attackers.
 - Add the `actors` family: leash radius and pursuit verdicts (leash, unreachable and stray timeouts), evade
   movement home, a level-scaled aggro radius with broad-phase reach, alert windows, pack support lookup, respawn
   timers and returning-player grace.
