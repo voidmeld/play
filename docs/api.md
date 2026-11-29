@@ -23059,10 +23059,6 @@ local Account = require("../core/identity/account")
 ```
 
 ```luau
-local Admission = require("./character-admission")
-```
-
-```luau
 local Atomic = require("../kernel/store")
 ```
 
@@ -23081,7 +23077,14 @@ local Value = require("../kernel/value")
 ### `roblox.character-profile-admission.Context`
 
 ```luau
-export type Context = Admission.Context
+export type Context = {
+	read userId: number,
+	read characterId: string,
+	read key: string,
+	read sessionId: string,
+	read acquisitionId: string,
+	read leaseRevision: number,
+}
 ```
 
 ### `roblox.character-profile-admission.Lease`

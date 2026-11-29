@@ -1,7 +1,6 @@
 --!strict
 
 local Account = require("../core/identity/account")
-local Admission = require("./character-admission")
 local Atomic = require("../kernel/store")
 local CreationRecord = require("../core/identity/creation-record")
 local LeaseStore = require("../core/identity/character-lease-store")
@@ -10,7 +9,14 @@ local Value = require("../kernel/value")
 type Raw = { [unknown]: unknown }
 type Seed = CreationRecord.Seed
 
-export type Context = Admission.Context
+export type Context = {
+	read userId: number,
+	read characterId: string,
+	read key: string,
+	read sessionId: string,
+	read acquisitionId: string,
+	read leaseRevision: number,
+}
 export type Lease = {
 	read characterId: string,
 	read sessionId: string,
