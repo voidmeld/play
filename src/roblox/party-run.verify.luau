@@ -377,16 +377,12 @@ return function(suite: Verify.Harness)
 			assert(source.accept(request("run", { "a", "b" })).ok)
 			local entered = source.enter("run", "enter", 1)
 			assert(entered.ok)
-			local advanced = source.transition(
-				"run",
-				{
-					kind = "complete_phase",
-					eventId = "p1",
-					expectedRevision = entered.state.revision,
-					phaseId = "approach",
-				},
-				2
-			)
+			local advanced = source.transition("run", {
+				kind = "complete_phase",
+				eventId = "p1",
+				expectedRevision = entered.state.revision,
+				phaseId = "approach",
+			}, 2)
 			assert(advanced.ok)
 			local target = world(2).ledger
 			local restored = target.restore(request("run", { "a", "b" }), advanced.state)
@@ -415,16 +411,12 @@ return function(suite: Verify.Harness)
 			assert(disconnected.ok)
 			state = disconnected.state
 			for index, phase in package.phases do
-				local result = ledger.transition(
-					"run",
-					{
-						kind = "complete_phase",
-						eventId = "p" .. index,
-						expectedRevision = state.revision,
-						phaseId = phase.id,
-					},
-					3
-				)
+				local result = ledger.transition("run", {
+					kind = "complete_phase",
+					eventId = "p" .. index,
+					expectedRevision = state.revision,
+					phaseId = phase.id,
+				}, 3)
 				assert(result.ok)
 				state = result.state
 			end
