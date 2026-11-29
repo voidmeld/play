@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add the `death` family: release timing and respawn choice, ally revive windows with ordered refusals,
+  experience debt with echo settlement, and authored recovery places with faction forward posts.
 - Add the `dialogue` family: conversation admission with configured service handoffs, a per-actor
   session coordinator with speaker reach, host offers and ordered refusals, and a one-send client
   choice sender.

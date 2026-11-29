@@ -16,6 +16,7 @@ The hand-written sections explain how to use those declarations.
 | Select and update a target | [Threat](#threat) |
 | Admit and recover transactions | [Trade](#trade), [mail](#mail) and [market](#market) |
 | Decode requests and apply state | [Inventory](#inventory), [progression](#progression) and [quest](#quest) |
+| Release, revive and recover after a defeat | [Death](#death) |
 | Talk to NPCs and route their choices | [Dialogue](#dialogue) |
 | Divide rewards among nearby party members | [Party reward sharing](#party-reward-sharing) |
 | Select another area | [Area index](#area-index) |
@@ -680,6 +681,84 @@ This example exercises: projects a frozen recipe and rejects malformed authored 
 ### Invariants
 
 Malformed rows refuse. Accepted recipes are detached and frozen. Material requirements come from game data.
+
+## death
+
+Decide what happens after a defeat: when release opens, where the character wakes, whether a party member may
+revive it, and how much experience the defeat costs until the character walks back to its echo.
+
+The death record itself (generation, phase, corpse, anchor and declared cost) is
+[progression recovery](#progression); bind and hearth return is [progression hearth](#progression). This family
+supplies the rules around them.
+
+### State shape
+
+`ReleaseConfig` sets the minimum time a defeated character stays down. `ReleaseChoice` names how the character
+returns: `anchor` (the saved recovery anchor), `release` (the release point), `post` (a forward post), `bind`
+(the bound hearth point) or `revive` (in place, by an ally). `ReleasePoints` holds the candidate points and
+`ReleaseOutcome` is the chosen target with the revive flag, whether the echo clears, and a `ReleaseDebtAction`
+(`keep`, `restore` or `forgive`). `ReleaseResetState` describes a player-initiated reset request.
+`ReviveConfig` sets the wait window, the nearby range that lets a defeated character wait, the reach a reviver
+must be within and the share of health a revive restores. `ReviveClaim` is one revive attempt,
+`ReviveRefusal` its ordered refusals, `ReviveAlly` a party member view and `ReviveWindow` an open wait tied to a
+defeat generation. `DebtConfig` sets the first level that pays experience debt and the slice of the level span
+it costs. `PlacesConfig` supplies authored recovery places per zone, an optional arrival hub per zone, forward
+posts per faction and the zone order; `PlacesOffer` is a recovery choice offered on the death screen and
+`PlacesBeacon` a contested point whose holder unlocks a forward post.
+
+Types and configuration are exported from [src/core/death.luau](../src/core/death.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [release](../src/core/death/release.luau) | `release`; returns `HOLD_SEC`, `delaySec`, `canRecover`, `lethalForEngineDeath`, `lethalForReset`, `acceptsReset`, `nextPendingAt`, `zoneOrder`, `zoneHolding`, `choose` | `Point`, `Choice`, `DebtAction`, `Points`, `Outcome`, `ResetState`, `Config`, `Release` |
+| [revive](../src/core/death/revive.luau) | `revive`; returns `WINDOW_SEC`, `NEARBY_RANGE`, `REACH`, `HEALTH_FRACTION`, `sameParty`, `allyNearby`, `refusal`, `open`, `isOpen`, `remainingSec`, `health` | `Point`, `Ally`, `Refusal`, `Window`, `Claim`, `Config`, `Revive` |
+| [debt](../src/core/death/debt.luau) | `debt`; returns `START_LEVEL`, `SLICE`, `amount`, `floor`, `settles` | `Config`, `Debt` |
+| [places](../src/core/death/places.luau) | `places`; returns `CAMP_CHOICE`, `POST_CHOICE`, `zones`, `forZone`, `arrivalFor`, `wakeOffsetFor`, `wakePointFor`, `nameFor`, `postsFor`, `postFor`, `pick`, `nearestBeacon`, `offers`, `resolve` | `Offset`, `Point`, `Place`, `Post`, `Beacon`, `Offer`, `Refusal`, `Config`, `Places` |
+
+Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
+
+### Required host operations
+
+Record each defeat with `progression.recovery.die` and persist its anchor before offering release. Feed body and
+actor observations to `release.nextPendingAt` to stamp the defeat moment, and gate a requested release on
+`release.canRecover` with `release.delaySec(authored)`. Convert engine deaths and reset requests to exact lethal
+damage with `lethalForEngineDeath` and `lethalForReset` so the authoritative actor dies once. On release, pass the
+candidate points to `release.choose` and apply its outcome: place the character at `target`, restore
+`revive.health(maxHp)` when `revive` is true, clear the echo when asked, and keep, restore or forgive the
+experience debt. Compute the debt with `debt.amount` against your level curve, charge it with `debt.floor`, and
+settle it when `debt.settles` reports the living character is back within reach of the echo.
+For ally revive, offer a wait only when `revive.allyNearby` holds, store `revive.open(generation, now)`, and
+check `revive.refusal` with `windowOpen = revive.isOpen(window, generation, now)` before reviving.
+For recovery places, supply the placed point positions to `places.pick`, the faction and beacon holders to
+`places.offers`, and resolve the player's choice with `places.resolve`. Text, prompts and telemetry stay in the
+game.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/core/death/release.verify.luau --name "forgives the debt and clears the echo only when a bind point exists"
+```
+
+The [executable specification](../src/core/death/release.verify.luau) supplies complete configured inputs and
+expected results. The gate runs it through Verify; a module load alone is not a test. The
+[revive specification](../src/core/death/revive.verify.luau) covers refusal order and wait windows, the
+[debt specification](../src/core/death/debt.verify.luau) covers level slices and settlement, and the
+[places specification](../src/core/death/places.verify.luau) covers nearest places, forward posts and choice
+resolution.
+
+### Invariants
+
+A defeated character stays down for at least the configured hold. Engine deaths and resets of a living actor
+deal exactly its remaining health; a planned body refresh and a dead actor deal none. Revive refusals come in a
+fixed order: self, not defeated, no window, reviver down, not allied, out of reach. Empty or non-string party
+identities never match. A wait window belongs to one defeat generation and closes at its deadline. Debt never
+takes a character below its level floor and is zero below the starting level. A forward post is offered only
+beside the camp, and only while the faction holds the beacon nearest the fall (or any beacon from a keep). A
+missing choice resolves to the camp. Malformed configuration refuses at construction.
 
 ## dialogue
 
@@ -4845,6 +4924,563 @@ export type API = {
 ### `core.craft.recipes`
 
 Exported value; see its declaration in [source](../src/core/craft.luau).
+
+## `core.death.debt`
+
+[Source](../src/core/death/debt.luau)
+
+### `core.death.debt.Config`
+
+```luau
+export type Config = { startLevel: number, slice: number }
+```
+
+### `core.death.debt.Debt`
+
+```luau
+export type Debt = {
+	read START_LEVEL: number,
+	read SLICE: number,
+	read amount: (level: number, xp: number, xpForLevel: (number) -> number) -> number,
+	read floor: (level: number, xp: number, delta: number, xpForLevel: (number) -> number) -> number,
+	read settles: (alive: boolean, distance: number?, reach: number) -> boolean,
+}
+```
+
+### `core.death.debt.debt`
+
+```luau
+function System.debt(config: Config): Debt
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+START_LEVEL = config.startLevel
+SLICE = config.slice
+amount = function amount(level: number, xp: number, xpForLevel: (number) -> number): number
+floor = function floor(level: number, xp: number, delta: number, xpForLevel: (number) -> number): number
+settles = function settles(alive: boolean, distance: number?, reach: number): boolean
+```
+
+## `core.death.places`
+
+[Source](../src/core/death/places.luau)
+
+### `core.death.places.Offset`
+
+```luau
+export type Offset = { x: number, z: number }
+```
+
+### `core.death.places.Point`
+
+```luau
+export type Point = { x: number, y: number, z: number }
+```
+
+### `core.death.places.Place`
+
+```luau
+export type Place = { poiId: string, name: string, kind: string, wake: Offset? }
+```
+
+### `core.death.places.Post`
+
+```luau
+export type Post = { poiId: string, name: string, faction: string, wake: Offset? }
+```
+
+### `core.death.places.Beacon`
+
+```luau
+export type Beacon = { poiId: string, x: number, z: number, holder: string? }
+```
+
+### `core.death.places.Offer`
+
+```luau
+export type Offer = { id: string, poiId: string, name: string, kind: "camp" | "post" }
+```
+
+### `core.death.places.Refusal`
+
+```luau
+export type Refusal = "no_camp_for_faction" | "post_unavailable" | "unknown_choice"
+```
+
+### `core.death.places.Config`
+
+```luau
+export type Config = {
+	places: { [string]: { Place } },
+	arrivals: { [string]: Place },
+	posts: { [string]: { Post } },
+	zones: { string },
+}
+```
+
+### `core.death.places.Places`
+
+```luau
+export type Places = {
+	read CAMP_CHOICE: "camp",
+	read POST_CHOICE: "post",
+	read zones: () -> { string },
+	read forZone: (zoneId: string) -> { Place },
+	read arrivalFor: (zoneId: string) -> Place?,
+	read wakeOffsetFor: (zoneId: string, poiId: string) -> Offset?,
+	read wakePointFor: (zoneId: string, poiId: string, anchor: Point) -> Point,
+	read nameFor: (zoneId: string, poiId: string) -> string?,
+	read postsFor: (zoneId: string) -> { Post },
+	read postFor: (zoneId: string, faction: string) -> Post?,
+	read pick: (zoneId: string, fellAt: Point?, positions: { [string]: Point }, arrivalAt: Point?) -> Place?,
+	read nearestBeacon: (fellAt: Point?, beacons: { Beacon }) -> Beacon?,
+	read offers: (
+		zoneId: string,
+		faction: string,
+		campPoiId: string,
+		fellAt: Point?,
+		beacons: { Beacon },
+		atKeep: boolean?
+	) -> { Offer },
+	read resolve: (offers: { Offer }, choice: string?) -> (Offer?, Refusal?),
+}
+```
+
+### `core.death.places.places`
+
+```luau
+function System.places(config: Config): Places
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+CAMP_CHOICE = CAMP_CHOICE
+POST_CHOICE = POST_CHOICE
+zones = function(): { string }
+forZone = function(zoneId: string): { Place }
+arrivalFor = function(zoneId: string): Place?
+wakeOffsetFor = function wakeOffsetFor(zoneId: string, poiId: string): Offset?
+wakePointFor = function wakePointFor(zoneId: string, poiId: string, anchor: Point): Point
+nameFor = function nameFor(zoneId: string, poiId: string): string?
+postsFor = function(zoneId: string): { Post }
+postFor = function postFor(zoneId: string, faction: string): Post?
+pick = function pick(zoneId: string, fellAt: Point?, positions: { [string]: Point }, arrivalAt: Point?): Place?
+nearestBeacon = function nearestBeacon(fellAt: Point?, beacons: { Beacon }): Beacon?
+offers = function offers(
+		zoneId: string,
+		faction: string,
+		campPoiId: string,
+		fellAt: Point?,
+		beacons: { Beacon },
+		atKeep: boolean?
+	): { Offer }
+resolve = function resolve(list: { Offer }, choice: string?): (Offer?, Refusal?)
+```
+
+## `core.death.release`
+
+[Source](../src/core/death/release.luau)
+
+### `core.death.release.Point`
+
+```luau
+export type Point = { x: number, y: number, z: number }
+```
+
+### `core.death.release.Choice`
+
+```luau
+export type Choice = "anchor" | "release" | "post" | "bind" | "revive"
+```
+
+### `core.death.release.DebtAction`
+
+```luau
+export type DebtAction = "keep" | "restore" | "forgive"
+```
+
+### `core.death.release.Points`
+
+```luau
+export type Points = { anchor: Point, corpse: Point, release: Point?, post: Point?, bind: Point? }
+```
+
+### `core.death.release.Outcome`
+
+```luau
+export type Outcome = { target: Point, revive: boolean, clearsEcho: boolean, debt: DebtAction }
+```
+
+### `core.death.release.ResetState`
+
+```luau
+export type ResetState = {
+	playerPresent: boolean,
+	characterStatePresent: boolean,
+	engineCharacterPresent: boolean,
+	humanoidHealth: number?,
+	actorHp: number?,
+}
+```
+
+### `core.death.release.Config`
+
+```luau
+export type Config = { holdSec: number }
+```
+
+### `core.death.release.Release`
+
+```luau
+export type Release = {
+	read HOLD_SEC: number,
+	read delaySec: (authored: number) -> number,
+	read canRecover: (hp: number?, saved: boolean, deadAt: number?, now: number, delaySec: number) -> boolean,
+	read lethalForEngineDeath: (hp: number, plannedRefresh: boolean?) -> number?,
+	read lethalForReset: (hp: number) -> number?,
+	read acceptsReset: (state: ResetState) -> boolean,
+	read nextPendingAt: (
+		prevAlive: boolean?,
+		alive: boolean,
+		currentPendingAt: number?,
+		now: number,
+		actorDead: boolean?
+	) -> number?,
+	read zoneOrder: (tracked: { [string]: boolean }, homeZoneId: string) -> { string },
+	read zoneHolding: (
+		tracked: { [string]: boolean },
+		homeZoneId: string,
+		holds: (zoneId: string) -> boolean
+	) -> string,
+	read choose: (choice: Choice, points: Points) -> Outcome,
+}
+```
+
+### `core.death.release.release`
+
+```luau
+function System.release(config: Config): Release
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+HOLD_SEC = config.holdSec
+delaySec = function delaySec(authored: number): number
+canRecover = function canRecover(hp: number?, saved: boolean, deadAt: number?, now: number, delay: number): boolean
+lethalForEngineDeath = function lethalForEngineDeath(hp: number, plannedRefresh: boolean?): number?
+lethalForReset = function lethalForReset(hp: number): number?
+acceptsReset = function acceptsReset(state: ResetState): boolean
+nextPendingAt = function nextPendingAt(
+		prevAlive: boolean?,
+		alive: boolean,
+		currentPendingAt: number?,
+		now: number,
+		actorDead: boolean?
+	): number?
+zoneOrder = function zoneOrder(tracked: { [string]: boolean }, homeZoneId: string): { string }
+zoneHolding = function zoneHolding(
+		tracked: { [string]: boolean },
+		homeZoneId: string,
+		holds: (zoneId: string) -> boolean
+	): string
+choose = function choose(choice: Choice, points: Points): Outcome
+```
+
+## `core.death.revive`
+
+[Source](../src/core/death/revive.luau)
+
+### `core.death.revive.Point`
+
+```luau
+export type Point = { x: number, y: number, z: number }
+```
+
+### `core.death.revive.Ally`
+
+```luau
+export type Ally = { partyId: unknown, alive: boolean, position: Point? }
+```
+
+### `core.death.revive.Refusal`
+
+```luau
+export type Refusal = "self" | "not_defeated" | "no_window" | "reviver_down" | "not_allied" | "out_of_reach"
+```
+
+### `core.death.revive.Window`
+
+```luau
+export type Window = { generation: number, untilAt: number }
+```
+
+### `core.death.revive.Claim`
+
+```luau
+export type Claim = {
+	reviverIsTarget: boolean,
+	reviverAlive: boolean,
+	reviverPartyId: unknown,
+	targetPartyId: unknown,
+	reviverPosition: Point?,
+	echo: Point,
+	targetDefeated: boolean,
+	windowOpen: boolean,
+}
+```
+
+### `core.death.revive.Config`
+
+```luau
+export type Config = { windowSec: number, nearbyRange: number, reach: number, healthFraction: number }
+```
+
+### `core.death.revive.Revive`
+
+```luau
+export type Revive = {
+	read WINDOW_SEC: number,
+	read NEARBY_RANGE: number,
+	read REACH: number,
+	read HEALTH_FRACTION: number,
+	read sameParty: (a: unknown, b: unknown) -> boolean,
+	read allyNearby: (partyId: unknown, echo: Point, allies: { Ally }) -> boolean,
+	read refusal: (claim: Claim) -> Refusal?,
+	read open: (generation: number, now: number) -> Window,
+	read isOpen: (window: Window?, generation: number?, now: number) -> boolean,
+	read remainingSec: (untilAt: unknown, now: number) -> number,
+	read health: (maxHp: number) -> number,
+}
+```
+
+### `core.death.revive.revive`
+
+```luau
+function System.revive(config: Config): Revive
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+WINDOW_SEC = config.windowSec
+NEARBY_RANGE = config.nearbyRange
+REACH = config.reach
+HEALTH_FRACTION = config.healthFraction
+sameParty = function sameParty(a: unknown, b: unknown): boolean
+allyNearby = function allyNearby(partyId: unknown, echo: Point, allies: { Ally }): boolean
+refusal = function refusal(claim: Claim): Refusal?
+open = function open(generation: number, now: number): Window
+isOpen = function isOpen(window: Window?, generation: number?, now: number): boolean
+remainingSec = function remainingSec(untilAt: unknown, now: number): number
+health = function health(maxHp: number): number
+```
+
+## `core.death`
+
+[Source](../src/core/death.luau)
+
+```luau
+local Debt = require("./death/debt")
+```
+
+```luau
+local Places = require("./death/places")
+```
+
+```luau
+local Release = require("./death/release")
+```
+
+```luau
+local Revive = require("./death/revive")
+```
+
+### `core.death.DebtConfig`
+
+```luau
+export type DebtConfig = Debt.Config
+```
+
+### `core.death.DebtDebt`
+
+```luau
+export type DebtDebt = Debt.Debt
+```
+
+### `core.death.PlacesOffset`
+
+```luau
+export type PlacesOffset = Places.Offset
+```
+
+### `core.death.PlacesPoint`
+
+```luau
+export type PlacesPoint = Places.Point
+```
+
+### `core.death.PlacesPlace`
+
+```luau
+export type PlacesPlace = Places.Place
+```
+
+### `core.death.PlacesPost`
+
+```luau
+export type PlacesPost = Places.Post
+```
+
+### `core.death.PlacesBeacon`
+
+```luau
+export type PlacesBeacon = Places.Beacon
+```
+
+### `core.death.PlacesOffer`
+
+```luau
+export type PlacesOffer = Places.Offer
+```
+
+### `core.death.PlacesRefusal`
+
+```luau
+export type PlacesRefusal = Places.Refusal
+```
+
+### `core.death.PlacesConfig`
+
+```luau
+export type PlacesConfig = Places.Config
+```
+
+### `core.death.PlacesPlaces`
+
+```luau
+export type PlacesPlaces = Places.Places
+```
+
+### `core.death.ReleasePoint`
+
+```luau
+export type ReleasePoint = Release.Point
+```
+
+### `core.death.ReleaseChoice`
+
+```luau
+export type ReleaseChoice = Release.Choice
+```
+
+### `core.death.ReleaseDebtAction`
+
+```luau
+export type ReleaseDebtAction = Release.DebtAction
+```
+
+### `core.death.ReleasePoints`
+
+```luau
+export type ReleasePoints = Release.Points
+```
+
+### `core.death.ReleaseOutcome`
+
+```luau
+export type ReleaseOutcome = Release.Outcome
+```
+
+### `core.death.ReleaseResetState`
+
+```luau
+export type ReleaseResetState = Release.ResetState
+```
+
+### `core.death.ReleaseConfig`
+
+```luau
+export type ReleaseConfig = Release.Config
+```
+
+### `core.death.ReleaseRelease`
+
+```luau
+export type ReleaseRelease = Release.Release
+```
+
+### `core.death.RevivePoint`
+
+```luau
+export type RevivePoint = Revive.Point
+```
+
+### `core.death.ReviveAlly`
+
+```luau
+export type ReviveAlly = Revive.Ally
+```
+
+### `core.death.ReviveRefusal`
+
+```luau
+export type ReviveRefusal = Revive.Refusal
+```
+
+### `core.death.ReviveWindow`
+
+```luau
+export type ReviveWindow = Revive.Window
+```
+
+### `core.death.ReviveClaim`
+
+```luau
+export type ReviveClaim = Revive.Claim
+```
+
+### `core.death.ReviveConfig`
+
+```luau
+export type ReviveConfig = Revive.Config
+```
+
+### `core.death.ReviveRevive`
+
+```luau
+export type ReviveRevive = Revive.Revive
+```
+
+### `core.death.API`
+
+```luau
+export type API = {
+	read debt: typeof(Debt),
+	read places: typeof(Places),
+	read release: typeof(Release),
+	read revive: typeof(Revive),
+}
+```
+
+### `core.death.debt`
+
+Exported value; see its declaration in [source](../src/core/death.luau).
+
+### `core.death.places`
+
+Exported value; see its declaration in [source](../src/core/death.luau).
+
+### `core.death.release`
+
+Exported value; see its declaration in [source](../src/core/death.luau).
+
+### `core.death.revive`
+
+Exported value; see its declaration in [source](../src/core/death.luau).
 
 ## `core.dialogue.choice`
 

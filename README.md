@@ -39,6 +39,7 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | Combat | Threat tables and contribution, cast queues, contact resolution, timed effects, crowd control with diminishing returns | [`threat`](docs/api.md#threat), [`cast`](docs/api.md#cast), [`combat`](docs/api.md#combat), [`effects`](docs/api.md#effects), [`control`](docs/api.md#control) |
 | Social | Groups, parties, proximity-based XP and contribution sharing, fellowships, warbands, formations, membership, guild bank, guild home, guild ledger, allies, notes, chronicle | [`social`](docs/api.md#social) |
 | Communication | Chat channels, scheduled world events with watches | [`chat`](docs/api.md#chat), [`events`](docs/api.md#events) |
+| Death | Release timing, respawn choice, ally revive windows, experience debt with echo recovery, authored recovery places and forward posts | [`death`](docs/api.md#death) |
 | Dialogue | NPC conversations with pages and rewards, per-actor sessions with speaker reach, host offers for services and quests, one-send client choices | [`dialogue`](docs/api.md#dialogue) |
 | World | Map geometry, coordinates, exploration, viewports and map updates | [`map`](docs/api.md#map) |
 | Networking | Rate limits, bounded payload graphs, aggregate remote admission with handler lanes and deduplicated refusal notices | [`net`](docs/api.md#net), [`remote-admission`](docs/api.md#roblox-remote-admission) |
