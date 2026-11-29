@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `kernel.store.transactor(writer, clock?)`: run a read-modify-write change in one atomic update, cancel with the
+  final attempt's refusal reason, refuse a clock that is not finite or moves backwards, and succeed only on a
+  committed readback equal to the intended value. Records whose next value depends on the stored one no longer need
+  their own callback bookkeeping around the store port.
 - Add `kernel.codec.storable(limits)`: copy data bound for a key-value store and refuse what such stores drop or
   reject (mixed or sparse arrays, empty or fractional keys) along with entry, depth, string, key and total byte
   limits, so an unserializable checkpoint is refused before the write rather than truncated or failed by the backend.

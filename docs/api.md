@@ -279,6 +279,19 @@ record against the desired value, refusing valid but divergent readback.
 stored value, including known absence. Invalid snapshots, unavailable reads and
 divergent rows refuse. Social membership, record, ledger and inbox replays share it.
 
+`transactor(writer, clock?)` returns a transaction function for read-modify-write records
+whose next value depends on the stored one, such as leases, admission slots or checkpoints.
+Each call runs `change(current, now)` inside one atomic update. The change returns the next
+value, or nil and a refusal reason to cancel; only the final attempt's refusal counts, since
+the backend may rerun the callback against a newer snapshot. The optional clock is read on
+every attempt and must be finite and never move backwards across the transactor's calls;
+otherwise the attempt cancels with `clock_invalid`, so a write never carries an earlier time
+than one the same owner already committed. A refusal wins over the backend's reason; otherwise
+a backend refusal keeps its reason and a thrown or malformed reply refuses `store_failed`.
+Success requires the committed readback to equal the final attempt's value as data, else
+`readback_mismatch`; the result carries that readback. Like any uncertain write, a refusal
+after the backend may have committed must be reconciled by reading durable state.
+
 The [native binding](../src/roblox/persistence/store.luau) wraps the existing
 budgeted storage backend's uncached read and atomic update operations. It exposes
 `read` and `update` through the kernel port, refuses malformed backend envelopes and
@@ -299,8 +312,9 @@ lute run tools/gate.luau --only specs --file src/kernel/store.verify.luau
 ```
 
 The [specification](../src/kernel/store.verify.luau) checks absent reads, full
-record comparison, final-callback cancellation, failure after commit, exact readback
-and detached read values. It uses the real binding and fake backend, and does not
+record comparison, final-callback cancellation, failure after commit, exact readback,
+detached read values, and transactions with change refusals, clock regression, backend
+reasons and divergent readback. It uses the real binding and fake backend, and does not
 claim native cross-server or network proof.
 
 ## kernel-value
@@ -22374,6 +22388,10 @@ local Codec = require("./codec")
 local Result = require("./result")
 ```
 
+```luau
+local Value = require("./value")
+```
+
 ### `kernel.store.Readback`
 
 ```luau
@@ -22410,6 +22428,18 @@ export type Port = Reader & Writer
 export type Codec<T> = Codec.Record<T>
 ```
 
+### `kernel.store.Change`
+
+```luau
+export type Change = (current: unknown, now: number) -> (unknown, string?)
+```
+
+### `kernel.store.Transactor`
+
+```luau
+export type Transactor = (key: string, change: Change) -> Result.Result<Readback>
+```
+
 ### `kernel.store.API`
 
 ```luau
@@ -22417,6 +22447,7 @@ export type API = {
 	read compareAndSwap: typeof(compareAndSwap),
 	read committed: typeof(committed),
 	read confirm: typeof(confirm),
+	read transactor: typeof(transactor),
 }
 ```
 
@@ -22436,6 +22467,12 @@ function compareAndSwap<T>(found: boolean, expected: T, desired: T, codec: Codec
 
 ```luau
 function confirm(reader: Reader, key: string, expected: Result.Result<unknown>): Result.Result<Readback>
+```
+
+### `kernel.store.transactor`
+
+```luau
+function transactor(writer: Writer, clock: (() -> number)?): Transactor
 ```
 
 ## `kernel.value`

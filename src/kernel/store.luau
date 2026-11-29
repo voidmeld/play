@@ -2,6 +2,7 @@
 
 local Codec = require("./codec")
 local Result = require("./result")
+local Value = require("./value")
 
 export type Readback = unknown
 export type Transform = (unknown) -> unknown
@@ -43,10 +44,50 @@ local function confirm(reader: Reader, key: string, expected: Result.Result<unkn
 	return if Codec.equalData(observed.value, expected.value) then observed else Result.fail("readback_mismatch")
 end
 
+export type Change = (current: unknown, now: number) -> (unknown, string?)
+export type Transactor = (key: string, change: Change) -> Result.Result<Readback>
+
+local function transactor(writer: Writer, clock: (() -> number)?): Transactor
+	local last = 0
+	return function(key: string, change: Change): Result.Result<Readback>
+		local intended: unknown, refusal: string? = nil, nil
+		local called, outcome = pcall(writer.update, key, function(current: unknown): unknown
+			intended, refusal = nil, nil
+			local now = if clock == nil then 0 else clock()
+			if not Value.finite(now) or now < last then
+				refusal = "clock_invalid"
+				return nil
+			end
+			last = now
+			intended, refusal = change(current, now)
+			if refusal ~= nil then
+				intended = nil
+			end
+			return intended
+		end)
+		if not called or type(outcome) ~= "table" or outcome.ok ~= true then
+			local reason = if called
+					and type(outcome) == "table"
+					and outcome.ok == false
+				then Value.opaque(outcome.reason, 128)
+				else nil
+			return Result.fail(refusal or reason or "store_failed")
+		end
+		if refusal ~= nil then
+			return Result.fail(refusal)
+		end
+		if intended == nil or not Codec.equalData(outcome.value, intended) then
+			return Result.fail("readback_mismatch")
+		end
+		return Result.ok(outcome.value)
+	end
+end
+
 export type API = {
 	read compareAndSwap: typeof(compareAndSwap),
 	read committed: typeof(committed),
 	read confirm: typeof(confirm),
+	read transactor: typeof(transactor),
 }
-local api: API = { compareAndSwap = compareAndSwap, committed = committed, confirm = confirm }
+local api: API = { compareAndSwap = compareAndSwap, committed = committed, confirm = confirm, transactor = transactor }
 return table.freeze(api)

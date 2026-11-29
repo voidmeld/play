@@ -110,6 +110,71 @@ return function(suite: Verify.Harness)
 			local read = Result.unwrap(scene.store.read("record"))
 			expect(Result.unwrap(Store.committed(read, desired, codec))):toEqual(desired)
 		end)
+		it("returns the committed readback of a transaction or the reason its change refused", function()
+			local now = 5
+			local scene = Scene.new(clock)
+			local transact = Store.transactor(scene.store, function(): number
+				return now
+			end)
+			local seen: { number } = {}
+			local function increment(current: unknown, at: number): (unknown, string?)
+				table.insert(seen, at)
+				local prior = copy(current)
+				if current ~= nil and prior == nil then
+					return nil, "record_invalid"
+				end
+				return { revision = if prior == nil then 0 else prior.revision + 1, payload = "p" }, nil
+			end
+			expect(Result.unwrap(transact("record", increment))):toEqual({ revision = 0, payload = "p" })
+			now = 7
+			expect(Result.unwrap(transact("record", increment))):toEqual({ revision = 1, payload = "p" })
+			expect(seen):toEqual({ 5, 7 })
+			scene.seed("record", "corrupt")
+			expect(Result.reason(transact("record", increment))):toBe("record_invalid")
+			expect(scene.values.record):toBe("corrupt")
+			scene.seed("record", { revision = 1, payload = "p" })
+			local writes = scene.writes()
+			for _, at in { 6, math.huge } do
+				now = at
+				expect(Result.reason(transact("record", increment))):toBe("clock_invalid")
+			end
+			expect(scene.writes()):toBe(writes)
+		end)
+		it("prefers the final change refusal, passes backend reasons and refuses divergent readback", function()
+			local attempts = 0
+			local scene = Scene.new(clock, { rerun = true })
+			local transact = Store.transactor(scene.store)
+			local refusedOnRetry = transact("record", function(): (unknown, string?)
+				attempts += 1
+				if attempts == 2 then
+					return { revision = 9, payload = "ignored" }, "lease_held"
+				end
+				return { revision = 1, payload = "first" }, nil
+			end)
+			expect(Result.reason(refusedOnRetry)):toBe("lease_held")
+			expect(scene.writes()):toBe(0)
+			local offline = Scene.new(clock, {
+				fault = function(): string?
+					return "offline"
+				end,
+			})
+			local function write(): (unknown, string?)
+				return { revision = 1, payload = "saved" }, nil
+			end
+			expect(Result.reason(Store.transactor(offline.store)("record", write))):toBe("offline")
+			local throwing: Store.Writer = {
+				update = function(): Result.Result<unknown>
+					error("unavailable")
+				end,
+			}
+			expect(Result.reason(Store.transactor(throwing)("record", write))):toBe("store_failed")
+			local divergent: Store.Writer = {
+				update = function(): Result.Result<unknown>
+					return Result.ok({ revision = 2, payload = "saved" })
+				end,
+			}
+			expect(Result.reason(Store.transactor(divergent)("record", write))):toBe("readback_mismatch")
+		end)
 		it("rejects valid divergent readback and detaches successful values from storage", function()
 			local scene = Scene.new(clock)
 			local desired: Record = { revision = 1, payload = "saved" }
