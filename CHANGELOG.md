@@ -5,6 +5,12 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `roblox.roster-lobby`: a character lobby host that projects rosters, admits one pick by holding lease,
+  profile, session and receipt in order, creates and deletes characters, and routes the admitted character through
+  identity routing with an optional server reservation, releasing every holding before the teleport. It is
+  generic over the player handle, the account aggregate and the teleport options, and leaves the wire format and
+  catalogs to the game. The spec traces admission, release order, receipt and save failures, teleport recovery,
+  reservations, creation and deletion refusals, creation resume and direct launch channels.
 - Add `roblox.character-profile-admission`: admit a committed character into a zone by checking the account,
   taking the character lease and reading the profile or seeding it from the committed creation record, generic
   over the account extension and the profile shape. Its store binding supplies the `character` and `fence` ports of

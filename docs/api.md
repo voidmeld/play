@@ -2116,6 +2116,76 @@ the ledger's ordering, replay, conflict and eviction rules.
 - Every resume reuses the stored operation identity; no consequence is applied twice.
 - A restore returns the exact stored card, profile and receipt, or leaves the account unchanged.
 
+## roblox-roster-lobby
+
+Run the character lobby of a persistent world: project each player's roster, admit one picked character, create and
+delete characters, then route the admitted character to a destination place. Import
+[roblox/roster-lobby](../src/roblox/roster-lobby.luau) and call `start(ports)`. The host is generic over your player
+handle, your account aggregate and your teleport options. It composes the families you already use:
+[character creation](#roblox-character-creation) for `creation.submit`,
+[character deletion](#roblox-character-deletion) for `deletion.delete`, `restore` and `recent`,
+[character profile admission](#roblox-character-profile-admission) for `admission.admit`, and
+[identity routing](#identity) for the route and its refusals. Your game keeps the wire format, the creation catalog,
+the destination catalog, reservations and every name the player reads.
+
+### State shape
+
+The lobby keeps one entry per present player: the selection state your `selection` port returned, the operation
+token of the pick in flight, and four owned holdings (receipt, profile session, loaded profile and character
+lease). Departure moves `ready -> inflight -> releasing -> teleporting`; a recovery returns it to
+`awaiting_selection`. The player's status (`awaiting_selection`, `admitted`, `departing`, `released`,
+`cleanup_refused`) is written through `players.mark`.
+
+### Operations and host requirements
+
+- `start(ports)` wires the five request channels through `serve`, opens a visit for every present and arriving
+  player and returns `{ phase = "started", stop }`. It refuses `{ phase = "startup_refused", reason = "routing" }`
+  when the routing policy binds no destination place. A serve port that throws disposes the lobby and rethrows.
+  `stop()` releases every holding, calls `dispose` once and answers `released` or `cleanup_refused`.
+- Projection (`wire.decodeProjection`) loads the account, resumes an interrupted creation with
+  `creation.submit`, acknowledges a retirement notice through `accounts.acknowledgeRetirement` and answers
+  `wire.projected(requestId, projection, userId, notice)` or a refusal: `projection_unwelcome`,
+  `account_unavailable`, `account_retirement_pending`, `selection_unreadable` or `projection_unencodable`.
+- Selection (`wire.decodeSelection`) checks `refusal(snapshot)`, asks `selection.select`, then holds the lease
+  (`admission.admit`), the profile (`profiles.load`), the session (`sessions.bind`) and the receipt (`receipt`) in
+  that order. Any failure after the lease releases what is held in reverse order and returns the visit to the
+  roster. Stale and unowned picks map through `SELECTION_REASONS`; a held lease answers `selection_lease_held`
+  with `admission.leaseHeldSeconds` as a retry hint.
+- Departure (`wire.decodeDeparture`) revalidates the pick with `selection.revalidate`, asks
+  `destinations.choose` and `destinations.resolve`, routes with `routing.decide`, issues a carrier through
+  `handoff`, reserves a server when `reservation.applies(destinationId)`, releases every holding, then teleports.
+  A thrown teleport or a reported failure for the issued carrier answers `released_recoverable` and returns the
+  character to the roster; a reservation answers `capacity_unavailable` or `handoff_pending`; `travelPaused`
+  answers `travel_paused`.
+- Creation (`creation.decode`) asks `creation.choose`, checks the roster limits, submits, calls `creation.created`
+  and answers `creation.accepted` with the reloaded projection. Authority errors map through `CREATION_REASONS`.
+- Deletion (`deletion.decode`) publishes `deletion.recent` for `list`, refuses unowned deletes and releases an
+  admitted character before `delete` or `restore`. Authority errors map through `DELETION_REASONS`.
+- `hooks` are optional and isolated: visit start and end, `direct(player, channels)` for automated launches,
+  `boundary` diagnostics, refusal telemetry, departure health, phase timing and a log sink. A hook that throws never
+  changes an admission.
+
+Refusal details never travel to the client; they go to `hooks.refusal` and `hooks.log`.
+
+### Runnable example
+
+```sh
+lute run tools/gate.luau --file src/roblox/roster-lobby.verify.luau
+```
+
+The [executable fixture](../src/roblox/roster-lobby.verify.luau) commits characters through the neutral
+[account fixture](../tools/fixtures/character-accounts.luau) and routes them with a small identity routing policy.
+It traces holdings through admission, receipt failure, departure, a profile save that fails, teleport failures,
+reservations, creation refusals and resume, deletion publication and direct launch channels.
+
+### Invariants
+
+- A character is admitted only when lease, profile, session and receipt are all held and the acceptance was
+  delivered.
+- Every holding is released before a teleport, and a lease is kept when the profile save before it fails.
+- A teleport failure is honoured only for the carrier the lobby issued.
+- A failed send is never counted as delivered.
+
 ## roblox-chat
 
 Bind admitted users to native channels and check platform privacy.
@@ -4478,6 +4548,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-character-creation | [Contract](#roblox-character-creation) |
 | roblox-character-profile-admission | [Contract](#roblox-character-profile-admission) |
 | roblox-character-deletion | [Contract](#roblox-character-deletion) |
+| roblox-roster-lobby | [Contract](#roblox-roster-lobby) |
 | roblox-chat | [Contract](#roblox-chat) |
 | roblox-consumables | [Contract](#roblox-consumables) |
 | roblox-contact-markers | [Contract](#roblox-contact-markers) |
@@ -26674,6 +26745,507 @@ Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
 serve = function serve(name: string, event: Event, handler: Handler, options: Options?): () -> ()
+```
+
+## `roblox.roster-lobby`
+
+[Source](../src/roblox/roster-lobby.luau)
+
+```luau
+local Codec = require("../kernel/codec")
+```
+
+```luau
+local RosterKernel = require("../core/identity/roster")
+```
+
+```luau
+local Routing = require("../core/identity/routing")
+```
+
+```luau
+local Value = require("../kernel/value")
+```
+
+### `roblox.roster-lobby.Disconnectable`
+
+```luau
+export type Disconnectable = { Disconnect: (Disconnectable) -> () }
+```
+
+### `roblox.roster-lobby.Subscription`
+
+```luau
+export type Subscription = (() -> ()) | Disconnectable
+```
+
+### `roblox.roster-lobby.Context`
+
+```luau
+export type Context = {
+	read userId: number,
+	read characterId: string,
+	read key: string,
+	read sessionId: string,
+	read acquisitionId: string,
+	read leaseRevision: number,
+}
+```
+
+### `roblox.roster-lobby.Lease`
+
+```luau
+export type Lease = {
+	read characterId: string,
+	read sessionId: string,
+	read acquisitionId: string,
+	read revision: number,
+}
+```
+
+### `roblox.roster-lobby.Card`
+
+```luau
+export type Card = RosterKernel.CharacterIdentity
+```
+
+### `roblox.roster-lobby.Roster`
+
+```luau
+export type Roster = RosterKernel.Roster
+```
+
+### `roblox.roster-lobby.Selected`
+
+```luau
+export type Selected = { read characterId: string, read realmId: string, read level: number }
+```
+
+### `roblox.roster-lobby.Choice`
+
+```luau
+export type Choice = {
+	read realmId: string,
+	read peopleId: string,
+	read classId: string,
+	read appearancePresetId: string,
+}
+```
+
+### `roblox.roster-lobby.Carrier`
+
+```luau
+export type Carrier = {
+	read userId: number,
+	read characterId: string,
+	read routeId: string,
+	read fence: number,
+	read destinationPlaceId: number,
+	read expiresAtUnix: number,
+}
+```
+
+### `roblox.roster-lobby.Receipt`
+
+```luau
+export type Receipt = { read userId: number, read characterId: string, read profileVersion: number }
+```
+
+### `roblox.roster-lobby.Boundary`
+
+```luau
+export type Boundary = {
+	read stage: string,
+	read source: string,
+	read outcome: string,
+	read requestId: string,
+	read actor: string,
+}
+```
+
+### `roblox.roster-lobby.Outcome`
+
+```luau
+export type Outcome = { read phase: string, read reason: string?, read stop: (() -> string)? }
+```
+
+### `roblox.roster-lobby.Loaded`
+
+```luau
+export type Loaded<A> = { read ok: boolean, read value: A?, read reason: string? }
+```
+
+### `roblox.roster-lobby.Released`
+
+```luau
+export type Released = { read ok: boolean }
+```
+
+### `roblox.roster-lobby.Invalid`
+
+```luau
+export type Invalid = { read reason: string, read field: string? }
+```
+
+### `roblox.roster-lobby.Admitted`
+
+```luau
+export type Admitted = {
+	read ok: boolean,
+	read reason: string?,
+	read lease: Lease?,
+	read context: Context?,
+	read releaseReason: string?,
+	read profileInvalid: Invalid?,
+}
+```
+
+### `roblox.roster-lobby.AdmissionRequest`
+
+```luau
+export type AdmissionRequest<A> = {
+	read userId: number,
+	read characterId: string,
+	read sessionId: string,
+	read acquisitionId: string,
+	read account: A,
+}
+```
+
+### `roblox.roster-lobby.ProjectionRequest`
+
+```luau
+export type ProjectionRequest = { read requestId: string }
+```
+
+### `roblox.roster-lobby.SelectionRequest`
+
+```luau
+export type SelectionRequest = { read requestId: string, read characterId: string, read accountRevision: number }
+```
+
+### `roblox.roster-lobby.DepartureRequest`
+
+```luau
+export type DepartureRequest = { read requestId: string, read destinationId: string }
+```
+
+### `roblox.roster-lobby.CreationRequest`
+
+```luau
+export type CreationRequest = Choice & { read requestId: string, read displayName: string }
+```
+
+### `roblox.roster-lobby.DeletionRequest`
+
+```luau
+export type DeletionRequest = { read requestId: string, read kind: string, read characterId: string? }
+```
+
+### `roblox.roster-lobby.Handler`
+
+```luau
+export type Handler<P> = (boolean, P, unknown) -> ()
+```
+
+### `roblox.roster-lobby.Channels`
+
+```luau
+export type Channels = {
+	read projection: (unknown) -> unknown,
+	read selection: (unknown) -> boolean,
+	read departure: (unknown) -> boolean,
+	read present: () -> boolean,
+}
+```
+
+### `roblox.roster-lobby.Players`
+
+```luau
+export type Players<P> = {
+	read userId: (P) -> number?,
+	read present: (P) -> boolean,
+	read getPlayers: () -> { P },
+	read connectAdded: ((P) -> ()) -> Subscription,
+	read connectRemoving: ((P) -> ()) -> Subscription,
+	read mark: (P, string) -> (),
+}
+```
+
+### `roblox.roster-lobby.Accounts`
+
+```luau
+export type Accounts<A> = {
+	read load: (number) -> Loaded<A>,
+	read validate: (unknown) -> Roster,
+	read acknowledgeRetirement: ((A) -> (A?, string?))?,
+	read releaseLease: (number, string, string, string, number) -> Released,
+	read accountLimit: number,
+	read realmLimit: number,
+}
+```
+
+### `roblox.roster-lobby.Selection`
+
+```luau
+export type Selection<A> = {
+	read initial: () -> unknown,
+	read load: (unknown, A, number) -> unknown,
+	read select: (unknown, A, number, unknown) -> unknown,
+	read revalidate: (unknown, A, number, unknown) -> Selected?,
+}
+```
+
+### `roblox.roster-lobby.Admission`
+
+```luau
+export type Admission<A> = {
+	read admit: (AdmissionRequest<A>, ((string) -> ())?) -> Admitted,
+	read leaseHeldSeconds: (string) -> number?,
+}
+```
+
+### `roblox.roster-lobby.Profiles`
+
+```luau
+export type Profiles = {
+	read load: (Context) -> unknown,
+	read current: (Context) -> unknown,
+	read unload: (Context) -> boolean,
+	read project: (unknown, number, string) -> unknown,
+	read lockedByAnotherSession: (unknown) -> boolean,
+}
+```
+
+### `roblox.roster-lobby.Sessions`
+
+```luau
+export type Sessions<P> = {
+	read bind: (P, Context) -> (boolean, string?),
+	read release: (P, Context?) -> boolean,
+	read current: (P) -> Context?,
+}
+```
+
+### `roblox.roster-lobby.Wire`
+
+```luau
+export type Wire = {
+	read decodeProjection: (unknown) -> ProjectionRequest?,
+	read projected: (string, unknown, number, unknown) -> unknown,
+	read projectionRefused: (string, string) -> unknown,
+	read decodeSelection: (unknown) -> SelectionRequest?,
+	read selectionAccepted: (string, string, number, number, unknown) -> unknown,
+	read selectionRefused: (string, string, number?) -> unknown,
+	read decodeDeparture: (unknown) -> DepartureRequest?,
+	read departureAccepted: (string, string) -> unknown,
+	read departureRefused: (string, string) -> unknown,
+}
+```
+
+### `roblox.roster-lobby.Creation`
+
+```luau
+export type Creation<P> = {
+	read decode: (unknown) -> CreationRequest?,
+	read choose: (CreationRequest) -> (Choice?, string?),
+	read submit: (number, unknown) -> unknown,
+	read accepted: (string, string, unknown, number) -> unknown,
+	read refused: (string, string) -> unknown,
+	read paused: (() -> boolean)?,
+	read created: ((P, Choice) -> ())?,
+}
+```
+
+### `roblox.roster-lobby.Deletion`
+
+```luau
+export type Deletion = {
+	read decode: (unknown) -> DeletionRequest?,
+	read recent: (number) -> { unknown }?,
+	read delete: (number, string) -> unknown,
+	read restore: (number, string) -> unknown,
+	read published: (string, unknown, { unknown }, number) -> unknown,
+	read refused: (string, string) -> unknown,
+}
+```
+
+### `roblox.roster-lobby.Destinations`
+
+```luau
+export type Destinations = {
+	read choose: (Selected, Card?, unknown, string) -> string?,
+	read resolve: (Selected, Card?, string) -> unknown,
+}
+```
+
+### `roblox.roster-lobby.Party`
+
+```luau
+export type Party = { read partyId: string, read members: { number } }
+```
+
+### `roblox.roster-lobby.Reservation`
+
+```luau
+export type Reservation = {
+	read applies: (string) -> boolean,
+	read party: ((number) -> Party?)?,
+	read reserve: (unknown) -> unknown,
+	read cancel: (Carrier) -> unknown,
+	read matchmakingType: string?,
+}
+```
+
+### `roblox.roster-lobby.Teleport`
+
+```luau
+export type Teleport<P, O> = {
+	read createOptions: () -> (O, (() -> ())?),
+	read carry: (O, Carrier, string?) -> (),
+	read carried: (O) -> unknown,
+	read teleport: (number, P, O) -> unknown,
+	read connectFailed: ((P, number, O) -> ()) -> Subscription,
+}
+```
+
+### `roblox.roster-lobby.Serve`
+
+```luau
+export type Serve<P> = {
+	read projection: ((boolean, P, unknown) -> unknown) -> () -> (),
+	read selection: (Handler<P>) -> Subscription,
+	read departure: (Handler<P>) -> Subscription,
+	read creation: ((Handler<P>) -> Subscription)?,
+	read deletion: (Handler<P>) -> Subscription,
+}
+```
+
+### `roblox.roster-lobby.Send`
+
+```luau
+export type Send<P> = {
+	read selection: (P, unknown) -> (),
+	read departure: (P, unknown) -> (),
+	read creation: ((P, unknown) -> ())?,
+	read deletion: (P, unknown) -> (),
+}
+```
+
+### `roblox.roster-lobby.Hooks`
+
+```luau
+export type Hooks<P> = {
+	read visitStarted: ((P) -> ())?,
+	read visitEnded: ((P) -> ())?,
+	read direct: ((P, Channels) -> ())?,
+	read boundary: ((P, Boundary) -> ())?,
+	read refusal: ((number, string, string?) -> ())?,
+	read departed: ((boolean) -> ())?,
+	read timing: ((string, number) -> (string) -> ())?,
+	read log: ((string) -> ())?,
+}
+```
+
+### `roblox.roster-lobby.Ports`
+
+```luau
+export type Ports<P, A, O> = {
+	read players: Players<P>,
+	read accounts: Accounts<A>,
+	read selection: Selection<A>,
+	read admission: Admission<A>,
+	read profiles: Profiles,
+	read sessions: Sessions<P>,
+	read receipt: (P, Receipt?) -> boolean,
+	read profileVersion: number,
+	read wire: Wire,
+	read creation: Creation<P>?,
+	read deletion: Deletion,
+	read destinations: Destinations,
+	read routing: Routing.API,
+	read policy: Routing.Policy,
+	read handoff: (unknown) -> Carrier?,
+	read reservation: Reservation?,
+	read travelPaused: (() -> boolean)?,
+	read teleport: Teleport<P, O>,
+	read serve: Serve<P>,
+	read send: Send<P>,
+	read hooks: Hooks<P>?,
+	read sessionId: string,
+	read operationId: (number, number) -> string,
+	read clock: () -> number,
+	read registerClose: (() -> ()) -> () -> boolean,
+	read dispose: () -> boolean,
+	read report: (string) -> unknown,
+}
+```
+
+### `roblox.roster-lobby.EntryStatus`
+
+```luau
+export type EntryStatus = {
+	read userId: number,
+	read cancelled: boolean?,
+	read departureState: string?,
+	read admitted: boolean?,
+	read token: string?,
+	read creating: boolean?,
+}
+```
+
+### `roblox.roster-lobby.Snapshot`
+
+```luau
+export type Snapshot = {
+	read userId: number?,
+	read present: boolean?,
+	read allowed: boolean?,
+	read entry: EntryStatus?,
+}
+```
+
+### `roblox.roster-lobby.API`
+
+```luau
+export type API = {
+	read start: <P, A, O>(Ports<P, A, O>) -> Outcome,
+	read refusal: (Snapshot) -> string?,
+	read SELECTION_REASONS: { [string]: string },
+	read CREATION_REASONS: { [string]: string },
+	read DELETION_REASONS: { [string]: string },
+}
+```
+
+### `roblox.roster-lobby.CREATION_REASONS`
+
+Exported value; see its declaration in [source](../src/roblox/roster-lobby.luau).
+
+### `roblox.roster-lobby.DELETION_REASONS`
+
+Exported value; see its declaration in [source](../src/roblox/roster-lobby.luau).
+
+### `roblox.roster-lobby.SELECTION_REASONS`
+
+Exported value; see its declaration in [source](../src/roblox/roster-lobby.luau).
+
+### `roblox.roster-lobby.refusal`
+
+```luau
+function refusal(snapshot: Snapshot): string?
+```
+
+### `roblox.roster-lobby.start`
+
+```luau
+function start<P, A, O>(ports: Ports<P, A, O>): Outcome
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+phase = "started"
+stop = function(): string
 ```
 
 ## `roblox.screen-labels`
