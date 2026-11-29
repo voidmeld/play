@@ -3,7 +3,7 @@
 Reusable MMORPG game systems for Roblox, written in strict Luau.
 
 Play is the gameplay layer under a persistent-world game: quests, inventory and equipment,
-loot, trade, mail, an auction market, a bank, guilds and parties, NPC dialogue, levels and talents,
+loot, trade, mail, an auction market, a bank, guilds and parties, NPC dialogue, stats, levels and talents,
 professions and crafting, threat and targeting, combat effects, chat, the world map,
 and the persistence that keeps all of it safe across servers. Every rule is a pure Luau
 function with no engine dependency, so it runs and is tested without Roblox Studio.
@@ -40,6 +40,7 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | Social | Groups, parties, proximity-based XP and contribution sharing, fellowships, warbands, formations, membership, guild bank, guild home, guild ledger, allies, notes, chronicle | [`social`](docs/api.md#social) |
 | Communication | Chat channels, scheduled world events with watches | [`chat`](docs/api.md#chat), [`events`](docs/api.md#events) |
 | Death | Release timing, respawn choice, ally revive windows, experience debt with echo recovery, authored recovery places and forward posts | [`death`](docs/api.md#death) |
+| Stats | Configured stat keys, gear contribution with slot rules, base and effect layers, level-tier soft and hard caps, maximum health, armor mitigation, derived values and gated defensive chances | [`stats`](docs/api.md#stats) |
 | Dialogue | NPC conversations with pages and rewards, per-actor sessions with speaker reach, host offers for services and quests, one-send client choices | [`dialogue`](docs/api.md#dialogue) |
 | World | Map geometry, coordinates, exploration, viewports and map updates | [`map`](docs/api.md#map) |
 | Networking | Rate limits, bounded payload graphs, aggregate remote admission with handler lanes and deduplicated refusal notices | [`net`](docs/api.md#net), [`remote-admission`](docs/api.md#roblox-remote-admission) |

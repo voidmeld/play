@@ -18,6 +18,7 @@ The hand-written sections explain how to use those declarations.
 | Decode requests and apply state | [Inventory](#inventory), [progression](#progression) and [quest](#quest) |
 | Release, revive and recover after a defeat | [Death](#death) |
 | Talk to NPCs and route their choices | [Dialogue](#dialogue) |
+| Derive stats, health, mitigation and combat chances from level and gear | [Stats](#stats) |
 | Divide rewards among nearby party members | [Party reward sharing](#party-reward-sharing) |
 | Select another area | [Area index](#area-index) |
 
@@ -3813,6 +3814,71 @@ Run the [two-member example](../tools/examples/party-rewards.luau) with
 `lute run tools/examples/party-rewards.luau` or the [boundary cases](../src/core/social/sharing.verify.luau)
 with `lute run tools/gate.luau --file src/core/social/sharing.verify.luau`.
 
+## stats
+
+Turn a character's level, worn gear and active effects into the numbers combat and the character sheet read:
+effective stats after level-tier caps, maximum health, armor mitigation, configured derived values such as attack
+or spell power, and gated defensive chances such as dodge or block.
+
+The game names its stats, its equipment slot rule and every coefficient. Play owns the pipeline: base, gear and
+effects add into a total, the total passes the level-tier caps into effective stats, and formulas read the
+effective stats. One configuration then feeds the server's damage rules and the client's character sheet, so the
+two never disagree.
+
+### State shape
+
+`SheetConfig` lists the stat `keys`, a `slotAccepts(slot, category)` rule for which item categories count in which
+equipment slot, a `SheetTier` (levels per tier, per-tier `soft` and `hard` caps, and the value `overSoft` kept past
+a soft cap), a `SheetHealth` (base, per level and an optional stat that adds whole health), a `SheetArmor` (the
+armor stat and the mitigation constant), and optional `values` and `chances` formulas. Optional `base` and
+`effects` resolvers supply per-level or per-subject stats such as class attributes or active buffs.
+`chanceInputs(subject, effective, resolve)` returns a `SheetChanceInputs` row per allowed chance; a chance it omits
+is zero, so the game decides when a weapon may parry or a shield may block.
+
+A `SheetFormula` adds `base` and its `terms` in order, then optionally takes the `mean` of the terms, applies
+`scale` and clips at `cap`. Each `SheetTerm` reads one `stat` or one named `input`, optionally floor-divides it by
+`per` and multiplies it by `scale`. Items resolve through `SheetResolver` to a definition with a `slot` category
+and a `stats` table, or through `aggregate` to a `SheetContribution`. A `SheetSheet` holds `level`, `base`, `gear`,
+`effects`, `total`, `effective`, `maxHealth`, `mitigation` and `chances`. Every stat map holds one number per key.
+
+Types and configuration are exported from [src/core/stats.luau](../src/core/stats.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [sheet](../src/core/stats/sheet.luau) | `rules`; rules return `keys`, `level`, `tierOf`, `zero`, `sum`, `aggregate`, `fromDefinitions`, `effective`, `maxHealth`, `mitigation`, `mitigate`, `value`, `chances`, `forSubject` | `Values`, `Equipment`, `Contribution`, `Resolver`, `Term`, `Formula`, `Tier`, `Health`, `Armor`, `ChanceInputs`, `Config`, `Sheet`, `Rules` |
+
+Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
+
+### Required host operations
+
+None. Supply item definitions through the resolver and character records with `level` and `equipment` (slot to
+item id). Build the rules once from your content and share them between the server and the client. Read
+`forSubject` for a character sheet, `effective` with your own totals for actors that do not wear items, `mitigate`
+for incoming damage and `value` or `chances` for combat rolls. Rolls, random sources and presentation stay in the
+game.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/core/stats/sheet.verify.luau --name "projects a subject's level, gear, effects, caps, health, mitigation and chances"
+```
+
+The [executable specification](../src/core/stats/sheet.verify.luau) supplies a complete configuration and covers
+gear contribution, level tiers, health and armor, formulas, gated chances and construction refusals.
+
+### Invariants
+
+An item contributes only when its slot accepts its category and it is worn in exactly one slot. Negative,
+non-finite and non-numeric amounts contribute nothing, and a total that would overflow keeps its last finite
+value. Missing or nonsense levels read as level one. Past a soft cap only the `overSoft` share of the excess
+counts; a hard cap clips. Maximum health is at least one and mitigated damage of a positive hit is at least one.
+Mitigation stays below one. Unknown value names raise. Malformed configuration refuses at construction. Rules
+are pure and keep no state.
+
 ## threat
 
 Select threat targets and freeze combat contribution eligibility at encounter end.
@@ -4012,6 +4078,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-travel-placement | [Contract](#roblox-travel-placement) |
 | route-admission | [Contract](#route-admission) |
 | social | [Contract](#social) |
+| stats | [Contract](#stats) |
 | threat | [Contract](#threat) |
 | trade | [Contract](#trade) |
 | vendors | [Contract](#vendors) |
@@ -19425,6 +19492,251 @@ Exported value; see its declaration in [source](../src/core/social.luau).
 ### `core.social.warband`
 
 Exported value; see its declaration in [source](../src/core/social.luau).
+
+## `core.stats.sheet`
+
+[Source](../src/core/stats/sheet.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.stats.sheet.Values`
+
+```luau
+export type Values = { [string]: number }
+```
+
+### `core.stats.sheet.Equipment`
+
+```luau
+export type Equipment = { [string]: string }
+```
+
+### `core.stats.sheet.Contribution`
+
+```luau
+export type Contribution = { slot: string, stats: unknown }
+```
+
+### `core.stats.sheet.Resolver`
+
+```luau
+export type Resolver = (itemId: string) -> unknown
+```
+
+### `core.stats.sheet.Term`
+
+```luau
+export type Term = { stat: string?, input: string?, per: number?, scale: number? }
+```
+
+### `core.stats.sheet.Formula`
+
+```luau
+export type Formula = { base: number?, terms: { Term }, mean: boolean?, scale: number?, cap: number? }
+```
+
+### `core.stats.sheet.Tier`
+
+```luau
+export type Tier = { levels: number, soft: Values?, hard: Values?, overSoft: number }
+```
+
+### `core.stats.sheet.Health`
+
+```luau
+export type Health = { base: number, perLevel: number, stat: string? }
+```
+
+### `core.stats.sheet.Armor`
+
+```luau
+export type Armor = { stat: string, constant: number }
+```
+
+### `core.stats.sheet.ChanceInputs`
+
+```luau
+export type ChanceInputs = { [string]: Values? }
+```
+
+### `core.stats.sheet.Config`
+
+```luau
+export type Config = {
+	keys: { string },
+	slotAccepts: (slot: string, category: string) -> boolean,
+	tier: Tier,
+	health: Health,
+	armor: Armor,
+	values: { [string]: Formula }?,
+	chances: { [string]: Formula }?,
+	base: ((level: number, subject: unknown) -> Values)?,
+	effects: ((level: number, subject: unknown) -> Values)?,
+	chanceInputs: ((subject: unknown, effective: Values, resolve: Resolver) -> ChanceInputs)?,
+}
+```
+
+### `core.stats.sheet.Sheet`
+
+```luau
+export type Sheet = {
+	level: number,
+	base: Values,
+	gear: Values,
+	effects: Values,
+	total: Values,
+	effective: Values,
+	maxHealth: number,
+	mitigation: number,
+	chances: Values,
+}
+```
+
+### `core.stats.sheet.Rules`
+
+```luau
+export type Rules = {
+	read keys: { string },
+	read level: (raw: unknown) -> number,
+	read tierOf: (level: number) -> number,
+	read zero: () -> Values,
+	read sum: (left: Values, right: Values) -> Values,
+	read aggregate: (equipment: Equipment?, resolve: (itemId: string) -> Contribution?) -> Values,
+	read fromDefinitions: (equipment: Equipment?, resolve: Resolver) -> Values,
+	read effective: (total: Values, level: number) -> Values,
+	read maxHealth: (level: number, amount: number) -> number,
+	read mitigation: (armor: number) -> number,
+	read mitigate: (damage: number, armor: number) -> number,
+	read value: (name: string, effective: Values, inputs: Values?) -> number,
+	read chances: (effective: Values, subject: unknown, resolve: Resolver) -> Values,
+	read forSubject: (subject: unknown, resolve: Resolver) -> Sheet,
+}
+```
+
+### `core.stats.sheet.rules`
+
+```luau
+function System.rules(config: Config): Rules
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+keys = keys
+level = function level(value: unknown): number
+tierOf = function tierOf(value: number): number
+zero = function zero(): Values
+sum = function sum(left: Values, right: Values): Values
+aggregate = function aggregate(equipment: Equipment?, resolve: (itemId: string) -> Contribution?): Values
+fromDefinitions = function fromDefinitions(equipment: Equipment?, resolve: Resolver): Values
+effective = function effective(total: Values, at: number): Values
+maxHealth = function maxHealth(at: number, amount: number): number
+mitigation = function mitigation(value: number): number
+mitigate = function mitigate(damage: number, value: number): number
+value = function value(name: string, stats: Values, inputs: Values?): number
+chances = function chances(stats: Values, subject: unknown, resolve: Resolver): Values
+forSubject = function forSubject(subject: unknown, resolve: Resolver): Sheet
+```
+
+## `core.stats`
+
+[Source](../src/core/stats.luau)
+
+```luau
+local Sheet = require("./stats/sheet")
+```
+
+### `core.stats.SheetValues`
+
+```luau
+export type SheetValues = Sheet.Values
+```
+
+### `core.stats.SheetEquipment`
+
+```luau
+export type SheetEquipment = Sheet.Equipment
+```
+
+### `core.stats.SheetContribution`
+
+```luau
+export type SheetContribution = Sheet.Contribution
+```
+
+### `core.stats.SheetResolver`
+
+```luau
+export type SheetResolver = Sheet.Resolver
+```
+
+### `core.stats.SheetTerm`
+
+```luau
+export type SheetTerm = Sheet.Term
+```
+
+### `core.stats.SheetFormula`
+
+```luau
+export type SheetFormula = Sheet.Formula
+```
+
+### `core.stats.SheetTier`
+
+```luau
+export type SheetTier = Sheet.Tier
+```
+
+### `core.stats.SheetHealth`
+
+```luau
+export type SheetHealth = Sheet.Health
+```
+
+### `core.stats.SheetArmor`
+
+```luau
+export type SheetArmor = Sheet.Armor
+```
+
+### `core.stats.SheetChanceInputs`
+
+```luau
+export type SheetChanceInputs = Sheet.ChanceInputs
+```
+
+### `core.stats.SheetConfig`
+
+```luau
+export type SheetConfig = Sheet.Config
+```
+
+### `core.stats.SheetSheet`
+
+```luau
+export type SheetSheet = Sheet.Sheet
+```
+
+### `core.stats.SheetRules`
+
+```luau
+export type SheetRules = Sheet.Rules
+```
+
+### `core.stats.API`
+
+```luau
+export type API = {
+	read sheet: typeof(Sheet),
+}
+```
+
+### `core.stats.sheet`
+
+Exported value; see its declaration in [source](../src/core/stats.luau).
 
 ## `core.threat.contribution`
 
