@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+- Keep the roster lobby recoverable within a visit. A rate-limited pick no longer releases the admitted character, a
+  repeated pick of the held character is accepted without a save and reacquire cycle, and a pick cancelled by a failed
+  release can be retried instead of refusing `selection_cancelled` until the player rejoins. Refused departures report
+  which condition was unmet to the refusal hook.
 - Add `lapseRecovery` to `roblox.quest-durability`: an opt-in list of store-availability refusals and an attempt
   limit, so a store outage longer than the lease no longer fences an attachment nobody else took. Accepted work is
   retained and saved once the same session reacquires an unchanged snapshot. Retries back off and stop at the limit;
