@@ -51,11 +51,14 @@ local journal = Journal.journal({
 		return true
 	end,
 })
-local function rig()
+local RECOVERY: Host.LapseRecovery = { reasons = { store_unavailable = true }, maxAttempts = 50 }
+local function rig(recovery: Host.LapseRecovery?)
 	local raw: { [string]: unknown } = {}
 	local snapshots: { [string]: Snapshot } = {}
 	local pending: { () -> () } = {}
 	local renewals: { () -> () } = {}
+	type Due = { at: number, run: () -> () }
+	local due: { Due } = {}
 	local attempts: { [string]: number } = {}
 	local control = {
 		clock = 0,
@@ -67,6 +70,9 @@ local function rig()
 		releaseFailures = 0,
 		acquireFailures = 0,
 		leaseFailures = 0,
+		acquireReason = "",
+		acquireCalls = 0,
+		acquireCommits = false,
 		scheduleUnavailable = false,
 	}
 	local handle: Host.Handle? = nil
@@ -105,8 +111,9 @@ local function rig()
 		renewSeconds = 5,
 		retrySeconds = 1,
 		defaultSaveDelay = 2,
-		maxConsecutiveSaveFailures = 2,
+		maxConsecutiveSaveFailures = if recovery ~= nil then 1000 else 2,
 		fenceLossReasons = { lease_stale = true, lease_lost = true, lease_expired = true, lease_not_owned = true },
+		lapseRecovery = recovery,
 		session = {
 			acquireAndHydrate = function(
 				deps: Host.SessionDependencies,
@@ -115,6 +122,25 @@ local function rig()
 				session: string,
 				acquisition: string
 			): Host.Acquisition<Snapshot>
+				control.acquireCalls += 1
+				if control.acquireReason ~= "" then
+					if control.acquireCommits then
+						control.acquireCommits = false
+						leaseStore.acquire(
+							deps.store,
+							deps.leaseKeyFor,
+							character,
+							session,
+							acquisition,
+							deps.clock(),
+							20,
+							nil,
+							nil,
+							zone
+						)
+					end
+					return { ok = false, reason = control.acquireReason }
+				end
 				if control.acquireFailures > 0 then
 					control.acquireFailures -= 1
 					return { ok = false, reason = "acquire_pending" }
@@ -203,19 +229,45 @@ local function rig()
 		clock = function(): number
 			return control.clock
 		end,
-		schedule = function(_delay: number, callback: () -> ())
+		schedule = function(delay: number, callback: () -> ())
 			assert(not control.scheduleUnavailable, "scheduler_unavailable")
 			table.insert(pending, callback)
+			table.insert(due, { at = control.clock + delay, run = callback })
 		end,
-		scheduleLeaseRenewal = function(_delay: number, callback: () -> ())
+		scheduleLeaseRenewal = function(delay: number, callback: () -> ())
 			table.insert(renewals, callback)
+			table.insert(due, { at = control.clock + delay, run = callback })
 		end,
 	}
 	handle = configured.new(deps)
 	local function record(character: string, id: string): Journal.Record
 		return assert(journal.create("zone", character, { [id] = { status = "active", step = 0 } }))
 	end
+	local function advance(target: number)
+		while true do
+			table.sort(due, function(left: Due, right: Due): boolean
+				return left.at < right.at
+			end)
+			local item = due[1]
+			if item == nil or item.at > target then
+				break
+			end
+			table.remove(due, 1)
+			control.clock = math.max(control.clock, item.at)
+			item.run()
+		end
+		control.clock = target
+	end
+	local function outage(reason: string)
+		control.acquireReason = reason
+		control.leaseFailures = if reason == "" then 0 else 1000
+	end
 	return {
+		advance = advance,
+		outage = outage,
+		waiting = function(): number
+			return #due
+		end,
 		handle = assert(handle),
 		control = control,
 		attempts = attempts,
@@ -506,6 +558,127 @@ return function(suite: Verify.Harness)
 			r.control.diverge = true
 			expect(r.handle.markDirty("c", r.record("c", "q"))):toBe(false)
 			expect(r.handle.phase("c")):toBe("fenced")
+		end)
+		it("resumes saving after an outage longer than the lease and stays writable", function()
+			local r = rig(RECOVERY)
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			assert(r.handle.markDirty("c", r.record("c", "q")))
+			r.outage("store_unavailable")
+			r.advance(40)
+			expect(r.handle.phase("c")):toBe("active")
+			expect(r.handle.canWrite("c")):toBe(false)
+			expect(r.snapshots["zone:c"]):toBe(nil)
+			expect(r.handle.markDirty("c", r.record("c", "refused"))):toBe(false)
+			r.outage("")
+			r.advance(60)
+			expect(r.snapshots["zone:c"].encoded.q.status):toBe("active")
+			expect(r.snapshots["zone:c"].encoded.refused):toBe(nil)
+			expect(r.handle.markDirty("c", r.record("c", "later"))):toBe(true)
+			r.advance(200)
+			expect(r.snapshots["zone:c"].encoded.later.status):toBe("active")
+			expect(r.handle.canWrite("c")):toBe(true)
+			expect(r.handle.detach("c").ok):toBe(true)
+			expect(r.handle.attach("zone", "c", "session", "next").ok):toBe(true)
+		end)
+		it("settles a detach started in the outage without the retry wait", function()
+			local r = rig(RECOVERY)
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			r.outage("store_unavailable")
+			assert(r.handle.markDirty("c", r.record("c", "q")))
+			r.advance(22)
+			expect(r.handle.detach("c").ok):toBe(false)
+			expect(r.handle.phase("c")):toBe("stopping")
+			r.outage("")
+			expect(r.handle.detach("c").ok):toBe(true)
+			expect(r.snapshots["zone:c"].encoded.q.status):toBe("active")
+			expect(r.handle.attach("zone", "c", "session", "next").ok):toBe(true)
+		end)
+		it("fences without writing when a successor took the lease in the outage", function()
+			for _, departed in { false, true } do
+				local r = rig(RECOVERY)
+				assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+				assert(r.handle.markDirty("c", r.record("c", "stale")))
+				r.outage("store_unavailable")
+				r.advance(30)
+				expect(r.handle.phase("c")):toBe("active")
+				r.outage("")
+				local successor = r.newHandle()
+				assert(successor.attach("zone", "c", "successor", "successor-acquisition").ok)
+				assert(successor.markDirty("c", r.record("c", "kept")))
+				assert(successor.flush("c").ok)
+				if departed then
+					assert(successor.detach("c").ok)
+				end
+				local saves = r.control.saves
+				r.advance(60)
+				expect(r.handle.phase("c")):toBe("fenced")
+				expect(r.handle.markDirty("c", r.record("c", "stale"))):toBe(false)
+				expect(r.handle.flush("c").ok):toBe(false)
+				expect(r.handle.detach("c").ok):toBe(false)
+				expect(r.control.saves):toBe(saves)
+				expect(r.snapshots["zone:c"].encoded.kept.status):toBe("active")
+				expect(r.snapshots["zone:c"].encoded.stale):toBe(nil)
+			end
+		end)
+		it("checks the snapshot again when an uncertain reacquisition committed after a successor left", function()
+			local r = rig(RECOVERY)
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			assert(r.handle.markDirty("c", r.record("c", "stale")))
+			r.outage("store_unavailable")
+			r.advance(30)
+			r.control.leaseFailures = 0
+			r.control.acquireReason = ""
+			local successor = r.newHandle()
+			assert(successor.attach("zone", "c", "successor", "successor-acquisition").ok)
+			assert(successor.markDirty("c", r.record("c", "kept")))
+			assert(successor.detach("c").ok)
+			r.control.acquireReason, r.control.acquireCommits = "store_unavailable", true
+			r.advance(36)
+			expect(r.control.acquireCommits):toBe(false)
+			expect(assert(lease.copy(r.raw["lease:c"])).sessionId):toBe("session")
+			r.control.acquireReason = ""
+			r.advance(60)
+			expect(r.handle.phase("c")):toBe("fenced")
+			expect(r.snapshots["zone:c"].encoded.kept.status):toBe("active")
+			expect(r.snapshots["zone:c"].encoded.stale):toBe(nil)
+		end)
+		it("fences at once on a refusal outside the recovery reasons and by default", function()
+			for _, optedIn in { true, false } do
+				local r = rig(if optedIn then RECOVERY else nil)
+				assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+				r.outage(if optedIn then "character_retired" else "store_unavailable")
+				r.advance(40)
+				expect(r.handle.phase("c")):toBe("fenced")
+				expect(r.control.acquireCalls):toBe(2)
+				r.outage("")
+				r.advance(200)
+				expect(r.handle.phase("c")):toBe("fenced")
+				expect(r.control.acquireCalls):toBe(2)
+			end
+		end)
+		it("spaces reacquisition by the backoff however often writes arrive and stops at the limit", function()
+			local r = rig({ reasons = { store_unavailable = true }, maxAttempts = 4 })
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			assert(r.handle.markDirty("c", r.record("c", "q")))
+			r.outage("store_unavailable")
+			r.advance(20.5)
+			for _ = 1, 50 do
+				r.handle.markDirty("c", r.record("c", "q"))
+				r.handle.flush("c")
+			end
+			expect(r.control.acquireCalls):toBe(2)
+			r.advance(400)
+			expect(r.handle.phase("c")):toBe("fenced")
+			expect(r.control.acquireCalls):toBe(5)
+			expect(r.waiting()):toBe(0)
+			r.outage("")
+			r.advance(500)
+			expect(r.control.acquireCalls):toBe(5)
+		end)
+		it("rejects an invalid attempt limit", function()
+			for _, maxAttempts in { 0, 1.5, -1 } do
+				expect(pcall(rig, { reasons = {}, maxAttempts = maxAttempts })):toBe(false)
+			end
 		end)
 	end)
 end

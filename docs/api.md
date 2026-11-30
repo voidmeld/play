@@ -3684,7 +3684,16 @@ requires a validated full journal. `stopWrites`, `detach` and `drain` stop admis
 
 Supply journal and lease rules, lease renewal/release operations, session acquire/save ports, snapshot
 projection, clock, store/key functions and owned scheduling. Configure failure limits, lease duration,
-renewal/retry cadence, default coalescing delay and fence-loss reasons. Session/store ports must report
+renewal/retry cadence, default coalescing delay and fence-loss reasons.
+
+Without `lapseRecovery`, any refused reacquisition of an expired lease fences the attachment. Supply
+`lapseRecovery = { reasons, maxAttempts }` to keep it through a store outage longer than the lease: a refusal
+listed in `reasons` keeps the phase, refuses new writes and retains accepted work. The host retries from
+`retrySeconds`, doubling up to `renewSeconds`, and fences on any other refusal, on a changed snapshot, or when
+`maxAttempts` consecutive attempts have failed. A caller's `detach` tries once immediately and counts toward the
+limit. List only store-availability reasons. A listed refusal may have committed, so the next attempt reads the
+lease and snapshot again before any save; the session acquire port must advance the snapshot revision when one
+holder takes over from another. Session/store ports must report
 settled outcomes and uncertainty; snapshot metadata must describe authoritative readback. Keep storage
 codecs, current schema/migrations, namespaces, catalog, numeric/status policy and native lifetime in the game.
 
@@ -27722,6 +27731,12 @@ export type SessionPort<Z> = {
 export type SnapshotView = { read found: boolean, read revision: number, read quests: unknown }
 ```
 
+### `roblox.quest-durability.LapseRecovery`
+
+```luau
+export type LapseRecovery = { read reasons: { [string]: boolean }, read maxAttempts: number }
+```
+
 ### `roblox.quest-durability.Config`
 
 ```luau
@@ -27738,6 +27753,7 @@ export type Config<Z> = {
 	read defaultSaveDelay: number,
 	read maxConsecutiveSaveFailures: number,
 	read fenceLossReasons: { [string]: boolean },
+	read lapseRecovery: LapseRecovery?,
 }
 ```
 
