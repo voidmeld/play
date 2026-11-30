@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `lapseRecovery` to `roblox.quest-durability`: an opt-in list of store-availability refusals and an attempt
+  limit, so a store outage longer than the lease no longer fences an attachment nobody else took. Accepted work is
+  retained and saved once the same session reacquires an unchanged snapshot. Retries back off and stop at the limit;
+  a successor, a changed snapshot or any other refusal still fences without writing.
 - Add `roblox.nameplates`: a configurable overhead name plate model (per-tone range, fade, health bar, focused and
   homeward hostile bands, measured layout with wrapping and viewport budgets), focused-first screen placement over
   `screen-labels`, a staggered line-of-sight cache and a moving/still recompute gate, so games stop re-deriving the
