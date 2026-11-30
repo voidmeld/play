@@ -562,8 +562,9 @@ local function lobby(overrides: Overrides?)
 			direct = function(player: Player, channels: Lobby.Channels)
 				direct[player] = channels
 			end,
-			refusal = function(_userId: number, stage: string)
-				table.insert(refusals, stage)
+			refusal = function(_userId: number, stage: string, detail: string?)
+				local unwelcome = detail ~= nil and string.find(detail, "^departure_unwelcome") ~= nil
+				table.insert(refusals, if unwelcome then stage .. ":" .. tostring(detail) else stage)
 			end,
 		},
 		sessionId = "lobby.session",
@@ -1140,6 +1141,108 @@ return function(suite: Verify.Harness)
 			expect(assert(scene.receipts[player]).characterId):toBe(FIRST)
 		end)
 
+		it("keeps an admitted pick when a later pick is past the rate limit", function()
+			local scene, player = admitted({ FIRST, SECOND })
+			expect(select(scene, player, SECOND, false).reason):toBe("selection_rate_limited")
+			expect(scene.leases[FIRST]):toBe(true)
+			expect(depart(scene, player).kind):toBe("departed")
+		end)
+
+		it("accepts a repeated pick of the held character without releasing it", function()
+			local scene, player = admitted()
+			table.clear(scene.trace)
+			expect(select(scene, player, FIRST).kind):toBe("accepted")
+			expect(scene.trace):toEqual({})
+			expect(depart(scene, player).kind):toBe("departed")
+		end)
+
+		it("reacquires a repeated pick after a refused departure or a changed roster", function()
+			local scene, player = admitted()
+			expect(depart(scene, player, "door.vault").reason):toBe("handoff_refused")
+			table.clear(scene.trace)
+			expect(select(scene, player, FIRST).kind):toBe("accepted")
+			expect(table.find(scene.trace, "lease:" .. FIRST) ~= nil):toBe(true)
+			scene.world.commit(101, SECOND, "Example Two")
+			table.clear(scene.trace)
+			project(scene, player)
+			expect(select(scene, player, FIRST).kind):toBe("accepted")
+			expect(table.find(scene.trace, "lease:" .. FIRST) ~= nil):toBe(true)
+		end)
+
+		it("reopens a cancelled pick once its failed release settles", function()
+			local releasable, publishing = false, false
+			local scene = lobby({
+				receipt = function(_player: Player, receipt: Lobby.Receipt?): boolean
+					return receipt == nil or publishing
+				end,
+				sessionRelease = function(): boolean
+					return releasable
+				end,
+			})
+			scene.world.commit(101, FIRST, "Example One")
+			local player = join(scene, 101)
+			project(scene, player)
+			expect(select(scene, player, FIRST).reason):toBe("unavailable")
+			releasable, publishing = true, true
+			expect(project(scene, player).kind):toBe("projected")
+			expect(select(scene, player, FIRST).kind):toBe("accepted")
+			expect(depart(scene, player).kind):toBe("departed")
+		end)
+
+		it("refuses a second pick while a cancelled pick is still releasing", function()
+			local nested: string? = nil
+			local scene: Scene
+			local player: Player
+			local releases = 0
+			scene = lobby({
+				receipt = function(_player: Player, receipt: Lobby.Receipt?): boolean
+					return receipt == nil
+				end,
+				sessionRelease = function(): boolean
+					releases += 1
+					if releases <= 2 then
+						local seen = releases
+						if nested == nil or seen == 2 then
+							assert(scene.handlers.selection)(true, player, {
+								requestId = "nested",
+								characterId = FIRST,
+								accountRevision = revision(scene, 101),
+							})
+							local reason = last(scene, "selection").reason
+							nested = if type(reason) == "string" then reason else nil
+						end
+					end
+					return false
+				end,
+			})
+			scene.world.commit(101, FIRST, "Example One")
+			player = join(scene, 101)
+			project(scene, player)
+			select(scene, player, FIRST)
+			expect(nested):toBe("selection_request_pending")
+			expect(releases):toBe(1)
+			select(scene, player, FIRST)
+			expect(nested):toBe("selection_request_pending")
+			expect(releases):toBe(2)
+			expect(scene.leases[FIRST]):toBe(true)
+		end)
+
+		it("names why a departure was unwelcome to the refusal hook", function()
+			local scene = lobby()
+			scene.world.commit(101, FIRST, "Example One")
+			local player = join(scene, 101)
+			depart(scene, player)
+			project(scene, player)
+			depart(scene, player)
+			select(scene, player, FIRST)
+			assert(scene.handlers.departure)(false, player, { requestId = "depart", destinationId = HARBOR })
+			expect(scene.refusals):toEqual({
+				"departure_refused:departure_refused:departure_unwelcome:no_entry",
+				"departure_refused:departure_refused:departure_unwelcome:not_admitted",
+				"departure_refused:departure_refused:departure_unwelcome:rate_limited",
+			})
+		end)
+
 		it("keeps a failed receipt cancelled while its session cannot release, until stop releases it", function()
 			local releasable = false
 			local scene = lobby({
@@ -1156,7 +1259,9 @@ return function(suite: Verify.Harness)
 			expect(select(scene, player, FIRST).reason):toBe("unavailable")
 			expect(scene.marks[player]):toBe("cleanup_refused")
 			expect(scene.leases[FIRST]):toBe(true)
-			expect(select(scene, player, FIRST).reason):toBe("selection_cancelled")
+			expect(select(scene, player, FIRST).reason):toBe("profile_still_leaving")
+			expect(scene.marks[player]):toBe("cleanup_refused")
+			expect(scene.leases[FIRST]):toBe(true)
 			releasable = true
 			expect(assert(scene.outcome.stop)()):toBe("released")
 			expect(scene.leases[FIRST]):toBeNil()

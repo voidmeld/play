@@ -244,6 +244,8 @@ type Entry<P> = {
 	userId: number,
 	state: unknown,
 	cancelled: boolean,
+	clearing: boolean?,
+	faulted: boolean?,
 	admitted: boolean,
 	creating: boolean,
 	owned: Owned,
@@ -539,7 +541,9 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 
 	local function cleanup(entry: Lobby): string
 		entry.cancelled = true
+		entry.clearing = true
 		local phase = if release(entry) then "released" else "cleanup_refused"
+		entry.clearing = nil
 		mark(entry.player, phase)
 		return phase
 	end
@@ -651,6 +655,22 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		return false
 	end
 
+	local function reopen(entry: Lobby): boolean
+		if cleanup(entry) ~= "released" then
+			return false
+		end
+		entry.cancelled = false
+		if resetToRoster(entry) then
+			return true
+		end
+		entry.cancelled = true
+		return false
+	end
+
+	local function visiting(player: P): boolean
+		return not closed and visitAttempts[player] ~= nil and present(player)
+	end
+
 	local function fresh(player: P, userId: number, state: unknown): Lobby
 		return {
 			player = player,
@@ -747,11 +767,19 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 	local function welcome(player: P, rateAllowed: boolean): (Lobby?, string?)
 		local userId = identity(player)
 		local entry = entries[player]
-		if entry ~= nil and departureExpired(entry) then
-			resetToRoster(entry)
-		end
-		if entry ~= nil and not rewelcome(entry) then
-			return nil, "profile_still_leaving"
+		if entry ~= nil and entry.userId == userId and rateAllowed and visiting(player) then
+			if entry.clearing then
+				return nil, "selection_request_pending"
+			end
+			if entry.cancelled and not reopen(entry) then
+				return nil, if entry.clearing then "selection_request_pending" else "profile_still_leaving"
+			end
+			if departureExpired(entry) then
+				resetToRoster(entry)
+			end
+			if not rewelcome(entry) then
+				return nil, "profile_still_leaving"
+			end
 		end
 		local reason = refusal({
 			userId = userId,
@@ -765,6 +793,39 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		return entry, nil
 	end
 
+	local function reaccept(player: P, entry: Lobby, requestId: string, decoded: SelectionRequest): boolean
+		local context = entry.context
+		if
+			entry.userId ~= identity(player)
+			or not visiting(player)
+			or not entry.admitted
+			or entry.cancelled
+			or entry.faulted
+			or entry.departureState ~= "ready"
+			or entry.token ~= nil
+			or context == nil
+			or context.characterId ~= decoded.characterId
+			or ports.sessions.current(player) ~= context
+		then
+			return false
+		end
+		local revision = field(field(entry.state, "selection"), "accountRevision")
+		if type(revision) ~= "number" or revision ~= decoded.accountRevision then
+			return false
+		end
+		local profile = ports.profiles.current(context)
+		if field(profile, "userId") ~= entry.userId or field(profile, "characterId") ~= context.characterId then
+			return false
+		end
+		local payload = wire.selectionAccepted(requestId, context.characterId, entry.userId, revision, profile)
+		local accepted = payload ~= nil and fire("selection", send.selection, player, payload)
+		entryBoundary(player, "selection_response", if accepted then "accepted" else "undeliverable", requestId)
+		if accepted then
+			entry.selectionAtUnix = ports.clock()
+		end
+		return accepted
+	end
+
 	local function selectCharacter(rateAllowed: boolean, player: P, payload: unknown)
 		local decoded = wire.decodeSelection(payload)
 		if decoded == nil then
@@ -772,6 +833,11 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		end
 		local requestId, characterId = decoded.requestId, decoded.characterId
 		local phase = phaseTimer(requestId, 1)
+		local held = entries[player]
+		if rateAllowed and held ~= nil and reaccept(player, held, requestId, decoded) then
+			phase("selection_reaccepted")
+			return
+		end
 		local welcomed, welcomeReason = welcome(player, rateAllowed)
 		phase("selection_welcome")
 		if welcomed == nil then
@@ -917,6 +983,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		end
 		phase("selection_accepted")
 		entry.admitted = true
+		entry.faulted = nil
 		entry.recovered = nil
 		entry.departureState = "ready"
 		entry.selectionAtUnix = ports.clock()
@@ -1086,7 +1153,6 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		end
 		if entry.admitted then
 			if cleanup(entry) ~= "released" then
-				entries[player] = nil
 				refuseDeletion(player, requestId, "unavailable", "cleanup_refused")
 				return
 			end
@@ -1155,7 +1221,14 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			or current.departureState ~= "ready"
 			or current.context == nil
 		then
-			refuseDeparture(player, requestId, "departure_refused", "departure_unwelcome")
+			local cause = if userId == nil or not present(player)
+				then "not_present"
+				elseif not rateAllowed then "rate_limited"
+				elseif current == nil or current.userId ~= userId or attempts == nil then "no_entry"
+				elseif current.cancelled then "cancelled"
+				elseif not current.admitted then "not_admitted"
+				else current.departureState or "no_departure_state"
+			refuseDeparture(player, requestId, "departure_refused", "departure_unwelcome:" .. cause)
 			return
 		end
 		local entry: Lobby = current
@@ -1192,6 +1265,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			if entry.departureState == "inflight" then
 				entry.departureState = "ready"
 			end
+			entry.faulted = true
 			if deliverable then
 				refuseDeparture(player, requestId, reason)
 			end

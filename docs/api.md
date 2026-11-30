@@ -2199,13 +2199,18 @@ lease). Departure moves `ready -> inflight -> releasing -> teleporting`; a recov
   (`admission.admit`), the profile (`profiles.load`), the session (`sessions.bind`) and the receipt (`receipt`) in
   that order. Any failure after the lease releases what is held in reverse order and returns the visit to the
   roster. Stale and unowned picks map through `SELECTION_REASONS`; a held lease answers `selection_lease_held`
-  with `admission.leaseHeldSeconds` as a retry hint.
+  with `admission.leaseHeldSeconds` as a retry hint. A rate-limited pick never releases the held character. Picking
+  the held character again at the same account revision accepts it without releasing it. After a refused departure
+  the next pick reacquires. A pick whose release failed answers `profile_still_leaving` and later picks retry that
+  release, so the visit reopens once it settles; a pick that arrives during the release answers
+  `selection_request_pending`.
 - Departure (`wire.decodeDeparture`) revalidates the pick with `selection.revalidate`, asks
   `destinations.choose` and `destinations.resolve`, routes with `routing.decide`, issues a carrier through
   `handoff`, reserves a server when `reservation.applies(destinationId)`, releases every holding, then teleports.
   A thrown teleport or a reported failure for the issued carrier answers `released_recoverable` and returns the
   character to the roster; a reservation answers `capacity_unavailable` or `handoff_pending`; `travelPaused`
-  answers `travel_paused`.
+  answers `travel_paused`. A departure that arrives without an admitted, ready pick answers `departure_refused`, and
+  the refusal hook receives `departure_unwelcome:` with the unmet condition.
 - Creation (`creation.decode`) asks `creation.choose`, checks the roster limits, submits, calls `creation.created`
   and answers `creation.accepted` with the reloaded projection. Authority errors map through `CREATION_REASONS`.
 - Deletion (`deletion.decode`) publishes `deletion.recent` for `list`, refuses unowned deletes and releases an
