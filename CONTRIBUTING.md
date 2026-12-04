@@ -14,6 +14,8 @@ lute pkg install --vendor
 
 ## Rules
 
+Consumers own configuration, content, authority and native operations.
+
 Find the affected area in [the API](docs/api.md), then read its linked specification and current consumers.
 Read only the next required contract. For a first use, follow the [quickstart](docs/quickstart.md).
 Then follow the [persistent-world assembly](docs/spine.md).
