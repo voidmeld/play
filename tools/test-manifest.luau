@@ -2,9 +2,11 @@
 
 return table.freeze {
 	"src/core/actors/aggro.verify.luau",
+	"src/core/actors/engagement.verify.luau",
+	"src/core/actors/group.verify.luau",
 	"src/core/actors/leash.verify.luau",
 	"src/core/actors/respawn.verify.luau",
-	"src/core/actors/warband.verify.luau",
+	"src/core/actors/route.verify.luau",
 	"src/core/bank/vault.verify.luau",
 	"src/core/cast/queue.verify.luau",
 	"src/core/character/respawn-host.verify.luau",
