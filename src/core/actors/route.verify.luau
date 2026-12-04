@@ -8,7 +8,7 @@ return function(suite: Verify.Harness)
 	local describe, it, expect = test.describe, test.it, test.expect
 	describe("route", function()
 		it("samples and projects across duplicate waypoints", function()
-			local path = { { x = 0, z = 0 }, { x = 0, z = 0 }, { x = 4, z = 0 } }
+			local path: { Module.Point } = { { x = 0, z = 0 }, { x = 0, z = 0 }, { x = 4, z = 0 } }
 			expect(Module.length(path)):toBe(4)
 			expect(Module.nearestS(path, { x = 3, z = 2 })):toBe(3)
 			expect(Module.pointAt(path, 8).x):toBe(4)
