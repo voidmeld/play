@@ -52,3 +52,13 @@ Pin an exact commit and tree. Preserve relative paths between `src/kernel`, `src
 Keep `tools/fixtures` in verification only.
 Read [adoption](adoption.md) for dependency setup and [the API](api.md#host-operations) for host duties.
 Use the task table in the API to select the next contract.
+
+For a camera aimed at the midpoint of two subjects, express their centers along its right, up and forward axes. Back the eye away from that midpoint by the returned distance. Each radius encloses the subject in world units.
+
+```luau
+local Camera = require("../src/roblox/camera")
+local distance = Camera.fitDistance({
+	{ right = -4, up = 0, forward = -1, radius = 2 },
+	{ right = 4, up = 0, forward = 1, radius = 3 },
+}, 390 / 844, 70, 0.8)
+```

@@ -28,6 +28,22 @@ export type Tuning = {
 
 local Module = {}
 
+export type Subject = { right: number, up: number, forward: number, radius: number }
+
+function Module.fitDistance(subjects: { Subject }, aspect: number, verticalFov: number, coverage: number): number
+	assert(aspect > 0 and verticalFov > 0 and verticalFov < 180 and coverage > 0 and coverage <= 1)
+	local vertical = math.tan(math.rad(verticalFov) / 2) * coverage
+	local horizontal = vertical * aspect
+	local distance = 0
+	for _, subject in subjects do
+		assert(subject.radius >= 0)
+		local across = (math.abs(subject.right) + subject.radius * math.sqrt(1 + horizontal * horizontal)) / horizontal
+		local above = (math.abs(subject.up) + subject.radius * math.sqrt(1 + vertical * vertical)) / vertical
+		distance = math.max(distance, math.max(across, above) - subject.forward)
+	end
+	return distance
+end
+
 function Module.create(tuning: Tuning)
 	local Camera = {}
 	function Camera.zoomLimits(classic: boolean): (number, number)

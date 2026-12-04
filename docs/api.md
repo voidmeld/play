@@ -1894,6 +1894,8 @@ departures, other characters and replacement sessions.
 
 Project configured follow-camera dynamics and obstruction response.
 
+`fitDistance` returns the minimum nonnegative retreat needed to enclose subject spheres at the requested viewport aspect, vertical field of view in degrees and centered coverage fraction.
+
 ### State shape
 
 `Spring` holds position/velocity; `Obstruction` holds smoothing state.
@@ -23215,6 +23217,12 @@ export type Tuning = {
 }
 ```
 
+### `roblox.camera.Subject`
+
+```luau
+export type Subject = { right: number, up: number, forward: number, radius: number }
+```
+
 ### `roblox.camera.create`
 
 ```luau
@@ -23234,6 +23242,12 @@ shoulderOffset = function Camera.shoulderOffset(blend: number): (number, number)
 sprintWiden = function Camera.sprintWiden(speed: number, walkSpeed: number, autoRun: boolean): number
 fovTarget = function Camera.fovTarget(widen: number): number
 yields = function Camera.yields(cameraIsCustom: boolean, scriptedStateActive: boolean, classic: boolean): boolean
+```
+
+### `roblox.camera.fitDistance`
+
+```luau
+function Module.fitDistance(subjects: { Subject }, aspect: number, verticalFov: number, coverage: number): number
 ```
 
 ## `roblox.character-admission`
