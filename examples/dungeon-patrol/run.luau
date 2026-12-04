@@ -2,8 +2,9 @@
 
 local Circuit = require("../../src/core/actors/circuit")
 local Leash = require("../../src/core/actors/leash")
+local Route = require("../../src/core/actors/route")
 
-local post = { x = 0, z = 0 }
+local post: Route.Point = { x = 0, z = 0 }
 local patrol = Circuit.compile({ { point = post, wait = 0 }, { point = { x = 4, z = 0 }, wait = 0 } }, 2)
 local rules = Leash.rules({ pursuitTimeoutSec = 5, strayMultiplier = 2, unreachableSec = 1, evadeSpeedMultiplier = 1 })
 local function returnToPost(position: Leash.Point, elapsed: number): (Leash.Point, boolean)
