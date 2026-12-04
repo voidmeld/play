@@ -27,7 +27,7 @@ return function(suite: Verify.Harness)
 			expect(select(2, decode(false))):toBe("row_invalid")
 			local token = {}
 			local ok, thrown = pcall(function()
-				Codec.project({}, "row_invalid", function()
+				Codec.project({}, "row_invalid", function(_row: Value.Raw, _need: Codec.RequireField): number
 					error(token, 0)
 				end)
 			end)
