@@ -48,7 +48,9 @@ Use a pull request to `main` and the required `Gate` check.
 Do not push directly to `main` or bypass a failed check.
 Publish, repin and check affected consumers together under their owner's authority.
 Use author and committer `voidmeld <158495725+voidmeld@users.noreply.github.com>` without attribution trailers.
-Keep each pull request to one coherent change and describe what it changes and how you checked it.
+Keep each pull request to one coherent change.
+Follow the [pull request template](.github/pull_request_template.md).
+A list of changed files is not a description.
 
 ## Reporting issues
 
