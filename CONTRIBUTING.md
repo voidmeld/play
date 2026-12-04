@@ -14,19 +14,41 @@ lute pkg install --vendor
 
 ## Rules
 
-Read [AGENTS.md](AGENTS.md) before you change anything. It owns the code, documentation and integration rules.
-The [API reference](docs/api.md) owns public signatures, returns and failures.
+Consumers own configuration, content, authority and native operations.
+
+Find the affected area in [the API](docs/api.md), then read its linked specification and current consumers.
+Read only the next required contract. For a first use, follow the [quickstart](docs/quickstart.md).
+Then follow the [persistent-world assembly](docs/spine.md).
+Run `lute run examples/world/run.luau` for its server and three simulated client screens;
+the demo and persistence scenarios are in the Gate manifest.
+
+- Keep core rules deterministic. Inject clocks, observations and host operations.
+- Keep consumer identities, content, credentials and destinations in the consumer.
+- Keep UI dependencies in examples. Core, kernel, Roblox and world runtime surfaces must stay UI independent.
+- Start every maintained Luau file with `--!strict`. Use no explicit `any` or type assertions.
+- Write tools in Lute Luau. Add no comments except compiler directives and required license notices.
+- Change a contract with its consumers. Preserve ownership, refusal meanings and stored schemas.
+- Inspect runtime, dynamic, CLI and test consumers before removing a public surface.
+- Keep one current contract in `docs/api.md`. Its generated appendix supplies declarations only.
+- Return actual committed readbacks. Preserve receipts after uncertain writes. Do not report uncertainty as success.
 
 ## Check your change
 
-While you edit, run the fast checks with `lute run tools/gate.luau --tier fast`, or focus them with `--file <test file>` or `--name <text>`.
-Commit the change, then run the full gate once on the clean HEAD with `lute run tools/gate.luau`.
+- During edits, use `lute run tools/gate.luau --file src/core/threat/table.verify.luau` or `--tier fast`.
+- Use Verify cases. After changing the specification list, run `lute run tools/check-test-manifest.luau --write`.
+- After changing declarations, run `lute run tools/generate-api.luau --write`. Review the hand-written contract too.
+- Commit the candidate. Run `lute run tools/gate.luau` on the clean HEAD, including the fresh-clone check.
+- Do not change verified bytes before integration. Reuse evidence while its inputs remain unchanged.
+- Read [validation](docs/validation.md) only for setup, selectors or failure diagnosis.
+- Select cases by name with `--name <text>`.
 
 ## Pull requests
 
-Open a pull request to `main` from a branch. Keep each pull request to one coherent change, and describe what
-it changes and how you checked it. The required checks must pass. Do not push directly to `main` or bypass a
-failing check.
+Use a pull request to `main` and the required `Gate` check.
+Do not push directly to `main` or bypass a failed check.
+Publish, repin and check affected consumers together under their owner's authority.
+Use author and committer `voidmeld <158495725+voidmeld@users.noreply.github.com>` without attribution trailers.
+Keep each pull request to one coherent change and describe what it changes and how you checked it.
 
 ## Reporting issues
 

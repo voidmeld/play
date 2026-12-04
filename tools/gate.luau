@@ -97,6 +97,7 @@ local producers: { Gate.ProducerDraft } = {
 	},
 	script("comments", "tools/check-code-comments.luau"),
 	command("format", format),
+	script("agentic", "tools/check-agentic.luau"),
 	script("lint", "tools/run-lint.luau"),
 	command("verify-check", {
 		"lute",
