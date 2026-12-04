@@ -18,6 +18,29 @@ export type ProductionRegistryResult = {
 
 export type Config = { slotCount: number, maxLevel: number, kits: ProductionRegistry }
 local System = {}
+export type Lesson = { read abilityId: string, read requiredLevel: number }
+
+function System.trainedKit(roster: { Lesson }, level: number): ({ string }, { [string]: number })
+	local eligible: { Lesson } = {}
+	for _, lesson in roster do
+		if lesson.requiredLevel <= level then
+			table.insert(eligible, lesson)
+		end
+	end
+	table.sort(eligible, function(a, b)
+		if a.requiredLevel ~= b.requiredLevel then
+			return a.requiredLevel < b.requiredLevel
+		end
+		return a.abilityId < b.abilityId
+	end)
+	local ids, ranks = {}, {}
+	for _, lesson in eligible do
+		table.insert(ids, lesson.abilityId)
+		ranks[lesson.abilityId] = 1
+	end
+	return ids, ranks
+end
+
 function System.grants(config: Config)
 	local SLOT_COUNT = config.slotCount
 	local MAX_LEVEL = config.maxLevel

@@ -53,6 +53,21 @@ local AbilityGrants = Module.grants({ slotCount = 5, maxLevel = 10, kits = KITS 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
+	it("builds a trained kit in unlock order without reordering its source", function()
+		local lessons = {
+			{ abilityId = "ability4", requiredLevel = 4 },
+			{ abilityId = "ability3", requiredLevel = 3 },
+			{ abilityId = "ability2", requiredLevel = 3 },
+			{ abilityId = "ability1", requiredLevel = 2 },
+		}
+		local ids, ranks = Module.trainedKit(lessons, 3)
+		expect(ids):toEqual({ "ability1", "ability2", "ability3" })
+		expect(ranks):toEqual({ ability1 = 1, ability2 = 1, ability3 = 1 })
+		expect(lessons[1].abilityId):toBe("ability4")
+		local empty, untrained = Module.trainedKit(lessons, 1)
+		expect(empty):toEqual({})
+		expect(untrained):toEqual({})
+	end)
 
 	local RELEASE_CURVE: { Module.Grant } = {
 		{ abilityId = "ability11", level = 1 },

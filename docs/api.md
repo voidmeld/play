@@ -1650,6 +1650,8 @@ Types and configuration are exported from [src/core/progression.luau](../src/cor
 | [standing-credit](../src/core/progression/standing-credit.luau) | `create` | `Outcome`, `Config` |
 | [talent-ranks](../src/core/progression/talent-ranks.luau) | `FULL_RANK`, `INVALID_STATE`, `NO_POINTS`, `TIER_LOCKED`, `UNKNOWN_TALENT`, `addRank`, `availablePoints`, `bucketOf`, `rankRefusal`, `respecRole`, `spendByLine`, `spentPoints`, `stateProblem`, `specForRole` | `Loadout`, `Result`, `Node`, `Tier`, `Line`, `Spec`, `Bucket`, `RoleReason` |
 
+`grants.trainedKit(roster, level)` returns eligible ability IDs ordered by unlock level and ID, plus a rank-one map. The supplied lesson roster keeps its original order.
+
 `talent_ranks.specForRole(specs, role)` returns the unique borrowed full specification, preserving
 the caller's enriched spec type and nested fields. It returns `nil, "unknown role"` when absent and
 `nil, "ambiguous role"` when multiple specs match. `RoleReason` names those two refusals. Lookup
@@ -15443,6 +15445,12 @@ export type ProductionRegistryResult = {
 export type Config = { slotCount: number, maxLevel: number, kits: ProductionRegistry }
 ```
 
+### `core.progression.grants.Lesson`
+
+```luau
+export type Lesson = { read abilityId: string, read requiredLevel: number }
+```
+
 ### `core.progression.grants.grants`
 
 ```luau
@@ -15466,6 +15474,12 @@ compileProductionRegistry = function compileProductionRegistry(
 		authoritiesValue: unknown,
 		expectedClassIds: { string }
 	): ProductionRegistryResult
+```
+
+### `core.progression.grants.trainedKit`
+
+```luau
+function System.trainedKit(roster: { Lesson }, level: number): ({ string }, { [string]: number })
 ```
 
 ## `core.progression.hearth-host`
