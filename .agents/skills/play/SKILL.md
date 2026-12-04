@@ -1,6 +1,6 @@
 ---
 name: play
-description: Use this skill to adopt or call Play's persistent-world game systems (quests, items, loot, economy, social, combat, persistence) and their Roblox adapters from a game. Do not use it to author game content or to change Play itself.
+description: Use when adopting Play’s persistent-world systems or binding their Roblox adapters in a game. Excludes content authoring and changes to Play itself.
 ---
 
 # Use Play
@@ -11,7 +11,7 @@ Play adapter to the engine.
 
 ## Install
 
-Pin an exact commit in the game's `pkg.luau` and install it with Lute `1.0.1-nightly.20261120` or newer:
+1. Pin an exact commit in the game's `pkg.luau` and install it with Lute `1.0.1-nightly.20261120` or newer:
 
 ```luau
 return {
@@ -63,3 +63,7 @@ assert(state.targetActorId == "actor-b")
 4. Host failures keep uncertainty and recovery receipts. Never infer a committed write from a callback.
 5. Follow [adoption](../../../docs/adoption.md) to cut one consumer over: one binding for policy, schema and
    host operations, the game's own regressions, then removal of the displaced implementation.
+
+## Never
+
+- Do not import internal modules or verification fixtures as public contracts.
