@@ -14,7 +14,7 @@ function Circuit.compile(stops: { Stop }, speed: number): (number) -> Sample
 	for i, stop in stops do
 		assert(stop.wait >= 0 and stop.wait < math.huge, "wait must be finite and nonnegative")
 		local finish = stops[i % #stops + 1].point
-		local start = { x = stop.point.x, z = stop.point.z }
+		local start: Route.Point = { x = stop.point.x, z = stop.point.z }
 		local path: { Route.Point } = { start, { x = finish.x, z = finish.z } }
 		local departure = duration + stop.wait
 		duration = departure + Route.length(path) / speed
