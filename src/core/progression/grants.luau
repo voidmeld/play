@@ -20,14 +20,14 @@ export type Config = { slotCount: number, maxLevel: number, kits: ProductionRegi
 local System = {}
 export type Lesson = { read abilityId: string, read requiredLevel: number }
 
-function System.trainedKit(roster: { Lesson }, level: number): ({ string }, { [string]: number })
+function System.trainedKit(roster: { read [number]: Lesson }, level: number): ({ string }, { [string]: number })
 	local eligible: { Lesson } = {}
 	for _, lesson in roster do
 		if lesson.requiredLevel <= level then
 			table.insert(eligible, lesson)
 		end
 	end
-	table.sort(eligible, function(a, b)
+	table.sort(eligible, function(a: Lesson, b: Lesson)
 		if a.requiredLevel ~= b.requiredLevel then
 			return a.requiredLevel < b.requiredLevel
 		end

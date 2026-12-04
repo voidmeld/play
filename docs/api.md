@@ -15479,7 +15479,7 @@ compileProductionRegistry = function compileProductionRegistry(
 ### `core.progression.grants.trainedKit`
 
 ```luau
-function System.trainedKit(roster: { Lesson }, level: number): ({ string }, { [string]: number })
+function System.trainedKit(roster: { read [number]: Lesson }, level: number): ({ string }, { [string]: number })
 ```
 
 ## `core.progression.hearth-host`
