@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Sample cyclic routes with timed stops through `actors.circuit.compile`.
+
 - Replace `actors.warband` with independent route, group movement and engagement operations. Move role, station, population and combat decisions into the host. Replace `route.build` with host-authored waypoint lists and `route.slot` with `group.slot` using explicit forward and lateral offsets. Rename `route.SNAP_SLACK_STUDS` to `route.SNAP_SLACK`.
 
 

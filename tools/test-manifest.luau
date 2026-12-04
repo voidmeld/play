@@ -2,6 +2,7 @@
 
 return table.freeze {
 	"src/core/actors/aggro.verify.luau",
+	"src/core/actors/circuit.verify.luau",
 	"src/core/actors/engagement.verify.luau",
 	"src/core/actors/group.verify.luau",
 	"src/core/actors/leash.verify.luau",

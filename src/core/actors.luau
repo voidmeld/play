@@ -1,6 +1,7 @@
 --!strict
 
 local Aggro = require("./actors/aggro")
+local Circuit = require("./actors/circuit")
 local Engagement = require("./actors/engagement")
 local Group = require("./actors/group")
 local Leash = require("./actors/leash")
@@ -23,6 +24,8 @@ export type RespawnConfig = Respawn.Config
 export type RespawnGrace = Respawn.Grace
 export type RespawnRules = Respawn.Rules
 
+export type CircuitStop = Circuit.Stop
+export type CircuitSample = Circuit.Sample
 export type GroupPolicy<T> = Group.Policy<T>
 export type EngagementPolicy<T> = Engagement.Policy<T>
 
@@ -31,6 +34,7 @@ export type RouteAvoid = Route.Avoid
 export type RouteRoads = Route.Roads
 
 export type API = {
+	read circuit: typeof(Circuit),
 	read group: typeof(Group),
 	read engagement: typeof(Engagement),
 	read route: typeof(Route),
@@ -40,6 +44,7 @@ export type API = {
 }
 
 local api: API = {
+	circuit = Circuit,
 	group = Group,
 	engagement = Engagement,
 	route = Route,

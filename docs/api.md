@@ -358,11 +358,22 @@ these same operations; their system specifications own domain invariants.
 
 ### Compose actor groups
 
+Compile a closed itinerary once with `local sample = actors.circuit.compile(stops, speed)`. Each stop has a planar `point` and a nonnegative `wait`. Call `sample(time)` with an elapsed clock in the same units as the waits. The result gives the position, departing stop index and whether the group is resting. The return leg closes the cycle. Pausing the supplied clock pauses movement.
+
+| Example | Adopter decision |
+| --- | --- |
+| [Resident](../examples/resident-route/run.luau) | Map resting stops to idle and work activities. |
+| [Dungeon patrol](../examples/dungeon-patrol/run.luau) | Interrupt the loop outside its leash and resume at the post after arrival. |
+| [Herd](../examples/wildlife-herd/run.luau) | Select speed and member spacing from danger and distance to the grazing area. |
+| [Guard posts](../examples/guard-patrol/run.luau) | Offset the relief guard’s clock by half a rotation. |
+| [Caravan](../examples/caravan/run.luau) | Follow connected roads and place escorts behind the wagon on each flank. |
+
+
 Pass horizontal waypoints and a distance to `route.pointAt` to sample a route. Use `route.nearestS` to resume from an observed position.
 
 Call `group.advance(path, distance, speed, elapsed)` and retain the returned distance for the next tick. Pass its anchor and unit heading to `group.slot(anchor, heading, forward, lateral)` for each member. Your offsets define the formation. See the [guard patrol](../examples/guard-patrol/run.luau).
 
-For optional behaviour, pass an ordered list of `(group, elapsed) -> ()` functions to `group.update`. Each policy observes the previous policy’s changes. The patrol example reverses at route endpoints. A host can use the same interface for scouting, support or reinforcement.
+For optional behaviour, pass an ordered list of `(group, elapsed) -> ()` functions to `group.update`. Each policy observes the previous policy’s changes. Policies can advance or pause a group’s clock. A host can use the same interface for scouting, support or reinforcement.
 
 Call `engagement.step(groups, policy)` with a dense ordered list. Supply side and eligibility readers and a resolver. Each group pairs with the first eligible opposing group still available. All pairs are selected before resolution. The return value counts resolved pairs. The adopter owns support, retreat, replenishment and other group updates. See the [two-sided skirmish](../examples/skirmish/run.luau).
 
@@ -4976,6 +4987,32 @@ advance = function advance(current: Alert, dt: number): (Alert?, boolean)
 peer = function peer<T>(member: T, members: { [string]: T }, within: number, view: View<T>): T?
 ```
 
+## `core.actors.circuit`
+
+[Source](../src/core/actors/circuit.luau)
+
+```luau
+local Route = require("./route")
+```
+
+### `core.actors.circuit.Stop`
+
+```luau
+export type Stop = { point: Route.Point, wait: number }
+```
+
+### `core.actors.circuit.Sample`
+
+```luau
+export type Sample = { point: Route.Point, index: number, resting: boolean }
+```
+
+### `core.actors.circuit.compile`
+
+```luau
+function Circuit.compile(stops: { Stop }, speed: number): (number) -> Sample
+```
+
 ## `core.actors.engagement`
 
 [Source](../src/core/actors/engagement.luau)
@@ -5277,6 +5314,10 @@ local Aggro = require("./actors/aggro")
 ```
 
 ```luau
+local Circuit = require("./actors/circuit")
+```
+
+```luau
 local Engagement = require("./actors/engagement")
 ```
 
@@ -5386,6 +5427,18 @@ export type RespawnGrace = Respawn.Grace
 export type RespawnRules = Respawn.Rules
 ```
 
+### `core.actors.CircuitStop`
+
+```luau
+export type CircuitStop = Circuit.Stop
+```
+
+### `core.actors.CircuitSample`
+
+```luau
+export type CircuitSample = Circuit.Sample
+```
+
 ### `core.actors.GroupPolicy`
 
 ```luau
@@ -5420,6 +5473,7 @@ export type RouteRoads = Route.Roads
 
 ```luau
 export type API = {
+	read circuit: typeof(Circuit),
 	read group: typeof(Group),
 	read engagement: typeof(Engagement),
 	read route: typeof(Route),
@@ -5430,6 +5484,10 @@ export type API = {
 ```
 
 ### `core.actors.aggro`
+
+Exported value; see its declaration in [source](../src/core/actors.luau).
+
+### `core.actors.circuit`
 
 Exported value; see its declaration in [source](../src/core/actors.luau).
 
