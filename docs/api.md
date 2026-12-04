@@ -362,6 +362,8 @@ Pass horizontal waypoints and a distance to `route.pointAt` to sample a route. U
 
 Call `group.advance(path, distance, speed, elapsed)` and retain the returned distance for the next tick. Pass its anchor and unit heading to `group.slot(anchor, heading, forward, lateral)` for each member. Your offsets define the formation. See the [guard patrol](../examples/guard-patrol/run.luau).
 
+For optional behaviour, pass an ordered list of `(group, elapsed) -> ()` functions to `group.update`. Each policy observes the previous policy’s changes. The patrol example reverses at route endpoints. A host can use the same interface for scouting, support or reinforcement.
+
 Call `engagement.step(groups, policy)` with a dense ordered list. Supply side and eligibility readers and a resolver. Each group pairs with the first eligible opposing group still available. All pairs are selected before resolution. The return value counts resolved pairs. The adopter owns support, retreat, replenishment and other group updates. See the [two-sided skirmish](../examples/skirmish/run.luau).
 
 
@@ -5002,6 +5004,12 @@ function Engagement.step<T>(groups: { T }, policy: Policy<T>): number
 local Route = require("./route")
 ```
 
+### `core.actors.group.Policy`
+
+```luau
+export type Policy<T> = (group: T, elapsed: number) -> ()
+```
+
 ### `core.actors.group.advance`
 
 ```luau
@@ -5024,6 +5032,12 @@ Returned operations and values (declarations; unannotated results are inferred):
 ```luau
 x = anchor.x + heading.x * forward - heading.z * lateral
 z = anchor.z + heading.z * forward + heading.x * lateral
+```
+
+### `core.actors.group.update`
+
+```luau
+function Group.update<T>(group: T, elapsed: number, policies: { Policy<T> })
 ```
 
 ## `core.actors.leash`
@@ -5370,6 +5384,12 @@ export type RespawnGrace = Respawn.Grace
 
 ```luau
 export type RespawnRules = Respawn.Rules
+```
+
+### `core.actors.GroupPolicy`
+
+```luau
+export type GroupPolicy<T> = Group.Policy<T>
 ```
 
 ### `core.actors.EngagementPolicy`

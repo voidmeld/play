@@ -4,6 +4,14 @@ local Route = require("./route")
 
 local Group = {}
 
+export type Policy<T> = (group: T, elapsed: number) -> ()
+
+function Group.update<T>(group: T, elapsed: number, policies: { Policy<T> })
+	for _, policy in policies do
+		policy(group, elapsed)
+	end
+end
+
 function Group.advance(
 	path: { Route.Point },
 	distance: number,

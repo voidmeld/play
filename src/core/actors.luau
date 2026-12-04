@@ -23,6 +23,7 @@ export type RespawnConfig = Respawn.Config
 export type RespawnGrace = Respawn.Grace
 export type RespawnRules = Respawn.Rules
 
+export type GroupPolicy<T> = Group.Policy<T>
 export type EngagementPolicy<T> = Engagement.Policy<T>
 
 export type RoutePoint = Route.Point
