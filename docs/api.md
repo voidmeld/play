@@ -141,6 +141,13 @@ returns a value or a refusal reason; it owns the complete domain schema and the 
 value's ownership. Atomic stores use this contract for complete-record comparison and
 committed readback. A record-store configuration supplies it as `codec`.
 
+`project(value, invalidRecord, build)` reads a plain table into a typed projection.
+The builder receives a shallow copy of the table and a field reader. Pass each decoded
+value and its refusal reason to the reader. It accepts zero and false, and a missing
+value ends the projection with that reason. The builder owns the projected shape,
+optional fields and nested copies. Unknown source fields can coexist with a projection.
+A non-table or metatable returns the supplied record refusal. Builder errors propagate.
+
 `versioned` captures an owned field set and version. On each call it runs the supplied
 pure migration, admits a plain record with no unknown fields, checks `schemaVersion`,
 then calls the domain decoder. `required = true` requires every declared field; otherwise
@@ -22500,6 +22507,12 @@ export type Versioned<T> = {
 }
 ```
 
+### `kernel.codec.RequireField`
+
+```luau
+export type RequireField = <V>(V?, string) -> V
+```
+
 ### `kernel.codec.Limits`
 
 ```luau
@@ -22516,6 +22529,7 @@ export type Limits = {
 
 ```luau
 export type API = {
+	read project: typeof(project),
 	read versioned: typeof(versioned),
 	read copyData: typeof(copyData),
 	read equalData: typeof(equalData),
@@ -22533,6 +22547,12 @@ function copyData(value: unknown): Result.Result<unknown>
 
 ```luau
 function equalData(left: unknown, right: unknown): boolean
+```
+
+### `kernel.codec.project`
+
+```luau
+function project<T>(value: unknown, invalidRecord: string, build: (Value.Raw, RequireField) -> T): (T?, string?)
 ```
 
 ### `kernel.codec.storable`

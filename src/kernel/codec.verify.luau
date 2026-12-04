@@ -12,6 +12,28 @@ return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
 	describe("record and persisted-data codecs", function()
+		it("projects typed fields and returns the first requested refusal", function()
+			local function decode(value: unknown)
+				return Codec.project(value, "row_invalid", function(row, need)
+					local count = need(Value.whole(row.count, 0, 5), "count_invalid")
+					local active = need(if type(row.active) == "boolean" then row.active else nil, "active_invalid")
+					return { count = count, active = active }
+				end)
+			end
+			expect(decode({ count = 0, active = false, extra = 123 })):toEqual({ count = 0, active = false })
+			expect(select(2, decode({ count = 6 }))):toBe("count_invalid")
+			expect(select(2, decode({ count = 5 }))):toBe("active_invalid")
+			expect(select(2, decode(setmetatable({}, {})))):toBe("row_invalid")
+			expect(select(2, decode(false))):toBe("row_invalid")
+			local token = {}
+			local ok, thrown = pcall(function()
+				Codec.project({}, "row_invalid", function()
+					error(token, 0)
+				end)
+			end)
+			expect(ok):toBe(false)
+			expect(thrown):toBe(token)
+		end)
 		it("admits one version after game-owned migration and keeps its field policy detached", function()
 			local fields = { schemaVersion = true, amount = true }
 			local calls = 0

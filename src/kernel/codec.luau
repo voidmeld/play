@@ -13,6 +13,32 @@ export type Versioned<T> = {
 	read decode: (Value.Raw) -> (T?, string?),
 }
 
+export type RequireField = <V>(V?, string) -> V
+
+local function project<T>(value: unknown, invalidRecord: string, build: (Value.Raw, RequireField) -> T): (T?, string?)
+	local raw = if Value.hasMetatable(value) then nil else Value.raw(value)
+	if raw == nil then
+		return nil, invalidRecord
+	end
+	local refusal = {}
+	local reason: string? = nil
+	local function requireField<V>(field: V?, why: string): V
+		if field == nil then
+			reason = why
+			error(refusal, 0)
+		end
+		return field
+	end
+	local ok, projected = pcall(build, raw, requireField)
+	if not ok then
+		if projected == refusal then
+			return nil, reason
+		end
+		error(projected, 0)
+	end
+	return projected, nil
+end
+
 local function versioned<T>(config: Versioned<T>): Decoder<T>
 	config = table.freeze(table.clone(config))
 	assert(Value.whole(config.version, 1, 9007199254740991) ~= nil, "invalid codec version")
@@ -155,10 +181,12 @@ local function storable(limits: Limits): (unknown) -> Result.Result<unknown>
 end
 
 export type API = {
+	read project: typeof(project),
 	read versioned: typeof(versioned),
 	read copyData: typeof(copyData),
 	read equalData: typeof(equalData),
 	read storable: typeof(storable),
 }
-local api: API = { versioned = versioned, copyData = copyData, equalData = equalData, storable = storable }
+local api: API =
+	{ project = project, versioned = versioned, copyData = copyData, equalData = equalData, storable = storable }
 return table.freeze(api)
