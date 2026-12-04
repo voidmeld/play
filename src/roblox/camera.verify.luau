@@ -43,6 +43,14 @@ return function(suite: Verify.Harness)
 		return state
 	end
 	describe("camera dynamics", function()
+		it("prefers the first clear fit and otherwise the least cropped view", function()
+			local function observe(pitch: number, yaw: number): (number, number, number)
+				return yaw, pitch, yaw
+			end
+			expect(Camera.chooseFit({ 1 }, { 4, 2 }, observe)):toBe(2)
+			expect(Camera.chooseFit({ 1, 4 }, { 4, 2 }, observe)):toBe(4)
+			expect(Camera.chooseFit({ 0 }, { 4, 2 }, observe)):toBe(nil)
+		end)
 		it("fits near and far subjects inside a padded portrait frustum", function()
 			local subjects =
 				{ { right = -4, up = 1, forward = -3, radius = 2 }, { right = 5, up = -2, forward = 4, radius = 3 } }

@@ -1896,6 +1896,8 @@ Project configured follow-camera dynamics and obstruction response.
 
 `fitDistance` returns the minimum nonnegative retreat needed to enclose subject spheres at the requested viewport aspect, vertical field of view in degrees and centered coverage fraction.
 
+`chooseFit` samples the host ordered pitch and yaw candidates until a full fit is reachable. If all candidates are obstructed, it returns the pose with the greatest fraction of the requested distance available. Zero clearance yields no pose.
+
 ### State shape
 
 `Spring` holds position/velocity; `Obstruction` holds smoothing state.
@@ -23221,6 +23223,12 @@ export type Tuning = {
 
 ```luau
 export type Subject = { right: number, up: number, forward: number, radius: number }
+```
+
+### `roblox.camera.chooseFit`
+
+```luau
+function Module.chooseFit<T>(pitches: { number }, yaws: { number }, observe: (number, number) -> (T, number, number)): T?
 ```
 
 ### `roblox.camera.create`

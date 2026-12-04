@@ -44,6 +44,24 @@ function Module.fitDistance(subjects: { Subject }, aspect: number, verticalFov: 
 	return distance
 end
 
+function Module.chooseFit<T>(pitches: { number }, yaws: { number }, observe: (number, number) -> (T, number, number)): T?
+	local best: T? = nil
+	local fraction = 0
+	for _, pitch in pitches do
+		for _, yaw in yaws do
+			local pose, clear, requested = observe(pitch, yaw)
+			assert(requested > 0 and clear >= 0)
+			if clear >= requested then
+				return pose
+			end
+			if clear / requested > fraction then
+				best, fraction = pose, clear / requested
+			end
+		end
+	end
+	return best
+end
+
 function Module.create(tuning: Tuning)
 	local Camera = {}
 	function Camera.zoomLimits(classic: boolean): (number, number)
