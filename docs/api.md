@@ -356,22 +356,26 @@ these same operations; their system specifications own domain invariants.
 
 ## actors
 
-### Simulate an NPC patrol
+### Compose actor groups
 
-Use `actors.route.build` to join horizontal waypoints, shorten a leg or add timed
-stations. Supply a nonempty path for each band. Configure its faction, roles,
-movement, population budget and timers in `actors.WarbandConfig`.
-Call `actors.warband.initial(config)` once, then pass the resulting states,
-a host view, monotonic seconds, elapsed seconds and your melee ability ID to
-`actors.warband.advance` each simulation step. The step mutates band and mob
-state. The host supplies observed players, spawns and removes members, applies
-objective changes and consumes emitted events. A host can use these same rules
-for a caravan escort or a recurring patrol without implementing muster,
-reinforcement, routing and return transitions.
+Compile a closed itinerary once with `local sample = actors.circuit.compile(stops, speed)`. Each stop has a planar `point` and a nonnegative `wait`. Call `sample(time)` with an elapsed clock in the same units as the waits. The result gives the position, departing stop index and whether the group is resting. The return leg closes the cycle. Pausing the supplied clock pauses movement.
 
-Run the [two-member patrol](../examples/patrol/run.luau) with
-`lute run examples/patrol/run.luau`. A visitor triggers the first muster.
-The example checks both the leader and guard returned by the host.
+| Example | Adopter decision |
+| --- | --- |
+| [Resident](../examples/resident-route/run.luau) | Map resting stops to idle and work activities. |
+| [Dungeon patrol](../examples/dungeon-patrol/run.luau) | Interrupt the loop outside its leash and resume at the post after arrival. |
+| [Herd](../examples/wildlife-herd/run.luau) | Select speed and member spacing from danger and distance to the grazing area. |
+| [Guard posts](../examples/guard-patrol/run.luau) | Offset the relief guard’s clock by half a rotation. |
+| [Caravan](../examples/caravan/run.luau) | Follow connected roads and place escorts behind the wagon on each flank. |
+
+
+Pass horizontal waypoints and a distance to `route.pointAt` to sample a route. Use `route.nearestS` to resume from an observed position.
+
+Call `group.advance(path, distance, speed, elapsed)` and retain the returned distance for the next tick. Pass its anchor and unit heading to `group.slot(anchor, heading, forward, lateral)` for each member. Your offsets define the formation. See the [guard patrol](../examples/guard-patrol/run.luau).
+
+For optional behaviour, pass an ordered list of `(group, elapsed) -> ()` functions to `group.update`. Each policy observes the previous policy’s changes. Policies can advance or pause a group’s clock. A host can use the same interface for scouting, support or reinforcement.
+
+Call `engagement.step(groups, policy)` with a dense ordered list. Supply side and eligibility readers and a resolver. Each group pairs with the first eligible opposing group still available. All pairs are selected before resolution. The return value counts resolved pairs. The adopter owns support, retreat, replenishment and other group updates. See the [two-sided skirmish](../examples/skirmish/run.luau).
 
 
 Keep hostile actors fair and predictable: how far a spawn notices a player by level difference, how long it
@@ -4983,6 +4987,96 @@ advance = function advance(current: Alert, dt: number): (Alert?, boolean)
 peer = function peer<T>(member: T, members: { [string]: T }, within: number, view: View<T>): T?
 ```
 
+## `core.actors.circuit`
+
+[Source](../src/core/actors/circuit.luau)
+
+```luau
+local Route = require("./route")
+```
+
+### `core.actors.circuit.Stop`
+
+```luau
+export type Stop = { point: Route.Point, wait: number }
+```
+
+### `core.actors.circuit.Sample`
+
+```luau
+export type Sample = { point: Route.Point, index: number, resting: boolean }
+```
+
+### `core.actors.circuit.compile`
+
+```luau
+function Circuit.compile(stops: { Stop }, speed: number): (number) -> Sample
+```
+
+## `core.actors.engagement`
+
+[Source](../src/core/actors/engagement.luau)
+
+### `core.actors.engagement.Policy`
+
+```luau
+export type Policy<T> = {
+	side: (T) -> string,
+	eligible: (T, T) -> boolean,
+	resolve: (T, T) -> (),
+}
+```
+
+### `core.actors.engagement.step`
+
+```luau
+function Engagement.step<T>(groups: { T }, policy: Policy<T>): number
+```
+
+## `core.actors.group`
+
+[Source](../src/core/actors/group.luau)
+
+```luau
+local Route = require("./route")
+```
+
+### `core.actors.group.Policy`
+
+```luau
+export type Policy<T> = (group: T, elapsed: number) -> ()
+```
+
+### `core.actors.group.advance`
+
+```luau
+function Group.advance(
+	path: { Route.Point },
+	distance: number,
+	speed: number,
+	elapsed: number
+): (number, Route.Point, Route.Point)
+```
+
+### `core.actors.group.slot`
+
+```luau
+function Group.slot(anchor: Route.Point, heading: Route.Point, forward: number, lateral: number): Route.Point
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+x = anchor.x + heading.x * forward - heading.z * lateral
+z = anchor.z + heading.z * forward + heading.x * lateral
+```
+
+### `core.actors.group.update`
+
+```luau
+function Group.update<T>(group: T, elapsed: number, policies: { Policy<T> })
+```
+
 ## `core.actors.leash`
 
 [Source](../src/core/actors/leash.luau)
@@ -5123,41 +5217,6 @@ hold = function hold(current: Grace?, dt: number, holds: boolean): Grace?
 export type Point = { y: number?, x: number, z: number }
 ```
 
-### `core.actors.route.Station`
-
-```luau
-export type Station = {
-	atS: number,
-	kind: string,
-	lampId: string?,
-	sec: number?,
-}
-```
-
-### `core.actors.route.Stage`
-
-```luau
-export type Stage = {
-	routes: { { points: { Point } } }?,
-	toward: Point?,
-	stopShortStuds: number?,
-	contest: string?,
-	contestAt: Point?,
-	holdAt: Point?,
-	holdSec: number?,
-}
-```
-
-### `core.actors.route.Built`
-
-```luau
-export type Built = {
-	path: { Point },
-	length: number,
-	stations: { Station },
-}
-```
-
 ### `core.actors.route.Avoid`
 
 ```luau
@@ -5173,7 +5232,7 @@ export type Roads = {
 }
 ```
 
-### `core.actors.route.SNAP_SLACK_STUDS`
+### `core.actors.route.SNAP_SLACK`
 
 Exported value; see its declaration in [source](../src/core/actors/route.luau).
 
@@ -5181,20 +5240,6 @@ Exported value; see its declaration in [source](../src/core/actors/route.luau).
 
 ```luau
 function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?): { Point }
-```
-
-### `core.actors.route.build`
-
-```luau
-function Path.build(stages: { Stage }): Built
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-path = path
-length = Path.length(path)
-stations = stations
 ```
 
 ### `core.actors.route.distance`
@@ -5244,7 +5289,7 @@ z = last.z
 ### `core.actors.route.roads`
 
 ```luau
-function Path.roads(routes: { { points: { Point } } }, joinStuds: number): Roads
+function Path.roads(routes: { { points: { Point } } }, joinDistance: number): Roads
 ```
 
 Returned operations and values (declarations; unannotated results are inferred):
@@ -5254,696 +5299,10 @@ nodes = nodes
 links = links
 ```
 
-### `core.actors.route.slot`
-
-```luau
-function Path.slot(anchor: Point, heading: Point, index: number, columns: number, spacing: number): Point
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-x = anchor.x - heading.x * row * spacing + perpX * lateral
-z = anchor.z - heading.z * row * spacing + perpZ * lateral
-```
-
 ### `core.actors.route.truncate`
 
 ```luau
 function Path.truncate(points: { Point }, s: number): { Point }
-```
-
-## `core.actors.warband`
-
-[Source](../src/core/actors/warband.luau)
-
-```luau
-local Path = require("./route")
-```
-
-### `core.actors.warband.Point`
-
-```luau
-export type Point = Path.Point
-```
-
-### `core.actors.warband.Station`
-
-```luau
-export type Station = Path.Station
-```
-
-### `core.actors.warband.Ground`
-
-```luau
-export type Ground = (x: number, z: number) -> number?
-```
-
-### `core.actors.warband.BandSpec`
-
-```luau
-export type BandSpec = {
-	read id: string,
-	read realm: string,
-	read departDelaySec: number,
-	read soldierMobId: string,
-	read captainMobId: string,
-	read menderMobId: string?,
-	read veteranMobId: string?,
-	read path: { Point },
-	read length: number,
-	read stations: { Station },
-	read skirmishFor: string?,
-	read scoutFor: string?,
-	read scoutMobId: string?,
-	read marchStudsPerSec: number?,
-}
-```
-
-### `core.actors.warband.Scout`
-
-```luau
-export type Scout = {
-	read size: number,
-	read watchSec: number,
-	read studsPerSec: number,
-	read watch: { read [string]: Point },
-}
-```
-
-### `core.actors.warband.Skirmish`
-
-```luau
-export type Skirmish = {
-	read size: number,
-	read fromStuds: number,
-	read meetStuds: number,
-	read holdSec: number,
-	read studsPerSec: number,
-	read rivals: { read [string]: string },
-}
-```
-
-### `core.actors.warband.Fill`
-
-```luau
-export type Fill = {
-	read battleTarget: number,
-	read floor: number,
-	read ceiling: number,
-	read budget: number,
-	read menderEvery: number,
-	read veteranEvery: number?,
-}
-```
-
-### `core.actors.warband.Mend`
-
-```luau
-export type Mend = { read rangeStuds: number, read amount: number, read everySec: number }
-```
-
-### `core.actors.warband.Battle`
-
-```luau
-export type Battle = {
-	read frontShare: number,
-	read frontGapStuds: number,
-	read reachStuds: number,
-	read bodyGapStuds: number,
-	read partStudsPerSec: number,
-	read leaderStuds: number,
-	read reserveStuds: number,
-	read restStuds: number,
-	read restShare: number,
-	read rejoinShare: number,
-	read flankStuds: number,
-	read strikeScale: number,
-	read tempoScale: number,
-	read heavyEvery: number,
-	read heavyScale: number,
-	read swaySec: number,
-	read swayStuds: number,
-	read wheelSec: number,
-	read wheelDeg: number,
-	read breakSec: number,
-	read breakForSec: number,
-	read breakStuds: number,
-}
-```
-
-### `core.actors.warband.Front`
-
-```luau
-export type Front = { center: Point, heading: Point, gapStuds: number, breaking: boolean }
-```
-
-### `core.actors.warband.Line`
-
-```luau
-export type Line = {
-	read columns: number,
-	read spacingStuds: number,
-	read gapStuds: number,
-	read formSlackStuds: number,
-	read formSec: number,
-	read lateralWeight: number,
-	read battle: Battle?,
-}
-```
-
-### `core.actors.warband.Reinforce`
-
-```luau
-export type Reinforce = {
-	read waveSize: number,
-	read maxWaves: number,
-	read backStuds: number,
-	read clearStuds: number,
-}
-```
-
-### `core.actors.warband.Content`
-
-```luau
-export type Content = {
-	read fill: Fill,
-	read mend: Mend,
-	read columns: number,
-	read spacingStuds: number,
-	read marchStudsPerSec: number,
-	read returnStudsPerSec: number,
-	read senseStuds: number,
-	read lagStuds: number,
-	read arriveStuds: number,
-	read musterSec: number,
-	read cadenceSec: number,
-	read arrivalSortieSec: number,
-	read homeWatchStuds: number,
-	read arrivalClearStuds: number,
-	read regroupSec: number,
-	read corpseSec: number,
-	read standDownSec: number,
-	read contestPatienceSec: number,
-	read riteScale: number,
-	read riteMinMembers: number,
-	read routFraction: number,
-	read witnessSenseStuds: number,
-	read engageReachFraction: number,
-	read pairGapStuds: number,
-	read huntersPerPlayer: number,
-	read siegeSec: number?,
-	read siegeStrokeHp: number?,
-	read bands: { BandSpec },
-	read skirmish: Skirmish?,
-	read skirmishes: { BandSpec }?,
-	read scout: Scout?,
-	read scouts: { BandSpec }?,
-	read ground: Ground?,
-	read roads: Path.Roads?,
-	read outOfSightStuds: number?,
-	read line: Line?,
-	read reinforce: Reinforce?,
-}
-```
-
-### `core.actors.warband.Config`
-
-```luau
-export type Config = Content
-```
-
-### `core.actors.warband.After`
-
-```luau
-export type After = {
-	read kind: "beacon" | "keep" | "camp",
-	read lampId: string?,
-	read pos: Point,
-	read marching: boolean,
-}
-```
-
-### `core.actors.warband.Result`
-
-```luau
-export type Result = {
-	read atSec: number,
-	read outcome: "won" | "lost" | "held",
-	read foeRealm: string,
-	read foeFell: number,
-	read share: { read [string]: number },
-	read at: Point,
-	read lampId: string?,
-	read after: After,
-}
-```
-
-### `core.actors.warband.Clash`
-
-```luau
-export type Clash = {
-	foe: string,
-	foeRealm: string,
-	foeFell: number,
-	struck: boolean,
-	share: { [string]: number },
-	apartSinceSec: number?,
-}
-```
-
-### `core.actors.warband.BandState`
-
-```luau
-export type BandState = {
-	id: string,
-	realm: string,
-	phase: string,
-	sortie: number,
-	size: number,
-	progress: number,
-	station: number,
-	stationSec: number,
-	riteSec: number,
-	phaseSinceSec: number,
-	readyAtSec: number?,
-	emptySinceSec: number?,
-	wipedAtSec: number?,
-	standingDown: boolean,
-	routed: boolean,
-	members: { string },
-	fell: { [string]: number },
-	watching: { [string]: boolean },
-	foe: string?,
-	anchor: Point,
-	trail: { Point }?,
-	trailS: number?,
-	lingering: boolean?,
-	waves: number?,
-	deployedSec: number?,
-	clash: Clash?,
-	result: Result?,
-}
-```
-
-### `core.actors.warband.States`
-
-```luau
-export type States = { [string]: BandState }
-```
-
-### `core.actors.warband.Pending`
-
-```luau
-export type Pending = {
-	abilityId: string,
-	remainingSec: number,
-	totalSec: number,
-	targetActorId: string,
-	aimOrigin: Point?,
-	aimTarget: Point?,
-}
-```
-
-### `core.actors.warband.Mob`
-
-```luau
-export type Mob = {
-	id: string,
-	mobId: string,
-	pos: Point,
-	origin: Point?,
-	hp: number,
-	maxHp: number,
-	attackCooldownSec: number?,
-	pendingAbility: Pending?,
-	targetActorId: string,
-	engagedMobId: string?,
-	damageByActor: { [string]: number }?,
-}
-```
-
-### `core.actors.warband.Stats`
-
-```luau
-export type Stats = { meleeRange: number, meleeDamage: number, meleeWindupSec: number, attackEverySec: number }
-```
-
-### `core.actors.warband.Person`
-
-```luau
-export type Person = { id: string, realm: string, pos: Point, alive: boolean, protected: boolean }
-```
-
-### `core.actors.warband.Beacon`
-
-```luau
-export type Beacon = {
-	pos: Point,
-	active: boolean,
-	holder: string?,
-	stage: number,
-	radius: number,
-	riteSec: number,
-	ritualOpen: boolean,
-}
-```
-
-### `core.actors.warband.SiegePad`
-
-```luau
-export type SiegePad = { id: string, operatorAt: Point, loaderAt: Point }
-```
-
-### `core.actors.warband.SiegeEngine`
-
-```luau
-export type SiegeEngine = { padId: string, operatorId: string?, loaderId: string? }
-```
-
-### `core.actors.warband.Siege`
-
-```luau
-export type Siege = {
-	open: boolean,
-	standAt: Point,
-	wardens: { Mob },
-	pads: { SiegePad },
-	engine: SiegeEngine?,
-}
-```
-
-### `core.actors.warband.View`
-
-```luau
-export type View = {
-	siege: ((realm: string) -> Siege?)?,
-	ram: ((kind: string, padId: string, crewId: string, role: string?) -> boolean)?,
-	mob: (id: string) -> Mob?,
-	people: { Person },
-	stats: (mobId: string) -> Stats,
-	beacon: (lampId: string) -> Beacon?,
-	spawn: (id: string, bandId: string, mobId: string, realm: string, at: Point) -> (),
-	remove: (id: string) -> (),
-	light: (lampId: string, realm: string, witnessId: string) -> (),
-	emit: (line: string) -> (),
-}
-```
-
-### `core.actors.warband.CLASH_APART_SEC`
-
-Exported value; see its declaration in [source](../src/core/actors/warband.luau).
-
-### `core.actors.warband.MEET_DELAY_SEC`
-
-Exported value; see its declaration in [source](../src/core/actors/warband.luau).
-
-### `core.actors.warband.MEET_HOLD_SEC`
-
-Exported value; see its declaration in [source](../src/core/actors/warband.luau).
-
-### `core.actors.warband.MEET_SPREAD_STUDS`
-
-Exported value; see its declaration in [source](../src/core/actors/warband.luau).
-
-### `core.actors.warband.WITNESS_PREFIX`
-
-Exported value; see its declaration in [source](../src/core/actors/warband.luau).
-
-### `core.actors.warband.advance`
-
-```luau
-function WarBand.advance(config: Config, states: States, view: View, nowSec: number, dt: number, meleeAbilityId: string)
-```
-
-### `core.actors.warband.assemble`
-
-```luau
-function WarBand.assemble(
-	content: Content,
-	bands: { BandSpec },
-	ground: Ground?,
-	cadenceSec: number?,
-	musterSec: number?,
-	arrivalClearStuds: number?,
-	fill: Fill?
-): Config
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-fill = table.freeze(table.clone(fill or content.fill))
-mend = content.mend
-columns = content.columns
-spacingStuds = content.spacingStuds
-marchStudsPerSec = content.marchStudsPerSec
-returnStudsPerSec = content.returnStudsPerSec
-senseStuds = content.senseStuds
-lagStuds = content.lagStuds
-arriveStuds = content.arriveStuds
-musterSec = musterSec or content.musterSec
-cadenceSec = cadenceSec or content.cadenceSec
-arrivalSortieSec = content.arrivalSortieSec
-homeWatchStuds = content.homeWatchStuds
-arrivalClearStuds = arrivalClearStuds or content.arrivalClearStuds
-regroupSec = content.regroupSec
-corpseSec = content.corpseSec
-standDownSec = content.standDownSec
-contestPatienceSec = content.contestPatienceSec
-riteScale = content.riteScale
-riteMinMembers = content.riteMinMembers
-routFraction = content.routFraction
-witnessSenseStuds = content.witnessSenseStuds
-engageReachFraction = content.engageReachFraction
-pairGapStuds = content.pairGapStuds
-huntersPerPlayer = content.huntersPerPlayer
-siegeSec = content.siegeSec
-siegeStrokeHp = content.siegeStrokeHp
-bands = bands
-skirmish = content.skirmish
-skirmishes = WarBand.skirmishesFor(content.skirmish, bands)
-scout = content.scout
-scouts = WarBand.scoutsFor(content.scout, bands)
-ground = ground or content.ground
-roads = content.roads
-outOfSightStuds = content.outOfSightStuds
-line = content.line
-reinforce = content.reinforce
-```
-
-### `core.actors.warband.awaitsBlow`
-
-```luau
-function WarBand.awaitsBlow(mob: Mob, target: Mob): boolean
-```
-
-### `core.actors.warband.blowAmount`
-
-```luau
-function WarBand.blowAmount(battle: Battle?, mobId: string, damage: number, nowSec: number): number
-```
-
-### `core.actors.warband.broken`
-
-```luau
-function WarBand.broken(config: Config, band: BandState, living: number): boolean
-```
-
-### `core.actors.warband.clone`
-
-```luau
-function WarBand.clone(states: States): States
-```
-
-### `core.actors.warband.faceOff`
-
-```luau
-function WarBand.faceOff(fighters: { Mob }, slots: { [string]: Point }, rivals: { Mob }): { [string]: string }
-```
-
-### `core.actors.warband.fillSize`
-
-```luau
-function WarBand.fillSize(config: Config, people: { Person }, realm: string): number
-```
-
-### `core.actors.warband.fixedSize`
-
-```luau
-function WarBand.fixedSize(config: Config, size: number): Config
-```
-
-### `core.actors.warband.frontFor`
-
-```luau
-function WarBand.frontFor(band: BandState, foeBand: BandState, battle: Battle, nowSec: number): Front?
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-center = {
-			x = (first.anchor.x + second.anchor.x) / 2 + ux * sway,
-			z = (first.anchor.z + second.anchor.z) / 2 + uz * sway,
-		}
-heading = { x = (ux * cos - uz * sin) * side, z = (ux * sin + uz * cos) * side }
-gapStuds = battle.frontGapStuds + (if breaking then battle.breakStuds else 0)
-breaking = breaking
-```
-
-### `core.actors.warband.inSight`
-
-```luau
-function WarBand.inSight(config: Config, band: BandState, view: View): boolean
-```
-
-### `core.actors.warband.initial`
-
-```luau
-function WarBand.initial(config: Config): States
-```
-
-### `core.actors.warband.isBandWitness`
-
-```luau
-function WarBand.isBandWitness(actorId: unknown): boolean
-```
-
-### `core.actors.warband.lineSlot`
-
-```luau
-function WarBand.lineSlot(center: Point, heading: Point, index: number, line: Line): Point
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-x = center.x - heading.x * row * spacing + perpX * lateral
-z = center.z - heading.z * row * spacing + perpZ * lateral
-```
-
-### `core.actors.warband.livingIds`
-
-```luau
-function WarBand.livingIds(band: BandState, view: View): { string }
-```
-
-### `core.actors.warband.marchLook`
-
-```luau
-function WarBand.marchLook(bands: { BandSpec }, at: Point, ahead: number): Point?
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-x = (toward.x - at.x) / away
-z = (toward.z - at.z) / away
-```
-
-### `core.actors.warband.pairOff`
-
-```luau
-function WarBand.pairOff(
-	attackers: { Mob },
-	rivals: { Mob },
-	senseStuds: number,
-	across: Point?,
-	lateralWeight: number?
-): { [string]: string }
-```
-
-### `core.actors.warband.rankOf`
-
-```luau
-function WarBand.rankOf(memberId: string): number?
-```
-
-### `core.actors.warband.ranks`
-
-```luau
-function WarBand.ranks(
-	spec: BandSpec,
-	fighters: { Mob },
-	menders: { Mob },
-	front: Front,
-	line: Line,
-	battle: Battle
-): ({ [string]: Point }, { [string]: boolean })
-```
-
-### `core.actors.warband.roleAt`
-
-```luau
-function WarBand.roleAt(config: Config, spec: BandSpec, index: number): string
-```
-
-### `core.actors.warband.scoutSize`
-
-```luau
-function WarBand.scoutSize(config: Config, people: { Person }, realm: string): number
-```
-
-### `core.actors.warband.scoutsFor`
-
-```luau
-function WarBand.scoutsFor(scout: Scout?, bands: { BandSpec }): { BandSpec }
-```
-
-### `core.actors.warband.siegeCrew`
-
-```luau
-function WarBand.siegeCrew(band: BandState, view: View, spec: BandSpec): (string?, string?)
-```
-
-### `core.actors.warband.skirmishSize`
-
-```luau
-function WarBand.skirmishSize(config: Config, people: { Person }, realm: string): number
-```
-
-### `core.actors.warband.skirmishesFor`
-
-```luau
-function WarBand.skirmishesFor(skirmish: Skirmish?, bands: { BandSpec }): { BandSpec }
-```
-
-### `core.actors.warband.stagedMeeting`
-
-```luau
-function WarBand.stagedMeeting(config: Config, point: Point, spread: number, holdSec: number, delaySec: number): Config
-```
-
-### `core.actors.warband.standPoint`
-
-```luau
-function WarBand.standPoint(mob: Point, target: Point, reach: number, others: { Point }, gap: number): Point
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-x = x
-z = z
-```
-
-### `core.actors.warband.withFill`
-
-```luau
-function WarBand.withFill(config: Config, fill: Fill): Config
-```
-
-### `core.actors.warband.withGround`
-
-```luau
-function WarBand.withGround(content: Content, ground: Ground): Config
-```
-
-### `core.actors.warband.witnessId`
-
-```luau
-function WarBand.witnessId(bandId: string): string
 ```
 
 ## `core.actors`
@@ -5952,6 +5311,18 @@ function WarBand.witnessId(bandId: string): string
 
 ```luau
 local Aggro = require("./actors/aggro")
+```
+
+```luau
+local Circuit = require("./actors/circuit")
+```
+
+```luau
+local Engagement = require("./actors/engagement")
+```
+
+```luau
+local Group = require("./actors/group")
 ```
 
 ```luau
@@ -5964,10 +5335,6 @@ local Respawn = require("./actors/respawn")
 
 ```luau
 local Route = require("./actors/route")
-```
-
-```luau
-local Warband = require("./actors/warband")
 ```
 
 ### `core.actors.AggroPoint`
@@ -6060,196 +5427,34 @@ export type RespawnGrace = Respawn.Grace
 export type RespawnRules = Respawn.Rules
 ```
 
-### `core.actors.WarbandPoint`
+### `core.actors.CircuitStop`
 
 ```luau
-export type WarbandPoint = Warband.Point
+export type CircuitStop = Circuit.Stop
 ```
 
-### `core.actors.WarbandStation`
+### `core.actors.CircuitSample`
 
 ```luau
-export type WarbandStation = Warband.Station
+export type CircuitSample = Circuit.Sample
 ```
 
-### `core.actors.WarbandGround`
+### `core.actors.GroupPolicy`
 
 ```luau
-export type WarbandGround = Warband.Ground
+export type GroupPolicy<T> = Group.Policy<T>
 ```
 
-### `core.actors.WarbandBandSpec`
+### `core.actors.EngagementPolicy`
 
 ```luau
-export type WarbandBandSpec = Warband.BandSpec
-```
-
-### `core.actors.WarbandScout`
-
-```luau
-export type WarbandScout = Warband.Scout
-```
-
-### `core.actors.WarbandSkirmish`
-
-```luau
-export type WarbandSkirmish = Warband.Skirmish
-```
-
-### `core.actors.WarbandFill`
-
-```luau
-export type WarbandFill = Warband.Fill
-```
-
-### `core.actors.WarbandMend`
-
-```luau
-export type WarbandMend = Warband.Mend
-```
-
-### `core.actors.WarbandBattle`
-
-```luau
-export type WarbandBattle = Warband.Battle
-```
-
-### `core.actors.WarbandFront`
-
-```luau
-export type WarbandFront = Warband.Front
-```
-
-### `core.actors.WarbandLine`
-
-```luau
-export type WarbandLine = Warband.Line
-```
-
-### `core.actors.WarbandReinforce`
-
-```luau
-export type WarbandReinforce = Warband.Reinforce
-```
-
-### `core.actors.WarbandContent`
-
-```luau
-export type WarbandContent = Warband.Content
-```
-
-### `core.actors.WarbandConfig`
-
-```luau
-export type WarbandConfig = Warband.Config
-```
-
-### `core.actors.WarbandAfter`
-
-```luau
-export type WarbandAfter = Warband.After
-```
-
-### `core.actors.WarbandResult`
-
-```luau
-export type WarbandResult = Warband.Result
-```
-
-### `core.actors.WarbandClash`
-
-```luau
-export type WarbandClash = Warband.Clash
-```
-
-### `core.actors.WarbandBandState`
-
-```luau
-export type WarbandBandState = Warband.BandState
-```
-
-### `core.actors.WarbandStates`
-
-```luau
-export type WarbandStates = Warband.States
-```
-
-### `core.actors.WarbandPending`
-
-```luau
-export type WarbandPending = Warband.Pending
-```
-
-### `core.actors.WarbandMob`
-
-```luau
-export type WarbandMob = Warband.Mob
-```
-
-### `core.actors.WarbandStats`
-
-```luau
-export type WarbandStats = Warband.Stats
-```
-
-### `core.actors.WarbandPerson`
-
-```luau
-export type WarbandPerson = Warband.Person
-```
-
-### `core.actors.WarbandBeacon`
-
-```luau
-export type WarbandBeacon = Warband.Beacon
-```
-
-### `core.actors.WarbandSiegePad`
-
-```luau
-export type WarbandSiegePad = Warband.SiegePad
-```
-
-### `core.actors.WarbandSiegeEngine`
-
-```luau
-export type WarbandSiegeEngine = Warband.SiegeEngine
-```
-
-### `core.actors.WarbandSiege`
-
-```luau
-export type WarbandSiege = Warband.Siege
-```
-
-### `core.actors.WarbandView`
-
-```luau
-export type WarbandView = Warband.View
+export type EngagementPolicy<T> = Engagement.Policy<T>
 ```
 
 ### `core.actors.RoutePoint`
 
 ```luau
 export type RoutePoint = Route.Point
-```
-
-### `core.actors.RouteStation`
-
-```luau
-export type RouteStation = Route.Station
-```
-
-### `core.actors.RouteStage`
-
-```luau
-export type RouteStage = Route.Stage
-```
-
-### `core.actors.RouteBuilt`
-
-```luau
-export type RouteBuilt = Route.Built
 ```
 
 ### `core.actors.RouteAvoid`
@@ -6268,7 +5473,9 @@ export type RouteRoads = Route.Roads
 
 ```luau
 export type API = {
-	read warband: typeof(Warband),
+	read circuit: typeof(Circuit),
+	read group: typeof(Group),
+	read engagement: typeof(Engagement),
 	read route: typeof(Route),
 	read aggro: typeof(Aggro),
 	read leash: typeof(Leash),
@@ -6277,6 +5484,18 @@ export type API = {
 ```
 
 ### `core.actors.aggro`
+
+Exported value; see its declaration in [source](../src/core/actors.luau).
+
+### `core.actors.circuit`
+
+Exported value; see its declaration in [source](../src/core/actors.luau).
+
+### `core.actors.engagement`
+
+Exported value; see its declaration in [source](../src/core/actors.luau).
+
+### `core.actors.group`
 
 Exported value; see its declaration in [source](../src/core/actors.luau).
 
@@ -6289,10 +5508,6 @@ Exported value; see its declaration in [source](../src/core/actors.luau).
 Exported value; see its declaration in [source](../src/core/actors.luau).
 
 ### `core.actors.route`
-
-Exported value; see its declaration in [source](../src/core/actors.luau).
-
-### `core.actors.warband`
 
 Exported value; see its declaration in [source](../src/core/actors.luau).
 

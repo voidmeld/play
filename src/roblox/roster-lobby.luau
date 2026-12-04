@@ -833,8 +833,8 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		end
 		local requestId, characterId = decoded.requestId, decoded.characterId
 		local phase = phaseTimer(requestId, 1)
-		local held = entries[player]
-		if rateAllowed and held ~= nil and reaccept(player, held, requestId, decoded) then
+		local currentEntry = entries[player]
+		if rateAllowed and currentEntry ~= nil and reaccept(player, currentEntry, requestId, decoded) then
 			phase("selection_reaccepted")
 			return
 		end

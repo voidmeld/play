@@ -9,7 +9,12 @@ for _, path in
 		"tools/examples/thumbstick.luau",
 		"tools/examples/character-leases.luau",
 		"tools/examples/party-rewards.luau",
-		"examples/patrol/run.luau",
+		"examples/resident-route/run.luau",
+		"examples/dungeon-patrol/run.luau",
+		"examples/wildlife-herd/run.luau",
+		"examples/caravan/run.luau",
+		"examples/guard-patrol/run.luau",
+		"examples/skirmish/run.luau",
 		"examples/world/run.luau",
 	}
 do

@@ -2,9 +2,12 @@
 
 return table.freeze {
 	"src/core/actors/aggro.verify.luau",
+	"src/core/actors/circuit.verify.luau",
+	"src/core/actors/engagement.verify.luau",
+	"src/core/actors/group.verify.luau",
 	"src/core/actors/leash.verify.luau",
 	"src/core/actors/respawn.verify.luau",
-	"src/core/actors/warband.verify.luau",
+	"src/core/actors/route.verify.luau",
 	"src/core/bank/vault.verify.luau",
 	"src/core/cast/queue.verify.luau",
 	"src/core/character/respawn-host.verify.luau",
@@ -167,6 +170,7 @@ return table.freeze {
 	"tools/fixtures/engine.verify.luau",
 	"tools/lib/api-reference.verify.luau",
 	"tools/lib/lint-batches.verify.luau",
+	"examples/movement.verify.luau",
 	"examples/world/chat.verify.luau",
 	"examples/world/demo.verify.luau",
 	"examples/world/recovery.verify.luau",

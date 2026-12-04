@@ -2,29 +2,6 @@
 
 export type Point = { y: number?, x: number, z: number }
 
-export type Station = {
-	atS: number,
-	kind: string,
-	lampId: string?,
-	sec: number?,
-}
-
-export type Stage = {
-	routes: { { points: { Point } } }?,
-	toward: Point?,
-	stopShortStuds: number?,
-	contest: string?,
-	contestAt: Point?,
-	holdAt: Point?,
-	holdSec: number?,
-}
-
-export type Built = {
-	path: { Point },
-	length: number,
-	stations: { Station },
-}
-
 local Path = {}
 
 local EPSILON = 1e-6
@@ -123,46 +100,6 @@ function Path.truncate(points: { Point }, s: number): { Point }
 	return out
 end
 
-local function append(path: { Point }, points: { Point })
-	for _, point in points do
-		local last = path[#path]
-		if last == nil or Path.distance(last, point) > EPSILON then
-			path[#path + 1] = { x = point.x, z = point.z }
-		end
-	end
-end
-
-function Path.build(stages: { Stage }): Built
-	local path: { Point } = {}
-	local stations: { Station } = {}
-	for _, stage in stages do
-		if stage.routes ~= nil then
-			local leg: { Point } = {}
-			for _, route in stage.routes do
-				append(leg, route.points)
-			end
-			if stage.toward ~= nil then
-				leg = Path.truncate(leg, Path.nearestS(leg, stage.toward))
-			elseif stage.stopShortStuds ~= nil then
-				leg = Path.truncate(leg, math.max(0, Path.length(leg) - stage.stopShortStuds))
-			end
-			append(path, leg)
-		end
-		if stage.contest ~= nil then
-			local at = assert(stage.contestAt, "a contest stage names where its beacon stands")
-			append(path, { at })
-			stations[#stations + 1] = { atS = Path.length(path), kind = "contest", lampId = stage.contest }
-		end
-		if stage.holdAt ~= nil then
-			append(path, { stage.holdAt })
-		end
-		if stage.holdSec ~= nil then
-			stations[#stations + 1] = { atS = Path.length(path), kind = "hold", sec = stage.holdSec }
-		end
-	end
-	return { path = path, length = Path.length(path), stations = stations }
-end
-
 export type Avoid = { read at: Point, read radius: number }
 
 export type Roads = {
@@ -170,7 +107,7 @@ export type Roads = {
 	read links: { { [number]: number } },
 }
 
-function Path.roads(routes: { { points: { Point } } }, joinStuds: number): Roads
+function Path.roads(routes: { { points: { Point } } }, joinDistance: number): Roads
 	local nodes: { Point } = {}
 	local links: { { [number]: number } } = {}
 	local function link(a: number, b: number)
@@ -206,7 +143,7 @@ function Path.roads(routes: { { points: { Point } } }, joinStuds: number): Roads
 	end
 	for a = 1, #nodes do
 		for b = a + 1, #nodes do
-			if Path.distance(nodes[a], nodes[b]) <= joinStuds then
+			if Path.distance(nodes[a], nodes[b]) <= joinDistance then
 				link(a, b)
 			end
 		end
@@ -223,7 +160,7 @@ local function segmentClear(a: Point, b: Point, avoid: { Avoid }): boolean
 	return true
 end
 
-Path.SNAP_SLACK_STUDS = 30
+Path.SNAP_SLACK = 30
 
 type Foot = { at: Point, a: number, b: number }
 
@@ -241,7 +178,7 @@ local function feet(roads: Roads, point: Point, avoid: { Avoid }): { Foot }
 	end
 	local near: { Foot } = {}
 	for _, foot in found do
-		if Path.distance(foot.at, point) <= best + Path.SNAP_SLACK_STUDS then
+		if Path.distance(foot.at, point) <= best + Path.SNAP_SLACK then
 			near[#near + 1] = foot
 		end
 	end
@@ -342,21 +279,6 @@ function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?
 		end
 	end
 	return out
-end
-
-function Path.slot(anchor: Point, heading: Point, index: number, columns: number, spacing: number): Point
-	if index <= 1 then
-		return { x = anchor.x + heading.x * spacing, z = anchor.z + heading.z * spacing }
-	end
-	local offset = index - 2
-	local row = offset // columns
-	local column = offset % columns
-	local lateral = (column - (columns - 1) / 2) * spacing
-	local perpX, perpZ = -heading.z, heading.x
-	return {
-		x = anchor.x - heading.x * row * spacing + perpX * lateral,
-		z = anchor.z - heading.z * row * spacing + perpZ * lateral,
-	}
 end
 
 return table.freeze(Path)
