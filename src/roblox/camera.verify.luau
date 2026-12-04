@@ -43,6 +43,22 @@ return function(suite: Verify.Harness)
 		return state
 	end
 	describe("camera dynamics", function()
+		it("prefers the first clear fit and otherwise the least cropped view", function()
+			local function observe(pitch: number, yaw: number): (number, number, number)
+				return yaw, pitch, yaw
+			end
+			expect(Camera.chooseFit({ 1 }, { 4, 2 }, observe)):toBe(2)
+			expect(Camera.chooseFit({ 1, 4 }, { 4, 2 }, observe)):toBe(4)
+			expect(Camera.chooseFit({ 0 }, { 4, 2 }, observe)):toBe(nil)
+		end)
+		it("fits near and far subjects inside a padded portrait frustum", function()
+			local subjects =
+				{ { right = -4, up = 1, forward = -3, radius = 2 }, { right = 5, up = -2, forward = 4, radius = 3 } }
+			local portrait = Camera.fitDistance(subjects, 0.5, 90, 0.8)
+			expect(math.abs(portrait - (3 + (4 + 2 * math.sqrt(1.16)) / 0.4)) < 1e-6):toBe(true)
+			expect(Camera.fitDistance(subjects, 2, 90, 0.8) < portrait):toBe(true)
+			expect(Camera.fitDistance({}, 1, 60, 1)):toBe(0)
+		end)
 		it("settles without overshoot and is stable across frame rates", function()
 			local down, up = dynamics.newSpring(14), dynamics.newSpring(0)
 			for _ = 1, 300 do
