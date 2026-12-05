@@ -23,5 +23,33 @@ return function(suite: Verify.Harness)
 			expect(count):toBe(2)
 			expect(resolved):toBe("a1b1a2b2")
 		end)
+		it("retains reachable engagements before distributing unclaimed members", function()
+			local attackers: { Module.Fighter } = {
+				{ id = "c", pos = { x = 0, z = 0 } },
+				{ id = "b", pos = { x = 0, z = 0 }, targetId = "far" },
+				{ id = "a", pos = { x = 0, z = 0 }, targetId = "far" },
+			}
+			local rivals: { Module.Fighter } = {
+				{ id = "far", pos = { x = 5, z = 0 } },
+				{ id = "near", pos = { x = 1, z = 0 }, targetId = "a" },
+			}
+			local assigned = Module.assignTargets(attackers, rivals, 10)
+			expect(assigned.a):toBe("near")
+			expect(assigned.b):toBe("far")
+			expect(assigned.c):toBe("near")
+			expect(attackers[1].id):toBe("c")
+			expect(next(Module.assignTargets(attackers, {}, 10))):toBeNil()
+			expect(next(Module.assignTargets(attackers, rivals, 1))):toBeNil()
+		end)
+
+		it("breaks score ties by id and uses the supplied lateral preference", function()
+			local attackers: { Module.Fighter } = { { id = "a", pos = { x = 0, z = 0 } } }
+			local rivals: { Module.Fighter } = {
+				{ id = "y", pos = { x = 0, z = 2 } },
+				{ id = "x", pos = { x = 2, z = 0 } },
+			}
+			expect(Module.assignTargets(attackers, rivals, 5).a):toBe("x")
+			expect(Module.assignTargets(attackers, rivals, 5, { x = 1, z = 0 }, 1).a):toBe("y")
+		end)
 	end)
 end

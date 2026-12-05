@@ -384,6 +384,8 @@ For optional behaviour, pass an ordered list of `(group, elapsed) -> ()` functio
 
 Call `engagement.step(groups, policy)` with a dense ordered list. Supply side and eligibility readers and a resolver. Each group pairs with the first eligible opposing group still available. All pairs are selected before resolution. The return value counts resolved pairs. The adopter owns support, retreat, replenishment and other group updates. See the [two-sided skirmish](../examples/skirmish/run.luau).
 
+Use `engagement.assignTargets(attackers, rivals, range, across, lateralWeight)` for individual target assignment. Supply dense rosters with unique member IDs, planar positions and optional current target IDs. Reach is exclusive. Reachable reciprocal or existing engagements receive priority up to the fair share per rival. Remaining attackers prefer nearer, less crowded rivals, with an optional lateral distance penalty. Results map attacker IDs to rival IDs and omit attackers outside reach. Inputs retain their order.
+
 
 Keep hostile actors fair and predictable: how far a spawn notices a player by level difference, how long it
 warns before it attacks, when a chase breaks off and the enemy walks home, when a defeated spawn returns and how
@@ -5030,6 +5032,10 @@ function Circuit.compile(stops: { Stop }, speed: number): (number) -> Sample
 
 [Source](../src/core/actors/engagement.luau)
 
+```luau
+local Route = require("./route")
+```
+
 ### `core.actors.engagement.Policy`
 
 ```luau
@@ -5038,6 +5044,24 @@ export type Policy<T> = {
 	eligible: (T, T) -> boolean,
 	resolve: (T, T) -> (),
 }
+```
+
+### `core.actors.engagement.Fighter`
+
+```luau
+export type Fighter = { read id: string, read pos: Route.Point, read targetId: string? }
+```
+
+### `core.actors.engagement.assignTargets`
+
+```luau
+function Engagement.assignTargets(
+	attackers: { read [number]: Fighter },
+	rivals: { read [number]: Fighter },
+	senseStuds: number,
+	across: Route.Point?,
+	lateralWeight: number?
+): { [string]: string }
 ```
 
 ### `core.actors.engagement.step`
@@ -5456,6 +5480,12 @@ export type CircuitSample = Circuit.Sample
 
 ```luau
 export type GroupPolicy<T> = Group.Policy<T>
+```
+
+### `core.actors.EngagementFighter`
+
+```luau
+export type EngagementFighter = Engagement.Fighter
 ```
 
 ### `core.actors.EngagementPolicy`

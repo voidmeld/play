@@ -27,6 +27,7 @@ export type RespawnRules = Respawn.Rules
 export type CircuitStop = Circuit.Stop
 export type CircuitSample = Circuit.Sample
 export type GroupPolicy<T> = Group.Policy<T>
+export type EngagementFighter = Engagement.Fighter
 export type EngagementPolicy<T> = Engagement.Policy<T>
 
 export type RoutePoint = Route.Point
