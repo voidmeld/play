@@ -62,6 +62,27 @@ function Module.chooseFit<T>(pitches: { number }, yaws: { number }, observe: (nu
 	return best
 end
 
+Module.ENCOUNTER_YAWS = table.freeze({ 45, 75, 30 })
+Module.ENCOUNTER_FALLBACK = 165
+
+function Module.encounterYaws(side: number, preferred: { number }?, fallback: (number | false)?): { number }
+	local sign = if side < 0 then -1 else 1
+	local yaws: { number } = {}
+	for _, yaw in preferred or Module.ENCOUNTER_YAWS do
+		assert(yaw >= 0 and yaw <= 180)
+		table.insert(yaws, yaw * sign)
+		if yaw ~= 0 and yaw ~= 180 then
+			table.insert(yaws, -yaw * sign)
+		end
+	end
+	local last = if fallback == nil then Module.ENCOUNTER_FALLBACK else fallback
+	if last ~= false then
+		assert(last >= 0 and last <= 180)
+		table.insert(yaws, last * sign)
+	end
+	return yaws
+end
+
 function Module.create(tuning: Tuning)
 	local Camera = {}
 	function Camera.zoomLimits(classic: boolean): (number, number)

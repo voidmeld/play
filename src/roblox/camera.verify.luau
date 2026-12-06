@@ -51,6 +51,19 @@ return function(suite: Verify.Harness)
 			expect(Camera.chooseFit({ 1, 4 }, { 4, 2 }, observe)):toBe(4)
 			expect(Camera.chooseFit({ 0 }, { 4, 2 }, observe)):toBe(nil)
 		end)
+		it("orders melee framing yaws on the camera's side first and keeps the fallback last", function()
+			expect(Camera.encounterYaws(1)):toEqual({ 45, -45, 75, -75, 30, -30, 165 })
+			expect(Camera.encounterYaws(-0.5)):toEqual({ -45, 45, -75, 75, -30, 30, -165 })
+			expect(Camera.encounterYaws(0, { 60, 0 }, 150)):toEqual({ 60, -60, 0, 150 })
+			expect(Camera.encounterYaws(-1, { 50 }, false)):toEqual({ -50, 50 })
+			local tried: { number } = {}
+			local chosen = Camera.chooseFit({ 20 }, Camera.encounterYaws(-1), function(_pitch: number, yaw: number)
+				table.insert(tried, yaw)
+				return yaw, if yaw == -165 then 10 else 4, 10
+			end)
+			expect(chosen):toBe(-165)
+			expect(tried):toEqual({ -45, 45, -75, 75, -30, 30, -165 })
+		end)
 		it("fits near and far subjects inside a padded portrait frustum", function()
 			local subjects =
 				{ { right = -4, up = 1, forward = -3, radius = 2 }, { right = 5, up = -2, forward = 4, radius = 3 } }

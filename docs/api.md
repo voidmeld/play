@@ -1909,6 +1909,10 @@ Project configured follow-camera dynamics and obstruction response.
 
 `chooseFit` samples the host ordered pitch and yaw candidates until a full fit is reachable. If all candidates are obstructed, it returns the pose with the greatest fraction of the requested distance available. Zero clearance yields no pose.
 
+`encounterYaws(side, preferred?, fallback?)` builds the ordered yaw candidates, in degrees off the attacker-to-foe line, for framing a melee encounter with `chooseFit`. Each preferred angle (default `ENCOUNTER_YAWS`, `{ 45, 75, 30 }`) is tried first on the side the camera already occupies and then mirrored; a negative `side` puts negative yaws first, and zero or a positive `side` puts positive yaws first. The host measures `side` and applies yaw with the same sign convention. The last-resort yaw (default `ENCOUNTER_FALLBACK`, `165`, on the current side) is appended last; pass `false` to omit it. Angles of `0` and `180` are not mirrored. Angles must lie in `[0, 180]`.
+
+The default angles stay well away from the attacker-to-foe line. In melee the foe stands within a body length or two of the attacker, so a camera within about 15 degrees of that line looks almost straight past the attacker's shoulder and the attacker's own body covers the foe. Swinging 30 to 75 degrees off the line separates the two bodies on screen while keeping both facing the camera; the near-reverse fallback only applies when every preferred angle is obstructed.
+
 ### State shape
 
 `Spring` holds position/velocity; `Obstruction` holds smoothing state.
@@ -1919,7 +1923,7 @@ Types and configuration are exported from [src/roblox/camera.luau](../src/roblox
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [camera](../src/roblox/camera.luau) | `create`, `fovTarget`, `isCameraStructure`, `newSpring`, `obstructedDistance`, `shoulderOffset`, `smoothObstruction`, `springStep`, `sprintWiden`, `yields`, `zoomLimits` | `Spring`, `Obstruction`, `Tuning` |
+| [camera](../src/roblox/camera.luau) | `chooseFit`, `create`, `encounterYaws`, `fitDistance`, `fovTarget`, `isCameraStructure`, `newSpring`, `obstructedDistance`, `shoulderOffset`, `smoothObstruction`, `springStep`, `sprintWiden`, `yields`, `zoomLimits` | `Spring`, `Obstruction`, `Tuning`, `Subject` |
 
 Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
 
@@ -1943,6 +1947,7 @@ This example exercises: settles without overshoot and is stable across frame rat
 ### Invariants
 
 Spring motion stays stable across frame rates. Obstruction pulls inward immediately and eases outward.
+Encounter yaws list every preferred angle on the camera's current side before its mirror and keep the fallback last.
 
 ## roblox-character-admission
 
@@ -2820,6 +2825,81 @@ receipt once, checking that every unit is in a bag, a hold, the stock or an uncl
 - Missing bank state never authorizes clearing profile acknowledgment evidence.
 - Final transform acceptance controls saving after retries.
 - Holds beyond retention remain for audit; stale receipts expire only under current membership policy.
+
+## roblox-hit-pause
+
+Make melee contact readable on the client: briefly freeze the attacker's and target's playing animations on a confirmed hit and flash the target.
+Import [roblox/hit-pause](../src/roblox/hit-pause.luau). It is presentation only: it never changes simulation, physics, hit resolution or input.
+
+`create(host, durations?)` returns a `Pause`. `hit(class, bodies)` sets every playing track of each body to speed zero, remembering its previous speed, and returns the freeze length for `class`. Defaults are `DEFAULT_DURATIONS`: `light` 0.05 s, `heavy` 0.095 s and `finisher` 0.13 s; pass `Durations` to replace them. A track that is already frozen is not frozen again; its release time becomes the later of the pending and new release times. Each frame after a freeze, tracks whose release time has passed get their remembered speed back in the order they were frozen, but only if the track is still playing. The frame connection starts with the first freeze and disconnects when nothing is held. `release()` restores every held track at once and disconnects, for teardown. `held()` counts held tracks. `classify(heavy, finisher)` maps hit facts to a `HitClass`; `finisher` wins over `heavy`.
+
+`flasher(host, style?)` returns a function that flashes a target and reports whether it did. A target that already shows a flash is skipped. Otherwise the host mounts a fill in `style.color` (default white) at starting fill transparency `style.fill` (default 0.4), fades it to fully transparent over `style.seconds` (default 0.09 s), and disposes it `style.linger` (default 0.02 s) after the fade. Defaults are `DEFAULT_FLASH`. A mount that returns no handle is disposed at once.
+
+### State shape
+
+A `Pause` holds, per frozen track, its previous speed and release time, in freeze order, plus the frame disconnect. A flasher holds only its resolved style.
+
+Types and configuration are exported from [src/roblox/hit-pause.luau](../src/roblox/hit-pause.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [hit-pause](../src/roblox/hit-pause.luau) | `classify`, `create`, `flasher`, `hit`, `release`, `held` | `HitClass`, `Durations`, `Host`, `Pause`, `Rgb`, `FlashStyle`, `FlashHost` |
+
+Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
+
+### Required host operations
+
+`Host` supplies `clock`, a frame-step `connect` that returns its disconnect, `tracks` (the playing tracks of a body), `speed`, `adjust` and `playing`. `FlashHost` supplies `present`, `mount` (target, colour and starting fill; returns a handle or nil and its dispose), `fade` and `schedule`. A Roblox client binds them thinly:
+
+```luau
+local pause = HitPause.create({
+	clock = os.clock,
+	connect = function(step)
+		local connection = RunService.RenderStepped:Connect(step)
+		return function()
+			connection:Disconnect()
+		end
+	end,
+	tracks = function(body: Instance)
+		local animator = body:FindFirstChildWhichIsA("Animator", true)
+		return if animator then animator:GetPlayingAnimationTracks() else {}
+	end,
+	speed = function(track: AnimationTrack)
+		return track.Speed
+	end,
+	adjust = function(track: AnimationTrack, speed: number)
+		track:AdjustSpeed(speed)
+	end,
+	playing = function(track: AnimationTrack)
+		return track.IsPlaying
+	end,
+})
+```
+
+The flash host checks for a named `Highlight` under the target, parents a new one with `FillColor`, `FillTransparency`, `OutlineTransparency = 1` and occluded depth, tweens `FillTransparency` to 1, and schedules its destruction with `task.delay`.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/roblox/hit-pause.verify.luau --name "merges overlapping freezes by extending the release without refreezing"
+```
+
+The [executable specification](../src/roblox/hit-pause.verify.luau) supplies complete configured inputs, fake host
+operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
+
+This example exercises: merges overlapping freezes by extending the release without refreezing.
+
+### Invariants
+
+- Only animation playback speed changes; simulation and input are untouched.
+- Each held track is frozen once and restored once, to its speed before the first overlapping freeze.
+- A track that stopped playing while frozen is not restarted.
+- Overlapping freezes release at the latest requested time.
+- A target never shows two flashes at once.
 
 ## roblox-input-bindings
 
@@ -4885,6 +4965,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-equipment-queue | [Contract](#roblox-equipment-queue) |
 | roblox-equipment-rig | [Contract](#roblox-equipment-rig) |
 | roblox-guild-bank | [Contract](#roblox-guild-bank) |
+| roblox-hit-pause | [Contract](#roblox-hit-pause) |
 | roblox-input-bindings | [Contract](#roblox-input-bindings) |
 | roblox-input-contexts | [Contract](#roblox-input-contexts) |
 | roblox-input-profile | [Contract](#roblox-input-profile) |
@@ -23289,6 +23370,14 @@ export type Tuning = {
 export type Subject = { right: number, up: number, forward: number, radius: number }
 ```
 
+### `roblox.camera.ENCOUNTER_FALLBACK`
+
+Exported value; see its declaration in [source](../src/roblox/camera.luau).
+
+### `roblox.camera.ENCOUNTER_YAWS`
+
+Exported value; see its declaration in [source](../src/roblox/camera.luau).
+
 ### `roblox.camera.chooseFit`
 
 ```luau
@@ -23314,6 +23403,12 @@ shoulderOffset = function Camera.shoulderOffset(blend: number): (number, number)
 sprintWiden = function Camera.sprintWiden(speed: number, walkSpeed: number, autoRun: boolean): number
 fovTarget = function Camera.fovTarget(widen: number): number
 yields = function Camera.yields(cameraIsCustom: boolean, scriptedStateActive: boolean, classic: boolean): boolean
+```
+
+### `roblox.camera.encounterYaws`
+
+```luau
+function Module.encounterYaws(side: number, preferred: { number }?, fallback: (number | false)?): { number }
 ```
 
 ### `roblox.camera.fitDistance`
@@ -25061,6 +25156,102 @@ Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
 mount = function GuildBankService.mount(deps: Dependencies<P>): (Handle?, string?)
+```
+
+## `roblox.hit-pause`
+
+[Source](../src/roblox/hit-pause.luau)
+
+### `roblox.hit-pause.HitClass`
+
+```luau
+export type HitClass = "light" | "heavy" | "finisher"
+```
+
+### `roblox.hit-pause.Durations`
+
+```luau
+export type Durations = { read light: number, read heavy: number, read finisher: number }
+```
+
+### `roblox.hit-pause.Host`
+
+```luau
+export type Host<B, T> = {
+	clock: () -> number,
+	connect: (() -> ()) -> () -> (),
+	tracks: (B) -> { T },
+	speed: (T) -> number,
+	adjust: (T, number) -> (),
+	playing: (T) -> boolean,
+}
+```
+
+### `roblox.hit-pause.Pause`
+
+```luau
+export type Pause<B> = {
+	read hit: (class: HitClass, bodies: { B }) -> number,
+	read release: () -> (),
+	read held: () -> number,
+}
+```
+
+### `roblox.hit-pause.Rgb`
+
+```luau
+export type Rgb = { read r: number, read g: number, read b: number }
+```
+
+### `roblox.hit-pause.FlashStyle`
+
+```luau
+export type FlashStyle = { color: Rgb?, fill: number?, seconds: number?, linger: number? }
+```
+
+### `roblox.hit-pause.FlashHost`
+
+```luau
+export type FlashHost<N, H> = {
+	present: (N) -> boolean,
+	mount: (N, Rgb, number) -> (H?, () -> ()),
+	fade: (H, number) -> (),
+	schedule: (number, () -> ()) -> (),
+}
+```
+
+### `roblox.hit-pause.DEFAULT_DURATIONS`
+
+Exported value; see its declaration in [source](../src/roblox/hit-pause.luau).
+
+### `roblox.hit-pause.DEFAULT_FLASH`
+
+Exported value; see its declaration in [source](../src/roblox/hit-pause.luau).
+
+### `roblox.hit-pause.classify`
+
+```luau
+function HitPause.classify(heavy: boolean, finisher: boolean): HitClass
+```
+
+### `roblox.hit-pause.create`
+
+```luau
+function HitPause.create<B, T>(host: Host<B, T>, durations: Durations?): Pause<B>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+hit = function hit(class: HitClass, bodies: { B }): number
+release = function release()
+held = function held(): number
+```
+
+### `roblox.hit-pause.flasher`
+
+```luau
+function HitPause.flasher<N, H>(host: FlashHost<N, H>, style: FlashStyle?): (target: N) -> boolean
 ```
 
 ## `roblox.input-bindings`
