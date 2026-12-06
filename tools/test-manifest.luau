@@ -126,6 +126,7 @@ return table.freeze {
 	"src/roblox/equipment-rig.verify.luau",
 	"src/roblox/guild-bank-durability.verify.luau",
 	"src/roblox/guild-bank.verify.luau",
+	"src/roblox/hit-pause.verify.luau",
 	"src/roblox/input-contexts.verify.luau",
 	"src/roblox/input-profile.verify.luau",
 	"src/roblox/inventory.verify.luau",

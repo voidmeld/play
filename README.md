@@ -53,7 +53,7 @@ Every family lives at `src/core/<family>` and exports an `API` type with its com
 The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine: DataStore
 sessions and profile transfer, remote events, character admission, character creation with its account repository, character deletion and restore, the roster lobby, travel placement,
 movement intake and sending, equipment rigs, input profiles and bindings, thumbstick,
-target selection, [camera framing for multiple subjects](src/roblox/camera.luau), screen labels, cue playback, chat, party and social hosts, party runs through group instances, trade with its
+target selection, [camera framing for multiple subjects](src/roblox/camera.luau) and melee encounters, [hit pause and flash](src/roblox/hit-pause.luau), screen labels, cue playback, chat, party and social hosts, party runs through group instances, trade with its
 remote mount and viewer panel, mail with its inbox store and viewer panel,
 market settlement with its order book store, the personal bank with its viewer panel, and the guild bank with its store. See [host operations](docs/api.md#host-operations).
 
