@@ -26,3 +26,5 @@ target src/kernel/value.verify.luau
 target src/roblox/input-contexts.luau
 target src/roblox/input-contexts.verify.luau
 target examples/world/run.luau
+doc .github/pull_request_template.md
+exclude CHANGELOG.md

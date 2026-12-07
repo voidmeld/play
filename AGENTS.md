@@ -6,15 +6,14 @@ Play supplies typed state transitions, recovery protocols and host coordinators 
 
 | Task and owner | Search from the repository root |
 | --- | --- |
-| Implement state transitions · [API](docs/api.md), [implementation](src/core/threat/table.luau), [specification](src/core/threat/table.verify.luau) | `git ls-files 'src/core/threat/table.luau' 'src/core/threat/table.verify.luau'` |
-| [Validate stored values](docs/architecture.md) · [source](src/kernel/value.luau), [check](src/kernel/value.verify.luau) | `git ls-files 'src/kernel/value.luau' 'src/kernel/value.verify.luau'` |
-| [Bind native input](docs/api.md) · [source](src/roblox/input-contexts.luau), [check](src/roblox/input-contexts.verify.luau) | `git ls-files 'src/roblox/input-contexts.luau' 'src/roblox/input-contexts.verify.luau'` |
-| [Assemble a world](docs/spine.md) · [source](examples/world/run.luau), [check](tools/gate.luau) | `git ls-files 'examples/world/run.luau' 'tools/gate.luau'` |
-| Add or change a family · [API](docs/api.md), [architecture](docs/architecture.md) | `git ls-files 'src/core/*.luau'` |
-| Add or change an engine adapter · [host operations](docs/api.md#host-operations), [specifications](docs/validation.md) | `git ls-files 'src/roblox/*.verify.luau'` |
-| Adopt the library · [quickstart](docs/quickstart.md), [consumer skill](.agents/skills/play/SKILL.md), [task index](README.md) | `git ls-files 'examples/*.luau'` |
-| Change contributor instructions · [policy](tools/agentic.policy), [checker](tools/check-agentic.luau) | `rg -n 'missing-route' tools/check-agentic.luau` |
-| Validate a change · [Gate](tools/gate.luau) | `rg -n 'agentic' tools/gate.luau` |
+| [Validate stored values](docs/architecture.md) · [source](src/kernel/value.luau), [check](src/kernel/value.verify.luau) | `rg -n "function Value.record" src/kernel` |
+| [Bind native input](docs/api.md) · [source](src/roblox/input-contexts.luau), [check](src/roblox/input-contexts.verify.luau) | `rg -n "function Contexts.mount" src/roblox` |
+| [Assemble a world](docs/spine.md) · [source](examples/world/run.luau), [check](tools/gate.luau) | `ls examples/world` |
+| Add or change a family · [API](docs/api.md), [architecture](docs/architecture.md), [example](src/core/threat/table.luau), [its specification](src/core/threat/table.verify.luau) | `ls src/core` |
+| Add or change an engine adapter · [host operations](docs/api.md#host-operations), [specifications](docs/validation.md) | `ls src/roblox` |
+| Adopt the library · [quickstart](docs/quickstart.md), [consumer skill](.agents/skills/play/SKILL.md), [task index](README.md) | `ls examples` |
+| Change contributor instructions · [policy](tools/agentic.policy), [checker](tools/check-agentic.luau) | `lute run tools/check-agentic.luau tools/agentic.policy` |
+| Validate a change · [Gate](tools/gate.luau) | `lute run tools/gate.luau` |
 
 ## Rules
 
