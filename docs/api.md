@@ -2309,8 +2309,8 @@ catalog retirement.
   `deletion_persistence`, `deletion_authority`, `retirement_authority` when it gave none).
 - `admission.admit` runs your profile admission over leases taken for `leaseSeconds`. A lapsed lease is kept while
   `profiles.live(record, now)` says its holder's profile session is live and taken over once it is not; an
-  unreadable profile counts as live. An unexpired lease is taken over only when its arrival has settled:
-  the lease names an arrival by its own session and `profiles.arrived(record, userId, characterId,
+  unreadable profile counts as live. An unexpired lease is taken over only when its arrival has settled.
+  The lease names an arrival by its own session, and `profiles.arrived(record, userId, characterId,
   acquisitionId)` confirms the stored profile committed that arrival and holds no session. `leaseHeldSeconds`
   answers the time left on a held lease for the client's retry hint.
 - A profile read failure answers `store_failure`, never `not_found`, so admission never seeds over an
