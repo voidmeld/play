@@ -14,6 +14,9 @@ lute pkg install --vendor
 
 ## Rules
 
+Apply the [agentic standard](https://github.com/voidmeld/execute/blob/main/docs/AGENTIC-STANDARD.md) to every instruction file.
+Run `lute run tools/check-agentic.luau` after editing one.
+
 Consumers own configuration, content, authority and native operations.
 
 Find the affected area in [the API](docs/api.md), then read its linked specification and current consumers.
@@ -30,7 +33,7 @@ the demo and persistence scenarios are in the Gate manifest.
 - Change a contract with its consumers. Preserve ownership, refusal meanings and stored schemas.
 - Inspect runtime, dynamic, CLI and test consumers before removing a public surface.
 - Keep one current contract in `docs/api.md`. Its generated appendix supplies declarations only.
-- Return actual committed readbacks. Preserve receipts after uncertain writes. Do not report uncertainty as success.
+- Follow the [host operation rules](docs/api.md#host-operations) for committed readbacks and receipts after uncertain writes.
 
 ## Check your change
 
