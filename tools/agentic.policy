@@ -1,6 +1,14 @@
 root AGENTS.md
 budget 4096
 skill .agents/skills/play/SKILL.md
+doc CONTRIBUTING.md
+doc README.md
+doc docs/adoption.md
+doc docs/api.md
+doc docs/architecture.md
+doc docs/quickstart.md
+doc docs/spine.md
+doc docs/validation.md
 target CONTRIBUTING.md
 target docs/adoption.md
 target docs/api.md
@@ -10,7 +18,6 @@ target docs/spine.md
 target docs/validation.md
 target tools/check-agentic.luau
 target tools/gate.luau
-doc CONTRIBUTING.md
 target src/core/threat/table.luau
 target src/core/threat/table.verify.luau
 target tools/agentic.policy

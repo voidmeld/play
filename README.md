@@ -2,9 +2,9 @@
 
 Reusable MMORPG game systems for Roblox, written in strict Luau.
 
-Play is the gameplay layer under a persistent-world game: quests, inventory and equipment,
-loot, trade, mail, an auction market, a bank, guilds and parties, NPC dialogue, stats, levels and talents,
-professions and crafting, threat and targeting, enemy leash, aggro and respawn, combat effects, chat, the world map,
+Play is the gameplay layer under a persistent-world game. It covers quests, inventory and equipment,
+loot, trade, mail, an auction market, a bank, guilds and parties, NPC dialogue, stats, levels and talents.
+It also covers professions and crafting, threat and targeting, enemy leash, aggro and respawn, combat effects, chat, the world map,
 and the persistence that keeps all of it safe across servers. Every rule is a pure Luau
 function with no engine dependency, so it runs and is tested without Roblox Studio.
 A matching set of Roblox adapters binds those rules to DataStores, remotes, characters
@@ -50,10 +50,10 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 
 Every family lives at `src/core/<family>` and exports an `API` type with its components.
 
-The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine: DataStore
+The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine. It covers DataStore
 sessions and profile transfer, remote events, character admission, character creation with its account repository, character deletion and restore, the roster lobby, travel placement,
-movement intake and sending, equipment rigs, input profiles and bindings, thumbstick,
-target selection, [camera framing for multiple subjects](src/roblox/camera.luau) and melee encounters, [hit pause and flash](src/roblox/hit-pause.luau), screen labels, cue playback, chat, party and social hosts, party runs through group instances, trade with its
+movement intake and sending, equipment rigs, input profiles and bindings, thumbstick.
+It also covers target selection, [camera framing for multiple subjects](src/roblox/camera.luau) and melee encounters, [hit pause and flash](src/roblox/hit-pause.luau), screen labels, cue playback, chat, party and social hosts, party runs through group instances. It also binds trade with its
 remote mount and viewer panel, mail with its inbox store and viewer panel,
 market settlement with its order book store, the personal bank with its viewer panel, and the guild bank with its store. See [host operations](docs/api.md#host-operations).
 

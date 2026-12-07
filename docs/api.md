@@ -52,7 +52,7 @@ Some transitions reuse unchanged state. Treat all borrowed inputs as read-only.
 An optional result or `nil, reason` is a refusal. Inspect all declared return values before installing state.
 Kernel result envelopes require `ok` before `value` or `reason`. Other response shapes remain operation-specific.
 Assertions reject invalid trusted configuration or impossible arithmetic. Do not catch them and invent a successful result.
-Decode untrusted input with the selected request or record projector. Static types do not admit remote data.
+Decode untrusted input with the selected request or record projector.
 Host failures retain uncertainty and recovery receipts. Never infer a committed write from a callback observation.
 
 ```luau
@@ -293,8 +293,8 @@ whose next value depends on the stored one, such as leases, admission slots or c
 Each call runs `change(current, now)` inside one atomic update. The change returns the next
 value, or nil and a refusal reason to cancel; only the final attempt's refusal counts, since
 the backend may rerun the callback against a newer snapshot. The optional clock is read on
-every attempt and must be finite and never move backwards across the transactor's calls;
-otherwise the attempt cancels with `clock_invalid`, so a write never carries an earlier time
+every attempt. It must be finite and never move backwards across the transactor's calls.
+Otherwise the attempt cancels with `clock_invalid`, so a write never carries an earlier time
 than one the same owner already committed. A refusal wins over the backend's reason; otherwise
 a backend refusal keeps its reason and a thrown or malformed reply refuses `store_failed`.
 Success requires the committed readback to equal the final attempt's value as data, else
@@ -387,10 +387,10 @@ Call `engagement.step(groups, policy)` with a dense ordered list. Supply side an
 Use `engagement.assignTargets(attackers, rivals, range, across, lateralWeight)` for individual target assignment. Supply dense rosters with unique member IDs, planar positions and optional current target IDs. Reach is exclusive. Reachable reciprocal or existing engagements receive priority up to the fair share per rival. Remaining attackers prefer nearer, less crowded rivals, with an optional lateral distance penalty. Results map attacker IDs to rival IDs and omit attackers outside reach. Inputs retain their order.
 
 
-Keep hostile actors fair and predictable: how far a spawn notices a player by level difference, how long it
-warns before it attacks, when a chase breaks off and the enemy walks home, when a defeated spawn returns and how
-long it spares the player who just cleared it. These are the rules players test first in any open world, and the
-ones that are easiest to get subtly wrong: an enemy that can be dragged across the map, one that never gives up on
+Keep hostile actors fair and predictable. The rules cover how far a spawn notices a player by level difference, how long it
+warns before it attacks. They cover when a chase breaks off and the enemy walks home, when a defeated spawn returns. They also cover how
+long it spares the player who just cleared it. Players test these rules first in any open world.
+They are the easiest to get subtly wrong: an enemy that can be dragged across the map, one that never gives up on
 an unreachable ledge, or one that respawns on top of the player who killed it.
 
 The game supplies every tuning value and every content lookup. Play owns the arithmetic and the order of checks,
@@ -707,17 +707,17 @@ Cast retry windows remain a separate [cast](api.md#cast) concern.
 
 ### Hit resolution
 
-Every action game with levels and gear needs the same table of chances, and players notice the moment it is
+Every action game with levels and gear needs the same table of chances. Players notice the moment it is
 unfair or inconsistent: a miss chance that ignores level gaps, crits that differ between server and replay,
 a block that sometimes runs before a dodge. `hits` owns that arithmetic and its order of checks so the
 authoritative simulation, client previews, balance tools and tests share one definition.
 
 `Config` sets the `Miss` curve (`base` chance, `perLevelAbove` for each level the defender leads,
-`perSkillBelowCap` for each weapon skill point short of the cap, and a `max` ceiling), the `Skill` progression
-(`perLevel` cap growth, `upFloor` minimum gain chance below the cap, and `favoredGap` that lifts a favored
-weapon to within that many points of its cap), the `Crit` base `chance` and a multiplier for each damage kind
-the game names (for example physical and spell), the `blockFraction` of damage a block lets through, the
-`flatMiss` chance for attackers that have no weapon skill, and an optional keyed `Roll`.
+`perSkillBelowCap` for each weapon skill point short of the cap, and a `max` ceiling), and the `Skill` progression.
+`Skill` takes `perLevel` cap growth, `upFloor` minimum gain chance below the cap, and `favoredGap` that lifts a favored
+weapon to within that many points of its cap. `Config` also sets the `Crit` base `chance` and a multiplier for each damage kind
+the game names (for example physical and spell), and the `blockFraction` of damage a block lets through.
+It also sets the `flatMiss` chance for attackers that have no weapon skill, and an optional keyed `Roll`.
 
 A `Roll` receives a `Stream` (`miss`, `crit`, `skill`, `avoid`, `block` or `flat`) and the caller's key, and
 returns a number in `[0, 1)`. The default hashes the stream and key with `hash`, so the same attack key always
@@ -906,7 +906,7 @@ must be within and the share of health a revive restores. `ReviveClaim` is one r
 `ReviveRefusal` its ordered refusals, `ReviveAlly` a party member view and `ReviveWindow` an open wait tied to a
 defeat generation. `DebtConfig` sets the first level that pays experience debt and the slice of the level span
 it costs. `PlacesConfig` supplies authored recovery places per zone, an optional arrival hub per zone, forward
-posts per faction and the zone order; `PlacesOffer` is a recovery choice offered on the death screen and
+posts per faction and the zone order. `PlacesOffer` is a recovery choice offered on the death screen and
 `PlacesBeacon` a contested point whose holder unlocks a forward post.
 
 Types and configuration are exported from [src/core/death.luau](../src/core/death.luau).
@@ -1146,10 +1146,10 @@ Supply `policy.Policy`, pure extension projectors and identity/key/destination v
 
 `roster-selection.create(policy, accounts)` is the default `selection` port of the
 [roster lobby](#roblox-roster-lobby). `load` projects a settled account into frozen card lists for every realm in
-`policy.realms`, `select` admits only a frozen pick of a currently owned character at the projected revision
+`policy.realms`. `select` admits only a frozen pick of a currently owned character at the projected revision
 (refusing `revision_stale`, `intent_stale`, `character_unowned`, `aggregate_unsettled` and malformed or
-expanded intents), `revalidateSelected` confirms a frozen starter profile still matches the pick before
-departure, `opening` chooses the most recently played character or the create affordance, and `owned`
+expanded intents). `revalidateSelected` confirms a frozen starter profile still matches the pick before
+departure. `opening` chooses the most recently played character or the create affordance, and `owned`
 answers ownership for a settled account. It reads back only exact frozen states it could have produced.
 
 [Route admission](api.md#route-admission) covers configured destination bindings, request/held-session
@@ -1497,8 +1497,8 @@ Provide session exclusion, profile save lifetime, ordered stores and bounded shu
 ### State shape
 
 `LockState` identifies a lease owner/expiry. `session_lock.copy` decodes a lock read back from storage: a
-nonempty string owner and a finite expiry are kept, and any other shape decodes as unlocked with expiry zero,
-so a damaged lock lets the next session take over instead of holding the profile forever. Profile-session `State` tracks dirty/in-flight generations. Store queues retain per-key ordering and operation outcomes.
+nonempty string owner and a finite expiry are kept, and any other shape decodes as unlocked with expiry zero.
+A damaged lock lets the next session take over instead of holding the profile forever. Profile-session `State` tracks dirty/in-flight generations. Store queues retain per-key ordering and operation outcomes.
 
 Types and configuration are exported from [src/core/persistence.luau](../src/core/persistence.luau).
 
@@ -1702,10 +1702,11 @@ Exact signatures and returned operations are in the [signature appendix](#signat
 Supply curves, class/resource/admission policy, catalogs, numeric/time bounds and pure account/profile projectors. Standing-credit coordinates injected authority/readiness/write callbacks.
 
 Use `hearth_host.new` to run bind and hearth for live players over the configured `hearth` rules. Supply
-subject, session context, saved record and body readers, `admit` for item or character refusals, `travel` and
-`withTravel` to read and replace the saved travel value, `update` and `save` for the durable write, `observe` for
-the body's position, life and combat state, optional `restriction` for game refusals such as instance exits,
-optional `departsFrom` for zones that may hearth across zones, `anchor`, `place` and `depart` for arrival and
+the subject, session context, saved record and body readers, `admit` for item or character refusals, `travel` and
+`withTravel` to read and replace the saved travel value, and `update` and `save` for the durable write.
+Supply `observe` for
+the body's position, life and combat state, and optional `restriction` for game refusals such as instance exits,
+optional `departsFrom` for zones that may hearth across zones. Supply `anchor`, `place` and `depart` for arrival and
 cross-zone travel, `clock`, optional `resumes` to accept a rejoined lease, and optional `notify` for player notices.
 Each request runs once per subject at a time; a failed save rolls the travel value back and a thrown host operation
 reports `request_failed`. Call `resume` after a cross-zone arrival, `recover` when a departure must be undone and
@@ -1887,9 +1888,9 @@ The [executable fixture](../src/roblox/bank.verify.luau) binds real vault rules 
 profile commits. It checks receipt replay, forged subjects, distance, item admission, uncertain
 saves and rate-state release.
 The [hub fixture](../src/roblox/bank-hub.verify.luau) runs the panel over a profile store that can fail
-before or after its write and yield mid-save. It restarts the server between deposits and withdrawals, keeps the
-exact pending transfer through refused and ambiguous saves, refuses forged players, other bankers, distance and
-other places, reports a full bank and unbankable items, and fences tokens, pending transfers and replies against
+before or after its write and yield mid-save. It restarts the server between deposits and withdrawals and keeps the
+exact pending transfer through refused and ambiguous saves. It refuses forged players, other bankers, distance and
+other places, and reports a full bank and unbankable items, and fences tokens, pending transfers and replies against
 departures, other characters and replacement sessions.
 
 ### Invariants
@@ -2049,7 +2050,7 @@ The key functions own store keys and scoping; a nil or throwing key refuses as `
 
 `authority({ repository, now, identity, approveName })` returns `submit` and `lookup`. `submit(userId, request)`
 takes `{ name, realmId, peopleId, classId, appearancePresetId }`, normalizes the name with `catalog.name` or the
-policy, checks `catalog.offered` and `approveName` before any write, then takes the account lease, prepares the
+policy, and checks `catalog.offered` and `approveName` before any write. It then takes the account lease, prepares the
 transaction, claims the name, prepares the profile, commits the roster entry, releases the lease and clears the
 terminal state. Before the roster commit any refusal rolls back the name and the lease; after it the creation only
 moves forward. A later `submit` of the same request resumes a stranded creation under its stored operation,
@@ -2070,8 +2071,8 @@ lute run tools/gate.luau --file src/roblox/character-creation.verify.luau
 The [executable fixture](../src/roblox/character-creation.verify.luau) runs the authority over the neutral
 [account fixture](../tools/fixtures/character-accounts.luau), whose repository is this host over one faulting
 in-memory store; the character deletion spec drives the same repository. It traces every account write, refuses
-before each phase and rolls back after each one, loses the reply of every committed write, takes over a lapsed
-lease, replaces orphaned name claims, fills a roster to its cap, refuses a conflicting pending request, contains
+before each phase and rolls back after each one, and loses the reply of every committed write. It takes over a lapsed
+lease, replaces orphaned name claims, fills a roster to its cap and refuses a conflicting pending request. It contains
 throwing collaborators and checks the repository's replay, collision, lease and extension-preserving swap rules.
 
 ### Invariants
@@ -2138,7 +2139,7 @@ lute run tools/gate.luau --file src/roblox/character-profile-admission.verify.lu
 The [executable fixture](../src/roblox/character-profile-admission.verify.luau) commits characters through the
 neutral [account fixture](../tools/fixtures/character-accounts.luau), whose profile ports describe a small
 versioned profile with a session lock. It traces every port call through the refusals before the lease, the lease
-matrix, release-once after each post-lease failure, collisions, floors, unknown fields and seed drift, then runs
+matrix, release-once after each post-lease failure, collisions, floors, unknown fields and seed drift. It then runs
 the store binding through renewal, live-holder takeover, departure fence replay, read failure and a concurrent
 create winner.
 
@@ -2195,9 +2196,9 @@ lute run tools/gate.luau --file src/roblox/character-deletion.verify.luau
 
 The [executable fixture](../src/roblox/character-deletion.verify.luau) runs the authority over a neutral
 in-memory account repository and a faulting atomic store. It traces every account write, strands the deletion
-after each write with and without a refused retirement, loses the reply of each committed write, rolls back
-refused removals and unwritable tombstones, takes over a lapsed lease, restores inside the window with the exact
-card, profile and receipt, refuses a reclaimed name, purges past the window, hides sealed deletions and checks
+after each write with and without a refused retirement, and loses the reply of each committed write. It rolls back
+refused removals and unwritable tombstones, takes over a lapsed lease and restores inside the window with the exact
+card, profile and receipt. It refuses a reclaimed name, purges past the window, hides sealed deletions and checks
 the ledger's ordering, replay, conflict and eviction rules.
 
 ### Invariants
@@ -2272,7 +2273,7 @@ lute run tools/gate.luau --file src/roblox/roster-lobby.verify.luau
 The [executable fixture](../src/roblox/roster-lobby.verify.luau) commits characters through the neutral
 [account fixture](../tools/fixtures/character-accounts.luau) and routes them with a small identity routing policy.
 It traces holdings through admission, receipt failures (including a retry from inside the refusal, a session that
-cannot release and a visit that ends mid-publication), departure, profile saves that fail, a player who vanishes
+cannot release and a visit that ends mid-publication), and departure. It also traces profile saves that fail, a player who vanishes
 mid-flight, carrier expiry, teleport failures, reservations, creation refusals and resume, deletion publication and
 direct launch channels.
 
@@ -2356,7 +2357,7 @@ succession, seat replacement, restore after a server move and retirement. Import
 [roblox/party-run](../src/roblox/party-run.luau). `ledger(config)` keeps the accepted rosters and run states over
 the [run](#quest) core; `journey(config)` coordinates the party around one ledger and tells the game whom to move,
 where and why. Your game supplies the admission rules, the readiness and projection shapes, the reward settlement
-and the native moves; the journey is generic over the member record, the seat row, the readiness, the projection,
+and the native moves. The journey is generic over the member record, the seat row, the readiness, the projection,
 the per-run extension, the acceptance and the accepted member.
 
 ### State shape
@@ -2379,8 +2380,8 @@ replacement. Nothing is persisted by the journey; `restore` rebuilds a run from 
 - `journey(config)` takes the ledger, `returnId`, `recoveryWindowSec`, `instanced`, the ordered `phaseIds`, a
   `runPrefix`, and ports for the party projection, member records, seat accessors, readiness, saved rows,
   admission, replacement members, projection, publishing, recovery moves and the clock. Optional hooks:
-  `replacementSafe` and `commitReplacement` gate and persist a seat replacement, `beforeComplete` holds a phase
-  until your settlement is durable, `completed` runs once when the last phase completes and `pending` keeps a
+  `replacementSafe` and `commitReplacement` gate and persist a seat replacement. `beforeComplete` holds a phase
+  until your settlement is durable. `completed` runs once when the last phase completes and `pending` keeps a
   finished run from retiring while your settlement still owes something.
 - `start` admits the party leader's party through `admit`, refuses when any member already runs
   (`run_already_active`, `party_member_run_active`) and publishes the refusal to the requester. `readiness`
@@ -2406,7 +2407,7 @@ lute run tools/gate.luau --file src/roblox/party-run.verify.luau
 
 The [executable fixture](../src/roblox/party-run.verify.luau) runs a neutral three-phase delve over the actual run
 core. It accepts and replays rosters, restores and retires runs, admits and refuses parties, wipes, departs,
-passes leadership, lapses and rejoins seats, checks party membership, holds a phase for settlement, completes and
+passes leadership, lapses and rejoins seats and checks party membership. It holds a phase for settlement, completes and
 retires runs, replaces a lapsed seat with deferred events and restores a released run from saved rows. The
 [run](../src/core/quest/run.verify.luau) and [claims](../src/core/quest/claims.verify.luau) specs cover the core
 transitions and the reserved-server claim records beneath it.
@@ -2812,8 +2813,8 @@ The [executable fixture](../src/roblox/guild-bank.verify.luau) composes actual b
 ledger rules with neutral accounts. It checks deposits/claims, replay, member limits, lost replies,
 callback retries, missing callbacks and missing bank readback.
 The [durability fixture](../src/roblox/guild-bank-durability.verify.luau) mounts the host on a
-`bankLedger` over a faulting store. It restarts the server between deposit and withdrawal, loses
-withdrawal acknowledgements and deposit replies, races members for the last stock, rereads
+`bankLedger` over a faulting store. It restarts the server between deposit and withdrawal and loses
+withdrawal acknowledgements and deposit replies. It races members for the last stock, rereads
 membership before every move, expires a departed member's receipt and settles a former guild's
 receipt once, checking that every unit is in a bag, a hold, the stock or an unclaimed receipt.
 
@@ -3155,19 +3156,19 @@ a replay of the same request, and refuses a changed replay as `request_conflict`
 key must be the `envelopeKey` prefix followed by the id. Invalid dependencies return `dependencies_invalid`.
 
 `hub(dependencies)` creates the service over `HubDependencies.inbox` and returns a `Hub`.
-`projection(userId)` binds the viewer's current session and returns a `HubView`: availability,
+`projection(userId)` binds the viewer's current session and returns a `HubView`. It holds availability,
 `HubRow`s for the viewer's character, the used index count against `maxEntries`, the latest
-`HubReply`, coin and tradeable stacks (capped by the optional `unboundCount`), a fresh `requestId`
+`HubReply`, and coin and tradeable stacks (capped by the optional `unboundCount`). It also holds a fresh `requestId`
 from `newId` and the recipients found by the last lookup. The first projection after a session change
 reloads the inbox. Loading admits the viewer, re-reserves an envelope found only in the index (or
-cancels it when the recipient's index is full), recovers each entry, and lists what is still open:
+cancels it when the recipient's index is full) and recovers each entry. It lists what is still open:
 mail in transit or being decided, and expired mail for its sender only. A row reports `canClaim` for
-the recipient before expiry, `canReclaim` for the sender of expired mail, `stored` once the
+the recipient before expiry and `canReclaim` for the sender of expired mail. It also reports `stored` once the
 `returnWindowSec` after expiry or return has passed, whole `daysLeft`, a subject from the first item
 label or `coinSubject`, and character names from `characterName` or `unknownName`.
 
 `intent(player, request)` decodes the subject, requires the viewer's current session and its own
-player from `playerFor`, enforces the configured rate window, and accepts exactly these shapes:
+player from `playerFor`, and enforces the configured rate window. It accepts exactly these shapes.
 `{ kind = "send", requestId, recipientId, recipientCharacterId, attachments }`,
 `{ kind = "lookup", characterName }` (through the optional `recipients` resolver),
 `{ kind = "refresh" }`, and `{ kind = "claim" | "return" | "retry", id }`. A retry recovers only mail the
@@ -3191,7 +3192,7 @@ expiry. It shows an inbox cap and expired mail held for its sender after the ret
 retries a terminal cleanup save without a second refund and refuses an attachment bound after the
 inbox reservation.
 The [hub fixture](../src/roblox/mail-hub.verify.luau) runs the panel over a real `inbox` store.
-It stops the process at every send and claim write and recovers through a fresh hub, replaces the
+It stops the process at every send and claim write and recovers through a fresh hub. It replaces the
 sender's session during a read or the hold, suspends a claim while the recipient returns the mail,
 hides mail for another character on the same account, and holds the index cap and request conflicts.
 
@@ -4730,8 +4731,8 @@ with `lute run tools/gate.luau --file src/core/social/sharing.verify.luau`.
 
 ## stats
 
-Turn a character's level, worn gear and active effects into the numbers combat and the character sheet read:
-effective stats after level-tier caps, maximum health, armor mitigation, configured derived values such as attack
+Turn a character's level, worn gear and active effects into the numbers combat and the character sheet read.
+These are effective stats after level-tier caps, maximum health, armor mitigation, configured derived values such as attack
 or spell power, and gated defensive chances such as dodge or block.
 
 The game names its stats, its equipment slot rule and every coefficient. Play owns the pipeline: base, gear and
@@ -4741,10 +4742,10 @@ two never disagree.
 
 ### State shape
 
-`SheetConfig` lists the stat `keys`, a `slotAccepts(slot, category)` rule for which item categories count in which
-equipment slot, a `SheetTier` (levels per tier, per-tier `soft` and `hard` caps, and the value `overSoft` kept past
-a soft cap), a `SheetHealth` (base, per level and an optional stat that adds whole health), a `SheetArmor` (the
-armor stat and the mitigation constant), and optional `values` and `chances` formulas. Optional `base` and
+`SheetConfig` lists the stat `keys` and a `slotAccepts(slot, category)` rule for which item categories count in which
+equipment slot. It lists a `SheetTier` (levels per tier, per-tier `soft` and `hard` caps, and the value `overSoft` kept past
+a soft cap). It lists a `SheetHealth` (base, per level and an optional stat that adds whole health), and a `SheetArmor` (the
+armor stat and the mitigation constant). It also lists optional `values` and `chances` formulas. Optional `base` and
 `effects` resolvers supply per-level or per-subject stats such as class attributes or active buffs.
 `chanceInputs(subject, effective, resolve)` returns a `SheetChanceInputs` row per allowed chance; a chance it omits
 is zero, so the game decides when a weapon may parry or a shield may block.

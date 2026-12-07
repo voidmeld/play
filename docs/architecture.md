@@ -130,9 +130,9 @@ Build gaps only when a consumer needs them, by moving and generalising code from
 
 ## Completeness bar (per system)
 
-A system ships only with: validated policy with defaults; pure rules; persistence codec and
-migration hook when it stores state; recovery path when it holds value; a roblox adapter; a
-verification host; a guide with a runnable example; specs covering adversarial input, concurrency
+A system ships only with validated policy with defaults, pure rules, and a persistence codec and
+migration hook when it stores state. It also needs a recovery path when it holds value, a roblox adapter, a
+verification host, a guide with a runnable example, and specs covering adversarial input, concurrency
 and crash recovery. Two consumers (a game plus the verification fixture) must use the same public API.
 
 ## Migration order
