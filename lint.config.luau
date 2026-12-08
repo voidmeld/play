@@ -11,8 +11,8 @@ return {
 				"tools/lint-rules/global_table_usage.luau",
 				"tools/lint-rules/type_check_inside_call.luau",
 				"tools/lint-rules/bad_string_escape.luau",
-				".lpm/verify@049ace64ba0a002f0cdabdbcf1d8cd564967aa18/src/checks/lint-rules/type_boundaries.luau",
-				".lpm/verify@049ace64ba0a002f0cdabdbcf1d8cd564967aa18/src/checks/lint-rules/source_directives.luau",
+				".lpm/verify@1685fa877bc483f8f9a4164d41cfa94682abd15f/src/checks/lint-rules/type_boundaries.luau",
+				".lpm/verify@1685fa877bc483f8f9a4164d41cfa94682abd15f/src/checks/lint-rules/source_directives.luau",
 			},
 			ruleconfigs = {
 				source_directives = { ignores = { "pkg.lock.luau" } },
