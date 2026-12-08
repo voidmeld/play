@@ -58,7 +58,7 @@ local function new(saved: { [string]: unknown }?, startTime: number?)
 			return member
 		end
 		local loader = Lute.loader.new({ globals = place.globals })
-		local facet = loader.require(Packages.directory("facet") .. "/src")
+		local facet = loader.require(Packages.directory("facet"))
 		local types = assert(Value.raw(engine.datatypes))
 		types.typeof = Roblox.typeName
 		local ui = UI.mount(facet, runtime, types, playerGui, client)
