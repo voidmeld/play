@@ -467,7 +467,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 		admission = {
 			admit = admit,
 			leaseHeldSeconds = function(characterId: string): number?
-				local held = store.read(keys.lease(characterId))
+				local held = records.read(keys.lease(characterId))
 				local fields = if held.ok then Value.raw(held.value) else nil
 				local expiresAt = if fields ~= nil then fields.expiresAt else nil
 				return if type(expiresAt) == "number" then math.max(0, math.floor(expiresAt - clock())) else nil
