@@ -28,17 +28,17 @@ return {
 			verify = {
 				sourceKind = "github",
 				source = "https://github.com/voidmeld/verify",
-				rev = "1685fa877bc483f8f9a4164d41cfa94682abd15f",
+				rev = "f1d5f7686ba1d5fd6616d3e6338ceb0291526275",
 			},
 			compose = {
 				sourceKind = "github",
 				source = "https://github.com/voidmeld/compose",
-				rev = "a45a71b7ad5e661d873b8237c52ba2781898196e",
+				rev = "c688742b69cbece46f7bec3827e469f6b6ae443c",
 			},
 			facet = {
 				sourceKind = "github",
 				source = "https://github.com/josha/Facet",
-				rev = "c5b23ad0b2293e4b82a091fffa41b75f6135db8e",
+				rev = "b62533a2e2c89a461f5151822eb032767f6fb774",
 			},
 		},
 	},
