@@ -3,9 +3,6 @@
 local fs = require("@std/fs")
 local process = require("@std/process")
 
-local installed = process.run({ "lute", "pkg", "install", "--vendor" })
-assert(installed.ok, installed.stdout .. installed.stderr)
-
 local lock = fs.readFileToString("pkg.lock.luau")
 local Lute = require("@verify/src/lute")
 local Roblox = require("@verify/src/roblox")

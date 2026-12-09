@@ -19,7 +19,8 @@ function Module.create<C>(actions: { Action<C> }, labels: { [string]: string }, 
 	for _, action in actions do
 		byId[action.id] = action
 	end
-	local Bindings = { actions = table.freeze(actions), GAMEPAD_GAPS = table.freeze({}), CHORD_MODIFIER = modifier }
+	local Bindings =
+		{ actions = table.freeze(table.clone(actions)), GAMEPAD_GAPS = table.freeze({}), CHORD_MODIFIER = modifier }
 	function Bindings.get(id: string): Action<C>
 		return assert(byId[id], "unknown input action " .. id)
 	end

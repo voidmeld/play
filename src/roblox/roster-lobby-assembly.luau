@@ -266,7 +266,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 		if lease.sessionId ~= arrival.sessionId or lease.acquisitionId ~= arrival.acquisitionId then
 			return false
 		end
-		local saved = store.read(profileKey)
+		local saved = records.read(profileKey)
 		if not saved.ok or not profiles.arrived(saved.value, userId, characterId, arrival.acquisitionId) then
 			return false
 		end

@@ -22,7 +22,7 @@ function Module.create(options: { radiusPx: number, deadZone: number, zoneWidth:
 		local dx = offset.x / radiusPx
 		local dy = -offset.y / radiusPx
 		local magnitude = math.sqrt(dx * dx + dy * dy)
-		if magnitude <= deadZone then
+		if magnitude <= deadZone or deadZone >= 1 then
 			return vec2(0, 0)
 		end
 		local clamped = math.min(magnitude, 1)

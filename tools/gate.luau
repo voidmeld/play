@@ -22,9 +22,17 @@ if #flags == 0 then
 	end
 end
 
-local installed = process.run({ "lute", "pkg", "install", "--vendor", "--locked" })
-if not installed.ok then
-	error(installed.stdout .. installed.stderr, 0)
+local Lock = require("../pkg.lock")
+local locked = Lock.devDependencies
+if
+	not fs.exists(".lpm/" .. locked.verify)
+	or not fs.exists(".lpm/" .. locked.compose)
+	or not fs.exists(".lpm/" .. locked.facet)
+then
+	local installed = process.run({ "lute", "pkg", "install", "--vendor", "--locked" })
+	if not installed.ok then
+		error(installed.stdout .. installed.stderr, 0)
+	end
 end
 
 local Gate = require("@verify/src/gate")
@@ -121,7 +129,13 @@ local producers: { Gate.ProducerDraft } = {
 local exitCode = Lute.gate.cli({
 	id = "play-gate",
 	producers = producers,
-	policy = { commandDeadlineSeconds = 900, deadlineSeconds = 3600 },
+	policy = {
+		commandDeadlineSeconds = 900,
+		deadlineSeconds = 3600,
+		deferrals = if process.env.CI == "true"
+			then { ["clean-clone"] = "CI already runs the gate in a fresh checkout of HEAD" }
+			else nil,
+	},
 }, flags, { usage = USAGE, options = { directory = DIRECTORY } })
 if exitCode ~= 0 then
 	process.exit(exitCode)
