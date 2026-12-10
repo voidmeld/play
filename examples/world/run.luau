@@ -1,7 +1,6 @@
 --!strict
 
 local fs = require("@std/fs")
-local process = require("@std/process")
 
 local lock = fs.readFileToString("pkg.lock.luau")
 local Lute = require("@verify/src/lute")
