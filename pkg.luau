@@ -3,7 +3,7 @@
 return {
 	package = {
 		name = "voidmeld/play",
-		version = "0.1.0",
+		version = "0.27.1",
 		files = {
 			"/src/**",
 			"/tools/fixtures/**",
@@ -28,17 +28,17 @@ return {
 			verify = {
 				sourceKind = "github",
 				source = "https://github.com/voidmeld/verify",
-				rev = "f1d5f7686ba1d5fd6616d3e6338ceb0291526275",
+				rev = "v0.10.0",
 			},
 			compose = {
 				sourceKind = "github",
 				source = "https://github.com/voidmeld/compose",
-				rev = "c688742b69cbece46f7bec3827e469f6b6ae443c",
+				rev = "v0.3.0",
 			},
 			facet = {
 				sourceKind = "github",
 				source = "https://github.com/josha/Facet",
-				rev = "b62533a2e2c89a461f5151822eb032767f6fb774",
+				rev = "v0.12.1",
 			},
 		},
 	},
