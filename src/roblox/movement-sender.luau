@@ -33,11 +33,12 @@ type Entry = {
 local MovementSender = {}
 local Value = require("../kernel/value")
 export type Connection = { read Disconnect: ((Connection) -> ())? }
+export type Subscription = Connection | (() -> ())
 export type Dependencies = {
 	clock: () -> number,
-	remote: { send: (Payload) -> boolean, connect: ((unknown) -> ()) -> Connection },
-	heartbeat: { connect: (() -> ()) -> Connection },
-	action: { connect: ((unknown) -> boolean) -> Connection, setEnabled: (boolean) -> boolean },
+	remote: { send: (Payload) -> boolean, connect: ((unknown) -> ()) -> Subscription },
+	heartbeat: { connect: (() -> ()) -> Subscription },
+	action: { connect: ((unknown) -> boolean) -> Subscription, setEnabled: (boolean) -> boolean },
 	motion: { resendDecision: (Planar, Planar, Planar, Planar?, number, number, number, number) -> (Planar, boolean) },
 	camera: { read: () -> unknown },
 	mark: (string) -> (),
@@ -115,16 +116,26 @@ local function readPlanar(raw: unknown): Planar
 	return { x = numberValue(row.x), z = numberValue(row.z) }
 end
 
-local function connection(value: Connection?): boolean
-	return type(value) == "table" and getmetatable(value) == nil and type(value.Disconnect) == "function"
+local function unsubscribe(value: Subscription?): (() -> ())?
+	if type(value) == "function" then
+		return value
+	end
+	if value == nil then
+		return nil
+	end
+	local ok, method = pcall(function()
+		return value.Disconnect
+	end)
+	if ok and type(method) == "function" then
+		return function()
+			method(value)
+		end
+	end
+	return nil
 end
 
-local function disconnect(value: Connection?): boolean
-	if value == nil or not connection(value) then
-		return false
-	end
-	local method = value.Disconnect
-	return method ~= nil and (pcall(method, value))
+local function disconnect(cleanup: (() -> ())?): boolean
+	return cleanup ~= nil and (pcall(cleanup))
 end
 
 local function validDependencies(raw: unknown): boolean
@@ -195,9 +206,9 @@ function MovementSender.start(dependencies: Dependencies): StartResult
 	})
 	local stopped = false
 	local stoppedResult: Stopped? = nil
-	local ackConnection: Connection? = nil
-	local heartbeatConnection: Connection? = nil
-	local actionConnection: Connection? = nil
+	local ackConnection: (() -> ())? = nil
+	local heartbeatConnection: (() -> ())? = nil
+	local actionConnection: (() -> ())? = nil
 	local active: Entry? = nil
 	local sequence = 0
 	local lastServerEpoch = 0
@@ -509,23 +520,26 @@ function MovementSender.start(dependencies: Dependencies): StartResult
 		return refusal("action_disable_invalid")
 	end
 	local ackOk, acquiredAck = pcall(ports.remote.connect, receive)
-	if not ackOk or not connection(acquiredAck) then
+	local cleanupAck = if ackOk then unsubscribe(acquiredAck) else nil
+	if cleanupAck == nil then
 		return refusal("ack_connection_invalid")
 	end
-	ackConnection = acquiredAck
+	ackConnection = cleanupAck
 	local heartbeatOk, acquiredHeartbeat = pcall(ports.heartbeat.connect, step)
-	if not heartbeatOk or not connection(acquiredHeartbeat) then
+	local cleanupHeartbeat = if heartbeatOk then unsubscribe(acquiredHeartbeat) else nil
+	if cleanupHeartbeat == nil then
 		disconnect(ackConnection)
 		return refusal("heartbeat_connection_invalid")
 	end
-	heartbeatConnection = acquiredHeartbeat
+	heartbeatConnection = cleanupHeartbeat
 	local actionOk, acquiredAction = pcall(ports.action.connect, sample)
-	if not actionOk or not connection(acquiredAction) then
+	local cleanupAction = if actionOk then unsubscribe(acquiredAction) else nil
+	if cleanupAction == nil then
 		disconnect(heartbeatConnection)
 		disconnect(ackConnection)
 		return refusal("action_connection_invalid")
 	end
-	actionConnection = acquiredAction
+	actionConnection = cleanupAction
 
 	local function activate(body: unknown): boolean
 		if stopped or body == nil or sequence >= MAX_SEQUENCE - 1 then

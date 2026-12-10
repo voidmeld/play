@@ -580,7 +580,10 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 			acquireLease = function(_userId: number, characterId: string, sessionId: string, acquisitionId: string)
 				local acquired = lease.acquire(characterId, sessionId, acquisitionId, clock(), leaseSeconds)
 				if not acquired.ok then
-					return { ok = false, reason = "lease_unavailable" }
+					return {
+						ok = false,
+						reason = if acquired.reason == "lease_held" then "lease_held" else "lease_unavailable",
+					}
 				end
 				return {
 					ok = true,

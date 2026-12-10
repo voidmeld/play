@@ -136,6 +136,7 @@ export type Config = {
 	read reportProjectionRefusal: (string, string) -> (),
 }
 export type Service = {
+	read projectionRefusals: () -> { ProjectionRefusal },
 	read party: Handle,
 	read partyInvite: (number, number) -> PartyResponse,
 	read partyAccept: (number) -> PartyResponse,
@@ -192,21 +193,32 @@ local function configure(config: Config): Host
 			strandedUserIds = stranded,
 		}
 	end
-	local PROJECTION_REFUSAL_LOG_MAX = config.maxProjectionRefusals
-	local projectionRefusals: { { accountId: string, reason: string } } = {}
+	local allRefusals: { ProjectionRefusal } = {}
+	local function append(log: { ProjectionRefusal }, refusal: ProjectionRefusal)
+		table.insert(log, refusal)
+		if #log > config.maxProjectionRefusals then
+			table.remove(log, 1)
+		end
+	end
 
-	local function recordProjectionRefusal(accountId: string, reason: string?)
-		if reason == nil then
-			return
+	local function copyRefusals(log: { ProjectionRefusal }): { ProjectionRefusal }
+		local copy = {}
+		for _, entry in log do
+			table.insert(copy, table.clone(entry))
 		end
-		table.insert(projectionRefusals, { accountId = accountId, reason = reason })
-		if #projectionRefusals > PROJECTION_REFUSAL_LOG_MAX then
-			table.remove(projectionRefusals, 1)
-		end
-		config.reportProjectionRefusal(accountId, reason)
+		return copy
 	end
 
 	local function create(deps: Dependencies, partySource: PartyHandle): Service
+		local refusals: { ProjectionRefusal } = {}
+		local function recordProjectionRefusal(accountId: string, reason: string?)
+			if reason then
+				local refusal = { accountId = accountId, reason = reason }
+				append(refusals, refusal)
+				append(allRefusals, refusal)
+				config.reportProjectionRefusal(accountId, reason)
+			end
+		end
 		local partyMembers: { [string]: { [string]: boolean } } = {}
 		local pendingPartyByUser: { [number]: string } = {}
 		local pendingInviterByUser: { [number]: number } = {}
@@ -743,6 +755,9 @@ local function configure(config: Config): Host
 		end
 
 		return table.freeze({
+			projectionRefusals = function()
+				return copyRefusals(refusals)
+			end,
 			party = party,
 			partyInvite = partyInvite,
 			partyAccept = partyAccept,
@@ -808,7 +823,7 @@ local function configure(config: Config): Host
 	return table.freeze({
 		create = create,
 		projectionRefusals = function()
-			return table.clone(projectionRefusals)
+			return copyRefusals(allRefusals)
 		end,
 	})
 end

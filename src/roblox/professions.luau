@@ -884,7 +884,7 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 		if request == nil or request.context ~= context or request.id ~= rawId then
 			return result(player, "repair", false, "quote_changed", nil)
 		end
-		local outcome = deps.commit(context, "repair:" .. request.id, function(source: Profile): (Profile?, string?)
+		local outcome = commit(player, context, "repair:" .. request.id, function(source: Profile): (Profile?, string?)
 			if deps.context(player) ~= context or nearestGroup(player) ~= policy.repairGroup then
 				return nil, "seek_trainer"
 			end
@@ -1125,18 +1125,38 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 		if price == nil then
 			return result(player, "buy", false, "not_sold_here", nil)
 		end
-		if not deps.profiles.removeGold(context, price) then
-			return result(player, "buy", false, "cannot_afford", nil)
-		end
-		local stored = mutate(player, context, function(updated): boolean
-			return addToInventory(updated.inventory, itemId, 1, updated.bagItem)
-		end)
-		if not stored then
-			deps.profiles.addGold(context, price)
-			return result(player, "buy", false, "inventory_full", nil)
-		end
-		if stock ~= nil then
+		local cost: number = price
+		local receipt = trackReceipt()
+		if stock then
 			stock.remaining -= 1
+		end
+		local outcome = commit(player, context, receipt, function(source: Profile): (Profile?, string?)
+			if nearestGroup(player) ~= group then
+				return nil, "seek_trainer"
+			end
+			if source.gold < cost then
+				return nil, "cannot_afford"
+			end
+			local inventory = table.clone(source.inventory)
+			if not addToInventory(inventory, itemId, 1, source.bagItem) then
+				return nil, "inventory_full"
+			end
+			local updated: Profile = table.clone(source)
+			updated.gold = source.gold - cost
+			updated.inventory = inventory
+			return updated, nil
+		end)
+		if stock and (outcome.outcome == "rejected" or outcome.outcome == "replayed") then
+			stock.remaining += 1
+		end
+		if not outcome.ok then
+			return result(
+				player,
+				"buy",
+				false,
+				if outcome.outcome == "not_durable" then "not_saved" else outcome.reason,
+				nil
+			)
 		end
 		result(player, "buy", true, nil, { itemId = itemId, price = price })
 		local _, fresh = resolve(player)
@@ -1371,8 +1391,16 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 	end
 
 	function service.step()
-		for player, entry in active do
+		local work = table.clone(active)
+		local fishing = table.clone(lines)
+		for player, entry in work do
+			if active[player] ~= entry then
+				continue
+			end
 			local sample = sampleOf(player)
+			if active[player] ~= entry then
+				continue
+			end
 			if sample == nil then
 				endSession(player)
 			else
@@ -1392,8 +1420,14 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 				end
 			end
 		end
-		for player, entry in lines do
+		for player, entry in fishing do
+			if lines[player] ~= entry then
+				continue
+			end
 			local sample = sampleOf(player)
+			if lines[player] ~= entry then
+				continue
+			end
 			if sample == nil or not sample.alive or sample.inCombat then
 				cancelFishing(player)
 			else

@@ -557,6 +557,10 @@ return function(suite: Verify.Harness)
 			expect(profile.characterId):toBe(CHARACTER)
 			expect(leaseRow(world).expiresAt):toBe(190)
 			local revision = assert(admitted.lease).revision
+			local competing = table.clone(REQUEST)
+			competing.sessionId = "foreign"
+			competing.acquisitionId = "foreign"
+			expect(binding.admit(competing).reason):toBe("lease_held")
 			expect(binding.lease.acquire(CHARACTER, "foreign", "foreign", 10, 180).ok):toBe(false)
 			expect(binding.release(101, CHARACTER, "foreign", "foreign", revision)):toEqual({
 				ok = false,

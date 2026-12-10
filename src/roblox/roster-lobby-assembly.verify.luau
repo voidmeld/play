@@ -285,6 +285,19 @@ return function(suite: Verify.Harness)
 			expect(scene.world.scene.values["profile/" .. FIRST]):toBeNil()
 			expect(admitted(built, FIRST, "s2").reason):toBe("profile_read_failed")
 			expect(built.admission.leaseHeldSeconds(FIRST)):toBeNil()
+			local held = Accounts.leases.acquire(
+				scene.world.scene.store,
+				Accounts.leaseKey,
+				FIRST,
+				"s3",
+				"hold",
+				scene.clock.now,
+				27,
+				nil,
+				nil
+			)
+			expect(held.ok):toBe(true)
+			expect(built.admission.leaseHeldSeconds(FIRST)):toBe(27)
 		end)
 	end)
 
