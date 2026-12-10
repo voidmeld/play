@@ -295,17 +295,11 @@ return function(suite: Verify.Harness)
 					table.insert(observed.connections, "heartbeat")
 				end
 			end
+			local function releaseAck()
+				table.insert(observed.connections, "ack")
+			end
 			deps.remote.connect = function()
-				return setmetatable(
-					{},
-					{
-						__index = {
-							Disconnect = function()
-								table.insert(observed.connections, "ack")
-							end,
-						},
-					}
-				)
+				return setmetatable({}, { __index = { Disconnect = releaseAck } })
 			end
 			local sender = Sender.start(deps)
 			assert(sender.phase == "movement_sender_started")
