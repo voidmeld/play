@@ -3438,6 +3438,7 @@ Send client movement through an epoch handshake and acknowledgment ledger.
 
 ### State shape
 
+Each connect port may return an unsubscribe function or a connection with a `Disconnect` method. Cleanup runs once per acquired subscription.
 The connection retains body epoch, pending sequence samples, resend timing and held planar movement.
 
 Types and configuration are exported from [src/roblox/movement-sender.luau](../src/roblox/movement-sender.luau).
@@ -3446,7 +3447,7 @@ Types and configuration are exported from [src/roblox/movement-sender.luau](../s
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [movement-sender](../src/roblox/movement-sender.luau) | `start` | `Planar`, `Refused`, `Stopped`, `Started`, `StartResult`, `Payload`, `Connection`, `Dependencies` |
+| [movement-sender](../src/roblox/movement-sender.luau) | `start` | `Planar`, `Refused`, `Stopped`, `Started`, `StartResult`, `Payload`, `Connection`, `Subscription`, `Dependencies` |
 
 Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
 
@@ -4204,6 +4205,8 @@ commits only on confirm. Only the current pane's rows and global rows are return
 pending for that pane.
 
 ## roblox-social-party
+
+Each service exposes its bounded projection refusal history through `service.projectionRefusals()`. The configured host retains its bounded aggregate history for existing observers.
 
 Compose durable membership with invitation tracking, projections, reconnect/succession and rally admission.
 Import [roblox/social-party](../src/roblox/social-party.luau), call `configure(config)`, then
@@ -26621,14 +26624,20 @@ local Value = require("../kernel/value")
 export type Connection = { read Disconnect: ((Connection) -> ())? }
 ```
 
+### `roblox.movement-sender.Subscription`
+
+```luau
+export type Subscription = Connection | (() -> ())
+```
+
 ### `roblox.movement-sender.Dependencies`
 
 ```luau
 export type Dependencies = {
 	clock: () -> number,
-	remote: { send: (Payload) -> boolean, connect: ((unknown) -> ()) -> Connection },
-	heartbeat: { connect: (() -> ()) -> Connection },
-	action: { connect: ((unknown) -> boolean) -> Connection, setEnabled: (boolean) -> boolean },
+	remote: { send: (Payload) -> boolean, connect: ((unknown) -> ()) -> Subscription },
+	heartbeat: { connect: (() -> ()) -> Subscription },
+	action: { connect: ((unknown) -> boolean) -> Subscription, setEnabled: (boolean) -> boolean },
 	motion: { resendDecision: (Planar, Planar, Planar, Planar?, number, number, number, number) -> (Planar, boolean) },
 	camera: { read: () -> unknown },
 	mark: (string) -> (),
@@ -30619,6 +30628,7 @@ export type Config = {
 
 ```luau
 export type Service = {
+	read projectionRefusals: () -> { ProjectionRefusal },
 	read party: Handle,
 	read partyInvite: (number, number) -> PartyResponse,
 	read partyAccept: (number) -> PartyResponse,

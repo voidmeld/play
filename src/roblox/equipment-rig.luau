@@ -199,16 +199,20 @@ local function applyBatch<A, P, O>(
 			table.insert(failures, { application = application, reason = reason })
 			continue
 		end
-		local failure: string? = nil
-		host.run(owner, function()
+		local attached, failure = pcall(host.run, owner, function(): string?
 			for _, piece in pieces do
 				host.assertCurrent()
-				failure = host.attach(application, piece)
-				if failure ~= nil then
-					break
+				local reason = host.attach(application, piece)
+				if reason ~= nil then
+					return reason
 				end
 			end
+			return nil
 		end)
+		if not attached then
+			host.dispose(owner)
+			error(failure, 0)
+		end
 		if failure == nil then
 			for _, piece in pieces do
 				state.accessoryOwners[piece] = owner

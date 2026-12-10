@@ -75,7 +75,7 @@ local function harness(option: Configuration?)
 			end,
 		}
 	end
-	local dependencies = {
+	local dependencies: Sender.Dependencies = {
 		clock = function(): number
 			if settings.clockThrows then
 				error("clock")
@@ -286,6 +286,32 @@ return function(suite: Verify.Harness)
 				acceptedCount = 2,
 			})
 			expect(table.find(observed.marks, "movement_acknowledged") ~= nil):toBe(true)
+		end)
+
+		it("releases function and method-backed subscriptions once", function()
+			local deps, observed = harness()
+			deps.heartbeat.connect = function()
+				return function()
+					table.insert(observed.connections, "heartbeat")
+				end
+			end
+			deps.remote.connect = function()
+				return setmetatable(
+					{},
+					{
+						__index = {
+							Disconnect = function()
+								table.insert(observed.connections, "ack")
+							end,
+						},
+					}
+				)
+			end
+			local sender = Sender.start(deps)
+			assert(sender.phase == "movement_sender_started")
+			expect(sender.stop().phase):toBe("movement_sender_stopped")
+			sender.stop()
+			expect(observed.connections):toEqual({ "action", "heartbeat", "ack" })
 		end)
 
 		it("compensates partial connection acquisition", function()

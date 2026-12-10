@@ -80,7 +80,7 @@ local function rig()
 			reports += 1
 		end,
 	})
-	local service = configured.create({
+	local deps: Social.Dependencies = {
 		projectPartyMembership = function(account: string, partyId: string?): string?
 			if refused then
 				return "projection_failed"
@@ -123,8 +123,10 @@ local function rig()
 				},
 			}
 		end,
-	}, mounted.service)
+	}
+	local service = configured.create(deps, mounted.service)
 	return {
+		second = configured.create(deps, mounted.service),
 		service = service,
 		configured = configured,
 		membership = membership,
@@ -220,6 +222,8 @@ return function(suite: Verify.Harness)
 			scene.service.partyProjection(1)
 			expect(scene.reports() > 0):toBe(true)
 			expect(#scene.configured.projectionRefusals()):toBe(2)
+			expect(#scene.service.projectionRefusals()):toBe(2)
+			expect(#scene.second.projectionRefusals()):toBe(0)
 			local copy = scene.configured.projectionRefusals()
 			table.clear(copy)
 			expect(#scene.configured.projectionRefusals()):toBe(2)

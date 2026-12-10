@@ -15,12 +15,12 @@ export type Action<C> = {
 local Module = {}
 
 function Module.create<C>(actions: { Action<C> }, labels: { [string]: string }, modifier: string)
+	local snapshot = table.freeze(table.clone(actions))
 	local byId: { [string]: Action<C> } = {}
-	for _, action in actions do
+	for _, action in snapshot do
 		byId[action.id] = action
 	end
-	local Bindings =
-		{ actions = table.freeze(table.clone(actions)), GAMEPAD_GAPS = table.freeze({}), CHORD_MODIFIER = modifier }
+	local Bindings = { actions = snapshot, GAMEPAD_GAPS = table.freeze({}), CHORD_MODIFIER = modifier }
 	function Bindings.get(id: string): Action<C>
 		return assert(byId[id], "unknown input action " .. id)
 	end
@@ -72,7 +72,7 @@ function Module.create<C>(actions: { Action<C> }, labels: { [string]: string }, 
 	end
 	function Bindings.forContext(context: C): { Action<C> }
 		local out: { Action<C> } = {}
-		for _, action in actions do
+		for _, action in snapshot do
 			if action.context == context then
 				table.insert(out, action)
 			end

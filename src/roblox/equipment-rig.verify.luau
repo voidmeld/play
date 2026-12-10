@@ -141,7 +141,8 @@ return function(suite: Verify.Harness)
 			local state = { accessoryOwners = { oldA = ownerA, siblingA = ownerA, oldB = ownerB } }
 			local retiredOwners: { [Owner]: boolean } = {}
 			local retiredPieces: { [string]: boolean } = {}
-			local ops = ownership()
+			local ops, owners = ownership()
+			local staleDuringMake, stale = false, false
 			local host: Rig.BatchHost<string, string, Owner> = {
 				slot = function(application: string): string
 					return application
@@ -156,12 +157,17 @@ return function(suite: Verify.Harness)
 				run = ops.run,
 				dispose = ops.dispose,
 				make = function(application: string): ({ string }?, string?)
+					stale = staleDuringMake
 					return if application == "B" then nil else { "newA" }, if application == "B" then "refused" else nil
 				end,
 				attach = function(): string?
 					return nil
 				end,
-				assertCurrent = function() end,
+				assertCurrent = function()
+					if stale then
+						error("stale batch", 0)
+					end
+				end,
 				refused = function() end,
 			}
 			local applied, failures = Rig.applyBatch(
@@ -191,6 +197,11 @@ return function(suite: Verify.Harness)
 				{}
 			)
 			expect((next(reusedOwners))):toBeNil()
+			staleDuringMake = true
+			local ok, reason = pcall(Rig.applyBatch, host, state, { "A" }, {}, {}, {}, {}, {})
+			expect(ok):toBe(false)
+			expect(reason):toBe("stale batch")
+			expect(owners[#owners].disposed):toBe(true)
 		end)
 	end)
 end
