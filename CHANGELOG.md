@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Pin the Facet development dependency to `v0.13.1` so adopters can use the same Facet release with its vendored Compose license.
+
 - Pin the development dependencies to Verify `v0.11.0`, Compose `v0.3.2` and Facet `v0.13.0` so contributors can run the checks and examples against those releases with a locked install.
 
 - Add `roblox.hit-pause`: freeze the playing animation tracks of an attacker and a target for a per-class duration on a confirmed hit, merge overlapping freezes by extending the release and restore each previous speed only on tracks still playing, plus a short target flash that is skipped when one is already showing. Host operations supply the clock, frame step, tracks and highlight, so timing is deterministic. Melee contact reads clearly without touching simulation or input.
