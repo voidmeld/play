@@ -11,8 +11,8 @@ return {
 				"tools/lint-rules/global_table_usage.luau",
 				"tools/lint-rules/type_check_inside_call.luau",
 				"tools/lint-rules/bad_string_escape.luau",
-				".lpm/verify@v0.10.0/src/checks/lint-rules/type_boundaries.luau",
-				".lpm/verify@v0.10.0/src/checks/lint-rules/source_directives.luau",
+				".lpm/verify@v0.11.0/src/checks/lint-rules/type_boundaries.luau",
+				".lpm/verify@v0.11.0/src/checks/lint-rules/source_directives.luau",
 			},
 			ruleconfigs = {
 				source_directives = { ignores = { "pkg.lock.luau" } },
