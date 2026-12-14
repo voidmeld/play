@@ -12,7 +12,7 @@ assert(
 local path = Config.publicSurface.docs
 for _, entry in fs.listDirectory("src/core") do
 	if entry.type == "dir" and entry.name ~= "internal" then
-		local system = "src/core/" .. entry.name .. ".luau"
+		local system = "src/core/" .. entry.name .. "/init.luau"
 		assert(fs.exists(system), "missing system entry: " .. system)
 		assert(
 			string.find(fs.readFileToString(system), "export type API =", 1, true) ~= nil,
