@@ -2,7 +2,7 @@
 
 Reusable game systems for Roblox, written in strict Luau.
 
-Play is the gameplay layer under a persistent game of any genre. It covers quests, inventory and equipment,
+Play is the gameplay layer under a game of any genre. It covers quests, inventory and equipment,
 loot, trade, mail, an auction market, a bank, guilds and parties, NPC dialogue, stats, levels and talents.
 It also covers professions and crafting, threat and targeting, enemy leash, aggro and respawn, combat effects, chat, the world map,
 and the persistence that keeps all of it safe across servers. Every rule is a pure Luau
