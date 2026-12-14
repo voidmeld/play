@@ -1,0 +1,104 @@
+--!strict
+
+local Inbox = require("../../src/core/match/inbox")
+local Turns = require("../../src/core/match/turns")
+
+type Count = { total: number, turn: number?, winner: number? }
+type Row = { id: string, open: boolean, at: number, peer: number, revision: number }
+type Entry = { token: string, peer: number? }
+
+local DAY = 86400
+local law = Turns.rules { deadlines = { friend = 3 * DAY }, clockSkew = 5, maximumPlayers = 2 }
+local config: Inbox.Config<Row, Entry> = {
+	activeLimit = 20,
+	peerLimit = 2,
+	retainedLimit = 50,
+	open = function(row: Row): boolean
+		return row.open
+	end,
+	updatedAt = function(row: Row): number
+		return row.at
+	end,
+	rowPeer = function(row: Row): number?
+		return row.peer
+	end,
+	entryPeer = function(entry: Entry): number?
+		return entry.peer
+	end,
+	token = function(entry: Entry): string
+		return entry.token
+	end,
+	newer = function(current: Row, incoming: Row): boolean
+		return current.revision <= incoming.revision
+	end,
+}
+local lists = Inbox.rules(config)
+
+local inboxes: { [number]: Inbox.Inbox<Row, Entry> } = {}
+local function inboxOf(player: number): Inbox.Inbox<Row, Entry>
+	inboxes[player] = inboxes[player] or { ids = {}, rows = {}, pending = {} }
+	return inboxes[player]
+end
+
+local function project(record: Turns.Record<Count>, token: string?)
+	for seat, player in record.players do
+		lists.project(inboxOf(player), record.id, {
+			id = record.id,
+			open = record.state.winner == nil,
+			at = record.updatedAt,
+			peer = record.players[3 - seat],
+			revision = record.revision,
+		}, token)
+	end
+end
+
+local function create(id: string, players: { number }, now: number): Turns.Record<Count>
+	for seat, player in players do
+		assert(lists.reserve(inboxOf(player), id, { token = "create", peer = players[3 - seat] }) == nil)
+	end
+	local record = law.new(id, players, "friend", { total = 0, turn = 1 }, now)
+	project(record, "create")
+	return record
+end
+
+local function add(record: Turns.Record<Count>, player: number, request: Turns.Request, amount: number, now: number)
+	local admission = law.admit(record, player, request, now, record.state.turn, false)
+	if admission.status ~= "admitted" then
+		return record, admission
+	end
+	assert(amount >= 1 and amount <= 3)
+	local total = record.state.total + amount
+	local won = total >= 21
+	local state =
+		{ total = total, turn = if won then nil else 3 - admission.seat, winner = if won then admission.seat else nil }
+	local saved = law.commit(record, player, request, state, admission.at, won)
+	project(saved, request.id)
+	return saved, admission
+end
+
+local match = create("m1", { 11, 22 }, 0)
+match = add(match, 11, { id = "a", revision = 0, fingerprint = "3" }, 3, 60)
+local replay
+match, replay = add(match, 11, { id = "a", revision = 0, fingerprint = "3" }, 3, 61)
+assert(replay.status == "applied" and match.state.total == 3)
+local early
+match, early = add(match, 11, { id = "b", revision = 1, fingerprint = "2" }, 2, 62)
+assert(early.status == "refused" and early.reason == "TURN")
+match = add(match, 22, { id = "c", revision = 1, fingerprint = "3" }, 3, DAY)
+assert(match.state.total == 6 and match.deadline == 4 * DAY)
+
+local timedOut = law.expire(match, 4 * DAY, function(state: Count, seat: number): Count
+	return { total = state.total, turn = nil, winner = 3 - seat }
+end, match.state.turn)
+assert(timedOut.state.winner == 2 and timedOut.deadline == nil)
+project(timedOut, nil)
+
+local second = create("m2", { 11, 22 }, 5 * DAY)
+assert((lists.reserve(inboxOf(11), "m3", { token = "create", peer = 22 })) == nil)
+assert((lists.reserve(inboxOf(11), "m4", { token = "create", peer = 22 })) == "PEER_LIMIT")
+local order: { string } = {}
+for _, row in lists.ordered(inboxOf(11)) do
+	table.insert(order, row.id .. (if row.open then ":open" else ":over"))
+end
+assert(table.concat(order, ",") == "m2:open,m1:over", table.concat(order, ","))
+assert(inboxOf(11).pending.m3 ~= nil and second.revision == 0)
