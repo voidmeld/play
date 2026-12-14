@@ -1,8 +1,8 @@
 # Play
 
-Reusable MMORPG game systems for Roblox, written in strict Luau.
+Reusable game systems for Roblox, written in strict Luau.
 
-Play is the gameplay layer under a persistent-world game. It covers quests, inventory and equipment,
+Play is the gameplay layer under a persistent game of any genre. It covers quests, inventory and equipment,
 loot, trade, mail, an auction market, a bank, guilds and parties, NPC dialogue, stats, levels and talents.
 It also covers professions and crafting, threat and targeting, enemy leash, aggro and respawn, combat effects, chat, the world map,
 and the persistence that keeps all of it safe across servers. Every rule is a pure Luau
@@ -13,8 +13,8 @@ and input.
 Play has no content of its own: no quests, items, zones or classes. Your game supplies the
 data and the server authority; Play applies the rules and returns new state or a refusal.
 
-Start with the [persistent-world demo](docs/spine.md): one server, three client screens,
-saved characters, inventory, quests, combat, crafting, market, trade and chat.
+Start from a [genre example](docs/spine.md). The [MMORPG example](docs/examples/mmorpg.md) runs one server and three
+client screens with saved characters, inventory, quests, combat, crafting, market, trade and chat.
 The client UI uses Compose and Facet as example-only dependencies. Play's runtime stays UI independent.
 
 ```console
@@ -90,7 +90,7 @@ refusals of each call.
 | `src/kernel` | Shared values, results, codecs, leases and atomic store contracts. |
 | `src/core/<family>` | Configured rules and engine-independent coordinators. Each entry exports an `API` type and component aliases. |
 | `src/roblox/<adapter>` | Typed Roblox adapters over supplied operations. |
-| `examples/world` | Runnable server and three simulated clients with an optional Compose and Facet UI. |
+| `examples/world` | The MMORPG example: a runnable server and three simulated clients with an optional Compose and Facet UI. |
 | `tools/fixtures` | Deterministic fixtures for verification. Exclude this surface from shipped runtime trees. |
 
 Verification uses Verify's simulated Instances, signals and virtual scheduler.
@@ -128,9 +128,9 @@ The consumer skill installs at `.lpm/play@<commit>/.agents/skills/play/SKILL.md`
 
 | Task | Document |
 | --- | --- |
-| Run the server and client UI demo | [Persistent-world spine](docs/spine.md) |
+| Run the server and client UI demo | [MMORPG example](docs/examples/mmorpg.md) |
 | Run the first fixture | [Quickstart](docs/quickstart.md) |
-| Assemble a persistent world | [Reference world walkthrough](docs/spine.md) |
+| Assemble a game from an example | [Genre examples](docs/spine.md) |
 | Find public calls, returns and failures | [API reference](docs/api.md) |
 | Bind storage, clocks and native resources | [Host operations](docs/api.md#host-operations) |
 | Choose a reusable boundary and pin a consumer | [Adoption](docs/adoption.md) |

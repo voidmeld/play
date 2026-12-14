@@ -15,7 +15,7 @@
 9. Deletion over addition. Every change reports lines before and after, and merges remove duplication.
 10. One fact per doc.
 
-Play is a library of complete, reusable MMORPG systems that any Roblox game can adopt by
+Play is a library of complete, reusable game systems that any Roblox game can adopt by
 supplying content, policy and host operations. A system is complete when a game can adopt it
 without writing its own persistence, recovery, validation or replication glue.
 
@@ -85,7 +85,7 @@ Public API is namespaced: `Play.economy.trade`, `Play.social.party`. Each entry 
 | net | remote channels, rate limits, movement replication (intake and sender) |
 | client | camera, conversation camera, cue mixer and playback, screen labels, input bindings, contexts and profiles, thumbstick, target selection UI |
 
-## What any MMORPG needs, and where Play stands
+## MMORPG coverage: what an MMORPG needs, and where Play stands
 
 Have: present and reusable. Partial: exists but incomplete or split. Missing: absent.
 

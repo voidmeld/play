@@ -21,7 +21,7 @@ Consumers own configuration, content, authority and native operations.
 
 Find the affected area in [the API](docs/api.md), then read its linked specification and current consumers.
 Read only the next required contract. For a first use, follow the [quickstart](docs/quickstart.md).
-Then follow the [persistent-world assembly](docs/spine.md).
+Then follow a [genre example](docs/spine.md), such as the [MMORPG example](docs/examples/mmorpg.md).
 Run `lute run examples/world/run.luau` for its server and three simulated client screens;
 the demo and persistence scenarios are in the Gate manifest.
 

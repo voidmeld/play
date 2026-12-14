@@ -8,7 +8,7 @@ Play supplies typed state transitions, recovery protocols and host coordinators 
 | --- | --- |
 | [Validate stored values](docs/architecture.md) · [source](src/kernel/value.luau), [check](src/kernel/value.verify.luau) | `rg -n "function Value.record" src/kernel` |
 | [Bind native input](docs/api.md) · [source](src/roblox/input-contexts.luau), [check](src/roblox/input-contexts.verify.luau) | `rg -n "function Contexts.mount" src/roblox` |
-| [Assemble a world](docs/spine.md) · [source](examples/world/run.luau), [check](tools/gate.luau) | `ls examples/world` |
+| [Assemble a game from an example](docs/spine.md) · [MMORPG](docs/examples/mmorpg.md), [source](examples/world/run.luau), [check](tools/gate.luau) | `ls examples` |
 | Add or change a family · [API](docs/api.md), [architecture](docs/architecture.md), [example](src/core/threat/table.luau), [its specification](src/core/threat/table.verify.luau) | `ls src/core` |
 | Add or change an engine adapter · [host operations](docs/api.md#host-operations), [specifications](docs/validation.md) | `ls src/roblox` |
 | Adopt the library · [quickstart](docs/quickstart.md), [consumer skill](.agents/skills/play/SKILL.md), [task index](README.md) | `ls examples` |

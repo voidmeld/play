@@ -1,11 +1,11 @@
 ---
 name: play
-description: Use when adopting Play’s persistent-world systems or binding their Roblox adapters in a game. Excludes content authoring and changes to Play itself.
+description: Use when adopting Play’s reusable game systems or binding their Roblox adapters in a game. Excludes content authoring and changes to Play itself.
 ---
 
 # Use Play
 
-Play supplies the rules of a persistent-world game as pure, strict Luau. Your game supplies the content,
+Play supplies the rules of a persistent game, in any genre, as pure, strict Luau. Your game supplies the content,
 policy, saved schemas and server authority. Use this skill when a game calls a Play family or binds a
 Play adapter to the engine.
 
