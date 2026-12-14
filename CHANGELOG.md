@@ -5,6 +5,10 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `core.match.turns` for saved turn-based matches: request receipts so a retried turn applies once, revision and seat checks, clock-skew refusal and per-kind turn deadlines, over the game's own state. The game supplies its moves, whose turn it is and the timeout outcome.
+
+- Describe Play as reusable game systems with a genre index in `docs/spine.md`. The persistent-world walkthrough is now the MMORPG example in `docs/examples/mmorpg.md`, beside a real-time-strategy example.
+
 - Pin the development dependencies to Verify `v0.15.0`, Compose `v0.4.0` and Facet `v0.14.0` so contributors can run the checks and examples against the current releases with a locked install.
 
 - Pin the Facet development dependency to `v0.13.1` so adopters can use the same Facet release with its vendored Compose license.
