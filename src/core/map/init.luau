@@ -3,6 +3,7 @@
 local Coordinates = require("./map/coordinates")
 local Exploration = require("./map/exploration")
 local Geometry = require("./map/geometry")
+local GridPath = require("./map/grid-path")
 local Polyline = require("./map/polyline")
 local Renderer = require("./map/renderer")
 local Updates = require("./map/updates")
@@ -24,6 +25,10 @@ export type ExplorationTransition<K> = Exploration.Transition<K>
 export type ExplorationSystem<K> = Exploration.System<K>
 export type GeometryPanOffset = Geometry.PanOffset
 export type GeometryMarkerProjection = Geometry.MarkerProjection
+export type GridPathCell = GridPath.Cell
+export type GridPathPoint = GridPath.Point
+export type GridPathGrid = GridPath.Grid
+export type GridPathOptions = GridPath.Options
 export type PolylinePixelPoint = Polyline.PixelPoint
 export type RendererPreferredInput = Renderer.PreferredInput
 export type RendererSurface = Renderer.Surface
@@ -47,6 +52,7 @@ export type API = {
 	read coordinates: typeof(Coordinates),
 	read exploration: typeof(Exploration),
 	read geometry: typeof(Geometry),
+	read gridPath: typeof(GridPath),
 	read polyline: typeof(Polyline),
 	read renderer: typeof(Renderer),
 	read updates: typeof(Updates),
@@ -57,6 +63,7 @@ local api: API = {
 	coordinates = Coordinates,
 	exploration = Exploration,
 	geometry = Geometry,
+	gridPath = GridPath,
 	polyline = Polyline,
 	renderer = Renderer,
 	updates = Updates,
