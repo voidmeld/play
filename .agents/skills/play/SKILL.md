@@ -5,7 +5,7 @@ description: Use when adopting Play’s reusable game systems or binding their R
 
 # Use Play
 
-Play supplies the rules of a persistent game, in any genre, as pure, strict Luau. Your game supplies the content,
+Play supplies the rules of a game, in any genre, as pure, strict Luau. Your game supplies the content,
 policy, saved schemas and server authority. Use this skill when a game calls a Play family or binds a
 Play adapter to the engine.
 

@@ -17,7 +17,7 @@ cover patrols, routes, herds, guard rotations, caravans and skirmish engagements
 
 ## Pick families by need
 
-Most families serve any persistent game. A few exist for genres with
+Most families serve any game. A few exist for genres with
 real-time combat and roaming actors.
 
 | Need | Families |
