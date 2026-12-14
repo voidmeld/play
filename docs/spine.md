@@ -10,6 +10,7 @@ very different games.
 | Genre | What it shows | Walkthrough | Run it |
 | --- | --- | --- | --- |
 | MMORPG | One server and three clients with saved characters, quests, combat, loot, crafting, a market, trade and chat | [MMORPG example](examples/mmorpg.md) | `lute run examples/world/run.luau` |
+| Real-time strategy | Bounded orders, a per-player order rate limit, grid hotkeys and controller chords, a squad marching in formation and target assignment between two lines | [Real-time strategy example](examples/rts.md) | `lute run examples/rts/run.luau` |
 
 Smaller examples show one family at a time. The [actor group examples](api.md#compose-actor-groups)
 cover patrols, routes, herds, guard rotations, caravans and skirmish engagements.
