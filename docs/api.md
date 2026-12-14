@@ -27,6 +27,7 @@ The hand-written sections explain how to use those declarations.
 | Release, revive and recover after a defeat | [Death](#death) |
 | Talk to NPCs and route their choices | [Dialogue](#dialogue) |
 | Take turns in a saved match with retries and deadlines | [Match](#match) |
+| Choose a character's gait and time an action clip | [Motion](#motion) |
 | Derive stats, health, mitigation and combat chances from level and gear | [Stats](#stats) |
 | Divide rewards among nearby party members | [Party reward sharing](#party-reward-sharing) |
 | Select another area | [Area index](#area-index) |
@@ -1413,6 +1414,46 @@ This example exercises: reveals the configured boundary once without mutating pr
 
 A discovery presents once. Zones do not share mutable discoveries. Coordinates clamp to valid bounds; only tracked waypoints clamp to the viewport edge.
 A grid path starts at the start cell and ends at the goal cell, or is empty. It moves in eight directions and never cuts a diagonal past a closed corner. Its cost is the lowest available within the search budget, which defaults to every cell. A closed goal moves to the nearest open cell within `snap` rings, which default to none.
+
+## motion
+
+Choose a moving character's gait from its speed without flicker, and time an action's anticipation, contact and recovery onto an animation clip.
+
+### State shape
+
+`Settle` holds the gait shown, when it started and how long each other candidate has been seen since. `Timing` gives an action's phase lengths in seconds; `Marks` gives the clip positions of contact, optional recovery and the end.
+
+Types and configuration are exported from [src/core/motion/init.luau](../src/core/motion/init.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [action](../src/core/motion/action.luau) | `phase`, `position` | `Timing`, `Phase`, `Marks` |
+| [locomotion](../src/core/motion/locomotion.luau) | `classify`, `new`, `settle`, `step` | `Gait`, `Config`, `Settle` |
+
+Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
+
+### Required host operations
+
+Supply the character's speed and the time each frame, gaits in rising speed with the first one as rest, and any airborne state such as jump or fall as a `settle` candidate. For an action, supply the seconds since it started and, once the outcome is known, the seconds since then; a game whose simulation already decided the outcome passes the elapsed time. The game plays the clips on its own animator at the returned position and speed.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/core/motion/locomotion.verify.luau --name "holds a gait through a brief flicker and switches once the new gait settles"
+```
+
+The [executable specification](../src/core/motion/locomotion.verify.luau) supplies complete configured inputs, fake host
+operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
+
+This example exercises: holds a gait through a brief flicker and switches once the new gait settles.
+
+### Invariants
+
+A gait changes only after the new one is seen for the settle time, except a return to rest, which is immediate. When several candidates compete, the one seen longest wins, and a tie goes to the first name in order. An action waits in `hold` until its outcome is confirmed, then plays contact and recovery for their full lengths; a refused action plays recovery only. A held action stays in contact after recovery. During anticipation the clip reaches its contact mark exactly as anticipation ends, and the clip position never passes its end.
 
 ## market
 
@@ -13311,6 +13352,160 @@ expire = function expire<S>(
 ### `core.match.turns.seat`
 
 Exported value; see its declaration in [source](../src/core/match/turns.luau).
+
+## `core.motion.action`
+
+[Source](../src/core/motion/action.luau)
+
+### `core.motion.action.Timing`
+
+```luau
+export type Timing = { anticipation: number, contact: number, recovery: number, hold: boolean? }
+```
+
+### `core.motion.action.Phase`
+
+```luau
+export type Phase = "anticipation" | "hold" | "contact" | "recovery" | "done"
+```
+
+### `core.motion.action.Marks`
+
+```luau
+export type Marks = { contact: number, recovery: number?, ending: number }
+```
+
+### `core.motion.action.phase`
+
+```luau
+function phase(timing: Timing, elapsed: number, confirmed: number?, refused: boolean?): Phase
+```
+
+### `core.motion.action.position`
+
+```luau
+function position(timing: Timing, elapsed: number, marks: Marks): (number, number)
+```
+
+## `core.motion`
+
+[Source](../src/core/motion/init.luau)
+
+```luau
+local Action = require("./motion/action")
+```
+
+```luau
+local Locomotion = require("./motion/locomotion")
+```
+
+### `core.motion.ActionTiming`
+
+```luau
+export type ActionTiming = Action.Timing
+```
+
+### `core.motion.ActionPhase`
+
+```luau
+export type ActionPhase = Action.Phase
+```
+
+### `core.motion.ActionMarks`
+
+```luau
+export type ActionMarks = Action.Marks
+```
+
+### `core.motion.LocomotionGait`
+
+```luau
+export type LocomotionGait = Locomotion.Gait
+```
+
+### `core.motion.LocomotionConfig`
+
+```luau
+export type LocomotionConfig = Locomotion.Config
+```
+
+### `core.motion.LocomotionSettle`
+
+```luau
+export type LocomotionSettle = Locomotion.Settle
+```
+
+### `core.motion.API`
+
+```luau
+export type API = {
+	read action: typeof(Action),
+	read locomotion: typeof(Locomotion),
+}
+```
+
+### `core.motion.action`
+
+Exported value; see its declaration in [source](../src/core/motion/init.luau).
+
+### `core.motion.locomotion`
+
+Exported value; see its declaration in [source](../src/core/motion/init.luau).
+
+## `core.motion.locomotion`
+
+[Source](../src/core/motion/locomotion.luau)
+
+### `core.motion.locomotion.Gait`
+
+```luau
+export type Gait = { name: string, speed: number }
+```
+
+### `core.motion.locomotion.Config`
+
+```luau
+export type Config = { gaits: { Gait }, settle: number }
+```
+
+### `core.motion.locomotion.Settle`
+
+```luau
+export type Settle = { state: string?, since: number, last: number?, tally: { [string]: number } }
+```
+
+### `core.motion.locomotion.classify`
+
+```luau
+function classify(config: Config, speed: number): string
+```
+
+### `core.motion.locomotion.new`
+
+```luau
+function new(config: Config): Settle
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+state = nil
+since = 0
+last = nil
+tally = {}
+```
+
+### `core.motion.locomotion.settle`
+
+```luau
+function settle(config: Config, state: Settle, candidate: string, now: number): string
+```
+
+### `core.motion.locomotion.step`
+
+```luau
+function step(config: Config, state: Settle, speed: number, now: number): string
+```
 
 ## `core.net`
 
