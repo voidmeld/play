@@ -50,6 +50,7 @@ return table.freeze {
 	"src/core/market/conservation.verify.luau",
 	"src/core/market/goods.verify.luau",
 	"src/core/market/wallet.verify.luau",
+	"src/core/match/inbox.verify.luau",
 	"src/core/match/turns.verify.luau",
 	"src/core/net/payload.verify.luau",
 	"src/core/net/rate-limit.verify.luau",

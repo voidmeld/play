@@ -1318,11 +1318,13 @@ Malformed/executable records refuse. Accepted reads are detached. Attachments ca
 
 ## match
 
-Admit and commit turns in a saved match: idempotent request receipts, revision and seat checks, clock skew, and per-kind turn deadlines.
+Admit and commit turns in a saved match: idempotent request receipts, revision and seat checks, clock skew, and per-kind turn deadlines. Keep each player's list of saved matches within limits.
 
 ### State shape
 
 `Record<S>` holds the players, the match kind, a revision, creation and update times, an optional deadline, the game's own state `S` and a receipt per request. `Request` names a request id, the revision it was made against and a fingerprint of its intent.
+
+`Inbox<Row, Entry>` is one player's list: match ids in arrival order, the game's summary `Row` for each projected match, and a pending `Entry` for each match whose write is not yet projected. The game keeps its own row and entry shapes and reads them through `InboxConfig` accessors, so a stored list keeps its format.
 
 Types and configuration are exported from [src/core/match/init.luau](../src/core/match/init.luau).
 
@@ -1331,12 +1333,15 @@ Types and configuration are exported from [src/core/match/init.luau](../src/core
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [turns](../src/core/match/turns.luau) | `rules`, `seat`; the rules return `deadline`, `new`, `admit`, `commit`, `expire` | `Config`, `Record`, `Receipt`, `Request`, `Refusal`, `Admission` |
+| [inbox](../src/core/match/inbox.luau) | `rules`; the rules return `reserve`, `project`, `ordered` | `Config`, `Inbox`, `Refusal` |
 
 Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
 
 ### Required host operations
 
 The game supplies its rules, the seat whose turn it is, an intent fingerprint and the timeout outcome. Persist each committed record with a compare-and-swap on its revision through the [kernel store](#kernel-store), and read it back before reporting success.
+
+For the inbox, reserve the match in every player's list before writing it, write it, then project its summary with the request's token. A crash between the steps leaves a pending entry that the next read confirms or clears. `reserve` changes the list in place and returns a refusal (`PEER_LIMIT`, `ACTIVE_LIMIT` or `FULL`) or the id it evicted, so the game can drop data it keeps for that match.
 
 ### Runnable example
 
@@ -1353,6 +1358,8 @@ This example exercises: replays a retried request as applied and refuses a reuse
 ### Invariants
 
 A request id applies at most once; a retry with the same actor and fingerprint reports applied, and any other reuse refuses. A commit advances the revision by one and never moves time backwards. Only an overdue match with a seat to move expires, and the game decides its outcome.
+
+An inbox counts open matches and unprojected pending entries against its limits, and evicts only the oldest finished match that is neither pending nor pinned. A projection never replaces a newer row, and clears a pending entry only for its own token.
 
 ## map
 
@@ -13036,9 +13043,68 @@ projectLedger = function Wallet.projectLedger(userId: unknown, value: unknown): 
 ledgerOf = function Wallet.ledgerOf(stateValue: unknown): Ledger?
 ```
 
+## `core.match.inbox`
+
+[Source](../src/core/match/inbox.luau)
+
+### `core.match.inbox.Refusal`
+
+```luau
+export type Refusal = "PEER_LIMIT" | "ACTIVE_LIMIT" | "FULL"
+```
+
+### `core.match.inbox.Inbox`
+
+```luau
+export type Inbox<Row, Entry> = {
+	ids: { string },
+	rows: { [string]: Row },
+	pending: { [string]: Entry },
+}
+```
+
+### `core.match.inbox.Config`
+
+```luau
+export type Config<Row, Entry> = {
+	activeLimit: number,
+	peerLimit: number,
+	retainedLimit: number,
+	open: (row: Row) -> boolean,
+	updatedAt: (row: Row) -> number,
+	rowPeer: (row: Row) -> number?,
+	entryPeer: (entry: Entry) -> number?,
+	token: (entry: Entry) -> string,
+	newer: (current: Row, incoming: Row) -> boolean,
+}
+```
+
+### `core.match.inbox.rules`
+
+```luau
+function Inbox.rules<Row, Entry>(config: Config<Row, Entry>)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+reserve = function reserve(
+		inbox: Inbox<Row, Entry>,
+		id: string,
+		entry: Entry,
+		pinned: ((id: string) -> boolean)?
+	): (Refusal?, string?)
+project = function project(inbox: Inbox<Row, Entry>, id: string, row: Row, token: string?): boolean
+ordered = function ordered(inbox: Inbox<Row, Entry>): { Row }
+```
+
 ## `core.match`
 
 [Source](../src/core/match/init.luau)
+
+```luau
+local Inbox = require("./match/inbox")
+```
 
 ```luau
 local Turns = require("./match/turns")
@@ -13080,13 +13146,36 @@ export type TurnsRefusal = Turns.Refusal
 export type TurnsAdmission = Turns.Admission
 ```
 
+### `core.match.InboxConfig`
+
+```luau
+export type InboxConfig<Row, Entry> = Inbox.Config<Row, Entry>
+```
+
+### `core.match.Inbox`
+
+```luau
+export type Inbox<Row, Entry> = Inbox.Inbox<Row, Entry>
+```
+
+### `core.match.InboxRefusal`
+
+```luau
+export type InboxRefusal = Inbox.Refusal
+```
+
 ### `core.match.API`
 
 ```luau
 export type API = {
+	read inbox: typeof(Inbox),
 	read turns: typeof(Turns),
 }
 ```
+
+### `core.match.inbox`
+
+Exported value; see its declaration in [source](../src/core/match/init.luau).
 
 ### `core.match.turns`
 
