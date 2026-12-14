@@ -15,6 +15,7 @@ for _, path in
 		"examples/caravan/run.luau",
 		"examples/guard-patrol/run.luau",
 		"examples/skirmish/run.luau",
+		"examples/rts/run.luau",
 		"examples/world/run.luau",
 	}
 do
