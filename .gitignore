@@ -1,3 +1,5 @@
 .lute/
 .lpm/
-.claude/
+!/.claude/
+/.claude/*
+!/.claude/skills/

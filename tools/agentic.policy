@@ -1,6 +1,8 @@
 root AGENTS.md
 budget 4096
+cold CLAUDE.md
 skill .agents/skills/play/SKILL.md
+skill .claude/skills/play/SKILL.md
 doc CONTRIBUTING.md
 doc README.md
 doc docs/adoption.md
