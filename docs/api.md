@@ -9,7 +9,7 @@ The hand-written sections explain how to use those declarations.
 
 | Task | Reference |
 | --- | --- |
-| Assemble a server and client UI | [Persistent-world spine and runnable demo](spine.md), [presentation subscriptions](#presentation-subscriptions) |
+| Assemble a server and client UI | [Genre examples](spine.md) and the [MMORPG demo](examples/mmorpg.md), [presentation subscriptions](#presentation-subscriptions) |
 | Admit values and stored records | [Kernel value](#kernel-value), [codec](#kernel-codec) and [result](#kernel-result) |
 | Coordinate atomic writes and leases | [Kernel store](#kernel-store), [lease](#kernel-lease) and [persistence](#persistence) |
 | Bind clocks, storage and native effects | [Host operations](#host-operations) |
@@ -95,7 +95,7 @@ The [example client](../examples/world/roblox-client.luau) implements `subscribe
 replays its latest decoded response and returns an idempotent unsubscribe function. Client disposal
 disconnects transport and clears presentation listeners. The [example UI](../examples/world/ui.luau)
 subscribes into Compose cells and renders Facet controls. Those dependencies are example-only;
-another UI can subscribe to the same typed callback. The [spine](spine.md#subscribe-from-any-ui)
+another UI can subscribe to the same typed callback. The [MMORPG example](examples/mmorpg.md#subscribe-from-any-ui)
 shows the bridge and the one-command server/three-client simulation.
 
 ## kernel-event-log
