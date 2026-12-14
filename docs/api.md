@@ -414,7 +414,7 @@ whether the member can help, so it works over any actor record without copying i
 `RespawnConfig` sets the default `delayTicks` and the returning-player `graceSec`. A `RespawnGrace` names the
 spared `actorId` and its `remainingSec`.
 
-Types and configuration are exported from [src/core/actors.luau](../src/core/actors.luau).
+Types and configuration are exported from [src/core/actors/init.luau](../src/core/actors/init.luau).
 
 ### Operations
 
@@ -469,7 +469,7 @@ Move items between carried inventory and a vault with bounded receipt replay.
 
 `State = { items, receipts, receiptOrder }`; requests identify direction, item, count, banker and receipt.
 
-Types and configuration are exported from [src/core/bank.luau](../src/core/bank.luau).
+Types and configuration are exported from [src/core/bank/init.luau](../src/core/bank/init.luau).
 
 ### Operations
 
@@ -508,7 +508,7 @@ Queue a cast near its cooldown deadline and reject stale wakeups.
 
 `State<T> = { nextToken, queued? }`; queued entries retain payload, due time and a generation token. `Windows` holds independent deadlines.
 
-Types and configuration are exported from [src/core/cast.luau](../src/core/cast.luau).
+Types and configuration are exported from [src/core/cast/init.luau](../src/core/cast/init.luau).
 
 ### Operations
 
@@ -542,7 +542,7 @@ Window admission is inclusive. Only a matching due token is consumed. Refusals r
 ## character-leases
 
 Keep one character session authoritative across renewal, takeover, departure/arrival and deletion recovery.
-Import [core/identity](../src/core/identity.luau); it exports the component APIs and their types.
+Import [core/identity](../src/core/identity/init.luau); it exports the component APIs and their types.
 
 ### State shape
 
@@ -625,7 +625,7 @@ Coordinate death observations, recovery timers and cancellable body replacement.
 
 A `Host<P,C,O>` owns character generations and watches; `Observation<C>` carries current body/death observations.
 
-Types and configuration are exported from [src/core/character.luau](../src/core/character.luau).
+Types and configuration are exported from [src/core/character/init.luau](../src/core/character/init.luau).
 
 ### Operations
 
@@ -664,7 +664,7 @@ Project channel audiences, parse commands and budget senders.
 
 `Member` describes audience admission; `Bucket` and `Budget` track consumption; `Audience` and `Rule` describe channel scope.
 
-Types and configuration are exported from [src/core/chat.luau](../src/core/chat.luau).
+Types and configuration are exported from [src/core/chat/init.luau](../src/core/chat/init.luau).
 
 ### Operations
 
@@ -816,7 +816,7 @@ Apply diminishing control durations with fixed reset deadlines.
 
 `State` maps families to `Bucket` values; `Category` selects policy and `Result` returns the admitted duration and next state.
 
-Types and configuration are exported from [src/core/control.luau](../src/core/control.luau).
+Types and configuration are exported from [src/core/control/init.luau](../src/core/control/init.luau).
 
 ### Operations
 
@@ -855,7 +855,7 @@ Validate and project recipe definitions into immutable material requirements.
 
 `Recipe` contains material stacks and output; `Catalog` holds projected definitions under caller-provided source rules.
 
-Types and configuration are exported from [src/core/craft.luau](../src/core/craft.luau).
+Types and configuration are exported from [src/core/craft/init.luau](../src/core/craft/init.luau).
 
 ### Operations
 
@@ -910,7 +910,7 @@ it costs. `PlacesConfig` supplies authored recovery places per zone, an optional
 posts per faction and the zone order. `PlacesOffer` is a recovery choice offered on the death screen and
 `PlacesBeacon` a contested point whose holder unlocks a forward post.
 
-Types and configuration are exported from [src/core/death.luau](../src/core/death.luau).
+Types and configuration are exported from [src/core/death/init.luau](../src/core/death/init.luau).
 
 ### Operations
 
@@ -981,7 +981,7 @@ optional `changed` observer. `SessionSessions` is the coordinator. `SessionSelec
 `SessionChoice` (conversation, index, the offer at that index and the opening `SessionToken`) or a
 `SessionRefusal`. `ChoiceSender` deduplicates client choice sends.
 
-Types and configuration are exported from [src/core/dialogue.luau](../src/core/dialogue.luau).
+Types and configuration are exported from [src/core/dialogue/init.luau](../src/core/dialogue/init.luau).
 
 ### Operations
 
@@ -1032,7 +1032,7 @@ Advance timed effects, stacks, periodic deadlines and dispels.
 
 `Entry` holds source, stack count, duration/expiry and periodic timing. `Application` and `Refresh` describe requested updates.
 
-Types and configuration are exported from [src/core/effects.luau](../src/core/effects.luau).
+Types and configuration are exported from [src/core/effects/init.luau](../src/core/effects/init.luau).
 
 ### Operations
 
@@ -1071,7 +1071,7 @@ Resolve configured event schedules and track participation through reward-ticket
 
 `Catalog` contains configured events; schedule `Context` projects active effects; watch `State` tracks phase, work, participants and tickets.
 
-Types and configuration are exported from [src/core/events.luau](../src/core/events.luau).
+Types and configuration are exported from [src/core/events/init.luau](../src/core/events/init.luau).
 
 ### Operations
 
@@ -1118,7 +1118,7 @@ and domain fences remain in their record codecs.
 
 `Roster` holds stable character identities. Account snapshots hold profiles and receipts. Creation/deletion `State` records phase, revision and fence; leases record owner and expiry.
 
-Types and configuration are exported from [src/core/identity.luau](../src/core/identity.luau).
+Types and configuration are exported from [src/core/identity/init.luau](../src/core/identity/init.luau).
 
 ### Operations
 
@@ -1183,7 +1183,7 @@ Manage stack capacity, equipment exchanges and wear, plus replay-safe cargo cust
 Equipment `Wear` tracks accumulated use per equipped slot and per-copy wear lists in bag and bank.
 Equipment plans return new inventory/slot maps, displacement and refusal information without installing state.
 
-Types and configuration are exported from [src/core/inventory.luau](../src/core/inventory.luau).
+Types and configuration are exported from [src/core/inventory/init.luau](../src/core/inventory/init.luau).
 
 ### Operations
 
@@ -1245,7 +1245,7 @@ Draw configured loot and settle party need/greed/pass choices.
 
 Roll tables produce `Drop` values with receipt identity. A party `Decision` holds seats, choices, fixed deadline and saved `Result`.
 
-Types and configuration are exported from [src/core/loot.luau](../src/core/loot.luau).
+Types and configuration are exported from [src/core/loot/init.luau](../src/core/loot/init.luau).
 
 ### Operations
 
@@ -1285,7 +1285,7 @@ Manage attachment custody, claims, returns and uncertain-write recovery.
 
 `Envelope` contains phase, sender/recipient, attachments and receipts. `Pointer` indexes mailbox entries; `Account` holds coin and inventory.
 
-Types and configuration are exported from [src/core/mail.luau](../src/core/mail.luau).
+Types and configuration are exported from [src/core/mail/init.luau](../src/core/mail/init.luau).
 
 ### Operations
 
@@ -1324,7 +1324,7 @@ Admit and commit turns in a saved match: idempotent request receipts, revision a
 
 `Record<S>` holds the players, the match kind, a revision, creation and update times, an optional deadline, the game's own state `S` and a receipt per request. `Request` names a request id, the revision it was made against and a fingerprint of its intent.
 
-Types and configuration are exported from [src/core/match.luau](../src/core/match.luau).
+Types and configuration are exported from [src/core/match/init.luau](../src/core/match/init.luau).
 
 ### Operations
 
@@ -1362,7 +1362,7 @@ Track discoveries and project normalized world markers into a viewport.
 
 `ExploredState` stores discoveries by identity; bounds and points define coordinate conversion. Update `State` records sample/revision cadence; `Viewport` contains projected markers.
 
-Types and configuration are exported from [src/core/map.luau](../src/core/map.luau).
+Types and configuration are exported from [src/core/map/init.luau](../src/core/map/init.luau).
 
 ### Operations
 
@@ -1407,7 +1407,7 @@ Coordinate listings, fills, fees, wallet holds and economic conservation.
 
 Book `State` contains listings, operations and receipts. Wallet `State` retains pending holds/claims. Conservation `Totals` and `Audit` compare both sides.
 
-Types and configuration are exported from [src/core/market.luau](../src/core/market.luau).
+Types and configuration are exported from [src/core/market/init.luau](../src/core/market/init.luau).
 
 ### Operations
 
@@ -1449,7 +1449,7 @@ Apply token buckets independently to network senders.
 
 `Bucket` holds token/time state; `KeyedState` partitions buckets by sender identity.
 
-Types and configuration are exported from [src/core/net.luau](../src/core/net.luau).
+Types and configuration are exported from [src/core/net/init.luau](../src/core/net/init.luau).
 
 ### Operations
 
@@ -1497,7 +1497,7 @@ Advance work orders and realm patron payouts with durable claims.
 
 Work `State` holds orders, steps, phases and claims. Patron `State` holds order progress, calendar carry and payout history.
 
-Types and configuration are exported from [src/core/orders.luau](../src/core/orders.luau).
+Types and configuration are exported from [src/core/orders/init.luau](../src/core/orders/init.luau).
 
 ### Operations
 
@@ -1539,7 +1539,7 @@ Provide session exclusion, profile save lifetime, ordered stores and bounded shu
 nonempty string owner and a finite expiry are kept, and any other shape decodes as unlocked with expiry zero.
 A damaged lock lets the next session take over instead of holding the profile forever. Profile-session `State` tracks dirty/in-flight generations. Store queues retain per-key ordering and operation outcomes.
 
-Types and configuration are exported from [src/core/persistence.luau](../src/core/persistence.luau).
+Types and configuration are exported from [src/core/persistence/init.luau](../src/core/persistence/init.luau).
 
 ### Operations
 
@@ -1631,7 +1631,7 @@ Run skills, recipe transactions, harvesting, fishing and gathering sessions.
 
 Skill `State` holds learned professions/recipes. Crafting `Plan` captures reagents/output. Fishing `Line`, session `Session` and gathering `State` carry timing and claim identity.
 
-Types and configuration are exported from [src/core/professions.luau](../src/core/professions.luau).
+Types and configuration are exported from [src/core/professions/init.luau](../src/core/professions/init.luau).
 
 ### Operations
 
@@ -1679,7 +1679,7 @@ Compose levels, talents, recovery, bind and hearth, consumables, action bars, re
 
 Each component has its own saved shape: talent ranks/loadouts, consumable channels/buffs, death records, actionbar slots, event ledgers, seasonal tracks and settlement receipts.
 
-Types and configuration are exported from [src/core/progression.luau](../src/core/progression.luau).
+Types and configuration are exported from [src/core/progression/init.luau](../src/core/progression/init.luau).
 
 ### Operations
 
@@ -1788,7 +1788,7 @@ Index declarative objectives and coordinate saved journals, quest progress proje
 Journal `Record` holds an exact version, zone/character identity, quest status/step/count maps and semantic
 event receipt identities. Its parser copies admitted maps and applies configured bounds and vocabulary.
 
-Types and configuration are exported from [src/core/quest.luau](../src/core/quest.luau).
+Types and configuration are exported from [src/core/quest/init.luau](../src/core/quest/init.luau).
 
 ### Operations
 
@@ -4687,7 +4687,7 @@ Coordinate parties, fellowships, warbands, formation, shared banks, allies, note
 
 Each component exports its own `State`: membership/invites/transfers, formation consent/fee holds, bank receipts, ally history, note delivery and witnessed vows.
 
-Types and configuration are exported from [src/core/social.luau](../src/core/social.luau).
+Types and configuration are exported from [src/core/social/init.luau](../src/core/social/init.luau).
 
 ### Operations
 
@@ -4798,7 +4798,7 @@ A `SheetFormula` adds `base` and its `terms` in order, then optionally takes the
 and a `stats` table, or through `aggregate` to a `SheetContribution`. A `SheetSheet` holds `level`, `base`, `gear`,
 `effects`, `total`, `effective`, `maxHealth`, `mitigation` and `chances`. Every stat map holds one number per key.
 
-Types and configuration are exported from [src/core/stats.luau](../src/core/stats.luau).
+Types and configuration are exported from [src/core/stats/init.luau](../src/core/stats/init.luau).
 
 ### Operations
 
@@ -4844,7 +4844,7 @@ Select threat targets and freeze combat contribution eligibility at encounter en
 
 `table.State = { threat: { [string]: number }, targetActorId: string }`; contribution records hold effective credit, presence and an encounter-end character snapshot.
 
-Types and configuration are exported from [src/core/threat.luau](../src/core/threat.luau).
+Types and configuration are exported from [src/core/threat/init.luau](../src/core/threat/init.luau).
 
 ### Operations
 
@@ -4884,7 +4884,7 @@ Settle mutually confirmed, revisioned offers and retain recovery receipts.
 
 `State` holds offers, revision, locks, confirmations and settlement phase. Receipt records/wire maps/pointers retain exact grant identity.
 
-Types and configuration are exported from [src/core/trade.luau](../src/core/trade.luau).
+Types and configuration are exported from [src/core/trade/init.luau](../src/core/trade/init.luau).
 
 ### Operations
 
@@ -4924,7 +4924,7 @@ Buy and sell against configured vendors, finite stock and owner-scoped buyback.
 
 `State` contains stock and buyback receipts; `Account` contains inventory/coin; operations return next vendor state, account and decision.
 
-Types and configuration are exported from [src/core/vendors.luau](../src/core/vendors.luau).
+Types and configuration are exported from [src/core/vendors/init.luau](../src/core/vendors/init.luau).
 
 ### Operations
 
@@ -5238,6 +5238,218 @@ z = anchor.z + heading.z * forward + heading.x * lateral
 function Group.update<T>(group: T, elapsed: number, policies: { Policy<T> })
 ```
 
+## `core.actors`
+
+[Source](../src/core/actors/init.luau)
+
+```luau
+local Aggro = require("./actors/aggro")
+```
+
+```luau
+local Circuit = require("./actors/circuit")
+```
+
+```luau
+local Engagement = require("./actors/engagement")
+```
+
+```luau
+local Group = require("./actors/group")
+```
+
+```luau
+local Leash = require("./actors/leash")
+```
+
+```luau
+local Respawn = require("./actors/respawn")
+```
+
+```luau
+local Route = require("./actors/route")
+```
+
+### `core.actors.AggroPoint`
+
+```luau
+export type AggroPoint = Aggro.Point
+```
+
+### `core.actors.AggroAlert`
+
+```luau
+export type AggroAlert = Aggro.Alert
+```
+
+### `core.actors.AggroCurve`
+
+```luau
+export type AggroCurve = Aggro.Curve
+```
+
+### `core.actors.AggroConfig`
+
+```luau
+export type AggroConfig = Aggro.Config
+```
+
+### `core.actors.AggroView`
+
+```luau
+export type AggroView<T> = Aggro.View<T>
+```
+
+### `core.actors.AggroRules`
+
+```luau
+export type AggroRules = Aggro.Rules
+```
+
+### `core.actors.LeashPoint`
+
+```luau
+export type LeashPoint = Leash.Point
+```
+
+### `core.actors.LeashPursuit`
+
+```luau
+export type LeashPursuit = Leash.Pursuit
+```
+
+### `core.actors.LeashWatch`
+
+```luau
+export type LeashWatch = Leash.Watch
+```
+
+### `core.actors.LeashVerdict`
+
+```luau
+export type LeashVerdict = Leash.Verdict
+```
+
+### `core.actors.LeashConfig`
+
+```luau
+export type LeashConfig = Leash.Config
+```
+
+### `core.actors.LeashRules`
+
+```luau
+export type LeashRules = Leash.Rules
+```
+
+### `core.actors.RespawnConfig`
+
+```luau
+export type RespawnConfig = Respawn.Config
+```
+
+### `core.actors.RespawnGrace`
+
+```luau
+export type RespawnGrace = Respawn.Grace
+```
+
+### `core.actors.RespawnRules`
+
+```luau
+export type RespawnRules = Respawn.Rules
+```
+
+### `core.actors.CircuitStop`
+
+```luau
+export type CircuitStop = Circuit.Stop
+```
+
+### `core.actors.CircuitSample`
+
+```luau
+export type CircuitSample = Circuit.Sample
+```
+
+### `core.actors.GroupPolicy`
+
+```luau
+export type GroupPolicy<T> = Group.Policy<T>
+```
+
+### `core.actors.EngagementFighter`
+
+```luau
+export type EngagementFighter = Engagement.Fighter
+```
+
+### `core.actors.EngagementPolicy`
+
+```luau
+export type EngagementPolicy<T> = Engagement.Policy<T>
+```
+
+### `core.actors.RoutePoint`
+
+```luau
+export type RoutePoint = Route.Point
+```
+
+### `core.actors.RouteAvoid`
+
+```luau
+export type RouteAvoid = Route.Avoid
+```
+
+### `core.actors.RouteRoads`
+
+```luau
+export type RouteRoads = Route.Roads
+```
+
+### `core.actors.API`
+
+```luau
+export type API = {
+	read circuit: typeof(Circuit),
+	read group: typeof(Group),
+	read engagement: typeof(Engagement),
+	read route: typeof(Route),
+	read aggro: typeof(Aggro),
+	read leash: typeof(Leash),
+	read respawn: typeof(Respawn),
+}
+```
+
+### `core.actors.aggro`
+
+Exported value; see its declaration in [source](../src/core/actors/init.luau).
+
+### `core.actors.circuit`
+
+Exported value; see its declaration in [source](../src/core/actors/init.luau).
+
+### `core.actors.engagement`
+
+Exported value; see its declaration in [source](../src/core/actors/init.luau).
+
+### `core.actors.group`
+
+Exported value; see its declaration in [source](../src/core/actors/init.luau).
+
+### `core.actors.leash`
+
+Exported value; see its declaration in [source](../src/core/actors/init.luau).
+
+### `core.actors.respawn`
+
+Exported value; see its declaration in [source](../src/core/actors/init.luau).
+
+### `core.actors.route`
+
+Exported value; see its declaration in [source](../src/core/actors/init.luau).
+
 ## `core.actors.leash`
 
 [Source](../src/core/actors/leash.luau)
@@ -5466,217 +5678,55 @@ links = links
 function Path.truncate(points: { Point }, s: number): { Point }
 ```
 
-## `core.actors`
+## `core.bank`
 
-[Source](../src/core/actors.luau)
-
-```luau
-local Aggro = require("./actors/aggro")
-```
+[Source](../src/core/bank/init.luau)
 
 ```luau
-local Circuit = require("./actors/circuit")
+local Vault = require("./bank/vault")
 ```
+
+### `core.bank.VaultInventory`
 
 ```luau
-local Engagement = require("./actors/engagement")
+export type VaultInventory = Vault.Inventory
 ```
+
+### `core.bank.VaultRequest`
 
 ```luau
-local Group = require("./actors/group")
+export type VaultRequest = Vault.Request
 ```
+
+### `core.bank.VaultState`
 
 ```luau
-local Leash = require("./actors/leash")
+export type VaultState = Vault.State
 ```
+
+### `core.bank.VaultConfig`
 
 ```luau
-local Respawn = require("./actors/respawn")
+export type VaultConfig<T> = Vault.Config<T>
 ```
+
+### `core.bank.VaultVault`
 
 ```luau
-local Route = require("./actors/route")
+export type VaultVault<T> = Vault.Vault<T>
 ```
 
-### `core.actors.AggroPoint`
-
-```luau
-export type AggroPoint = Aggro.Point
-```
-
-### `core.actors.AggroAlert`
-
-```luau
-export type AggroAlert = Aggro.Alert
-```
-
-### `core.actors.AggroCurve`
-
-```luau
-export type AggroCurve = Aggro.Curve
-```
-
-### `core.actors.AggroConfig`
-
-```luau
-export type AggroConfig = Aggro.Config
-```
-
-### `core.actors.AggroView`
-
-```luau
-export type AggroView<T> = Aggro.View<T>
-```
-
-### `core.actors.AggroRules`
-
-```luau
-export type AggroRules = Aggro.Rules
-```
-
-### `core.actors.LeashPoint`
-
-```luau
-export type LeashPoint = Leash.Point
-```
-
-### `core.actors.LeashPursuit`
-
-```luau
-export type LeashPursuit = Leash.Pursuit
-```
-
-### `core.actors.LeashWatch`
-
-```luau
-export type LeashWatch = Leash.Watch
-```
-
-### `core.actors.LeashVerdict`
-
-```luau
-export type LeashVerdict = Leash.Verdict
-```
-
-### `core.actors.LeashConfig`
-
-```luau
-export type LeashConfig = Leash.Config
-```
-
-### `core.actors.LeashRules`
-
-```luau
-export type LeashRules = Leash.Rules
-```
-
-### `core.actors.RespawnConfig`
-
-```luau
-export type RespawnConfig = Respawn.Config
-```
-
-### `core.actors.RespawnGrace`
-
-```luau
-export type RespawnGrace = Respawn.Grace
-```
-
-### `core.actors.RespawnRules`
-
-```luau
-export type RespawnRules = Respawn.Rules
-```
-
-### `core.actors.CircuitStop`
-
-```luau
-export type CircuitStop = Circuit.Stop
-```
-
-### `core.actors.CircuitSample`
-
-```luau
-export type CircuitSample = Circuit.Sample
-```
-
-### `core.actors.GroupPolicy`
-
-```luau
-export type GroupPolicy<T> = Group.Policy<T>
-```
-
-### `core.actors.EngagementFighter`
-
-```luau
-export type EngagementFighter = Engagement.Fighter
-```
-
-### `core.actors.EngagementPolicy`
-
-```luau
-export type EngagementPolicy<T> = Engagement.Policy<T>
-```
-
-### `core.actors.RoutePoint`
-
-```luau
-export type RoutePoint = Route.Point
-```
-
-### `core.actors.RouteAvoid`
-
-```luau
-export type RouteAvoid = Route.Avoid
-```
-
-### `core.actors.RouteRoads`
-
-```luau
-export type RouteRoads = Route.Roads
-```
-
-### `core.actors.API`
+### `core.bank.API`
 
 ```luau
 export type API = {
-	read circuit: typeof(Circuit),
-	read group: typeof(Group),
-	read engagement: typeof(Engagement),
-	read route: typeof(Route),
-	read aggro: typeof(Aggro),
-	read leash: typeof(Leash),
-	read respawn: typeof(Respawn),
+	read vault: typeof(Vault),
 }
 ```
 
-### `core.actors.aggro`
+### `core.bank.vault`
 
-Exported value; see its declaration in [source](../src/core/actors.luau).
-
-### `core.actors.circuit`
-
-Exported value; see its declaration in [source](../src/core/actors.luau).
-
-### `core.actors.engagement`
-
-Exported value; see its declaration in [source](../src/core/actors.luau).
-
-### `core.actors.group`
-
-Exported value; see its declaration in [source](../src/core/actors.luau).
-
-### `core.actors.leash`
-
-Exported value; see its declaration in [source](../src/core/actors.luau).
-
-### `core.actors.respawn`
-
-Exported value; see its declaration in [source](../src/core/actors.luau).
-
-### `core.actors.route`
-
-Exported value; see its declaration in [source](../src/core/actors.luau).
+Exported value; see its declaration in [source](../src/core/bank/init.luau).
 
 ## `core.bank.vault`
 
@@ -5760,55 +5810,49 @@ project = function project(value: unknown): State?
 apply = function(profile: T, value: unknown): (T?, string?)
 ```
 
-## `core.bank`
+## `core.cast`
 
-[Source](../src/core/bank.luau)
-
-```luau
-local Vault = require("./bank/vault")
-```
-
-### `core.bank.VaultInventory`
+[Source](../src/core/cast/init.luau)
 
 ```luau
-export type VaultInventory = Vault.Inventory
+local Queue = require("./cast/queue")
 ```
 
-### `core.bank.VaultRequest`
+### `core.cast.QueueConfig`
 
 ```luau
-export type VaultRequest = Vault.Request
+export type QueueConfig = Queue.Config
 ```
 
-### `core.bank.VaultState`
+### `core.cast.QueueEntry`
 
 ```luau
-export type VaultState = Vault.State
+export type QueueEntry<T> = Queue.Entry<T>
 ```
 
-### `core.bank.VaultConfig`
+### `core.cast.QueueState`
 
 ```luau
-export type VaultConfig<T> = Vault.Config<T>
+export type QueueState<T> = Queue.State<T>
 ```
 
-### `core.bank.VaultVault`
+### `core.cast.QueueWindows`
 
 ```luau
-export type VaultVault<T> = Vault.Vault<T>
+export type QueueWindows = Queue.Windows
 ```
 
-### `core.bank.API`
+### `core.cast.API`
 
 ```luau
 export type API = {
-	read vault: typeof(Vault),
+	read queue: typeof(Queue),
 }
 ```
 
-### `core.bank.vault`
+### `core.cast.queue`
 
-Exported value; see its declaration in [source](../src/core/bank.luau).
+Exported value; see its declaration in [source](../src/core/cast/init.luau).
 
 ## `core.cast.queue`
 
@@ -5922,49 +5966,49 @@ castReadyAt = now + castSec
 channelReadyAt = now + channelSec
 ```
 
-## `core.cast`
+## `core.character`
 
-[Source](../src/core/cast.luau)
-
-```luau
-local Queue = require("./cast/queue")
-```
-
-### `core.cast.QueueConfig`
+[Source](../src/core/character/init.luau)
 
 ```luau
-export type QueueConfig = Queue.Config
+local RespawnHost = require("./character/respawn-host")
 ```
 
-### `core.cast.QueueEntry`
+### `core.character.RespawnHostRefresh`
 
 ```luau
-export type QueueEntry<T> = Queue.Entry<T>
+export type RespawnHostRefresh<C> = RespawnHost.Refresh<C>
 ```
 
-### `core.cast.QueueState`
+### `core.character.RespawnHostObservation`
 
 ```luau
-export type QueueState<T> = Queue.State<T>
+export type RespawnHostObservation<C> = RespawnHost.Observation<C>
 ```
 
-### `core.cast.QueueWindows`
+### `core.character.RespawnHostDependencies`
 
 ```luau
-export type QueueWindows = Queue.Windows
+export type RespawnHostDependencies<P, C, H, O, S> = RespawnHost.Dependencies<P, C, H, O, S>
 ```
 
-### `core.cast.API`
+### `core.character.RespawnHostHost`
+
+```luau
+export type RespawnHostHost<P, C, O> = RespawnHost.Host<P, C, O>
+```
+
+### `core.character.API`
 
 ```luau
 export type API = {
-	read queue: typeof(Queue),
+	read respawn_host: typeof(RespawnHost),
 }
 ```
 
-### `core.cast.queue`
+### `core.character.respawn_host`
 
-Exported value; see its declaration in [source](../src/core/cast.luau).
+Exported value; see its declaration in [source](../src/core/character/init.luau).
 
 ## `core.character.respawn-host`
 
@@ -6075,50 +6119,6 @@ function Respawn.completeSpawn<F>(
 function Respawn.create<P, C, H, O, S>(deps: Dependencies<P, C, H, O, S>): Host<P, C, O>
 ```
 
-## `core.character`
-
-[Source](../src/core/character.luau)
-
-```luau
-local RespawnHost = require("./character/respawn-host")
-```
-
-### `core.character.RespawnHostRefresh`
-
-```luau
-export type RespawnHostRefresh<C> = RespawnHost.Refresh<C>
-```
-
-### `core.character.RespawnHostObservation`
-
-```luau
-export type RespawnHostObservation<C> = RespawnHost.Observation<C>
-```
-
-### `core.character.RespawnHostDependencies`
-
-```luau
-export type RespawnHostDependencies<P, C, H, O, S> = RespawnHost.Dependencies<P, C, H, O, S>
-```
-
-### `core.character.RespawnHostHost`
-
-```luau
-export type RespawnHostHost<P, C, O> = RespawnHost.Host<P, C, O>
-```
-
-### `core.character.API`
-
-```luau
-export type API = {
-	read respawn_host: typeof(RespawnHost),
-}
-```
-
-### `core.character.respawn_host`
-
-Exported value; see its declaration in [source](../src/core/character.luau).
-
 ## `core.chat.channels`
 
 [Source](../src/core/chat/channels.luau)
@@ -6205,7 +6205,7 @@ function Channels.window<T>(lines: { T }, now: number, duration: number, timeOf:
 
 ## `core.chat`
 
-[Source](../src/core/chat.luau)
+[Source](../src/core/chat/init.luau)
 
 ```luau
 local Channels = require("./chat/channels")
@@ -6251,7 +6251,7 @@ export type API = {
 
 ### `core.chat.channels`
 
-Exported value; see its declaration in [source](../src/core/chat.luau).
+Exported value; see its declaration in [source](../src/core/chat/init.luau).
 
 ## `core.combat.contact`
 
@@ -6510,7 +6510,7 @@ flatMiss = function flatMiss(key: string): boolean
 
 ## `core.combat`
 
-[Source](../src/core/combat.luau)
+[Source](../src/core/combat/init.luau)
 
 ```luau
 local Contact = require("./combat/contact")
@@ -6618,11 +6618,11 @@ export type API = { read contact: typeof(Contact), read hits: typeof(Hits) }
 
 ### `core.combat.contact`
 
-Exported value; see its declaration in [source](../src/core/combat.luau).
+Exported value; see its declaration in [source](../src/core/combat/init.luau).
 
 ### `core.combat.hits`
 
-Exported value; see its declaration in [source](../src/core/combat.luau).
+Exported value; see its declaration in [source](../src/core/combat/init.luau).
 
 ## `core.control.diminishing`
 
@@ -6696,7 +6696,7 @@ apply = function apply(state: State, category: string, baseDurationSec: number, 
 
 ## `core.control`
 
-[Source](../src/core/control.luau)
+[Source](../src/core/control/init.luau)
 
 ```luau
 local Diminishing = require("./control/diminishing")
@@ -6748,7 +6748,57 @@ export type API = {
 
 ### `core.control.diminishing`
 
-Exported value; see its declaration in [source](../src/core/control.luau).
+Exported value; see its declaration in [source](../src/core/control/init.luau).
+
+## `core.craft`
+
+[Source](../src/core/craft/init.luau)
+
+```luau
+local Recipes = require("./craft/recipes")
+```
+
+### `core.craft.RecipesMaterialStack`
+
+```luau
+export type RecipesMaterialStack = Recipes.MaterialStack
+```
+
+### `core.craft.RecipesRecipe`
+
+```luau
+export type RecipesRecipe = Recipes.Recipe
+```
+
+### `core.craft.RecipesSourceRule`
+
+```luau
+export type RecipesSourceRule = Recipes.SourceRule
+```
+
+### `core.craft.RecipesConfig`
+
+```luau
+export type RecipesConfig = Recipes.Config
+```
+
+### `core.craft.RecipesCatalog`
+
+```luau
+export type RecipesCatalog = Recipes.Catalog
+```
+
+### `core.craft.API`
+
+```luau
+export type API = {
+	read recipes: typeof(Recipes),
+}
+```
+
+### `core.craft.recipes`
+
+Exported value; see its declaration in [source](../src/core/craft/init.luau).
 
 ## `core.craft.recipes`
 
@@ -6800,56 +6850,6 @@ Returned operations and values (declarations; unannotated results are inferred):
 projectRecipe = function(value: unknown): Recipe?
 ```
 
-## `core.craft`
-
-[Source](../src/core/craft.luau)
-
-```luau
-local Recipes = require("./craft/recipes")
-```
-
-### `core.craft.RecipesMaterialStack`
-
-```luau
-export type RecipesMaterialStack = Recipes.MaterialStack
-```
-
-### `core.craft.RecipesRecipe`
-
-```luau
-export type RecipesRecipe = Recipes.Recipe
-```
-
-### `core.craft.RecipesSourceRule`
-
-```luau
-export type RecipesSourceRule = Recipes.SourceRule
-```
-
-### `core.craft.RecipesConfig`
-
-```luau
-export type RecipesConfig = Recipes.Config
-```
-
-### `core.craft.RecipesCatalog`
-
-```luau
-export type RecipesCatalog = Recipes.Catalog
-```
-
-### `core.craft.API`
-
-```luau
-export type API = {
-	read recipes: typeof(Recipes),
-}
-```
-
-### `core.craft.recipes`
-
-Exported value; see its declaration in [source](../src/core/craft.luau).
-
 ## `core.death.debt`
 
 [Source](../src/core/death/debt.luau)
@@ -6887,6 +6887,209 @@ amount = function amount(level: number, xp: number, xpForLevel: (number) -> numb
 floor = function floor(level: number, xp: number, delta: number, xpForLevel: (number) -> number): number
 settles = function settles(alive: boolean, distance: number?, reach: number): boolean
 ```
+
+## `core.death`
+
+[Source](../src/core/death/init.luau)
+
+```luau
+local Debt = require("./death/debt")
+```
+
+```luau
+local Places = require("./death/places")
+```
+
+```luau
+local Release = require("./death/release")
+```
+
+```luau
+local Revive = require("./death/revive")
+```
+
+### `core.death.DebtConfig`
+
+```luau
+export type DebtConfig = Debt.Config
+```
+
+### `core.death.DebtDebt`
+
+```luau
+export type DebtDebt = Debt.Debt
+```
+
+### `core.death.PlacesOffset`
+
+```luau
+export type PlacesOffset = Places.Offset
+```
+
+### `core.death.PlacesPoint`
+
+```luau
+export type PlacesPoint = Places.Point
+```
+
+### `core.death.PlacesPlace`
+
+```luau
+export type PlacesPlace = Places.Place
+```
+
+### `core.death.PlacesPost`
+
+```luau
+export type PlacesPost = Places.Post
+```
+
+### `core.death.PlacesBeacon`
+
+```luau
+export type PlacesBeacon = Places.Beacon
+```
+
+### `core.death.PlacesOffer`
+
+```luau
+export type PlacesOffer = Places.Offer
+```
+
+### `core.death.PlacesRefusal`
+
+```luau
+export type PlacesRefusal = Places.Refusal
+```
+
+### `core.death.PlacesConfig`
+
+```luau
+export type PlacesConfig = Places.Config
+```
+
+### `core.death.PlacesPlaces`
+
+```luau
+export type PlacesPlaces = Places.Places
+```
+
+### `core.death.ReleasePoint`
+
+```luau
+export type ReleasePoint = Release.Point
+```
+
+### `core.death.ReleaseChoice`
+
+```luau
+export type ReleaseChoice = Release.Choice
+```
+
+### `core.death.ReleaseDebtAction`
+
+```luau
+export type ReleaseDebtAction = Release.DebtAction
+```
+
+### `core.death.ReleasePoints`
+
+```luau
+export type ReleasePoints = Release.Points
+```
+
+### `core.death.ReleaseOutcome`
+
+```luau
+export type ReleaseOutcome = Release.Outcome
+```
+
+### `core.death.ReleaseResetState`
+
+```luau
+export type ReleaseResetState = Release.ResetState
+```
+
+### `core.death.ReleaseConfig`
+
+```luau
+export type ReleaseConfig = Release.Config
+```
+
+### `core.death.ReleaseRelease`
+
+```luau
+export type ReleaseRelease = Release.Release
+```
+
+### `core.death.RevivePoint`
+
+```luau
+export type RevivePoint = Revive.Point
+```
+
+### `core.death.ReviveAlly`
+
+```luau
+export type ReviveAlly = Revive.Ally
+```
+
+### `core.death.ReviveRefusal`
+
+```luau
+export type ReviveRefusal = Revive.Refusal
+```
+
+### `core.death.ReviveWindow`
+
+```luau
+export type ReviveWindow = Revive.Window
+```
+
+### `core.death.ReviveClaim`
+
+```luau
+export type ReviveClaim = Revive.Claim
+```
+
+### `core.death.ReviveConfig`
+
+```luau
+export type ReviveConfig = Revive.Config
+```
+
+### `core.death.ReviveRevive`
+
+```luau
+export type ReviveRevive = Revive.Revive
+```
+
+### `core.death.API`
+
+```luau
+export type API = {
+	read debt: typeof(Debt),
+	read places: typeof(Places),
+	read release: typeof(Release),
+	read revive: typeof(Revive),
+}
+```
+
+### `core.death.debt`
+
+Exported value; see its declaration in [source](../src/core/death/init.luau).
+
+### `core.death.places`
+
+Exported value; see its declaration in [source](../src/core/death/init.luau).
+
+### `core.death.release`
+
+Exported value; see its declaration in [source](../src/core/death/init.luau).
+
+### `core.death.revive`
+
+Exported value; see its declaration in [source](../src/core/death/init.luau).
 
 ## `core.death.places`
 
@@ -7204,209 +7407,6 @@ remainingSec = function remainingSec(untilAt: unknown, now: number): number
 health = function health(maxHp: number): number
 ```
 
-## `core.death`
-
-[Source](../src/core/death.luau)
-
-```luau
-local Debt = require("./death/debt")
-```
-
-```luau
-local Places = require("./death/places")
-```
-
-```luau
-local Release = require("./death/release")
-```
-
-```luau
-local Revive = require("./death/revive")
-```
-
-### `core.death.DebtConfig`
-
-```luau
-export type DebtConfig = Debt.Config
-```
-
-### `core.death.DebtDebt`
-
-```luau
-export type DebtDebt = Debt.Debt
-```
-
-### `core.death.PlacesOffset`
-
-```luau
-export type PlacesOffset = Places.Offset
-```
-
-### `core.death.PlacesPoint`
-
-```luau
-export type PlacesPoint = Places.Point
-```
-
-### `core.death.PlacesPlace`
-
-```luau
-export type PlacesPlace = Places.Place
-```
-
-### `core.death.PlacesPost`
-
-```luau
-export type PlacesPost = Places.Post
-```
-
-### `core.death.PlacesBeacon`
-
-```luau
-export type PlacesBeacon = Places.Beacon
-```
-
-### `core.death.PlacesOffer`
-
-```luau
-export type PlacesOffer = Places.Offer
-```
-
-### `core.death.PlacesRefusal`
-
-```luau
-export type PlacesRefusal = Places.Refusal
-```
-
-### `core.death.PlacesConfig`
-
-```luau
-export type PlacesConfig = Places.Config
-```
-
-### `core.death.PlacesPlaces`
-
-```luau
-export type PlacesPlaces = Places.Places
-```
-
-### `core.death.ReleasePoint`
-
-```luau
-export type ReleasePoint = Release.Point
-```
-
-### `core.death.ReleaseChoice`
-
-```luau
-export type ReleaseChoice = Release.Choice
-```
-
-### `core.death.ReleaseDebtAction`
-
-```luau
-export type ReleaseDebtAction = Release.DebtAction
-```
-
-### `core.death.ReleasePoints`
-
-```luau
-export type ReleasePoints = Release.Points
-```
-
-### `core.death.ReleaseOutcome`
-
-```luau
-export type ReleaseOutcome = Release.Outcome
-```
-
-### `core.death.ReleaseResetState`
-
-```luau
-export type ReleaseResetState = Release.ResetState
-```
-
-### `core.death.ReleaseConfig`
-
-```luau
-export type ReleaseConfig = Release.Config
-```
-
-### `core.death.ReleaseRelease`
-
-```luau
-export type ReleaseRelease = Release.Release
-```
-
-### `core.death.RevivePoint`
-
-```luau
-export type RevivePoint = Revive.Point
-```
-
-### `core.death.ReviveAlly`
-
-```luau
-export type ReviveAlly = Revive.Ally
-```
-
-### `core.death.ReviveRefusal`
-
-```luau
-export type ReviveRefusal = Revive.Refusal
-```
-
-### `core.death.ReviveWindow`
-
-```luau
-export type ReviveWindow = Revive.Window
-```
-
-### `core.death.ReviveClaim`
-
-```luau
-export type ReviveClaim = Revive.Claim
-```
-
-### `core.death.ReviveConfig`
-
-```luau
-export type ReviveConfig = Revive.Config
-```
-
-### `core.death.ReviveRevive`
-
-```luau
-export type ReviveRevive = Revive.Revive
-```
-
-### `core.death.API`
-
-```luau
-export type API = {
-	read debt: typeof(Debt),
-	read places: typeof(Places),
-	read release: typeof(Release),
-	read revive: typeof(Revive),
-}
-```
-
-### `core.death.debt`
-
-Exported value; see its declaration in [source](../src/core/death.luau).
-
-### `core.death.places`
-
-Exported value; see its declaration in [source](../src/core/death.luau).
-
-### `core.death.release`
-
-Exported value; see its declaration in [source](../src/core/death.luau).
-
-### `core.death.revive`
-
-Exported value; see its declaration in [source](../src/core/death.luau).
-
 ## `core.dialogue.choice`
 
 [Source](../src/core/dialogue/choice.luau)
@@ -7544,99 +7544,9 @@ request = function request(npcId: unknown, index: unknown): Request
 function Conversation.within(actor: Point?, speaker: Point?, radius: number): boolean
 ```
 
-## `core.dialogue.session`
-
-[Source](../src/core/dialogue/session.luau)
-
-```luau
-local Conversation = require("./conversation")
-```
-
-### `core.dialogue.session.Token`
-
-```luau
-export type Token = { read actor: unknown }
-```
-
-### `core.dialogue.session.Refusal`
-
-```luau
-export type Refusal = "out_of_range" | "no_active_dialogue" | "invalid_choice_index" | "npc_mismatch"
-```
-
-### `core.dialogue.session.Choice`
-
-```luau
-export type Choice<O> = {
-	read conversation: Conversation,
-	read index: number,
-	read offer: O?,
-	read token: Token,
-}
-```
-
-### `core.dialogue.session.Selection`
-
-```luau
-export type Selection<O> = { read ok: true, read choice: Choice<O> } | { read ok: false, read reason: Refusal }
-```
-
-### `core.dialogue.session.Config`
-
-```luau
-export type Config<A, S, O> = {
-	admit: (raw: unknown) -> Conversation?,
-	reach: (actor: A, speaker: S) -> boolean,
-	prepare: ((actor: A, conversation: Conversation) -> (Conversation, { [number]: O }?))?,
-	changed: ((actor: A, conversation: Conversation?) -> ())?,
-}
-```
-
-### `core.dialogue.session.Sessions`
-
-```luau
-export type Sessions<A, S, O> = {
-	read open: (actor: A, raw: unknown, speaker: S?) -> Conversation?,
-	read refresh: (actor: A, raw: unknown) -> (boolean, Refusal?),
-	read close: (actor: A) -> (),
-	read current: (actor: A) -> Conversation?,
-	read speaker: (actor: A) -> S?,
-	read token: (actor: A) -> Token?,
-	read offer: (actor: A, index: number) -> O?,
-	read reachable: (actor: A) -> boolean,
-	read matches: (actor: A, npcId: string) -> (boolean, Refusal?),
-	read select: (actor: A, index: unknown) -> Selection<O>,
-	read sweep: () -> { A },
-	read active: () -> { [A]: Conversation },
-}
-```
-
-### `core.dialogue.session.new`
-
-```luau
-function Session.new<A, S, O>(config: Config<A, S, O>): Sessions<A, S, O>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-open = function open(actor: A, raw: unknown, speaker: S?): Conversation?
-refresh = function refresh(actor: A, raw: unknown): (boolean, Refusal?)
-close = function close(actor: A)
-current = function current(actor: A): Conversation?
-speaker = function speaker(actor: A): S?
-token = function token(actor: A): Token?
-offer = function offer(actor: A, index: number): O?
-reachable = function reachable(actor: A): boolean
-matches = function matches(actor: A, npcId: string): (boolean, Refusal?)
-select = function select(actor: A, index: unknown): Selection<O>
-sweep = function sweep(): { A }
-active = function active(): { [A]: Conversation }
-```
-
 ## `core.dialogue`
 
-[Source](../src/core/dialogue.luau)
+[Source](../src/core/dialogue/init.luau)
 
 ```luau
 local Choice = require("./dialogue/choice")
@@ -7758,15 +7668,143 @@ export type API = {
 
 ### `core.dialogue.choice`
 
-Exported value; see its declaration in [source](../src/core/dialogue.luau).
+Exported value; see its declaration in [source](../src/core/dialogue/init.luau).
 
 ### `core.dialogue.conversation`
 
-Exported value; see its declaration in [source](../src/core/dialogue.luau).
+Exported value; see its declaration in [source](../src/core/dialogue/init.luau).
 
 ### `core.dialogue.session`
 
-Exported value; see its declaration in [source](../src/core/dialogue.luau).
+Exported value; see its declaration in [source](../src/core/dialogue/init.luau).
+
+## `core.dialogue.session`
+
+[Source](../src/core/dialogue/session.luau)
+
+```luau
+local Conversation = require("./conversation")
+```
+
+### `core.dialogue.session.Token`
+
+```luau
+export type Token = { read actor: unknown }
+```
+
+### `core.dialogue.session.Refusal`
+
+```luau
+export type Refusal = "out_of_range" | "no_active_dialogue" | "invalid_choice_index" | "npc_mismatch"
+```
+
+### `core.dialogue.session.Choice`
+
+```luau
+export type Choice<O> = {
+	read conversation: Conversation,
+	read index: number,
+	read offer: O?,
+	read token: Token,
+}
+```
+
+### `core.dialogue.session.Selection`
+
+```luau
+export type Selection<O> = { read ok: true, read choice: Choice<O> } | { read ok: false, read reason: Refusal }
+```
+
+### `core.dialogue.session.Config`
+
+```luau
+export type Config<A, S, O> = {
+	admit: (raw: unknown) -> Conversation?,
+	reach: (actor: A, speaker: S) -> boolean,
+	prepare: ((actor: A, conversation: Conversation) -> (Conversation, { [number]: O }?))?,
+	changed: ((actor: A, conversation: Conversation?) -> ())?,
+}
+```
+
+### `core.dialogue.session.Sessions`
+
+```luau
+export type Sessions<A, S, O> = {
+	read open: (actor: A, raw: unknown, speaker: S?) -> Conversation?,
+	read refresh: (actor: A, raw: unknown) -> (boolean, Refusal?),
+	read close: (actor: A) -> (),
+	read current: (actor: A) -> Conversation?,
+	read speaker: (actor: A) -> S?,
+	read token: (actor: A) -> Token?,
+	read offer: (actor: A, index: number) -> O?,
+	read reachable: (actor: A) -> boolean,
+	read matches: (actor: A, npcId: string) -> (boolean, Refusal?),
+	read select: (actor: A, index: unknown) -> Selection<O>,
+	read sweep: () -> { A },
+	read active: () -> { [A]: Conversation },
+}
+```
+
+### `core.dialogue.session.new`
+
+```luau
+function Session.new<A, S, O>(config: Config<A, S, O>): Sessions<A, S, O>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+open = function open(actor: A, raw: unknown, speaker: S?): Conversation?
+refresh = function refresh(actor: A, raw: unknown): (boolean, Refusal?)
+close = function close(actor: A)
+current = function current(actor: A): Conversation?
+speaker = function speaker(actor: A): S?
+token = function token(actor: A): Token?
+offer = function offer(actor: A, index: number): O?
+reachable = function reachable(actor: A): boolean
+matches = function matches(actor: A, npcId: string): (boolean, Refusal?)
+select = function select(actor: A, index: unknown): Selection<O>
+sweep = function sweep(): { A }
+active = function active(): { [A]: Conversation }
+```
+
+## `core.effects`
+
+[Source](../src/core/effects/init.luau)
+
+```luau
+local Timed = require("./effects/timed")
+```
+
+### `core.effects.TimedEntry`
+
+```luau
+export type TimedEntry = Timed.Entry
+```
+
+### `core.effects.TimedApplication`
+
+```luau
+export type TimedApplication = Timed.Application
+```
+
+### `core.effects.TimedRefresh`
+
+```luau
+export type TimedRefresh = Timed.Refresh
+```
+
+### `core.effects.API`
+
+```luau
+export type API = {
+	read timed: typeof(Timed),
+}
+```
+
+### `core.effects.timed`
+
+Exported value; see its declaration in [source](../src/core/effects/init.luau).
 
 ## `core.effects.timed`
 
@@ -7863,44 +7901,6 @@ function Timed.remainingFraction(endsAt: number, totalSec: number, now: number):
 function Timed.remainingSec(endsAt: number, now: number): number
 ```
 
-## `core.effects`
-
-[Source](../src/core/effects.luau)
-
-```luau
-local Timed = require("./effects/timed")
-```
-
-### `core.effects.TimedEntry`
-
-```luau
-export type TimedEntry = Timed.Entry
-```
-
-### `core.effects.TimedApplication`
-
-```luau
-export type TimedApplication = Timed.Application
-```
-
-### `core.effects.TimedRefresh`
-
-```luau
-export type TimedRefresh = Timed.Refresh
-```
-
-### `core.effects.API`
-
-```luau
-export type API = {
-	read timed: typeof(Timed),
-}
-```
-
-### `core.effects.timed`
-
-Exported value; see its declaration in [source](../src/core/effects.luau).
-
 ## `core.events.catalog`
 
 [Source](../src/core/events/catalog.luau)
@@ -7974,6 +7974,152 @@ SCHEMA_VERSION = config.schemaVersion
 ```luau
 function finite(value: unknown): number?
 ```
+
+## `core.events`
+
+[Source](../src/core/events/init.luau)
+
+```luau
+local Catalog = require("./events/catalog")
+```
+
+```luau
+local Schedule = require("./events/schedule")
+```
+
+```luau
+local Watch = require("./events/watch")
+```
+
+### `core.events.CatalogFlag`
+
+```luau
+export type CatalogFlag = Catalog.Flag
+```
+
+### `core.events.CatalogRollout`
+
+```luau
+export type CatalogRollout = Catalog.Rollout
+```
+
+### `core.events.CatalogSchedule`
+
+```luau
+export type CatalogSchedule = Catalog.Schedule
+```
+
+### `core.events.CatalogEvent`
+
+```luau
+export type CatalogEvent = Catalog.Event
+```
+
+### `core.events.CatalogCatalog`
+
+```luau
+export type CatalogCatalog = Catalog.Catalog
+```
+
+### `core.events.CatalogConfig`
+
+```luau
+export type CatalogConfig = Catalog.Config
+```
+
+### `core.events.ScheduleEvent`
+
+```luau
+export type ScheduleEvent = Schedule.Event
+```
+
+### `core.events.ScheduleCatalog`
+
+```luau
+export type ScheduleCatalog = Schedule.Catalog
+```
+
+### `core.events.ScheduleContext`
+
+```luau
+export type ScheduleContext = Schedule.Context
+```
+
+### `core.events.ScheduleEffect`
+
+```luau
+export type ScheduleEffect = Schedule.Effect
+```
+
+### `core.events.ScheduleResolution`
+
+```luau
+export type ScheduleResolution = Schedule.Resolution
+```
+
+### `core.events.ScheduleConfig`
+
+```luau
+export type ScheduleConfig = Schedule.Config
+```
+
+### `core.events.WatchPhase`
+
+```luau
+export type WatchPhase = Watch.Phase
+```
+
+### `core.events.WatchWorkPoint`
+
+```luau
+export type WatchWorkPoint = Watch.WorkPoint
+```
+
+### `core.events.WatchEvent`
+
+```luau
+export type WatchEvent = Watch.Event
+```
+
+### `core.events.WatchState`
+
+```luau
+export type WatchState = Watch.State
+```
+
+### `core.events.WatchResult`
+
+```luau
+export type WatchResult = Watch.Result
+```
+
+### `core.events.WatchConfig`
+
+```luau
+export type WatchConfig = Watch.Config
+```
+
+### `core.events.API`
+
+```luau
+export type API = {
+	read catalog: typeof(Catalog),
+	read schedule: typeof(Schedule),
+	read watch: typeof(Watch),
+}
+```
+
+### `core.events.catalog`
+
+Exported value; see its declaration in [source](../src/core/events/init.luau).
+
+### `core.events.schedule`
+
+Exported value; see its declaration in [source](../src/core/events/init.luau).
+
+### `core.events.watch`
+
+Exported value; see its declaration in [source](../src/core/events/init.luau).
 
 ## `core.events.schedule`
 
@@ -8189,152 +8335,6 @@ claim = function PublicWatchCore.claim(
 		nowSec: number
 	): Result
 ```
-
-## `core.events`
-
-[Source](../src/core/events.luau)
-
-```luau
-local Catalog = require("./events/catalog")
-```
-
-```luau
-local Schedule = require("./events/schedule")
-```
-
-```luau
-local Watch = require("./events/watch")
-```
-
-### `core.events.CatalogFlag`
-
-```luau
-export type CatalogFlag = Catalog.Flag
-```
-
-### `core.events.CatalogRollout`
-
-```luau
-export type CatalogRollout = Catalog.Rollout
-```
-
-### `core.events.CatalogSchedule`
-
-```luau
-export type CatalogSchedule = Catalog.Schedule
-```
-
-### `core.events.CatalogEvent`
-
-```luau
-export type CatalogEvent = Catalog.Event
-```
-
-### `core.events.CatalogCatalog`
-
-```luau
-export type CatalogCatalog = Catalog.Catalog
-```
-
-### `core.events.CatalogConfig`
-
-```luau
-export type CatalogConfig = Catalog.Config
-```
-
-### `core.events.ScheduleEvent`
-
-```luau
-export type ScheduleEvent = Schedule.Event
-```
-
-### `core.events.ScheduleCatalog`
-
-```luau
-export type ScheduleCatalog = Schedule.Catalog
-```
-
-### `core.events.ScheduleContext`
-
-```luau
-export type ScheduleContext = Schedule.Context
-```
-
-### `core.events.ScheduleEffect`
-
-```luau
-export type ScheduleEffect = Schedule.Effect
-```
-
-### `core.events.ScheduleResolution`
-
-```luau
-export type ScheduleResolution = Schedule.Resolution
-```
-
-### `core.events.ScheduleConfig`
-
-```luau
-export type ScheduleConfig = Schedule.Config
-```
-
-### `core.events.WatchPhase`
-
-```luau
-export type WatchPhase = Watch.Phase
-```
-
-### `core.events.WatchWorkPoint`
-
-```luau
-export type WatchWorkPoint = Watch.WorkPoint
-```
-
-### `core.events.WatchEvent`
-
-```luau
-export type WatchEvent = Watch.Event
-```
-
-### `core.events.WatchState`
-
-```luau
-export type WatchState = Watch.State
-```
-
-### `core.events.WatchResult`
-
-```luau
-export type WatchResult = Watch.Result
-```
-
-### `core.events.WatchConfig`
-
-```luau
-export type WatchConfig = Watch.Config
-```
-
-### `core.events.API`
-
-```luau
-export type API = {
-	read catalog: typeof(Catalog),
-	read schedule: typeof(Schedule),
-	read watch: typeof(Watch),
-}
-```
-
-### `core.events.catalog`
-
-Exported value; see its declaration in [source](../src/core/events.luau).
-
-### `core.events.schedule`
-
-Exported value; see its declaration in [source](../src/core/events.luau).
-
-### `core.events.watch`
-
-Exported value; see its declaration in [source](../src/core/events.luau).
 
 ## `core.identity.account-lease`
 
@@ -9257,6 +9257,641 @@ MAX_FENCE = MAX_FENCE
 MAX_SAFE_INTEGER = MAX_SAFE_INTEGER
 ```
 
+## `core.identity`
+
+[Source](../src/core/identity/init.luau)
+
+```luau
+local Account = require("./identity/account")
+```
+
+```luau
+local AccountLease = require("./identity/account-lease")
+```
+
+```luau
+local CharacterLease = require("./identity/character-lease")
+```
+
+```luau
+local CharacterLeaseStore = require("./identity/character-lease-store")
+```
+
+```luau
+local Creation = require("./identity/creation")
+```
+
+```luau
+local CreationRecord = require("./identity/creation-record")
+```
+
+```luau
+local Deletion = require("./identity/deletion")
+```
+
+```luau
+local NameClaims = require("./identity/name-claims")
+```
+
+```luau
+local NameRecord = require("./identity/name-record")
+```
+
+```luau
+local Policy = require("./identity/policy")
+```
+
+```luau
+local Retirement = require("./identity/retirement")
+```
+
+```luau
+local Roster = require("./identity/roster")
+```
+
+```luau
+local RosterSelection = require("./identity/roster-selection")
+```
+
+```luau
+local Routing = require("./identity/routing")
+```
+
+### `core.identity.AccountLeaseLease`
+
+```luau
+export type AccountLeaseLease = AccountLease.Lease
+```
+
+### `core.identity.AccountDeletionState`
+
+```luau
+export type AccountDeletionState = Account.DeletionState
+```
+
+### `core.identity.AccountBase`
+
+```luau
+export type AccountBase = Account.Base
+```
+
+### `core.identity.AccountCreationReceipt`
+
+```luau
+export type AccountCreationReceipt = Account.CreationReceipt
+```
+
+### `core.identity.AccountAccount`
+
+```luau
+export type AccountAccount<E> = Account.Account<E>
+```
+
+### `core.identity.AccountExtension`
+
+```luau
+export type AccountExtension<E> = Account.Extension<E>
+```
+
+### `core.identity.CharacterLeaseStoreStoreOutcome`
+
+```luau
+export type CharacterLeaseStoreStoreOutcome = CharacterLeaseStore.StoreOutcome
+```
+
+### `core.identity.CharacterLeaseStoreStore`
+
+```luau
+export type CharacterLeaseStoreStore = CharacterLeaseStore.Store
+```
+
+### `core.identity.CharacterLeaseStoreAccepted`
+
+```luau
+export type CharacterLeaseStoreAccepted = CharacterLeaseStore.Accepted
+```
+
+### `core.identity.CharacterLeaseStoreRefused`
+
+```luau
+export type CharacterLeaseStoreRefused = CharacterLeaseStore.Refused
+```
+
+### `core.identity.CharacterLeaseStoreOutcome`
+
+```luau
+export type CharacterLeaseStoreOutcome = CharacterLeaseStore.Outcome
+```
+
+### `core.identity.CharacterLeaseStoreConfig`
+
+```luau
+export type CharacterLeaseStoreConfig = CharacterLeaseStore.Config
+```
+
+### `core.identity.CharacterLeaseStoreAPI`
+
+```luau
+export type CharacterLeaseStoreAPI = CharacterLeaseStore.API
+```
+
+### `core.identity.CharacterLeaseRecord`
+
+```luau
+export type CharacterLeaseRecord = CharacterLease.Record
+```
+
+### `core.identity.CharacterLeaseRetirement`
+
+```luau
+export type CharacterLeaseRetirement = CharacterLease.Retirement
+```
+
+### `core.identity.CharacterLeaseArrival`
+
+```luau
+export type CharacterLeaseArrival = CharacterLease.Arrival
+```
+
+### `core.identity.CharacterLeaseCharacterLeaseRecord`
+
+```luau
+export type CharacterLeaseCharacterLeaseRecord = CharacterLease.CharacterLeaseRecord
+```
+
+### `core.identity.CharacterLeaseWitness`
+
+```luau
+export type CharacterLeaseWitness = CharacterLease.Witness
+```
+
+### `core.identity.CharacterLeaseClaim`
+
+```luau
+export type CharacterLeaseClaim = CharacterLease.Claim
+```
+
+### `core.identity.CharacterLeaseConfig`
+
+```luau
+export type CharacterLeaseConfig = CharacterLease.Config
+```
+
+### `core.identity.CharacterLeaseAPI`
+
+```luau
+export type CharacterLeaseAPI = CharacterLease.API
+```
+
+### `core.identity.CreationRecordSeed`
+
+```luau
+export type CreationRecordSeed = CreationRecord.Seed
+```
+
+### `core.identity.CreationRecordReceipt`
+
+```luau
+export type CreationRecordReceipt = CreationRecord.Receipt
+```
+
+### `core.identity.CreationCompletion`
+
+```luau
+export type CreationCompletion = Creation.Completion
+```
+
+### `core.identity.CreationReceipt`
+
+```luau
+export type CreationReceipt = Creation.Receipt
+```
+
+### `core.identity.CreationPhase`
+
+```luau
+export type CreationPhase = Creation.Phase
+```
+
+### `core.identity.CreationState`
+
+```luau
+export type CreationState = Creation.State
+```
+
+### `core.identity.CreationPrepared`
+
+```luau
+export type CreationPrepared = Creation.Prepared
+```
+
+### `core.identity.CreationRejected`
+
+```luau
+export type CreationRejected = Creation.Rejected
+```
+
+### `core.identity.CreationAccepted`
+
+```luau
+export type CreationAccepted = Creation.Accepted
+```
+
+### `core.identity.CreationResult`
+
+```luau
+export type CreationResult = Creation.Result
+```
+
+### `core.identity.CreationPlan`
+
+```luau
+export type CreationPlan = Creation.Plan
+```
+
+### `core.identity.DeletionPhase`
+
+```luau
+export type DeletionPhase = Deletion.Phase
+```
+
+### `core.identity.DeletionState`
+
+```luau
+export type DeletionState = Deletion.State
+```
+
+### `core.identity.DeletionPrepared`
+
+```luau
+export type DeletionPrepared = Deletion.Prepared
+```
+
+### `core.identity.DeletionRejected`
+
+```luau
+export type DeletionRejected = Deletion.Rejected
+```
+
+### `core.identity.DeletionAccepted`
+
+```luau
+export type DeletionAccepted = Deletion.Accepted
+```
+
+### `core.identity.DeletionResult`
+
+```luau
+export type DeletionResult = Deletion.Result
+```
+
+### `core.identity.DeletionPlan`
+
+```luau
+export type DeletionPlan = Deletion.Plan
+```
+
+### `core.identity.NameClaimsClaim`
+
+```luau
+export type NameClaimsClaim = NameClaims.Claim
+```
+
+### `core.identity.NameClaimsClaimStatus`
+
+```luau
+export type NameClaimsClaimStatus = NameClaims.ClaimStatus
+```
+
+### `core.identity.NameClaimsReleaseStatus`
+
+```luau
+export type NameClaimsReleaseStatus = NameClaims.ReleaseStatus
+```
+
+### `core.identity.NameClaimsAvailability`
+
+```luau
+export type NameClaimsAvailability = NameClaims.Availability
+```
+
+### `core.identity.NameRecordRecord`
+
+```luau
+export type NameRecordRecord = NameRecord.Record
+```
+
+### `core.identity.NameRecordClaim`
+
+```luau
+export type NameRecordClaim = NameRecord.Claim
+```
+
+### `core.identity.PolicyPolicy`
+
+```luau
+export type PolicyPolicy = Policy.Policy
+```
+
+### `core.identity.RetirementDeletion`
+
+```luau
+export type RetirementDeletion = Retirement.Deletion
+```
+
+### `core.identity.RetirementRetirement`
+
+```luau
+export type RetirementRetirement = Retirement.Retirement
+```
+
+### `core.identity.RetirementView`
+
+```luau
+export type RetirementView = Retirement.View
+```
+
+### `core.identity.RetirementDecision`
+
+```luau
+export type RetirementDecision = Retirement.Decision
+```
+
+### `core.identity.RetirementConfig`
+
+```luau
+export type RetirementConfig = Retirement.Config
+```
+
+### `core.identity.RetirementAPI`
+
+```luau
+export type RetirementAPI = Retirement.API
+```
+
+### `core.identity.RosterCharacterIdentity`
+
+```luau
+export type RosterCharacterIdentity = Roster.CharacterIdentity
+```
+
+### `core.identity.RosterRoster`
+
+```luau
+export type RosterRoster = Roster.Roster
+```
+
+### `core.identity.RosterSelectionCharacterIdentity`
+
+```luau
+export type RosterSelectionCharacterIdentity = RosterSelection.CharacterIdentity
+```
+
+### `core.identity.RosterSelectionProjection`
+
+```luau
+export type RosterSelectionProjection = RosterSelection.Projection
+```
+
+### `core.identity.RosterSelectionIntent`
+
+```luau
+export type RosterSelectionIntent = RosterSelection.Intent
+```
+
+### `core.identity.RosterSelectionOpening`
+
+```luau
+export type RosterSelectionOpening = RosterSelection.Opening
+```
+
+### `core.identity.RosterSelectionStarterProfile`
+
+```luau
+export type RosterSelectionStarterProfile = RosterSelection.StarterProfile
+```
+
+### `core.identity.RosterSelectionSelected`
+
+```luau
+export type RosterSelectionSelected = RosterSelection.Selected
+```
+
+### `core.identity.RosterSelectionReady`
+
+```luau
+export type RosterSelectionReady = RosterSelection.Ready
+```
+
+### `core.identity.RosterSelectionChosen`
+
+```luau
+export type RosterSelectionChosen = RosterSelection.Chosen
+```
+
+### `core.identity.RosterSelectionRefused`
+
+```luau
+export type RosterSelectionRefused = RosterSelection.Refused
+```
+
+### `core.identity.RosterSelectionState`
+
+```luau
+export type RosterSelectionState = RosterSelection.State
+```
+
+### `core.identity.RosterSelectionAccountKernel`
+
+```luau
+export type RosterSelectionAccountKernel<E> = RosterSelection.AccountKernel<E>
+```
+
+### `core.identity.RosterSelectionKernel`
+
+```luau
+export type RosterSelectionKernel = RosterSelection.Kernel
+```
+
+### `core.identity.RosterSelectionAPI`
+
+```luau
+export type RosterSelectionAPI = RosterSelection.API
+```
+
+### `core.identity.RoutingDestinationProjection`
+
+```luau
+export type RoutingDestinationProjection = Routing.DestinationProjection
+```
+
+### `core.identity.RoutingPlaceBinding`
+
+```luau
+export type RoutingPlaceBinding = Routing.PlaceBinding
+```
+
+### `core.identity.RoutingBinding`
+
+```luau
+export type RoutingBinding = Routing.Binding
+```
+
+### `core.identity.RoutingBudget`
+
+```luau
+export type RoutingBudget = Routing.Budget
+```
+
+### `core.identity.RoutingRefusalRow`
+
+```luau
+export type RoutingRefusalRow = Routing.RefusalRow
+```
+
+### `core.identity.RoutingHandoff`
+
+```luau
+export type RoutingHandoff = Routing.Handoff
+```
+
+### `core.identity.RoutingPolicy`
+
+```luau
+export type RoutingPolicy = Routing.Policy
+```
+
+### `core.identity.RoutingSession`
+
+```luau
+export type RoutingSession = Routing.Session
+```
+
+### `core.identity.RoutingCharacter`
+
+```luau
+export type RoutingCharacter = Routing.Character
+```
+
+### `core.identity.RoutingRequest`
+
+```luau
+export type RoutingRequest = Routing.Request
+```
+
+### `core.identity.RoutingRoute`
+
+```luau
+export type RoutingRoute = Routing.Route
+```
+
+### `core.identity.RoutingRefusal`
+
+```luau
+export type RoutingRefusal = Routing.Refusal
+```
+
+### `core.identity.RoutingDecision`
+
+```luau
+export type RoutingDecision = Routing.Decision
+```
+
+### `core.identity.RoutingArrival`
+
+```luau
+export type RoutingArrival = Routing.Arrival
+```
+
+### `core.identity.RoutingConfig`
+
+```luau
+export type RoutingConfig = Routing.Config
+```
+
+### `core.identity.RoutingAPI`
+
+```luau
+export type RoutingAPI = Routing.API
+```
+
+### `core.identity.API`
+
+```luau
+export type API = {
+	read account_lease: typeof(AccountLease),
+	read account: typeof(Account),
+	read character_lease_store: typeof(CharacterLeaseStore),
+	read character_lease: typeof(CharacterLease),
+	read creation_record: typeof(CreationRecord),
+	read creation: typeof(Creation),
+	read deletion: typeof(Deletion),
+	read name_claims: typeof(NameClaims),
+	read name_record: typeof(NameRecord),
+	read policy: typeof(Policy),
+	read retirement: typeof(Retirement),
+	read roster: typeof(Roster),
+	read roster_selection: typeof(RosterSelection),
+	read routing: typeof(Routing),
+}
+```
+
+### `core.identity.account`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.account_lease`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.character_lease`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.character_lease_store`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.creation`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.creation_record`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.deletion`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.name_claims`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.name_record`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.policy`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.retirement`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.roster`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.roster_selection`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
+### `core.identity.routing`
+
+Exported value; see its declaration in [source](../src/core/identity/init.luau).
+
 ## `core.identity.name-claims`
 
 [Source](../src/core/identity/name-claims.luau)
@@ -9908,641 +10543,6 @@ accept = function Routing.accept(policy: unknown, arrival: unknown): Decision
 boundPlaceIds = function Routing.boundPlaceIds(policy: unknown): { number }
 ```
 
-## `core.identity`
-
-[Source](../src/core/identity.luau)
-
-```luau
-local Account = require("./identity/account")
-```
-
-```luau
-local AccountLease = require("./identity/account-lease")
-```
-
-```luau
-local CharacterLease = require("./identity/character-lease")
-```
-
-```luau
-local CharacterLeaseStore = require("./identity/character-lease-store")
-```
-
-```luau
-local Creation = require("./identity/creation")
-```
-
-```luau
-local CreationRecord = require("./identity/creation-record")
-```
-
-```luau
-local Deletion = require("./identity/deletion")
-```
-
-```luau
-local NameClaims = require("./identity/name-claims")
-```
-
-```luau
-local NameRecord = require("./identity/name-record")
-```
-
-```luau
-local Policy = require("./identity/policy")
-```
-
-```luau
-local Retirement = require("./identity/retirement")
-```
-
-```luau
-local Roster = require("./identity/roster")
-```
-
-```luau
-local RosterSelection = require("./identity/roster-selection")
-```
-
-```luau
-local Routing = require("./identity/routing")
-```
-
-### `core.identity.AccountLeaseLease`
-
-```luau
-export type AccountLeaseLease = AccountLease.Lease
-```
-
-### `core.identity.AccountDeletionState`
-
-```luau
-export type AccountDeletionState = Account.DeletionState
-```
-
-### `core.identity.AccountBase`
-
-```luau
-export type AccountBase = Account.Base
-```
-
-### `core.identity.AccountCreationReceipt`
-
-```luau
-export type AccountCreationReceipt = Account.CreationReceipt
-```
-
-### `core.identity.AccountAccount`
-
-```luau
-export type AccountAccount<E> = Account.Account<E>
-```
-
-### `core.identity.AccountExtension`
-
-```luau
-export type AccountExtension<E> = Account.Extension<E>
-```
-
-### `core.identity.CharacterLeaseStoreStoreOutcome`
-
-```luau
-export type CharacterLeaseStoreStoreOutcome = CharacterLeaseStore.StoreOutcome
-```
-
-### `core.identity.CharacterLeaseStoreStore`
-
-```luau
-export type CharacterLeaseStoreStore = CharacterLeaseStore.Store
-```
-
-### `core.identity.CharacterLeaseStoreAccepted`
-
-```luau
-export type CharacterLeaseStoreAccepted = CharacterLeaseStore.Accepted
-```
-
-### `core.identity.CharacterLeaseStoreRefused`
-
-```luau
-export type CharacterLeaseStoreRefused = CharacterLeaseStore.Refused
-```
-
-### `core.identity.CharacterLeaseStoreOutcome`
-
-```luau
-export type CharacterLeaseStoreOutcome = CharacterLeaseStore.Outcome
-```
-
-### `core.identity.CharacterLeaseStoreConfig`
-
-```luau
-export type CharacterLeaseStoreConfig = CharacterLeaseStore.Config
-```
-
-### `core.identity.CharacterLeaseStoreAPI`
-
-```luau
-export type CharacterLeaseStoreAPI = CharacterLeaseStore.API
-```
-
-### `core.identity.CharacterLeaseRecord`
-
-```luau
-export type CharacterLeaseRecord = CharacterLease.Record
-```
-
-### `core.identity.CharacterLeaseRetirement`
-
-```luau
-export type CharacterLeaseRetirement = CharacterLease.Retirement
-```
-
-### `core.identity.CharacterLeaseArrival`
-
-```luau
-export type CharacterLeaseArrival = CharacterLease.Arrival
-```
-
-### `core.identity.CharacterLeaseCharacterLeaseRecord`
-
-```luau
-export type CharacterLeaseCharacterLeaseRecord = CharacterLease.CharacterLeaseRecord
-```
-
-### `core.identity.CharacterLeaseWitness`
-
-```luau
-export type CharacterLeaseWitness = CharacterLease.Witness
-```
-
-### `core.identity.CharacterLeaseClaim`
-
-```luau
-export type CharacterLeaseClaim = CharacterLease.Claim
-```
-
-### `core.identity.CharacterLeaseConfig`
-
-```luau
-export type CharacterLeaseConfig = CharacterLease.Config
-```
-
-### `core.identity.CharacterLeaseAPI`
-
-```luau
-export type CharacterLeaseAPI = CharacterLease.API
-```
-
-### `core.identity.CreationRecordSeed`
-
-```luau
-export type CreationRecordSeed = CreationRecord.Seed
-```
-
-### `core.identity.CreationRecordReceipt`
-
-```luau
-export type CreationRecordReceipt = CreationRecord.Receipt
-```
-
-### `core.identity.CreationCompletion`
-
-```luau
-export type CreationCompletion = Creation.Completion
-```
-
-### `core.identity.CreationReceipt`
-
-```luau
-export type CreationReceipt = Creation.Receipt
-```
-
-### `core.identity.CreationPhase`
-
-```luau
-export type CreationPhase = Creation.Phase
-```
-
-### `core.identity.CreationState`
-
-```luau
-export type CreationState = Creation.State
-```
-
-### `core.identity.CreationPrepared`
-
-```luau
-export type CreationPrepared = Creation.Prepared
-```
-
-### `core.identity.CreationRejected`
-
-```luau
-export type CreationRejected = Creation.Rejected
-```
-
-### `core.identity.CreationAccepted`
-
-```luau
-export type CreationAccepted = Creation.Accepted
-```
-
-### `core.identity.CreationResult`
-
-```luau
-export type CreationResult = Creation.Result
-```
-
-### `core.identity.CreationPlan`
-
-```luau
-export type CreationPlan = Creation.Plan
-```
-
-### `core.identity.DeletionPhase`
-
-```luau
-export type DeletionPhase = Deletion.Phase
-```
-
-### `core.identity.DeletionState`
-
-```luau
-export type DeletionState = Deletion.State
-```
-
-### `core.identity.DeletionPrepared`
-
-```luau
-export type DeletionPrepared = Deletion.Prepared
-```
-
-### `core.identity.DeletionRejected`
-
-```luau
-export type DeletionRejected = Deletion.Rejected
-```
-
-### `core.identity.DeletionAccepted`
-
-```luau
-export type DeletionAccepted = Deletion.Accepted
-```
-
-### `core.identity.DeletionResult`
-
-```luau
-export type DeletionResult = Deletion.Result
-```
-
-### `core.identity.DeletionPlan`
-
-```luau
-export type DeletionPlan = Deletion.Plan
-```
-
-### `core.identity.NameClaimsClaim`
-
-```luau
-export type NameClaimsClaim = NameClaims.Claim
-```
-
-### `core.identity.NameClaimsClaimStatus`
-
-```luau
-export type NameClaimsClaimStatus = NameClaims.ClaimStatus
-```
-
-### `core.identity.NameClaimsReleaseStatus`
-
-```luau
-export type NameClaimsReleaseStatus = NameClaims.ReleaseStatus
-```
-
-### `core.identity.NameClaimsAvailability`
-
-```luau
-export type NameClaimsAvailability = NameClaims.Availability
-```
-
-### `core.identity.NameRecordRecord`
-
-```luau
-export type NameRecordRecord = NameRecord.Record
-```
-
-### `core.identity.NameRecordClaim`
-
-```luau
-export type NameRecordClaim = NameRecord.Claim
-```
-
-### `core.identity.PolicyPolicy`
-
-```luau
-export type PolicyPolicy = Policy.Policy
-```
-
-### `core.identity.RetirementDeletion`
-
-```luau
-export type RetirementDeletion = Retirement.Deletion
-```
-
-### `core.identity.RetirementRetirement`
-
-```luau
-export type RetirementRetirement = Retirement.Retirement
-```
-
-### `core.identity.RetirementView`
-
-```luau
-export type RetirementView = Retirement.View
-```
-
-### `core.identity.RetirementDecision`
-
-```luau
-export type RetirementDecision = Retirement.Decision
-```
-
-### `core.identity.RetirementConfig`
-
-```luau
-export type RetirementConfig = Retirement.Config
-```
-
-### `core.identity.RetirementAPI`
-
-```luau
-export type RetirementAPI = Retirement.API
-```
-
-### `core.identity.RosterCharacterIdentity`
-
-```luau
-export type RosterCharacterIdentity = Roster.CharacterIdentity
-```
-
-### `core.identity.RosterRoster`
-
-```luau
-export type RosterRoster = Roster.Roster
-```
-
-### `core.identity.RosterSelectionCharacterIdentity`
-
-```luau
-export type RosterSelectionCharacterIdentity = RosterSelection.CharacterIdentity
-```
-
-### `core.identity.RosterSelectionProjection`
-
-```luau
-export type RosterSelectionProjection = RosterSelection.Projection
-```
-
-### `core.identity.RosterSelectionIntent`
-
-```luau
-export type RosterSelectionIntent = RosterSelection.Intent
-```
-
-### `core.identity.RosterSelectionOpening`
-
-```luau
-export type RosterSelectionOpening = RosterSelection.Opening
-```
-
-### `core.identity.RosterSelectionStarterProfile`
-
-```luau
-export type RosterSelectionStarterProfile = RosterSelection.StarterProfile
-```
-
-### `core.identity.RosterSelectionSelected`
-
-```luau
-export type RosterSelectionSelected = RosterSelection.Selected
-```
-
-### `core.identity.RosterSelectionReady`
-
-```luau
-export type RosterSelectionReady = RosterSelection.Ready
-```
-
-### `core.identity.RosterSelectionChosen`
-
-```luau
-export type RosterSelectionChosen = RosterSelection.Chosen
-```
-
-### `core.identity.RosterSelectionRefused`
-
-```luau
-export type RosterSelectionRefused = RosterSelection.Refused
-```
-
-### `core.identity.RosterSelectionState`
-
-```luau
-export type RosterSelectionState = RosterSelection.State
-```
-
-### `core.identity.RosterSelectionAccountKernel`
-
-```luau
-export type RosterSelectionAccountKernel<E> = RosterSelection.AccountKernel<E>
-```
-
-### `core.identity.RosterSelectionKernel`
-
-```luau
-export type RosterSelectionKernel = RosterSelection.Kernel
-```
-
-### `core.identity.RosterSelectionAPI`
-
-```luau
-export type RosterSelectionAPI = RosterSelection.API
-```
-
-### `core.identity.RoutingDestinationProjection`
-
-```luau
-export type RoutingDestinationProjection = Routing.DestinationProjection
-```
-
-### `core.identity.RoutingPlaceBinding`
-
-```luau
-export type RoutingPlaceBinding = Routing.PlaceBinding
-```
-
-### `core.identity.RoutingBinding`
-
-```luau
-export type RoutingBinding = Routing.Binding
-```
-
-### `core.identity.RoutingBudget`
-
-```luau
-export type RoutingBudget = Routing.Budget
-```
-
-### `core.identity.RoutingRefusalRow`
-
-```luau
-export type RoutingRefusalRow = Routing.RefusalRow
-```
-
-### `core.identity.RoutingHandoff`
-
-```luau
-export type RoutingHandoff = Routing.Handoff
-```
-
-### `core.identity.RoutingPolicy`
-
-```luau
-export type RoutingPolicy = Routing.Policy
-```
-
-### `core.identity.RoutingSession`
-
-```luau
-export type RoutingSession = Routing.Session
-```
-
-### `core.identity.RoutingCharacter`
-
-```luau
-export type RoutingCharacter = Routing.Character
-```
-
-### `core.identity.RoutingRequest`
-
-```luau
-export type RoutingRequest = Routing.Request
-```
-
-### `core.identity.RoutingRoute`
-
-```luau
-export type RoutingRoute = Routing.Route
-```
-
-### `core.identity.RoutingRefusal`
-
-```luau
-export type RoutingRefusal = Routing.Refusal
-```
-
-### `core.identity.RoutingDecision`
-
-```luau
-export type RoutingDecision = Routing.Decision
-```
-
-### `core.identity.RoutingArrival`
-
-```luau
-export type RoutingArrival = Routing.Arrival
-```
-
-### `core.identity.RoutingConfig`
-
-```luau
-export type RoutingConfig = Routing.Config
-```
-
-### `core.identity.RoutingAPI`
-
-```luau
-export type RoutingAPI = Routing.API
-```
-
-### `core.identity.API`
-
-```luau
-export type API = {
-	read account_lease: typeof(AccountLease),
-	read account: typeof(Account),
-	read character_lease_store: typeof(CharacterLeaseStore),
-	read character_lease: typeof(CharacterLease),
-	read creation_record: typeof(CreationRecord),
-	read creation: typeof(Creation),
-	read deletion: typeof(Deletion),
-	read name_claims: typeof(NameClaims),
-	read name_record: typeof(NameRecord),
-	read policy: typeof(Policy),
-	read retirement: typeof(Retirement),
-	read roster: typeof(Roster),
-	read roster_selection: typeof(RosterSelection),
-	read routing: typeof(Routing),
-}
-```
-
-### `core.identity.account`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.account_lease`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.character_lease`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.character_lease_store`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.creation`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.creation_record`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.deletion`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.name_claims`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.name_record`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.policy`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.retirement`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.roster`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.roster_selection`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
-### `core.identity.routing`
-
-Exported value; see its declaration in [source](../src/core/identity.luau).
-
 ## `core.inventory.cargo`
 
 [Source](../src/core/inventory/cargo.luau)
@@ -10901,76 +10901,9 @@ planEquip = function planEquip(
 planUnequip = function planUnequip(bag: Inventory, slots: Equipment, slot: string, bagItem: string?): Plan
 ```
 
-## `core.inventory.stacks`
-
-[Source](../src/core/inventory/stacks.luau)
-
-```luau
-local Value = require("../../kernel/value")
-```
-
-```luau
-local Vault = require("../bank/vault")
-```
-
-### `core.inventory.stacks.Inventory`
-
-```luau
-export type Inventory = { [string]: number }
-```
-
-### `core.inventory.stacks.Holdings`
-
-```luau
-export type Holdings = {
-	read inventory: Inventory,
-	read equipment: { [string]: string },
-	read bank: unknown,
-	read itemWear: { equipped: { [string]: number }, bag: { [string]: { number } }, bank: { [string]: { number } } }?,
-	read boundItems: Inventory?,
-}
-```
-
-### `core.inventory.stacks.Config`
-
-```luau
-export type Config = {
-	maxStack: number,
-	baseCapacity: number,
-	permanentItems: { [string]: boolean },
-	bagBonus: {
-		[string]: number,
-	},
-}
-```
-
-### `core.inventory.stacks.stacks`
-
-```luau
-function System.stacks(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-isValidCount = function isValidCount(count: unknown): boolean
-addToBag = function addToBag(bag: Inventory, itemId: string, count: number): Inventory
-removeFromBag = function removeFromBag(bag: Inventory, itemId: string, count: number): (Inventory, boolean)
-hasItem = function hasItem(bag: Inventory, itemId: string, count: number?): boolean
-copyBag = function copyBag(bag: Inventory): Inventory
-MAX_STACK = MAX_STACK
-BASE_CAPACITY = BASE_CAPACITY
-permanent = function permanent(itemId: string): boolean
-capacity = function capacity(bagItem: string?): number
-entries = function entries(bag: Inventory): number
-fits = function fits(before: Inventory, after: Inventory, limit: number): boolean
-normalizeBindings = function normalizeBindings(raw: unknown, profile: Holdings): Inventory
-unboundCount = function unboundCount(profile: Holdings, itemId: string): number
-```
-
 ## `core.inventory`
 
-[Source](../src/core/inventory.luau)
+[Source](../src/core/inventory/init.luau)
 
 ```luau
 local Cargo = require("./inventory/cargo")
@@ -11158,15 +11091,82 @@ export type API = {
 
 ### `core.inventory.cargo`
 
-Exported value; see its declaration in [source](../src/core/inventory.luau).
+Exported value; see its declaration in [source](../src/core/inventory/init.luau).
 
 ### `core.inventory.equipment`
 
-Exported value; see its declaration in [source](../src/core/inventory.luau).
+Exported value; see its declaration in [source](../src/core/inventory/init.luau).
 
 ### `core.inventory.stacks`
 
-Exported value; see its declaration in [source](../src/core/inventory.luau).
+Exported value; see its declaration in [source](../src/core/inventory/init.luau).
+
+## `core.inventory.stacks`
+
+[Source](../src/core/inventory/stacks.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+```luau
+local Vault = require("../bank/vault")
+```
+
+### `core.inventory.stacks.Inventory`
+
+```luau
+export type Inventory = { [string]: number }
+```
+
+### `core.inventory.stacks.Holdings`
+
+```luau
+export type Holdings = {
+	read inventory: Inventory,
+	read equipment: { [string]: string },
+	read bank: unknown,
+	read itemWear: { equipped: { [string]: number }, bag: { [string]: { number } }, bank: { [string]: { number } } }?,
+	read boundItems: Inventory?,
+}
+```
+
+### `core.inventory.stacks.Config`
+
+```luau
+export type Config = {
+	maxStack: number,
+	baseCapacity: number,
+	permanentItems: { [string]: boolean },
+	bagBonus: {
+		[string]: number,
+	},
+}
+```
+
+### `core.inventory.stacks.stacks`
+
+```luau
+function System.stacks(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+isValidCount = function isValidCount(count: unknown): boolean
+addToBag = function addToBag(bag: Inventory, itemId: string, count: number): Inventory
+removeFromBag = function removeFromBag(bag: Inventory, itemId: string, count: number): (Inventory, boolean)
+hasItem = function hasItem(bag: Inventory, itemId: string, count: number?): boolean
+copyBag = function copyBag(bag: Inventory): Inventory
+MAX_STACK = MAX_STACK
+BASE_CAPACITY = BASE_CAPACITY
+permanent = function permanent(itemId: string): boolean
+capacity = function capacity(bagItem: string?): number
+entries = function entries(bag: Inventory): number
+fits = function fits(before: Inventory, after: Inventory, limit: number): boolean
+normalizeBindings = function normalizeBindings(raw: unknown, profile: Holdings): Inventory
+unboundCount = function unboundCount(profile: Holdings, itemId: string): number
+```
 
 ## `core.loot.decision`
 
@@ -11244,79 +11244,9 @@ due = function due(decision: Decision, now: number): boolean
 settle = function settle(decision: Decision, now: number): (Decision?, Refusal?)
 ```
 
-## `core.loot.roll`
-
-[Source](../src/core/loot/roll.luau)
-
-```luau
-local Value = require("../../kernel/value")
-```
-
-### `core.loot.roll.Roll`
-
-```luau
-export type Roll = {
-	itemId: string,
-	weight: number,
-	minCount: number,
-	maxCount: number,
-}
-```
-
-### `core.loot.roll.Table`
-
-```luau
-export type Table = {
-	id: string,
-	zoneId: string?,
-	mobIds: { string },
-	rolls: { Roll },
-	picks: number?,
-}
-```
-
-### `core.loot.roll.Drop`
-
-```luau
-export type Drop = {
-	tableId: string,
-	itemId: string,
-	count: number,
-}
-```
-
-### `core.loot.roll.Config`
-
-```luau
-export type Config = { receiptPrefix: string }
-```
-
-### `core.loot.roll.roll`
-
-```luau
-function System.roll(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-validRoll = function validRoll(raw: unknown): Roll?
-tableForMob = function tableForMob<T>(tables: { T }?, mobId: unknown): T?
-dropFor = function dropFor(tables: unknown, mobId: unknown, actorId: unknown, tickIndex: unknown): Drop?
-dropsFor = function dropsFor(tables: unknown, mobId: unknown, actorId: unknown, tickIndex: unknown): { Drop }
-receiptFor = function receiptFor(
-		drop: Drop,
-		mobId: string,
-		actorId: string,
-		tickIndex: number,
-		epoch: number?,
-		pick: number?
-	): string
-```
-
 ## `core.loot`
 
-[Source](../src/core/loot.luau)
+[Source](../src/core/loot/init.luau)
 
 ```luau
 local Decision = require("./loot/decision")
@@ -11397,11 +11327,155 @@ export type API = {
 
 ### `core.loot.decision`
 
-Exported value; see its declaration in [source](../src/core/loot.luau).
+Exported value; see its declaration in [source](../src/core/loot/init.luau).
 
 ### `core.loot.roll`
 
-Exported value; see its declaration in [source](../src/core/loot.luau).
+Exported value; see its declaration in [source](../src/core/loot/init.luau).
+
+## `core.loot.roll`
+
+[Source](../src/core/loot/roll.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.loot.roll.Roll`
+
+```luau
+export type Roll = {
+	itemId: string,
+	weight: number,
+	minCount: number,
+	maxCount: number,
+}
+```
+
+### `core.loot.roll.Table`
+
+```luau
+export type Table = {
+	id: string,
+	zoneId: string?,
+	mobIds: { string },
+	rolls: { Roll },
+	picks: number?,
+}
+```
+
+### `core.loot.roll.Drop`
+
+```luau
+export type Drop = {
+	tableId: string,
+	itemId: string,
+	count: number,
+}
+```
+
+### `core.loot.roll.Config`
+
+```luau
+export type Config = { receiptPrefix: string }
+```
+
+### `core.loot.roll.roll`
+
+```luau
+function System.roll(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+validRoll = function validRoll(raw: unknown): Roll?
+tableForMob = function tableForMob<T>(tables: { T }?, mobId: unknown): T?
+dropFor = function dropFor(tables: unknown, mobId: unknown, actorId: unknown, tickIndex: unknown): Drop?
+dropsFor = function dropsFor(tables: unknown, mobId: unknown, actorId: unknown, tickIndex: unknown): { Drop }
+receiptFor = function receiptFor(
+		drop: Drop,
+		mobId: string,
+		actorId: string,
+		tickIndex: number,
+		epoch: number?,
+		pick: number?
+	): string
+```
+
+## `core.mail`
+
+[Source](../src/core/mail/init.luau)
+
+```luau
+local Mailbox = require("./mail/mailbox")
+```
+
+### `core.mail.MailboxInventory`
+
+```luau
+export type MailboxInventory = Mailbox.Inventory
+```
+
+### `core.mail.MailboxAccount`
+
+```luau
+export type MailboxAccount = Mailbox.Account
+```
+
+### `core.mail.MailboxStack`
+
+```luau
+export type MailboxStack = Mailbox.Stack
+```
+
+### `core.mail.MailboxAttachments`
+
+```luau
+export type MailboxAttachments = Mailbox.Attachments
+```
+
+### `core.mail.MailboxPhase`
+
+```luau
+export type MailboxPhase = Mailbox.Phase
+```
+
+### `core.mail.MailboxEnvelope`
+
+```luau
+export type MailboxEnvelope = Mailbox.Envelope
+```
+
+### `core.mail.MailboxPointer`
+
+```luau
+export type MailboxPointer = Mailbox.Pointer
+```
+
+### `core.mail.MailboxConfig`
+
+```luau
+export type MailboxConfig<T> = Mailbox.Config<T>
+```
+
+### `core.mail.MailboxMailbox`
+
+```luau
+export type MailboxMailbox<T> = Mailbox.Mailbox<T>
+```
+
+### `core.mail.API`
+
+```luau
+export type API = {
+	read mailbox: typeof(Mailbox),
+}
+```
+
+### `core.mail.mailbox`
+
+Exported value; see its declaration in [source](../src/core/mail/init.luau).
 
 ## `core.mail.mailbox`
 
@@ -11533,80 +11607,6 @@ advance = function(value: unknown, action: string, at: number?): Envelope?
 debit = function(profile: T, value: Attachments): (T?, string?)
 credit = function(profile: T, value: Attachments): (T?, string?)
 ```
-
-## `core.mail`
-
-[Source](../src/core/mail.luau)
-
-```luau
-local Mailbox = require("./mail/mailbox")
-```
-
-### `core.mail.MailboxInventory`
-
-```luau
-export type MailboxInventory = Mailbox.Inventory
-```
-
-### `core.mail.MailboxAccount`
-
-```luau
-export type MailboxAccount = Mailbox.Account
-```
-
-### `core.mail.MailboxStack`
-
-```luau
-export type MailboxStack = Mailbox.Stack
-```
-
-### `core.mail.MailboxAttachments`
-
-```luau
-export type MailboxAttachments = Mailbox.Attachments
-```
-
-### `core.mail.MailboxPhase`
-
-```luau
-export type MailboxPhase = Mailbox.Phase
-```
-
-### `core.mail.MailboxEnvelope`
-
-```luau
-export type MailboxEnvelope = Mailbox.Envelope
-```
-
-### `core.mail.MailboxPointer`
-
-```luau
-export type MailboxPointer = Mailbox.Pointer
-```
-
-### `core.mail.MailboxConfig`
-
-```luau
-export type MailboxConfig<T> = Mailbox.Config<T>
-```
-
-### `core.mail.MailboxMailbox`
-
-```luau
-export type MailboxMailbox<T> = Mailbox.Mailbox<T>
-```
-
-### `core.mail.API`
-
-```luau
-export type API = {
-	read mailbox: typeof(Mailbox),
-}
-```
-
-### `core.mail.mailbox`
-
-Exported value; see its declaration in [source](../src/core/mail.luau).
 
 ## `core.map.coordinates`
 
@@ -11829,6 +11829,284 @@ y = 0.5 + deltaY * edgeScale
 withinWindow = false
 edgeClamped = true
 ```
+
+## `core.map`
+
+[Source](../src/core/map/init.luau)
+
+```luau
+local Coordinates = require("./map/coordinates")
+```
+
+```luau
+local Exploration = require("./map/exploration")
+```
+
+```luau
+local Geometry = require("./map/geometry")
+```
+
+```luau
+local Polyline = require("./map/polyline")
+```
+
+```luau
+local Renderer = require("./map/renderer")
+```
+
+```luau
+local Updates = require("./map/updates")
+```
+
+```luau
+local Viewport = require("./map/viewport")
+```
+
+### `core.map.CoordinatesBounds`
+
+```luau
+export type CoordinatesBounds = Coordinates.Bounds
+```
+
+### `core.map.CoordinatesWorldPoint`
+
+```luau
+export type CoordinatesWorldPoint = Coordinates.WorldPoint
+```
+
+### `core.map.CoordinatesNormalizedPoint`
+
+```luau
+export type CoordinatesNormalizedPoint = Coordinates.NormalizedPoint
+```
+
+### `core.map.ExplorationRecord`
+
+```luau
+export type ExplorationRecord<K> = Exploration.Record<K>
+```
+
+### `core.map.ExplorationCatalogValue`
+
+```luau
+export type ExplorationCatalogValue<K> = Exploration.CatalogValue<K>
+```
+
+### `core.map.ExplorationExploredState`
+
+```luau
+export type ExplorationExploredState = Exploration.ExploredState
+```
+
+### `core.map.ExplorationIdentity`
+
+```luau
+export type ExplorationIdentity = Exploration.Identity
+```
+
+### `core.map.ExplorationWorldPoint`
+
+```luau
+export type ExplorationWorldPoint = Exploration.WorldPoint
+```
+
+### `core.map.ExplorationPoi`
+
+```luau
+export type ExplorationPoi = Exploration.Poi
+```
+
+### `core.map.ExplorationObservation`
+
+```luau
+export type ExplorationObservation = Exploration.Observation
+```
+
+### `core.map.ExplorationRevealResult`
+
+```luau
+export type ExplorationRevealResult = Exploration.RevealResult
+```
+
+### `core.map.ExplorationPresentation`
+
+```luau
+export type ExplorationPresentation<K> = Exploration.Presentation<K>
+```
+
+### `core.map.ExplorationTransition`
+
+```luau
+export type ExplorationTransition<K> = Exploration.Transition<K>
+```
+
+### `core.map.ExplorationSystem`
+
+```luau
+export type ExplorationSystem<K> = Exploration.System<K>
+```
+
+### `core.map.GeometryPanOffset`
+
+```luau
+export type GeometryPanOffset = Geometry.PanOffset
+```
+
+### `core.map.GeometryMarkerProjection`
+
+```luau
+export type GeometryMarkerProjection = Geometry.MarkerProjection
+```
+
+### `core.map.PolylinePixelPoint`
+
+```luau
+export type PolylinePixelPoint = Polyline.PixelPoint
+```
+
+### `core.map.RendererPreferredInput`
+
+```luau
+export type RendererPreferredInput = Renderer.PreferredInput
+```
+
+### `core.map.RendererSurface`
+
+```luau
+export type RendererSurface = Renderer.Surface
+```
+
+### `core.map.RendererInput`
+
+```luau
+export type RendererInput<K> = Renderer.Input<K>
+```
+
+### `core.map.RendererResult`
+
+```luau
+export type RendererResult = Renderer.Result
+```
+
+### `core.map.UpdatesNormalizedPoint`
+
+```luau
+export type UpdatesNormalizedPoint = Updates.NormalizedPoint
+```
+
+### `core.map.UpdatesSample`
+
+```luau
+export type UpdatesSample = Updates.Sample
+```
+
+### `core.map.UpdatesState`
+
+```luau
+export type UpdatesState = Updates.State
+```
+
+### `core.map.UpdatesPanUpdate`
+
+```luau
+export type UpdatesPanUpdate = Updates.PanUpdate
+```
+
+### `core.map.UpdatesMarkerUpdate`
+
+```luau
+export type UpdatesMarkerUpdate = Updates.MarkerUpdate
+```
+
+### `core.map.UpdatesOutput`
+
+```luau
+export type UpdatesOutput = Updates.Output
+```
+
+### `core.map.UpdatesResult`
+
+```luau
+export type UpdatesResult = Updates.Result
+```
+
+### `core.map.ViewportNormalizedPoint`
+
+```luau
+export type ViewportNormalizedPoint = Viewport.NormalizedPoint
+```
+
+### `core.map.ViewportMarkerRow`
+
+```luau
+export type ViewportMarkerRow = Viewport.MarkerRow
+```
+
+### `core.map.ViewportTrackedWaypoint`
+
+```luau
+export type ViewportTrackedWaypoint = Viewport.TrackedWaypoint
+```
+
+### `core.map.ViewportInput`
+
+```luau
+export type ViewportInput = Viewport.Input
+```
+
+### `core.map.ViewportPoiMarker`
+
+```luau
+export type ViewportPoiMarker = Viewport.PoiMarker
+```
+
+### `core.map.ViewportViewport`
+
+```luau
+export type ViewportViewport = Viewport.Viewport
+```
+
+### `core.map.API`
+
+```luau
+export type API = {
+	read coordinates: typeof(Coordinates),
+	read exploration: typeof(Exploration),
+	read geometry: typeof(Geometry),
+	read polyline: typeof(Polyline),
+	read renderer: typeof(Renderer),
+	read updates: typeof(Updates),
+	read viewport: typeof(Viewport),
+}
+```
+
+### `core.map.coordinates`
+
+Exported value; see its declaration in [source](../src/core/map/init.luau).
+
+### `core.map.exploration`
+
+Exported value; see its declaration in [source](../src/core/map/init.luau).
+
+### `core.map.geometry`
+
+Exported value; see its declaration in [source](../src/core/map/init.luau).
+
+### `core.map.polyline`
+
+Exported value; see its declaration in [source](../src/core/map/init.luau).
+
+### `core.map.renderer`
+
+Exported value; see its declaration in [source](../src/core/map/init.luau).
+
+### `core.map.updates`
+
+Exported value; see its declaration in [source](../src/core/map/init.luau).
+
+### `core.map.viewport`
+
+Exported value; see its declaration in [source](../src/core/map/init.luau).
 
 ## `core.map.polyline`
 
@@ -12111,284 +12389,6 @@ player = player
 poiMarkers = markers
 trackedWaypoint = tracked
 ```
-
-## `core.map`
-
-[Source](../src/core/map.luau)
-
-```luau
-local Coordinates = require("./map/coordinates")
-```
-
-```luau
-local Exploration = require("./map/exploration")
-```
-
-```luau
-local Geometry = require("./map/geometry")
-```
-
-```luau
-local Polyline = require("./map/polyline")
-```
-
-```luau
-local Renderer = require("./map/renderer")
-```
-
-```luau
-local Updates = require("./map/updates")
-```
-
-```luau
-local Viewport = require("./map/viewport")
-```
-
-### `core.map.CoordinatesBounds`
-
-```luau
-export type CoordinatesBounds = Coordinates.Bounds
-```
-
-### `core.map.CoordinatesWorldPoint`
-
-```luau
-export type CoordinatesWorldPoint = Coordinates.WorldPoint
-```
-
-### `core.map.CoordinatesNormalizedPoint`
-
-```luau
-export type CoordinatesNormalizedPoint = Coordinates.NormalizedPoint
-```
-
-### `core.map.ExplorationRecord`
-
-```luau
-export type ExplorationRecord<K> = Exploration.Record<K>
-```
-
-### `core.map.ExplorationCatalogValue`
-
-```luau
-export type ExplorationCatalogValue<K> = Exploration.CatalogValue<K>
-```
-
-### `core.map.ExplorationExploredState`
-
-```luau
-export type ExplorationExploredState = Exploration.ExploredState
-```
-
-### `core.map.ExplorationIdentity`
-
-```luau
-export type ExplorationIdentity = Exploration.Identity
-```
-
-### `core.map.ExplorationWorldPoint`
-
-```luau
-export type ExplorationWorldPoint = Exploration.WorldPoint
-```
-
-### `core.map.ExplorationPoi`
-
-```luau
-export type ExplorationPoi = Exploration.Poi
-```
-
-### `core.map.ExplorationObservation`
-
-```luau
-export type ExplorationObservation = Exploration.Observation
-```
-
-### `core.map.ExplorationRevealResult`
-
-```luau
-export type ExplorationRevealResult = Exploration.RevealResult
-```
-
-### `core.map.ExplorationPresentation`
-
-```luau
-export type ExplorationPresentation<K> = Exploration.Presentation<K>
-```
-
-### `core.map.ExplorationTransition`
-
-```luau
-export type ExplorationTransition<K> = Exploration.Transition<K>
-```
-
-### `core.map.ExplorationSystem`
-
-```luau
-export type ExplorationSystem<K> = Exploration.System<K>
-```
-
-### `core.map.GeometryPanOffset`
-
-```luau
-export type GeometryPanOffset = Geometry.PanOffset
-```
-
-### `core.map.GeometryMarkerProjection`
-
-```luau
-export type GeometryMarkerProjection = Geometry.MarkerProjection
-```
-
-### `core.map.PolylinePixelPoint`
-
-```luau
-export type PolylinePixelPoint = Polyline.PixelPoint
-```
-
-### `core.map.RendererPreferredInput`
-
-```luau
-export type RendererPreferredInput = Renderer.PreferredInput
-```
-
-### `core.map.RendererSurface`
-
-```luau
-export type RendererSurface = Renderer.Surface
-```
-
-### `core.map.RendererInput`
-
-```luau
-export type RendererInput<K> = Renderer.Input<K>
-```
-
-### `core.map.RendererResult`
-
-```luau
-export type RendererResult = Renderer.Result
-```
-
-### `core.map.UpdatesNormalizedPoint`
-
-```luau
-export type UpdatesNormalizedPoint = Updates.NormalizedPoint
-```
-
-### `core.map.UpdatesSample`
-
-```luau
-export type UpdatesSample = Updates.Sample
-```
-
-### `core.map.UpdatesState`
-
-```luau
-export type UpdatesState = Updates.State
-```
-
-### `core.map.UpdatesPanUpdate`
-
-```luau
-export type UpdatesPanUpdate = Updates.PanUpdate
-```
-
-### `core.map.UpdatesMarkerUpdate`
-
-```luau
-export type UpdatesMarkerUpdate = Updates.MarkerUpdate
-```
-
-### `core.map.UpdatesOutput`
-
-```luau
-export type UpdatesOutput = Updates.Output
-```
-
-### `core.map.UpdatesResult`
-
-```luau
-export type UpdatesResult = Updates.Result
-```
-
-### `core.map.ViewportNormalizedPoint`
-
-```luau
-export type ViewportNormalizedPoint = Viewport.NormalizedPoint
-```
-
-### `core.map.ViewportMarkerRow`
-
-```luau
-export type ViewportMarkerRow = Viewport.MarkerRow
-```
-
-### `core.map.ViewportTrackedWaypoint`
-
-```luau
-export type ViewportTrackedWaypoint = Viewport.TrackedWaypoint
-```
-
-### `core.map.ViewportInput`
-
-```luau
-export type ViewportInput = Viewport.Input
-```
-
-### `core.map.ViewportPoiMarker`
-
-```luau
-export type ViewportPoiMarker = Viewport.PoiMarker
-```
-
-### `core.map.ViewportViewport`
-
-```luau
-export type ViewportViewport = Viewport.Viewport
-```
-
-### `core.map.API`
-
-```luau
-export type API = {
-	read coordinates: typeof(Coordinates),
-	read exploration: typeof(Exploration),
-	read geometry: typeof(Geometry),
-	read polyline: typeof(Polyline),
-	read renderer: typeof(Renderer),
-	read updates: typeof(Updates),
-	read viewport: typeof(Viewport),
-}
-```
-
-### `core.map.coordinates`
-
-Exported value; see its declaration in [source](../src/core/map.luau).
-
-### `core.map.exploration`
-
-Exported value; see its declaration in [source](../src/core/map.luau).
-
-### `core.map.geometry`
-
-Exported value; see its declaration in [source](../src/core/map.luau).
-
-### `core.map.polyline`
-
-Exported value; see its declaration in [source](../src/core/map.luau).
-
-### `core.map.renderer`
-
-Exported value; see its declaration in [source](../src/core/map.luau).
-
-### `core.map.updates`
-
-Exported value; see its declaration in [source](../src/core/map.luau).
-
-### `core.map.viewport`
-
-Exported value; see its declaration in [source](../src/core/map.luau).
 
 ## `core.market.book`
 
@@ -12675,123 +12675,9 @@ tradeableCount = function catalog.tradeableCount(def: unknown, profile: T): numb
 matches = function catalog.matches(def: ItemFacts, value: unknown): boolean
 ```
 
-## `core.market.wallet`
-
-[Source](../src/core/market/wallet.luau)
-
-```luau
-local Value = require("../../kernel/value")
-```
-
-### `core.market.wallet.Pending`
-
-```luau
-export type Pending = {
-	kind: "consign" | "buy",
-	realmId: string,
-	materialId: string,
-	bookId: string?,
-	count: number,
-	hold: number,
-	startedAtSec: number,
-}
-```
-
-### `core.market.wallet.State`
-
-```luau
-export type State = {
-	schemaVersion: number,
-	userId: number,
-	coin: number,
-	goods: { [string]: number },
-	pending: { [string]: Pending },
-	claimedOrder: { string },
-}
-```
-
-### `core.market.wallet.Ledger`
-
-```luau
-export type Ledger = {
-	schemaVersion: number,
-	pending: { [string]: Pending },
-	claimedOrder: { string },
-}
-```
-
-### `core.market.wallet.Result`
-
-```luau
-export type Result =
-	{ ok: true, state: State, replayed: boolean, reason: nil }
-	| { ok: false, state: nil, replayed: false, reason: string }
-```
-
-### `core.market.wallet.Config`
-
-```luau
-export type Config = {
-	claimedWindow: number,
-	healRetentionSec: number,
-	maxPending: number,
-	maxId: number,
-	maxCount: number,
-	maxCoin: number,
-	maxTime: number,
-	realms: { [string]: boolean },
-}
-```
-
-### `core.market.wallet.wallet`
-
-```luau
-function Wallets.wallet(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function Wallet.emptyState(userId: unknown, coin: unknown, goods: unknown): State?
-projectState = function Wallet.projectState(value: unknown): State?
-beginConsign = function Wallet.beginConsign(
-		previous: unknown,
-		opId: unknown,
-		realmId: unknown,
-		materialId: unknown,
-		count: unknown,
-		nowSec: unknown,
-		bookId: unknown?
-	): Result
-beginBuy = function Wallet.beginBuy(
-		previous: unknown,
-		opId: unknown,
-		realmId: unknown,
-		materialId: unknown,
-		hold: unknown,
-		nowSec: unknown,
-		bookId: unknown?
-	): Result
-refund = function Wallet.refund(previous: unknown, opId: unknown): Result
-settleConsign = function Wallet.settleConsign(previous: unknown, opId: unknown): Result
-claim = function Wallet.claim(previous: unknown, receiptValue: unknown, materialId: unknown): Result
-heal = function Wallet.heal(previous: unknown, opId: unknown, bookKnowsOperation: unknown, nowSec: unknown): Result
-npcTrade = function Wallet.npcTrade(
-		previous: unknown,
-		side: unknown,
-		materialId: unknown,
-		count: unknown,
-		unitPrice: unknown
-	): Result
-emptyLedger = function Wallet.emptyLedger(): Ledger
-compose = function Wallet.compose(userId: unknown, coin: unknown, goods: unknown, ledgerValue: unknown): State?
-projectLedger = function Wallet.projectLedger(userId: unknown, value: unknown): Ledger?
-ledgerOf = function Wallet.ledgerOf(stateValue: unknown): Ledger?
-```
-
 ## `core.market`
 
-[Source](../src/core/market.luau)
+[Source](../src/core/market/init.luau)
 
 ```luau
 local Book = require("./market/book")
@@ -12948,19 +12834,189 @@ export type API = {
 
 ### `core.market.book`
 
-Exported value; see its declaration in [source](../src/core/market.luau).
+Exported value; see its declaration in [source](../src/core/market/init.luau).
 
 ### `core.market.conservation`
 
-Exported value; see its declaration in [source](../src/core/market.luau).
+Exported value; see its declaration in [source](../src/core/market/init.luau).
 
 ### `core.market.goods`
 
-Exported value; see its declaration in [source](../src/core/market.luau).
+Exported value; see its declaration in [source](../src/core/market/init.luau).
 
 ### `core.market.wallet`
 
-Exported value; see its declaration in [source](../src/core/market.luau).
+Exported value; see its declaration in [source](../src/core/market/init.luau).
+
+## `core.market.wallet`
+
+[Source](../src/core/market/wallet.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.market.wallet.Pending`
+
+```luau
+export type Pending = {
+	kind: "consign" | "buy",
+	realmId: string,
+	materialId: string,
+	bookId: string?,
+	count: number,
+	hold: number,
+	startedAtSec: number,
+}
+```
+
+### `core.market.wallet.State`
+
+```luau
+export type State = {
+	schemaVersion: number,
+	userId: number,
+	coin: number,
+	goods: { [string]: number },
+	pending: { [string]: Pending },
+	claimedOrder: { string },
+}
+```
+
+### `core.market.wallet.Ledger`
+
+```luau
+export type Ledger = {
+	schemaVersion: number,
+	pending: { [string]: Pending },
+	claimedOrder: { string },
+}
+```
+
+### `core.market.wallet.Result`
+
+```luau
+export type Result =
+	{ ok: true, state: State, replayed: boolean, reason: nil }
+	| { ok: false, state: nil, replayed: false, reason: string }
+```
+
+### `core.market.wallet.Config`
+
+```luau
+export type Config = {
+	claimedWindow: number,
+	healRetentionSec: number,
+	maxPending: number,
+	maxId: number,
+	maxCount: number,
+	maxCoin: number,
+	maxTime: number,
+	realms: { [string]: boolean },
+}
+```
+
+### `core.market.wallet.wallet`
+
+```luau
+function Wallets.wallet(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+emptyState = function Wallet.emptyState(userId: unknown, coin: unknown, goods: unknown): State?
+projectState = function Wallet.projectState(value: unknown): State?
+beginConsign = function Wallet.beginConsign(
+		previous: unknown,
+		opId: unknown,
+		realmId: unknown,
+		materialId: unknown,
+		count: unknown,
+		nowSec: unknown,
+		bookId: unknown?
+	): Result
+beginBuy = function Wallet.beginBuy(
+		previous: unknown,
+		opId: unknown,
+		realmId: unknown,
+		materialId: unknown,
+		hold: unknown,
+		nowSec: unknown,
+		bookId: unknown?
+	): Result
+refund = function Wallet.refund(previous: unknown, opId: unknown): Result
+settleConsign = function Wallet.settleConsign(previous: unknown, opId: unknown): Result
+claim = function Wallet.claim(previous: unknown, receiptValue: unknown, materialId: unknown): Result
+heal = function Wallet.heal(previous: unknown, opId: unknown, bookKnowsOperation: unknown, nowSec: unknown): Result
+npcTrade = function Wallet.npcTrade(
+		previous: unknown,
+		side: unknown,
+		materialId: unknown,
+		count: unknown,
+		unitPrice: unknown
+	): Result
+emptyLedger = function Wallet.emptyLedger(): Ledger
+compose = function Wallet.compose(userId: unknown, coin: unknown, goods: unknown, ledgerValue: unknown): State?
+projectLedger = function Wallet.projectLedger(userId: unknown, value: unknown): Ledger?
+ledgerOf = function Wallet.ledgerOf(stateValue: unknown): Ledger?
+```
+
+## `core.match`
+
+[Source](../src/core/match/init.luau)
+
+```luau
+local Turns = require("./match/turns")
+```
+
+### `core.match.TurnsConfig`
+
+```luau
+export type TurnsConfig = Turns.Config
+```
+
+### `core.match.TurnsRecord`
+
+```luau
+export type TurnsRecord<S> = Turns.Record<S>
+```
+
+### `core.match.TurnsReceipt`
+
+```luau
+export type TurnsReceipt = Turns.Receipt
+```
+
+### `core.match.TurnsRequest`
+
+```luau
+export type TurnsRequest = Turns.Request
+```
+
+### `core.match.TurnsRefusal`
+
+```luau
+export type TurnsRefusal = Turns.Refusal
+```
+
+### `core.match.TurnsAdmission`
+
+```luau
+export type TurnsAdmission = Turns.Admission
+```
+
+### `core.match.API`
+
+```luau
+export type API = {
+	read turns: typeof(Turns),
+}
+```
+
+### `core.match.turns`
+
+Exported value; see its declaration in [source](../src/core/match/init.luau).
 
 ## `core.match.turns`
 
@@ -13061,61 +13117,70 @@ expire = function expire<S>(
 
 Exported value; see its declaration in [source](../src/core/match/turns.luau).
 
-## `core.match`
+## `core.net`
 
-[Source](../src/core/match.luau)
-
-```luau
-local Turns = require("./match/turns")
-```
-
-### `core.match.TurnsConfig`
+[Source](../src/core/net/init.luau)
 
 ```luau
-export type TurnsConfig = Turns.Config
+local Payload = require("./net/payload")
 ```
-
-### `core.match.TurnsRecord`
 
 ```luau
-export type TurnsRecord<S> = Turns.Record<S>
+local RateLimit = require("./net/rate-limit")
 ```
 
-### `core.match.TurnsReceipt`
+### `core.net.RateLimitConfig`
 
 ```luau
-export type TurnsReceipt = Turns.Receipt
+export type RateLimitConfig = RateLimit.Config
 ```
 
-### `core.match.TurnsRequest`
+### `core.net.RateLimitBucket`
 
 ```luau
-export type TurnsRequest = Turns.Request
+export type RateLimitBucket = RateLimit.Bucket
 ```
 
-### `core.match.TurnsRefusal`
+### `core.net.RateLimitKeyedState`
 
 ```luau
-export type TurnsRefusal = Turns.Refusal
+export type RateLimitKeyedState = RateLimit.KeyedState
 ```
 
-### `core.match.TurnsAdmission`
+### `core.net.PayloadBounds`
 
 ```luau
-export type TurnsAdmission = Turns.Admission
+export type PayloadBounds = Payload.Bounds
 ```
 
-### `core.match.API`
+### `core.net.PayloadArguments`
+
+```luau
+export type PayloadArguments = Payload.Arguments
+```
+
+### `core.net.PayloadConfig`
+
+```luau
+export type PayloadConfig = Payload.Config
+```
+
+### `core.net.API`
 
 ```luau
 export type API = {
-	read turns: typeof(Turns),
+	read rate_limit: typeof(RateLimit),
+	read payload: typeof(Payload),
 }
 ```
 
-### `core.match.turns`
+### `core.net.payload`
 
-Exported value; see its declaration in [source](../src/core/match.luau).
+Exported value; see its declaration in [source](../src/core/net/init.luau).
+
+### `core.net.rate_limit`
+
+Exported value; see its declaration in [source](../src/core/net/init.luau).
 
 ## `core.net.payload`
 
@@ -13199,70 +13264,106 @@ Exported value; see its declaration in [source](../src/core/net/rate-limit.luau)
 
 Exported value; see its declaration in [source](../src/core/net/rate-limit.luau).
 
-## `core.net`
+## `core.orders`
 
-[Source](../src/core/net.luau)
+[Source](../src/core/orders/init.luau)
 
 ```luau
-local Payload = require("./net/payload")
+local Patron = require("./orders/patron")
 ```
 
 ```luau
-local RateLimit = require("./net/rate-limit")
+local Work = require("./orders/work")
 ```
 
-### `core.net.RateLimitConfig`
+### `core.orders.PatronOrder`
 
 ```luau
-export type RateLimitConfig = RateLimit.Config
+export type PatronOrder = Patron.Order
 ```
 
-### `core.net.RateLimitBucket`
+### `core.orders.PatronCatalog`
 
 ```luau
-export type RateLimitBucket = RateLimit.Bucket
+export type PatronCatalog = Patron.Catalog
 ```
 
-### `core.net.RateLimitKeyedState`
+### `core.orders.PatronState`
 
 ```luau
-export type RateLimitKeyedState = RateLimit.KeyedState
+export type PatronState = Patron.State
 ```
 
-### `core.net.PayloadBounds`
+### `core.orders.PatronResult`
 
 ```luau
-export type PayloadBounds = Payload.Bounds
+export type PatronResult = Patron.Result
 ```
 
-### `core.net.PayloadArguments`
+### `core.orders.PatronConfig`
 
 ```luau
-export type PayloadArguments = Payload.Arguments
+export type PatronConfig = Patron.Config
 ```
 
-### `core.net.PayloadConfig`
+### `core.orders.WorkPhase`
 
 ```luau
-export type PayloadConfig = Payload.Config
+export type WorkPhase = Work.Phase
 ```
 
-### `core.net.API`
+### `core.orders.WorkWorkOrderStep`
+
+```luau
+export type WorkWorkOrderStep = Work.WorkOrderStep
+```
+
+### `core.orders.WorkWorkOrder`
+
+```luau
+export type WorkWorkOrder = Work.WorkOrder
+```
+
+### `core.orders.WorkState`
+
+```luau
+export type WorkState = Work.State
+```
+
+### `core.orders.WorkCommandKind`
+
+```luau
+export type WorkCommandKind = Work.CommandKind
+```
+
+### `core.orders.WorkCommand`
+
+```luau
+export type WorkCommand = Work.Command
+```
+
+### `core.orders.WorkResult`
+
+```luau
+export type WorkResult = Work.Result
+```
+
+### `core.orders.API`
 
 ```luau
 export type API = {
-	read rate_limit: typeof(RateLimit),
-	read payload: typeof(Payload),
+	read patron: typeof(Patron),
+	read work: typeof(Work),
 }
 ```
 
-### `core.net.payload`
+### `core.orders.patron`
 
-Exported value; see its declaration in [source](../src/core/net.luau).
+Exported value; see its declaration in [source](../src/core/orders/init.luau).
 
-### `core.net.rate_limit`
+### `core.orders.work`
 
-Exported value; see its declaration in [source](../src/core/net.luau).
+Exported value; see its declaration in [source](../src/core/orders/init.luau).
 
 ## `core.orders.patron`
 
@@ -13473,106 +13574,220 @@ function WorkOrderCore.step(
 ): Result?
 ```
 
-## `core.orders`
+## `core.persistence`
 
-[Source](../src/core/orders.luau)
+[Source](../src/core/persistence/init.luau)
 
 ```luau
-local Patron = require("./orders/patron")
+local ProfileSession = require("./persistence/profile-session")
 ```
 
 ```luau
-local Work = require("./orders/work")
+local RecordStore = require("./persistence/record-store")
 ```
-
-### `core.orders.PatronOrder`
 
 ```luau
-export type PatronOrder = Patron.Order
+local SessionLock = require("./persistence/session-lock")
 ```
-
-### `core.orders.PatronCatalog`
 
 ```luau
-export type PatronCatalog = Patron.Catalog
+local StoreHost = require("./persistence/store-host")
 ```
 
-### `core.orders.PatronState`
+### `core.persistence.ProfileSessionFlightKind`
 
 ```luau
-export type PatronState = Patron.State
+export type ProfileSessionFlightKind = ProfileSession.FlightKind
 ```
 
-### `core.orders.PatronResult`
+### `core.persistence.ProfileSessionState`
 
 ```luau
-export type PatronResult = Patron.Result
+export type ProfileSessionState = ProfileSession.State
 ```
 
-### `core.orders.PatronConfig`
+### `core.persistence.ProfileSessionOutcome`
 
 ```luau
-export type PatronConfig = Patron.Config
+export type ProfileSessionOutcome = ProfileSession.Outcome
 ```
 
-### `core.orders.WorkPhase`
+### `core.persistence.ProfileSessionConfig`
 
 ```luau
-export type WorkPhase = Work.Phase
+export type ProfileSessionConfig = ProfileSession.Config
 ```
 
-### `core.orders.WorkWorkOrderStep`
+### `core.persistence.SessionLockLockState`
 
 ```luau
-export type WorkWorkOrderStep = Work.WorkOrderStep
+export type SessionLockLockState = SessionLock.LockState
 ```
 
-### `core.orders.WorkWorkOrder`
+### `core.persistence.SessionLockAcquireResult`
 
 ```luau
-export type WorkWorkOrder = Work.WorkOrder
+export type SessionLockAcquireResult = SessionLock.AcquireResult
 ```
 
-### `core.orders.WorkState`
+### `core.persistence.StoreHostOutcome`
 
 ```luau
-export type WorkState = Work.State
+export type StoreHostOutcome = StoreHost.Outcome
 ```
 
-### `core.orders.WorkCommandKind`
+### `core.persistence.StoreHostDrainOutcome`
 
 ```luau
-export type WorkCommandKind = Work.CommandKind
+export type StoreHostDrainOutcome = StoreHost.DrainOutcome
 ```
 
-### `core.orders.WorkCommand`
+### `core.persistence.StoreHostOperation`
 
 ```luau
-export type WorkCommand = Work.Command
+export type StoreHostOperation = StoreHost.Operation
 ```
 
-### `core.orders.WorkResult`
+### `core.persistence.StoreHostObservation`
 
 ```luau
-export type WorkResult = Work.Result
+export type StoreHostObservation = StoreHost.Observation
 ```
 
-### `core.orders.API`
+### `core.persistence.StoreHostObserver`
+
+```luau
+export type StoreHostObserver = StoreHost.Observer
+```
+
+### `core.persistence.StoreHostBudgetKind`
+
+```luau
+export type StoreHostBudgetKind = StoreHost.BudgetKind
+```
+
+### `core.persistence.StoreHostQueuedWrite`
+
+```luau
+export type StoreHostQueuedWrite = StoreHost.QueuedWrite
+```
+
+### `core.persistence.StoreHostCircuit`
+
+```luau
+export type StoreHostCircuit = StoreHost.Circuit
+```
+
+### `core.persistence.StoreHostRawStore`
+
+```luau
+export type StoreHostRawStore = StoreHost.RawStore
+```
+
+### `core.persistence.StoreHostRealDependencies`
+
+```luau
+export type StoreHostRealDependencies = StoreHost.RealDependencies
+```
+
+### `core.persistence.StoreHostMemoryStore`
+
+```luau
+export type StoreHostMemoryStore = StoreHost.MemoryStore
+```
+
+### `core.persistence.StoreHostTestOptions`
+
+```luau
+export type StoreHostTestOptions = StoreHost.TestOptions
+```
+
+### `core.persistence.StoreHostStore`
+
+```luau
+export type StoreHostStore = StoreHost.Store
+```
+
+### `core.persistence.StoreHostConfig`
+
+```luau
+export type StoreHostConfig = StoreHost.Config
+```
+
+### `core.persistence.RecordStoreAccepted`
+
+```luau
+export type RecordStoreAccepted<R> = RecordStore.Accepted<R>
+```
+
+### `core.persistence.RecordStoreRefused`
+
+```luau
+export type RecordStoreRefused = RecordStore.Refused
+```
+
+### `core.persistence.RecordStoreOutcome`
+
+```luau
+export type RecordStoreOutcome<R> = RecordStore.Outcome<R>
+```
+
+### `core.persistence.RecordStoreView`
+
+```luau
+export type RecordStoreView = RecordStore.View
+```
+
+### `core.persistence.RecordStoreConfig`
+
+```luau
+export type RecordStoreConfig<R> = RecordStore.Config<R>
+```
+
+### `core.persistence.RecordStoreAPI`
+
+```luau
+export type RecordStoreAPI<R> = RecordStore.API<R>
+```
+
+### `core.persistence.RecordStoreStore`
+
+```luau
+export type RecordStoreStore = RecordStore.Store
+```
+
+### `core.persistence.RecordStoreStoreOutcome`
+
+```luau
+export type RecordStoreStoreOutcome = RecordStore.StoreOutcome
+```
+
+### `core.persistence.API`
 
 ```luau
 export type API = {
-	read patron: typeof(Patron),
-	read work: typeof(Work),
+	read profile_session: typeof(ProfileSession),
+	read session_lock: typeof(SessionLock),
+	read store_host: typeof(StoreHost),
+	read record_store: typeof(RecordStore),
 }
 ```
 
-### `core.orders.patron`
+### `core.persistence.profile_session`
 
-Exported value; see its declaration in [source](../src/core/orders.luau).
+Exported value; see its declaration in [source](../src/core/persistence/init.luau).
 
-### `core.orders.work`
+### `core.persistence.record_store`
 
-Exported value; see its declaration in [source](../src/core/orders.luau).
+Exported value; see its declaration in [source](../src/core/persistence/init.luau).
+
+### `core.persistence.session_lock`
+
+Exported value; see its declaration in [source](../src/core/persistence/init.luau).
+
+### `core.persistence.store_host`
+
+Exported value; see its declaration in [source](../src/core/persistence/init.luau).
 
 ## `core.persistence.profile-session`
 
@@ -13956,221 +14171,6 @@ drain = function drainQueuedWrites(
 	): DrainOutcome
 ```
 
-## `core.persistence`
-
-[Source](../src/core/persistence.luau)
-
-```luau
-local ProfileSession = require("./persistence/profile-session")
-```
-
-```luau
-local RecordStore = require("./persistence/record-store")
-```
-
-```luau
-local SessionLock = require("./persistence/session-lock")
-```
-
-```luau
-local StoreHost = require("./persistence/store-host")
-```
-
-### `core.persistence.ProfileSessionFlightKind`
-
-```luau
-export type ProfileSessionFlightKind = ProfileSession.FlightKind
-```
-
-### `core.persistence.ProfileSessionState`
-
-```luau
-export type ProfileSessionState = ProfileSession.State
-```
-
-### `core.persistence.ProfileSessionOutcome`
-
-```luau
-export type ProfileSessionOutcome = ProfileSession.Outcome
-```
-
-### `core.persistence.ProfileSessionConfig`
-
-```luau
-export type ProfileSessionConfig = ProfileSession.Config
-```
-
-### `core.persistence.SessionLockLockState`
-
-```luau
-export type SessionLockLockState = SessionLock.LockState
-```
-
-### `core.persistence.SessionLockAcquireResult`
-
-```luau
-export type SessionLockAcquireResult = SessionLock.AcquireResult
-```
-
-### `core.persistence.StoreHostOutcome`
-
-```luau
-export type StoreHostOutcome = StoreHost.Outcome
-```
-
-### `core.persistence.StoreHostDrainOutcome`
-
-```luau
-export type StoreHostDrainOutcome = StoreHost.DrainOutcome
-```
-
-### `core.persistence.StoreHostOperation`
-
-```luau
-export type StoreHostOperation = StoreHost.Operation
-```
-
-### `core.persistence.StoreHostObservation`
-
-```luau
-export type StoreHostObservation = StoreHost.Observation
-```
-
-### `core.persistence.StoreHostObserver`
-
-```luau
-export type StoreHostObserver = StoreHost.Observer
-```
-
-### `core.persistence.StoreHostBudgetKind`
-
-```luau
-export type StoreHostBudgetKind = StoreHost.BudgetKind
-```
-
-### `core.persistence.StoreHostQueuedWrite`
-
-```luau
-export type StoreHostQueuedWrite = StoreHost.QueuedWrite
-```
-
-### `core.persistence.StoreHostCircuit`
-
-```luau
-export type StoreHostCircuit = StoreHost.Circuit
-```
-
-### `core.persistence.StoreHostRawStore`
-
-```luau
-export type StoreHostRawStore = StoreHost.RawStore
-```
-
-### `core.persistence.StoreHostRealDependencies`
-
-```luau
-export type StoreHostRealDependencies = StoreHost.RealDependencies
-```
-
-### `core.persistence.StoreHostMemoryStore`
-
-```luau
-export type StoreHostMemoryStore = StoreHost.MemoryStore
-```
-
-### `core.persistence.StoreHostTestOptions`
-
-```luau
-export type StoreHostTestOptions = StoreHost.TestOptions
-```
-
-### `core.persistence.StoreHostStore`
-
-```luau
-export type StoreHostStore = StoreHost.Store
-```
-
-### `core.persistence.StoreHostConfig`
-
-```luau
-export type StoreHostConfig = StoreHost.Config
-```
-
-### `core.persistence.RecordStoreAccepted`
-
-```luau
-export type RecordStoreAccepted<R> = RecordStore.Accepted<R>
-```
-
-### `core.persistence.RecordStoreRefused`
-
-```luau
-export type RecordStoreRefused = RecordStore.Refused
-```
-
-### `core.persistence.RecordStoreOutcome`
-
-```luau
-export type RecordStoreOutcome<R> = RecordStore.Outcome<R>
-```
-
-### `core.persistence.RecordStoreView`
-
-```luau
-export type RecordStoreView = RecordStore.View
-```
-
-### `core.persistence.RecordStoreConfig`
-
-```luau
-export type RecordStoreConfig<R> = RecordStore.Config<R>
-```
-
-### `core.persistence.RecordStoreAPI`
-
-```luau
-export type RecordStoreAPI<R> = RecordStore.API<R>
-```
-
-### `core.persistence.RecordStoreStore`
-
-```luau
-export type RecordStoreStore = RecordStore.Store
-```
-
-### `core.persistence.RecordStoreStoreOutcome`
-
-```luau
-export type RecordStoreStoreOutcome = RecordStore.StoreOutcome
-```
-
-### `core.persistence.API`
-
-```luau
-export type API = {
-	read profile_session: typeof(ProfileSession),
-	read session_lock: typeof(SessionLock),
-	read store_host: typeof(StoreHost),
-	read record_store: typeof(RecordStore),
-}
-```
-
-### `core.persistence.profile_session`
-
-Exported value; see its declaration in [source](../src/core/persistence.luau).
-
-### `core.persistence.record_store`
-
-Exported value; see its declaration in [source](../src/core/persistence.luau).
-
-### `core.persistence.session_lock`
-
-Exported value; see its declaration in [source](../src/core/persistence.luau).
-
-### `core.persistence.store_host`
-
-Exported value; see its declaration in [source](../src/core/persistence.luau).
-
 ## `core.professions.crafting`
 
 [Source](../src/core/professions/crafting.luau)
@@ -14522,6 +14522,440 @@ canAttempt = function Gather.canAttempt(state: State, professionId: string, row:
 harvestNode = function Gather.harvestNode(state: State, nodeKind: NodeKind, rng: () -> number): Outcome
 skinCorpse = function Gather.skinCorpse(state: State, skinRow: SkinRow, rng: () -> number): Outcome
 ```
+
+## `core.professions`
+
+[Source](../src/core/professions/init.luau)
+
+```luau
+local Crafting = require("./professions/crafting")
+```
+
+```luau
+local Fishing = require("./professions/fishing")
+```
+
+```luau
+local Gathering = require("./professions/gathering")
+```
+
+```luau
+local Harvest = require("./professions/harvest")
+```
+
+```luau
+local Milestones = require("./professions/milestones")
+```
+
+```luau
+local Progression = require("./professions/progression")
+```
+
+```luau
+local Session = require("./professions/session")
+```
+
+```luau
+local Skills = require("./professions/skills")
+```
+
+```luau
+local Tokens = require("./professions/tokens")
+```
+
+```luau
+local Types = require("./professions/types")
+```
+
+```luau
+local WorkOrders = require("./orders/work")
+```
+
+### `core.professions.CraftingPlan`
+
+```luau
+export type CraftingPlan = Crafting.Plan
+```
+
+### `core.professions.CraftingOutcome`
+
+```luau
+export type CraftingOutcome = Crafting.Outcome
+```
+
+### `core.professions.CraftingConfig`
+
+```luau
+export type CraftingConfig = Crafting.Config
+```
+
+### `core.professions.FishingPhase`
+
+```luau
+export type FishingPhase = Fishing.Phase
+```
+
+### `core.professions.FishingLine`
+
+```luau
+export type FishingLine = Fishing.Line
+```
+
+### `core.professions.FishingCatch`
+
+```luau
+export type FishingCatch = Fishing.Catch
+```
+
+### `core.professions.FishingConfig`
+
+```luau
+export type FishingConfig = Fishing.Config
+```
+
+### `core.professions.GatheringRealmId`
+
+```luau
+export type GatheringRealmId = Gathering.RealmId
+```
+
+### `core.professions.GatheringSpaceKind`
+
+```luau
+export type GatheringSpaceKind = Gathering.SpaceKind
+```
+
+### `core.professions.GatheringPhase`
+
+```luau
+export type GatheringPhase = Gathering.Phase
+```
+
+### `core.professions.GatheringNode`
+
+```luau
+export type GatheringNode = Gathering.Node
+```
+
+### `core.professions.GatheringState`
+
+```luau
+export type GatheringState = Gathering.State
+```
+
+### `core.professions.GatheringCommandKind`
+
+```luau
+export type GatheringCommandKind = Gathering.CommandKind
+```
+
+### `core.professions.GatheringCommand`
+
+```luau
+export type GatheringCommand = Gathering.Command
+```
+
+### `core.professions.GatheringResult`
+
+```luau
+export type GatheringResult = Gathering.Result
+```
+
+### `core.professions.HarvestYield`
+
+```luau
+export type HarvestYield = Harvest.Yield
+```
+
+### `core.professions.HarvestOutcome`
+
+```luau
+export type HarvestOutcome = Harvest.Outcome
+```
+
+### `core.professions.HarvestConfig`
+
+```luau
+export type HarvestConfig = Harvest.Config
+```
+
+### `core.professions.MilestonesReceipt`
+
+```luau
+export type MilestonesReceipt = Milestones.Receipt
+```
+
+### `core.professions.MilestonesDefinition`
+
+```luau
+export type MilestonesDefinition = Milestones.Definition
+```
+
+### `core.professions.MilestonesConfig`
+
+```luau
+export type MilestonesConfig = Milestones.Config
+```
+
+### `core.professions.MilestonesState`
+
+```luau
+export type MilestonesState = Milestones.State
+```
+
+### `core.professions.ProgressionTokens`
+
+```luau
+export type ProgressionTokens = Progression.Tokens
+```
+
+### `core.professions.ProgressionWorkOrder`
+
+```luau
+export type ProgressionWorkOrder = Progression.WorkOrder
+```
+
+### `core.professions.ProgressionState`
+
+```luau
+export type ProgressionState = Progression.State
+```
+
+### `core.professions.ProgressionConfig`
+
+```luau
+export type ProgressionConfig = Progression.Config
+```
+
+### `core.professions.TokensTokens`
+
+```luau
+export type TokensTokens = Tokens.Tokens
+```
+
+### `core.professions.TokensConfig`
+
+```luau
+export type TokensConfig = Tokens.Config
+```
+
+### `core.professions.WorkOrdersPhase`
+
+```luau
+export type WorkOrdersPhase = WorkOrders.Phase
+```
+
+### `core.professions.WorkOrdersWorkOrderStep`
+
+```luau
+export type WorkOrdersWorkOrderStep = WorkOrders.WorkOrderStep
+```
+
+### `core.professions.WorkOrdersWorkOrder`
+
+```luau
+export type WorkOrdersWorkOrder = WorkOrders.WorkOrder
+```
+
+### `core.professions.WorkOrdersState`
+
+```luau
+export type WorkOrdersState = WorkOrders.State
+```
+
+### `core.professions.WorkOrdersCommandKind`
+
+```luau
+export type WorkOrdersCommandKind = WorkOrders.CommandKind
+```
+
+### `core.professions.WorkOrdersCommand`
+
+```luau
+export type WorkOrdersCommand = WorkOrders.Command
+```
+
+### `core.professions.WorkOrdersResult`
+
+```luau
+export type WorkOrdersResult = WorkOrders.Result
+```
+
+### `core.professions.SessionKind`
+
+```luau
+export type SessionKind = Session.Kind
+```
+
+### `core.professions.SessionSession`
+
+```luau
+export type SessionSession = Session.Session
+```
+
+### `core.professions.SessionSample`
+
+```luau
+export type SessionSample = Session.Sample
+```
+
+### `core.professions.SkillsKind`
+
+```luau
+export type SkillsKind = Skills.Kind
+```
+
+### `core.professions.SkillsProfession`
+
+```luau
+export type SkillsProfession = Skills.Profession
+```
+
+### `core.professions.SkillsState`
+
+```luau
+export type SkillsState = Skills.State
+```
+
+### `core.professions.SkillsColor`
+
+```luau
+export type SkillsColor = Skills.Color
+```
+
+### `core.professions.SkillsConfig`
+
+```luau
+export type SkillsConfig = Skills.Config
+```
+
+### `core.professions.TypesSustain`
+
+```luau
+export type TypesSustain = Types.Sustain
+```
+
+### `core.professions.TypesReagent`
+
+```luau
+export type TypesReagent = Types.Reagent
+```
+
+### `core.professions.TypesQuestInput`
+
+```luau
+export type TypesQuestInput = Types.QuestInput
+```
+
+### `core.professions.TypesThresholds`
+
+```luau
+export type TypesThresholds = Types.Thresholds
+```
+
+### `core.professions.TypesSource`
+
+```luau
+export type TypesSource = Types.Source
+```
+
+### `core.professions.TypesDescriptor`
+
+```luau
+export type TypesDescriptor = Types.Descriptor
+```
+
+### `core.professions.TypesRecipe`
+
+```luau
+export type TypesRecipe = Types.Recipe
+```
+
+### `core.professions.TypesExtra`
+
+```luau
+export type TypesExtra = Types.Extra
+```
+
+### `core.professions.TypesNodeKind`
+
+```luau
+export type TypesNodeKind = Types.NodeKind
+```
+
+### `core.professions.TypesSkinRow`
+
+```luau
+export type TypesSkinRow = Types.SkinRow
+```
+
+### `core.professions.TypesFishRow`
+
+```luau
+export type TypesFishRow = Types.FishRow
+```
+
+### `core.professions.API`
+
+```luau
+export type API = {
+	read crafting: typeof(Crafting),
+	read fishing: typeof(Fishing),
+	read gathering: typeof(Gathering),
+	read harvest: typeof(Harvest),
+	read milestones: typeof(Milestones),
+	read progression: typeof(Progression),
+	read session: typeof(Session),
+	read skills: typeof(Skills),
+	read tokens: typeof(Tokens),
+	read types: typeof(Types),
+	read workOrders: typeof(WorkOrders),
+}
+```
+
+### `core.professions.crafting`
+
+Exported value; see its declaration in [source](../src/core/professions/init.luau).
+
+### `core.professions.fishing`
+
+Exported value; see its declaration in [source](../src/core/professions/init.luau).
+
+### `core.professions.gathering`
+
+Exported value; see its declaration in [source](../src/core/professions/init.luau).
+
+### `core.professions.harvest`
+
+Exported value; see its declaration in [source](../src/core/professions/init.luau).
+
+### `core.professions.milestones`
+
+Exported value; see its declaration in [source](../src/core/professions/init.luau).
+
+### `core.professions.progression`
+
+Exported value; see its declaration in [source](../src/core/professions/init.luau).
+
+### `core.professions.session`
+
+Exported value; see its declaration in [source](../src/core/professions/init.luau).
+
+### `core.professions.skills`
+
+Exported value; see its declaration in [source](../src/core/professions/init.luau).
+
+### `core.professions.tokens`
+
+Exported value; see its declaration in [source](../src/core/professions/init.luau).
+
+### `core.professions.types`
+
+Exported value; see its declaration in [source](../src/core/professions/init.luau).
+
+### `core.professions.workOrders`
+
+Exported value; see its declaration in [source](../src/core/professions/init.luau).
 
 ## `core.professions.milestones`
 
@@ -14972,440 +15406,6 @@ export type FishRow = {
 	thresholds: Thresholds,
 }
 ```
-
-## `core.professions`
-
-[Source](../src/core/professions.luau)
-
-```luau
-local Crafting = require("./professions/crafting")
-```
-
-```luau
-local Fishing = require("./professions/fishing")
-```
-
-```luau
-local Gathering = require("./professions/gathering")
-```
-
-```luau
-local Harvest = require("./professions/harvest")
-```
-
-```luau
-local Milestones = require("./professions/milestones")
-```
-
-```luau
-local Progression = require("./professions/progression")
-```
-
-```luau
-local Session = require("./professions/session")
-```
-
-```luau
-local Skills = require("./professions/skills")
-```
-
-```luau
-local Tokens = require("./professions/tokens")
-```
-
-```luau
-local Types = require("./professions/types")
-```
-
-```luau
-local WorkOrders = require("./orders/work")
-```
-
-### `core.professions.CraftingPlan`
-
-```luau
-export type CraftingPlan = Crafting.Plan
-```
-
-### `core.professions.CraftingOutcome`
-
-```luau
-export type CraftingOutcome = Crafting.Outcome
-```
-
-### `core.professions.CraftingConfig`
-
-```luau
-export type CraftingConfig = Crafting.Config
-```
-
-### `core.professions.FishingPhase`
-
-```luau
-export type FishingPhase = Fishing.Phase
-```
-
-### `core.professions.FishingLine`
-
-```luau
-export type FishingLine = Fishing.Line
-```
-
-### `core.professions.FishingCatch`
-
-```luau
-export type FishingCatch = Fishing.Catch
-```
-
-### `core.professions.FishingConfig`
-
-```luau
-export type FishingConfig = Fishing.Config
-```
-
-### `core.professions.GatheringRealmId`
-
-```luau
-export type GatheringRealmId = Gathering.RealmId
-```
-
-### `core.professions.GatheringSpaceKind`
-
-```luau
-export type GatheringSpaceKind = Gathering.SpaceKind
-```
-
-### `core.professions.GatheringPhase`
-
-```luau
-export type GatheringPhase = Gathering.Phase
-```
-
-### `core.professions.GatheringNode`
-
-```luau
-export type GatheringNode = Gathering.Node
-```
-
-### `core.professions.GatheringState`
-
-```luau
-export type GatheringState = Gathering.State
-```
-
-### `core.professions.GatheringCommandKind`
-
-```luau
-export type GatheringCommandKind = Gathering.CommandKind
-```
-
-### `core.professions.GatheringCommand`
-
-```luau
-export type GatheringCommand = Gathering.Command
-```
-
-### `core.professions.GatheringResult`
-
-```luau
-export type GatheringResult = Gathering.Result
-```
-
-### `core.professions.HarvestYield`
-
-```luau
-export type HarvestYield = Harvest.Yield
-```
-
-### `core.professions.HarvestOutcome`
-
-```luau
-export type HarvestOutcome = Harvest.Outcome
-```
-
-### `core.professions.HarvestConfig`
-
-```luau
-export type HarvestConfig = Harvest.Config
-```
-
-### `core.professions.MilestonesReceipt`
-
-```luau
-export type MilestonesReceipt = Milestones.Receipt
-```
-
-### `core.professions.MilestonesDefinition`
-
-```luau
-export type MilestonesDefinition = Milestones.Definition
-```
-
-### `core.professions.MilestonesConfig`
-
-```luau
-export type MilestonesConfig = Milestones.Config
-```
-
-### `core.professions.MilestonesState`
-
-```luau
-export type MilestonesState = Milestones.State
-```
-
-### `core.professions.ProgressionTokens`
-
-```luau
-export type ProgressionTokens = Progression.Tokens
-```
-
-### `core.professions.ProgressionWorkOrder`
-
-```luau
-export type ProgressionWorkOrder = Progression.WorkOrder
-```
-
-### `core.professions.ProgressionState`
-
-```luau
-export type ProgressionState = Progression.State
-```
-
-### `core.professions.ProgressionConfig`
-
-```luau
-export type ProgressionConfig = Progression.Config
-```
-
-### `core.professions.TokensTokens`
-
-```luau
-export type TokensTokens = Tokens.Tokens
-```
-
-### `core.professions.TokensConfig`
-
-```luau
-export type TokensConfig = Tokens.Config
-```
-
-### `core.professions.WorkOrdersPhase`
-
-```luau
-export type WorkOrdersPhase = WorkOrders.Phase
-```
-
-### `core.professions.WorkOrdersWorkOrderStep`
-
-```luau
-export type WorkOrdersWorkOrderStep = WorkOrders.WorkOrderStep
-```
-
-### `core.professions.WorkOrdersWorkOrder`
-
-```luau
-export type WorkOrdersWorkOrder = WorkOrders.WorkOrder
-```
-
-### `core.professions.WorkOrdersState`
-
-```luau
-export type WorkOrdersState = WorkOrders.State
-```
-
-### `core.professions.WorkOrdersCommandKind`
-
-```luau
-export type WorkOrdersCommandKind = WorkOrders.CommandKind
-```
-
-### `core.professions.WorkOrdersCommand`
-
-```luau
-export type WorkOrdersCommand = WorkOrders.Command
-```
-
-### `core.professions.WorkOrdersResult`
-
-```luau
-export type WorkOrdersResult = WorkOrders.Result
-```
-
-### `core.professions.SessionKind`
-
-```luau
-export type SessionKind = Session.Kind
-```
-
-### `core.professions.SessionSession`
-
-```luau
-export type SessionSession = Session.Session
-```
-
-### `core.professions.SessionSample`
-
-```luau
-export type SessionSample = Session.Sample
-```
-
-### `core.professions.SkillsKind`
-
-```luau
-export type SkillsKind = Skills.Kind
-```
-
-### `core.professions.SkillsProfession`
-
-```luau
-export type SkillsProfession = Skills.Profession
-```
-
-### `core.professions.SkillsState`
-
-```luau
-export type SkillsState = Skills.State
-```
-
-### `core.professions.SkillsColor`
-
-```luau
-export type SkillsColor = Skills.Color
-```
-
-### `core.professions.SkillsConfig`
-
-```luau
-export type SkillsConfig = Skills.Config
-```
-
-### `core.professions.TypesSustain`
-
-```luau
-export type TypesSustain = Types.Sustain
-```
-
-### `core.professions.TypesReagent`
-
-```luau
-export type TypesReagent = Types.Reagent
-```
-
-### `core.professions.TypesQuestInput`
-
-```luau
-export type TypesQuestInput = Types.QuestInput
-```
-
-### `core.professions.TypesThresholds`
-
-```luau
-export type TypesThresholds = Types.Thresholds
-```
-
-### `core.professions.TypesSource`
-
-```luau
-export type TypesSource = Types.Source
-```
-
-### `core.professions.TypesDescriptor`
-
-```luau
-export type TypesDescriptor = Types.Descriptor
-```
-
-### `core.professions.TypesRecipe`
-
-```luau
-export type TypesRecipe = Types.Recipe
-```
-
-### `core.professions.TypesExtra`
-
-```luau
-export type TypesExtra = Types.Extra
-```
-
-### `core.professions.TypesNodeKind`
-
-```luau
-export type TypesNodeKind = Types.NodeKind
-```
-
-### `core.professions.TypesSkinRow`
-
-```luau
-export type TypesSkinRow = Types.SkinRow
-```
-
-### `core.professions.TypesFishRow`
-
-```luau
-export type TypesFishRow = Types.FishRow
-```
-
-### `core.professions.API`
-
-```luau
-export type API = {
-	read crafting: typeof(Crafting),
-	read fishing: typeof(Fishing),
-	read gathering: typeof(Gathering),
-	read harvest: typeof(Harvest),
-	read milestones: typeof(Milestones),
-	read progression: typeof(Progression),
-	read session: typeof(Session),
-	read skills: typeof(Skills),
-	read tokens: typeof(Tokens),
-	read types: typeof(Types),
-	read workOrders: typeof(WorkOrders),
-}
-```
-
-### `core.professions.crafting`
-
-Exported value; see its declaration in [source](../src/core/professions.luau).
-
-### `core.professions.fishing`
-
-Exported value; see its declaration in [source](../src/core/professions.luau).
-
-### `core.professions.gathering`
-
-Exported value; see its declaration in [source](../src/core/professions.luau).
-
-### `core.professions.harvest`
-
-Exported value; see its declaration in [source](../src/core/professions.luau).
-
-### `core.professions.milestones`
-
-Exported value; see its declaration in [source](../src/core/professions.luau).
-
-### `core.professions.progression`
-
-Exported value; see its declaration in [source](../src/core/professions.luau).
-
-### `core.professions.session`
-
-Exported value; see its declaration in [source](../src/core/professions.luau).
-
-### `core.professions.skills`
-
-Exported value; see its declaration in [source](../src/core/professions.luau).
-
-### `core.professions.tokens`
-
-Exported value; see its declaration in [source](../src/core/professions.luau).
-
-### `core.professions.types`
-
-Exported value; see its declaration in [source](../src/core/professions.luau).
-
-### `core.professions.workOrders`
-
-Exported value; see its declaration in [source](../src/core/professions.luau).
 
 ## `core.progression.actionbar`
 
@@ -15978,6 +15978,731 @@ bind = function Core.bind(
 hearth = function Core.hearth(state: unknown, now: unknown, alive: boolean, inCombat: boolean): (BoundState?, string?)
 arrived = function Core.arrived(state: unknown): State
 ```
+
+## `core.progression`
+
+[Source](../src/core/progression/init.luau)
+
+```luau
+local Actionbar = require("./progression/actionbar")
+```
+
+```luau
+local Consumables = require("./progression/consumables")
+```
+
+```luau
+local FingerprintedTransactions = require("./progression/fingerprinted-transactions")
+```
+
+```luau
+local Grants = require("./progression/grants")
+```
+
+```luau
+local Hearth = require("./progression/hearth")
+```
+
+```luau
+local HearthHost = require("./progression/hearth-host")
+```
+
+```luau
+local Levels = require("./progression/levels")
+```
+
+```luau
+local Recovery = require("./progression/recovery")
+```
+
+```luau
+local Reputation = require("./progression/reputation")
+```
+
+```luau
+local Season = require("./progression/season")
+```
+
+```luau
+local Settlement = require("./progression/settlement")
+```
+
+```luau
+local StandingCredit = require("./progression/standing-credit")
+```
+
+```luau
+local TalentRanks = require("./progression/talent-ranks")
+```
+
+```luau
+local Talents = require("./progression/talents")
+```
+
+```luau
+local Tracking = require("./progression/tracking")
+```
+
+```luau
+local Transactions = require("./progression/transactions")
+```
+
+### `core.progression.ActionbarState`
+
+```luau
+export type ActionbarState = Actionbar.State
+```
+
+### `core.progression.ActionbarContext`
+
+```luau
+export type ActionbarContext = Actionbar.Context
+```
+
+### `core.progression.ActionbarLayout`
+
+```luau
+export type ActionbarLayout = Actionbar.Layout
+```
+
+### `core.progression.ActionbarIntent`
+
+```luau
+export type ActionbarIntent = Actionbar.Intent
+```
+
+### `core.progression.ActionbarConfig`
+
+```luau
+export type ActionbarConfig = Actionbar.Config
+```
+
+### `core.progression.ConsumablesBuff`
+
+```luau
+export type ConsumablesBuff = Consumables.Buff
+```
+
+### `core.progression.ConsumablesItem`
+
+```luau
+export type ConsumablesItem = Consumables.Item
+```
+
+### `core.progression.ConsumablesChannel`
+
+```luau
+export type ConsumablesChannel = Consumables.Channel
+```
+
+### `core.progression.ConsumablesActiveBuff`
+
+```luau
+export type ConsumablesActiveBuff = Consumables.ActiveBuff
+```
+
+### `core.progression.ConsumablesState`
+
+```luau
+export type ConsumablesState = Consumables.State
+```
+
+### `core.progression.ConsumablesActor`
+
+```luau
+export type ConsumablesActor = Consumables.Actor
+```
+
+### `core.progression.ConsumablesActorView`
+
+```luau
+export type ConsumablesActorView = Consumables.ActorView
+```
+
+### `core.progression.ConsumablesMob`
+
+```luau
+export type ConsumablesMob = Consumables.Mob
+```
+
+### `core.progression.ConsumablesConfig`
+
+```luau
+export type ConsumablesConfig = Consumables.Config
+```
+
+### `core.progression.GrantsGrant`
+
+```luau
+export type GrantsGrant = Grants.Grant
+```
+
+### `core.progression.GrantsGrantIndex`
+
+```luau
+export type GrantsGrantIndex = Grants.GrantIndex
+```
+
+### `core.progression.GrantsProductionRegistry`
+
+```luau
+export type GrantsProductionRegistry = Grants.ProductionRegistry
+```
+
+### `core.progression.GrantsProductionRegistryResult`
+
+```luau
+export type GrantsProductionRegistryResult = Grants.ProductionRegistryResult
+```
+
+### `core.progression.GrantsConfig`
+
+```luau
+export type GrantsConfig = Grants.Config
+```
+
+### `core.progression.FingerprintedTransactionsBounds`
+
+```luau
+export type FingerprintedTransactionsBounds = FingerprintedTransactions.Bounds
+```
+
+### `core.progression.FingerprintedTransactionsReceipts`
+
+```luau
+export type FingerprintedTransactionsReceipts = FingerprintedTransactions.Receipts
+```
+
+### `core.progression.FingerprintedTransactionsResult`
+
+```luau
+export type FingerprintedTransactionsResult<T> = FingerprintedTransactions.Result<T>
+```
+
+### `core.progression.FingerprintedTransactionsConfig`
+
+```luau
+export type FingerprintedTransactionsConfig<T> = FingerprintedTransactions.Config<T>
+```
+
+### `core.progression.HearthDestination`
+
+```luau
+export type HearthDestination = Hearth.Destination
+```
+
+### `core.progression.HearthBind`
+
+```luau
+export type HearthBind = Hearth.Bind
+```
+
+### `core.progression.HearthState`
+
+```luau
+export type HearthState = Hearth.State
+```
+
+### `core.progression.HearthBoundState`
+
+```luau
+export type HearthBoundState = Hearth.BoundState
+```
+
+### `core.progression.HearthConfig`
+
+```luau
+export type HearthConfig = Hearth.Config
+```
+
+### `core.progression.HearthHostPoint`
+
+```luau
+export type HearthHostPoint = HearthHost.Point
+```
+
+### `core.progression.HearthHostAnchor`
+
+```luau
+export type HearthHostAnchor<F> = HearthHost.Anchor<F>
+```
+
+### `core.progression.HearthHostObservation`
+
+```luau
+export type HearthHostObservation = HearthHost.Observation
+```
+
+### `core.progression.HearthHostStatus`
+
+```luau
+export type HearthHostStatus = HearthHost.Status
+```
+
+### `core.progression.HearthHostRules`
+
+```luau
+export type HearthHostRules = HearthHost.Rules
+```
+
+### `core.progression.HearthHostDependencies`
+
+```luau
+export type HearthHostDependencies<P, C, R, B, F, S> = HearthHost.Dependencies<P, C, R, B, F, S>
+```
+
+### `core.progression.HearthHostHost`
+
+```luau
+export type HearthHostHost<P, S> = HearthHost.Host<P, S>
+```
+
+### `core.progression.LevelsCurveRow`
+
+```luau
+export type LevelsCurveRow = Levels.CurveRow
+```
+
+### `core.progression.LevelsCurve`
+
+```luau
+export type LevelsCurve = Levels.Curve
+```
+
+### `core.progression.LevelsConfig`
+
+```luau
+export type LevelsConfig = Levels.Config
+```
+
+### `core.progression.LevelsProgression`
+
+```luau
+export type LevelsProgression = Levels.Progression
+```
+
+### `core.progression.LevelsSnapshot`
+
+```luau
+export type LevelsSnapshot = Levels.Snapshot
+```
+
+### `core.progression.LevelsRewardProjection`
+
+```luau
+export type LevelsRewardProjection = Levels.RewardProjection
+```
+
+### `core.progression.RecoveryPoint`
+
+```luau
+export type RecoveryPoint = Recovery.Point
+```
+
+### `core.progression.RecoveryCost`
+
+```luau
+export type RecoveryCost = Recovery.Cost
+```
+
+### `core.progression.RecoveryDeath`
+
+```luau
+export type RecoveryDeath = Recovery.Death
+```
+
+### `core.progression.RecoveryPosition`
+
+```luau
+export type RecoveryPosition<Travel> = Recovery.Position<Travel>
+```
+
+### `core.progression.RecoveryAnchoredPosition`
+
+```luau
+export type RecoveryAnchoredPosition = Recovery.AnchoredPosition
+```
+
+### `core.progression.RecoveryConfig`
+
+```luau
+export type RecoveryConfig = Recovery.Config
+```
+
+### `core.progression.ReputationEventKind`
+
+```luau
+export type ReputationEventKind = Reputation.EventKind
+```
+
+### `core.progression.ReputationEvent`
+
+```luau
+export type ReputationEvent = Reputation.Event
+```
+
+### `core.progression.ReputationState`
+
+```luau
+export type ReputationState = Reputation.State
+```
+
+### `core.progression.ReputationApplyResult`
+
+```luau
+export type ReputationApplyResult = Reputation.ApplyResult
+```
+
+### `core.progression.ReputationLadder`
+
+```luau
+export type ReputationLadder = Reputation.Ladder
+```
+
+### `core.progression.ReputationStanding`
+
+```luau
+export type ReputationStanding = Reputation.Standing
+```
+
+### `core.progression.ReputationConfig`
+
+```luau
+export type ReputationConfig = Reputation.Config
+```
+
+### `core.progression.SeasonEvent`
+
+```luau
+export type SeasonEvent = Season.Event
+```
+
+### `core.progression.SeasonState`
+
+```luau
+export type SeasonState = Season.State
+```
+
+### `core.progression.SeasonResult`
+
+```luau
+export type SeasonResult = Season.Result
+```
+
+### `core.progression.SeasonPlaySource`
+
+```luau
+export type SeasonPlaySource = Season.PlaySource
+```
+
+### `core.progression.SeasonObjective`
+
+```luau
+export type SeasonObjective = Season.Objective
+```
+
+### `core.progression.SeasonReward`
+
+```luau
+export type SeasonReward = Season.Reward
+```
+
+### `core.progression.SeasonAuthoredDefinition`
+
+```luau
+export type SeasonAuthoredDefinition = Season.AuthoredDefinition
+```
+
+### `core.progression.SeasonDefinition`
+
+```luau
+export type SeasonDefinition = Season.Definition
+```
+
+### `core.progression.SeasonProjectionObjective`
+
+```luau
+export type SeasonProjectionObjective = Season.ProjectionObjective
+```
+
+### `core.progression.SeasonProjection`
+
+```luau
+export type SeasonProjection = Season.Projection
+```
+
+### `core.progression.SeasonConfig`
+
+```luau
+export type SeasonConfig = Season.Config
+```
+
+### `core.progression.SettlementRewardReceipt`
+
+```luau
+export type SettlementRewardReceipt<Q> = Settlement.RewardReceipt<Q>
+```
+
+### `core.progression.SettlementRewardHistory`
+
+```luau
+export type SettlementRewardHistory<Q> = Settlement.RewardHistory<Q>
+```
+
+### `core.progression.SettlementRewardRequest`
+
+```luau
+export type SettlementRewardRequest = Settlement.RewardRequest
+```
+
+### `core.progression.SettlementRewardGrant`
+
+```luau
+export type SettlementRewardGrant<Q> = Settlement.RewardGrant<Q>
+```
+
+### `core.progression.SettlementRewardApplied`
+
+```luau
+export type SettlementRewardApplied<S, Q> = Settlement.RewardApplied<S, Q>
+```
+
+### `core.progression.SettlementRewardRejected`
+
+```luau
+export type SettlementRewardRejected<S, Q> = Settlement.RewardRejected<S, Q>
+```
+
+### `core.progression.SettlementRewardResult`
+
+```luau
+export type SettlementRewardResult<S, Q> = Settlement.RewardResult<S, Q>
+```
+
+### `core.progression.SettlementGrantResult`
+
+```luau
+export type SettlementGrantResult<S> = Settlement.GrantResult<S>
+```
+
+### `core.progression.SettlementQueueNotice`
+
+```luau
+export type SettlementQueueNotice = Settlement.QueueNotice
+```
+
+### `core.progression.SettlementQueueConfig`
+
+```luau
+export type SettlementQueueConfig<M, R, P> = Settlement.QueueConfig<M, R, P>
+```
+
+### `core.progression.SettlementConfig`
+
+```luau
+export type SettlementConfig<P, S, C, Q> = Settlement.Config<P, S, C, Q>
+```
+
+### `core.progression.StandingCreditOutcome`
+
+```luau
+export type StandingCreditOutcome = StandingCredit.Outcome
+```
+
+### `core.progression.StandingCreditConfig`
+
+```luau
+export type StandingCreditConfig = StandingCredit.Config
+```
+
+### `core.progression.TalentRanksLoadout`
+
+```luau
+export type TalentRanksLoadout = TalentRanks.Loadout
+```
+
+### `core.progression.TalentRanksResult`
+
+```luau
+export type TalentRanksResult = TalentRanks.Result
+```
+
+### `core.progression.TalentRanksNode`
+
+```luau
+export type TalentRanksNode = TalentRanks.Node
+```
+
+### `core.progression.TalentRanksTier`
+
+```luau
+export type TalentRanksTier = TalentRanks.Tier
+```
+
+### `core.progression.TalentRanksLine`
+
+```luau
+export type TalentRanksLine = TalentRanks.Line
+```
+
+### `core.progression.TalentRanksSpec`
+
+```luau
+export type TalentRanksSpec = TalentRanks.Spec
+```
+
+### `core.progression.TalentRanksBucket`
+
+```luau
+export type TalentRanksBucket = TalentRanks.Bucket
+```
+
+### `core.progression.TalentRanksRoleReason`
+
+```luau
+export type TalentRanksRoleReason = TalentRanks.RoleReason
+```
+
+### `core.progression.TalentsState`
+
+```luau
+export type TalentsState = Talents.State
+```
+
+### `core.progression.TalentsLoadout`
+
+```luau
+export type TalentsLoadout = Talents.Loadout
+```
+
+### `core.progression.TalentsIntent`
+
+```luau
+export type TalentsIntent = Talents.Intent
+```
+
+### `core.progression.TalentsResult`
+
+```luau
+export type TalentsResult = Talents.Result
+```
+
+### `core.progression.TrackingConfig`
+
+```luau
+export type TrackingConfig = Tracking.Config
+```
+
+### `core.progression.TransactionsCollectionSet`
+
+```luau
+export type TransactionsCollectionSet = Transactions.CollectionSet
+```
+
+### `core.progression.TransactionsOutcome`
+
+```luau
+export type TransactionsOutcome = Transactions.Outcome
+```
+
+### `core.progression.TransactionsResult`
+
+```luau
+export type TransactionsResult<T> = Transactions.Result<T>
+```
+
+### `core.progression.TransactionsConfig`
+
+```luau
+export type TransactionsConfig<T> = Transactions.Config<T>
+```
+
+### `core.progression.API`
+
+```luau
+export type API = {
+	read actionbar: typeof(Actionbar),
+	read consumables: typeof(Consumables),
+	read grants: typeof(Grants),
+	read fingerprinted_transactions: typeof(FingerprintedTransactions),
+	read hearth: typeof(Hearth),
+	read hearth_host: typeof(HearthHost),
+	read levels: typeof(Levels),
+	read recovery: typeof(Recovery),
+	read reputation: typeof(Reputation),
+	read season: typeof(Season),
+	read settlement: typeof(Settlement),
+	read standing_credit: typeof(StandingCredit),
+	read talent_ranks: typeof(TalentRanks),
+	read talents: typeof(Talents),
+	read tracking: typeof(Tracking),
+	read transactions: typeof(Transactions),
+}
+```
+
+### `core.progression.actionbar`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.consumables`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.fingerprinted_transactions`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.grants`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.hearth`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.hearth_host`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.levels`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.recovery`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.reputation`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.season`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.settlement`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.standing_credit`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.talent_ranks`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.talents`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.tracking`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
+
+### `core.progression.transactions`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
 
 ## `core.progression.levels`
 
@@ -16935,731 +17660,6 @@ recordedKeys = function recordedKeys(collections: CollectionSet): { string }
 commit = function commit(profile: T, transactionId: unknown, effect: (T) -> (T?, string?)): Result<T>
 ```
 
-## `core.progression`
-
-[Source](../src/core/progression.luau)
-
-```luau
-local Actionbar = require("./progression/actionbar")
-```
-
-```luau
-local Consumables = require("./progression/consumables")
-```
-
-```luau
-local FingerprintedTransactions = require("./progression/fingerprinted-transactions")
-```
-
-```luau
-local Grants = require("./progression/grants")
-```
-
-```luau
-local Hearth = require("./progression/hearth")
-```
-
-```luau
-local HearthHost = require("./progression/hearth-host")
-```
-
-```luau
-local Levels = require("./progression/levels")
-```
-
-```luau
-local Recovery = require("./progression/recovery")
-```
-
-```luau
-local Reputation = require("./progression/reputation")
-```
-
-```luau
-local Season = require("./progression/season")
-```
-
-```luau
-local Settlement = require("./progression/settlement")
-```
-
-```luau
-local StandingCredit = require("./progression/standing-credit")
-```
-
-```luau
-local TalentRanks = require("./progression/talent-ranks")
-```
-
-```luau
-local Talents = require("./progression/talents")
-```
-
-```luau
-local Tracking = require("./progression/tracking")
-```
-
-```luau
-local Transactions = require("./progression/transactions")
-```
-
-### `core.progression.ActionbarState`
-
-```luau
-export type ActionbarState = Actionbar.State
-```
-
-### `core.progression.ActionbarContext`
-
-```luau
-export type ActionbarContext = Actionbar.Context
-```
-
-### `core.progression.ActionbarLayout`
-
-```luau
-export type ActionbarLayout = Actionbar.Layout
-```
-
-### `core.progression.ActionbarIntent`
-
-```luau
-export type ActionbarIntent = Actionbar.Intent
-```
-
-### `core.progression.ActionbarConfig`
-
-```luau
-export type ActionbarConfig = Actionbar.Config
-```
-
-### `core.progression.ConsumablesBuff`
-
-```luau
-export type ConsumablesBuff = Consumables.Buff
-```
-
-### `core.progression.ConsumablesItem`
-
-```luau
-export type ConsumablesItem = Consumables.Item
-```
-
-### `core.progression.ConsumablesChannel`
-
-```luau
-export type ConsumablesChannel = Consumables.Channel
-```
-
-### `core.progression.ConsumablesActiveBuff`
-
-```luau
-export type ConsumablesActiveBuff = Consumables.ActiveBuff
-```
-
-### `core.progression.ConsumablesState`
-
-```luau
-export type ConsumablesState = Consumables.State
-```
-
-### `core.progression.ConsumablesActor`
-
-```luau
-export type ConsumablesActor = Consumables.Actor
-```
-
-### `core.progression.ConsumablesActorView`
-
-```luau
-export type ConsumablesActorView = Consumables.ActorView
-```
-
-### `core.progression.ConsumablesMob`
-
-```luau
-export type ConsumablesMob = Consumables.Mob
-```
-
-### `core.progression.ConsumablesConfig`
-
-```luau
-export type ConsumablesConfig = Consumables.Config
-```
-
-### `core.progression.GrantsGrant`
-
-```luau
-export type GrantsGrant = Grants.Grant
-```
-
-### `core.progression.GrantsGrantIndex`
-
-```luau
-export type GrantsGrantIndex = Grants.GrantIndex
-```
-
-### `core.progression.GrantsProductionRegistry`
-
-```luau
-export type GrantsProductionRegistry = Grants.ProductionRegistry
-```
-
-### `core.progression.GrantsProductionRegistryResult`
-
-```luau
-export type GrantsProductionRegistryResult = Grants.ProductionRegistryResult
-```
-
-### `core.progression.GrantsConfig`
-
-```luau
-export type GrantsConfig = Grants.Config
-```
-
-### `core.progression.FingerprintedTransactionsBounds`
-
-```luau
-export type FingerprintedTransactionsBounds = FingerprintedTransactions.Bounds
-```
-
-### `core.progression.FingerprintedTransactionsReceipts`
-
-```luau
-export type FingerprintedTransactionsReceipts = FingerprintedTransactions.Receipts
-```
-
-### `core.progression.FingerprintedTransactionsResult`
-
-```luau
-export type FingerprintedTransactionsResult<T> = FingerprintedTransactions.Result<T>
-```
-
-### `core.progression.FingerprintedTransactionsConfig`
-
-```luau
-export type FingerprintedTransactionsConfig<T> = FingerprintedTransactions.Config<T>
-```
-
-### `core.progression.HearthDestination`
-
-```luau
-export type HearthDestination = Hearth.Destination
-```
-
-### `core.progression.HearthBind`
-
-```luau
-export type HearthBind = Hearth.Bind
-```
-
-### `core.progression.HearthState`
-
-```luau
-export type HearthState = Hearth.State
-```
-
-### `core.progression.HearthBoundState`
-
-```luau
-export type HearthBoundState = Hearth.BoundState
-```
-
-### `core.progression.HearthConfig`
-
-```luau
-export type HearthConfig = Hearth.Config
-```
-
-### `core.progression.HearthHostPoint`
-
-```luau
-export type HearthHostPoint = HearthHost.Point
-```
-
-### `core.progression.HearthHostAnchor`
-
-```luau
-export type HearthHostAnchor<F> = HearthHost.Anchor<F>
-```
-
-### `core.progression.HearthHostObservation`
-
-```luau
-export type HearthHostObservation = HearthHost.Observation
-```
-
-### `core.progression.HearthHostStatus`
-
-```luau
-export type HearthHostStatus = HearthHost.Status
-```
-
-### `core.progression.HearthHostRules`
-
-```luau
-export type HearthHostRules = HearthHost.Rules
-```
-
-### `core.progression.HearthHostDependencies`
-
-```luau
-export type HearthHostDependencies<P, C, R, B, F, S> = HearthHost.Dependencies<P, C, R, B, F, S>
-```
-
-### `core.progression.HearthHostHost`
-
-```luau
-export type HearthHostHost<P, S> = HearthHost.Host<P, S>
-```
-
-### `core.progression.LevelsCurveRow`
-
-```luau
-export type LevelsCurveRow = Levels.CurveRow
-```
-
-### `core.progression.LevelsCurve`
-
-```luau
-export type LevelsCurve = Levels.Curve
-```
-
-### `core.progression.LevelsConfig`
-
-```luau
-export type LevelsConfig = Levels.Config
-```
-
-### `core.progression.LevelsProgression`
-
-```luau
-export type LevelsProgression = Levels.Progression
-```
-
-### `core.progression.LevelsSnapshot`
-
-```luau
-export type LevelsSnapshot = Levels.Snapshot
-```
-
-### `core.progression.LevelsRewardProjection`
-
-```luau
-export type LevelsRewardProjection = Levels.RewardProjection
-```
-
-### `core.progression.RecoveryPoint`
-
-```luau
-export type RecoveryPoint = Recovery.Point
-```
-
-### `core.progression.RecoveryCost`
-
-```luau
-export type RecoveryCost = Recovery.Cost
-```
-
-### `core.progression.RecoveryDeath`
-
-```luau
-export type RecoveryDeath = Recovery.Death
-```
-
-### `core.progression.RecoveryPosition`
-
-```luau
-export type RecoveryPosition<Travel> = Recovery.Position<Travel>
-```
-
-### `core.progression.RecoveryAnchoredPosition`
-
-```luau
-export type RecoveryAnchoredPosition = Recovery.AnchoredPosition
-```
-
-### `core.progression.RecoveryConfig`
-
-```luau
-export type RecoveryConfig = Recovery.Config
-```
-
-### `core.progression.ReputationEventKind`
-
-```luau
-export type ReputationEventKind = Reputation.EventKind
-```
-
-### `core.progression.ReputationEvent`
-
-```luau
-export type ReputationEvent = Reputation.Event
-```
-
-### `core.progression.ReputationState`
-
-```luau
-export type ReputationState = Reputation.State
-```
-
-### `core.progression.ReputationApplyResult`
-
-```luau
-export type ReputationApplyResult = Reputation.ApplyResult
-```
-
-### `core.progression.ReputationLadder`
-
-```luau
-export type ReputationLadder = Reputation.Ladder
-```
-
-### `core.progression.ReputationStanding`
-
-```luau
-export type ReputationStanding = Reputation.Standing
-```
-
-### `core.progression.ReputationConfig`
-
-```luau
-export type ReputationConfig = Reputation.Config
-```
-
-### `core.progression.SeasonEvent`
-
-```luau
-export type SeasonEvent = Season.Event
-```
-
-### `core.progression.SeasonState`
-
-```luau
-export type SeasonState = Season.State
-```
-
-### `core.progression.SeasonResult`
-
-```luau
-export type SeasonResult = Season.Result
-```
-
-### `core.progression.SeasonPlaySource`
-
-```luau
-export type SeasonPlaySource = Season.PlaySource
-```
-
-### `core.progression.SeasonObjective`
-
-```luau
-export type SeasonObjective = Season.Objective
-```
-
-### `core.progression.SeasonReward`
-
-```luau
-export type SeasonReward = Season.Reward
-```
-
-### `core.progression.SeasonAuthoredDefinition`
-
-```luau
-export type SeasonAuthoredDefinition = Season.AuthoredDefinition
-```
-
-### `core.progression.SeasonDefinition`
-
-```luau
-export type SeasonDefinition = Season.Definition
-```
-
-### `core.progression.SeasonProjectionObjective`
-
-```luau
-export type SeasonProjectionObjective = Season.ProjectionObjective
-```
-
-### `core.progression.SeasonProjection`
-
-```luau
-export type SeasonProjection = Season.Projection
-```
-
-### `core.progression.SeasonConfig`
-
-```luau
-export type SeasonConfig = Season.Config
-```
-
-### `core.progression.SettlementRewardReceipt`
-
-```luau
-export type SettlementRewardReceipt<Q> = Settlement.RewardReceipt<Q>
-```
-
-### `core.progression.SettlementRewardHistory`
-
-```luau
-export type SettlementRewardHistory<Q> = Settlement.RewardHistory<Q>
-```
-
-### `core.progression.SettlementRewardRequest`
-
-```luau
-export type SettlementRewardRequest = Settlement.RewardRequest
-```
-
-### `core.progression.SettlementRewardGrant`
-
-```luau
-export type SettlementRewardGrant<Q> = Settlement.RewardGrant<Q>
-```
-
-### `core.progression.SettlementRewardApplied`
-
-```luau
-export type SettlementRewardApplied<S, Q> = Settlement.RewardApplied<S, Q>
-```
-
-### `core.progression.SettlementRewardRejected`
-
-```luau
-export type SettlementRewardRejected<S, Q> = Settlement.RewardRejected<S, Q>
-```
-
-### `core.progression.SettlementRewardResult`
-
-```luau
-export type SettlementRewardResult<S, Q> = Settlement.RewardResult<S, Q>
-```
-
-### `core.progression.SettlementGrantResult`
-
-```luau
-export type SettlementGrantResult<S> = Settlement.GrantResult<S>
-```
-
-### `core.progression.SettlementQueueNotice`
-
-```luau
-export type SettlementQueueNotice = Settlement.QueueNotice
-```
-
-### `core.progression.SettlementQueueConfig`
-
-```luau
-export type SettlementQueueConfig<M, R, P> = Settlement.QueueConfig<M, R, P>
-```
-
-### `core.progression.SettlementConfig`
-
-```luau
-export type SettlementConfig<P, S, C, Q> = Settlement.Config<P, S, C, Q>
-```
-
-### `core.progression.StandingCreditOutcome`
-
-```luau
-export type StandingCreditOutcome = StandingCredit.Outcome
-```
-
-### `core.progression.StandingCreditConfig`
-
-```luau
-export type StandingCreditConfig = StandingCredit.Config
-```
-
-### `core.progression.TalentRanksLoadout`
-
-```luau
-export type TalentRanksLoadout = TalentRanks.Loadout
-```
-
-### `core.progression.TalentRanksResult`
-
-```luau
-export type TalentRanksResult = TalentRanks.Result
-```
-
-### `core.progression.TalentRanksNode`
-
-```luau
-export type TalentRanksNode = TalentRanks.Node
-```
-
-### `core.progression.TalentRanksTier`
-
-```luau
-export type TalentRanksTier = TalentRanks.Tier
-```
-
-### `core.progression.TalentRanksLine`
-
-```luau
-export type TalentRanksLine = TalentRanks.Line
-```
-
-### `core.progression.TalentRanksSpec`
-
-```luau
-export type TalentRanksSpec = TalentRanks.Spec
-```
-
-### `core.progression.TalentRanksBucket`
-
-```luau
-export type TalentRanksBucket = TalentRanks.Bucket
-```
-
-### `core.progression.TalentRanksRoleReason`
-
-```luau
-export type TalentRanksRoleReason = TalentRanks.RoleReason
-```
-
-### `core.progression.TalentsState`
-
-```luau
-export type TalentsState = Talents.State
-```
-
-### `core.progression.TalentsLoadout`
-
-```luau
-export type TalentsLoadout = Talents.Loadout
-```
-
-### `core.progression.TalentsIntent`
-
-```luau
-export type TalentsIntent = Talents.Intent
-```
-
-### `core.progression.TalentsResult`
-
-```luau
-export type TalentsResult = Talents.Result
-```
-
-### `core.progression.TrackingConfig`
-
-```luau
-export type TrackingConfig = Tracking.Config
-```
-
-### `core.progression.TransactionsCollectionSet`
-
-```luau
-export type TransactionsCollectionSet = Transactions.CollectionSet
-```
-
-### `core.progression.TransactionsOutcome`
-
-```luau
-export type TransactionsOutcome = Transactions.Outcome
-```
-
-### `core.progression.TransactionsResult`
-
-```luau
-export type TransactionsResult<T> = Transactions.Result<T>
-```
-
-### `core.progression.TransactionsConfig`
-
-```luau
-export type TransactionsConfig<T> = Transactions.Config<T>
-```
-
-### `core.progression.API`
-
-```luau
-export type API = {
-	read actionbar: typeof(Actionbar),
-	read consumables: typeof(Consumables),
-	read grants: typeof(Grants),
-	read fingerprinted_transactions: typeof(FingerprintedTransactions),
-	read hearth: typeof(Hearth),
-	read hearth_host: typeof(HearthHost),
-	read levels: typeof(Levels),
-	read recovery: typeof(Recovery),
-	read reputation: typeof(Reputation),
-	read season: typeof(Season),
-	read settlement: typeof(Settlement),
-	read standing_credit: typeof(StandingCredit),
-	read talent_ranks: typeof(TalentRanks),
-	read talents: typeof(Talents),
-	read tracking: typeof(Tracking),
-	read transactions: typeof(Transactions),
-}
-```
-
-### `core.progression.actionbar`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.consumables`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.fingerprinted_transactions`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.grants`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.hearth`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.hearth_host`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.levels`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.recovery`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.reputation`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.season`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.settlement`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.standing_credit`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.talent_ranks`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.talents`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.tracking`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
-### `core.progression.transactions`
-
-Exported value; see its declaration in [source](../src/core/progression.luau).
-
 ## `core.quest.claims`
 
 [Source](../src/core/quest/claims.luau)
@@ -17873,6 +17873,554 @@ objectiveBindings = function objectiveBindings(): { Objectives.Binding }
 bindingsForEvent = function bindingsForEvent(event: Objectives.Event): { Objectives.Binding }
 byTarget = function byTarget(event: string, field: string): { [string]: { TargetBinding } }
 ```
+
+## `core.quest`
+
+[Source](../src/core/quest/init.luau)
+
+```luau
+local Claims = require("./quest/claims")
+```
+
+```luau
+local Counter = require("./quest/counter")
+```
+
+```luau
+local Index = require("./quest/index")
+```
+
+```luau
+local Journal = require("./quest/journal")
+```
+
+```luau
+local Lifecycle = require("./quest/lifecycle")
+```
+
+```luau
+local Markers = require("./quest/markers")
+```
+
+```luau
+local Objectives = require("./quest/objectives")
+```
+
+```luau
+local Progress = require("./quest/progress")
+```
+
+```luau
+local Run = require("./quest/run")
+```
+
+### `core.quest.ClaimsInvitation`
+
+```luau
+export type ClaimsInvitation = Claims.Invitation
+```
+
+### `core.quest.ClaimsReplacementIdentity`
+
+```luau
+export type ClaimsReplacementIdentity = Claims.ReplacementIdentity
+```
+
+### `core.quest.ClaimsMember`
+
+```luau
+export type ClaimsMember = Claims.Member
+```
+
+### `core.quest.ClaimsRecord`
+
+```luau
+export type ClaimsRecord = Claims.Record
+```
+
+### `core.quest.ClaimsTarget`
+
+```luau
+export type ClaimsTarget = Claims.Target
+```
+
+### `core.quest.ClaimsTransform`
+
+```luau
+export type ClaimsTransform = Claims.Transform
+```
+
+### `core.quest.ClaimsConfig`
+
+```luau
+export type ClaimsConfig = Claims.Config
+```
+
+### `core.quest.CounterBand`
+
+```luau
+export type CounterBand = Counter.Band
+```
+
+### `core.quest.CounterCounts`
+
+```luau
+export type CounterCounts = Counter.Counts
+```
+
+### `core.quest.CounterConfig`
+
+```luau
+export type CounterConfig = Counter.Config
+```
+
+### `core.quest.IndexConfig`
+
+```luau
+export type IndexConfig = Index.Config
+```
+
+### `core.quest.IndexTargetBinding`
+
+```luau
+export type IndexTargetBinding = Index.TargetBinding
+```
+
+### `core.quest.JournalQuestProgress`
+
+```luau
+export type JournalQuestProgress = Journal.QuestProgress
+```
+
+### `core.quest.JournalRecord`
+
+```luau
+export type JournalRecord = Journal.Record
+```
+
+### `core.quest.JournalConfig`
+
+```luau
+export type JournalConfig = Journal.Config
+```
+
+### `core.quest.JournalAPI`
+
+```luau
+export type JournalAPI = Journal.API
+```
+
+### `core.quest.LifecycleObjective`
+
+```luau
+export type LifecycleObjective = Lifecycle.Objective
+```
+
+### `core.quest.LifecycleBinding`
+
+```luau
+export type LifecycleBinding = Lifecycle.Binding
+```
+
+### `core.quest.LifecycleEvent`
+
+```luau
+export type LifecycleEvent = Lifecycle.Event
+```
+
+### `core.quest.LifecycleQuest`
+
+```luau
+export type LifecycleQuest = Lifecycle.Quest
+```
+
+### `core.quest.LifecycleProblem`
+
+```luau
+export type LifecycleProblem = Lifecycle.Problem
+```
+
+### `core.quest.LifecycleConfig`
+
+```luau
+export type LifecycleConfig = Lifecycle.Config
+```
+
+### `core.quest.MarkersQuestStatus`
+
+```luau
+export type MarkersQuestStatus = Markers.QuestStatus
+```
+
+### `core.quest.MarkersMarkerState`
+
+```luau
+export type MarkersMarkerState = Markers.MarkerState
+```
+
+### `core.quest.MarkersQuestEntry`
+
+```luau
+export type MarkersQuestEntry = Markers.QuestEntry
+```
+
+### `core.quest.MarkersConfig`
+
+```luau
+export type MarkersConfig = Markers.Config
+```
+
+### `core.quest.ObjectivesTargets`
+
+```luau
+export type ObjectivesTargets = Objectives.Targets
+```
+
+### `core.quest.ObjectivesKindSpec`
+
+```luau
+export type ObjectivesKindSpec = Objectives.KindSpec
+```
+
+### `core.quest.ObjectivesObjective`
+
+```luau
+export type ObjectivesObjective = Objectives.Objective
+```
+
+### `core.quest.ObjectivesQuest`
+
+```luau
+export type ObjectivesQuest = Objectives.Quest
+```
+
+### `core.quest.ObjectivesEvent`
+
+```luau
+export type ObjectivesEvent = Objectives.Event
+```
+
+### `core.quest.ObjectivesBinding`
+
+```luau
+export type ObjectivesBinding = Objectives.Binding
+```
+
+### `core.quest.ObjectivesProblem`
+
+```luau
+export type ObjectivesProblem = Objectives.Problem
+```
+
+### `core.quest.ObjectivesEventContract`
+
+```luau
+export type ObjectivesEventContract = Objectives.EventContract
+```
+
+### `core.quest.ObjectivesAliases`
+
+```luau
+export type ObjectivesAliases = Objectives.Aliases
+```
+
+### `core.quest.ObjectivesConfig`
+
+```luau
+export type ObjectivesConfig = Objectives.Config
+```
+
+### `core.quest.ObjectivesRoomProgress`
+
+```luau
+export type ObjectivesRoomProgress = Objectives.RoomProgress
+```
+
+### `core.quest.ObjectivesPlacement`
+
+```luau
+export type ObjectivesPlacement = Objectives.Placement
+```
+
+### `core.quest.ObjectivesRoomStep`
+
+```luau
+export type ObjectivesRoomStep = Objectives.RoomStep
+```
+
+### `core.quest.ObjectivesRunProjection`
+
+```luau
+export type ObjectivesRunProjection = Objectives.RunProjection
+```
+
+### `core.quest.ObjectivesCatalog`
+
+```luau
+export type ObjectivesCatalog = Objectives.Catalog
+```
+
+### `core.quest.ProgressQuestProgress`
+
+```luau
+export type ProgressQuestProgress = Progress.QuestProgress
+```
+
+### `core.quest.ProgressRule`
+
+```luau
+export type ProgressRule = Progress.Rule
+```
+
+### `core.quest.ProgressBranch`
+
+```luau
+export type ProgressBranch = Progress.Branch
+```
+
+### `core.quest.ProgressStatuses`
+
+```luau
+export type ProgressStatuses = Progress.Statuses
+```
+
+### `core.quest.ProgressObjectiveView`
+
+```luau
+export type ProgressObjectiveView = Progress.ObjectiveView
+```
+
+### `core.quest.ProgressQuestView`
+
+```luau
+export type ProgressQuestView<O> = Progress.QuestView<O>
+```
+
+### `core.quest.ProgressActorView`
+
+```luau
+export type ProgressActorView = Progress.ActorView
+```
+
+### `core.quest.ProgressContentView`
+
+```luau
+export type ProgressContentView<Q> = Progress.ContentView<Q>
+```
+
+### `core.quest.ProgressConfig`
+
+```luau
+export type ProgressConfig<C, A, Q, O> = Progress.Config<C, A, Q, O>
+```
+
+### `core.quest.ProgressAPI`
+
+```luau
+export type ProgressAPI<C, A, Q, O> = Progress.API<C, A, Q, O>
+```
+
+### `core.quest.RunPackage`
+
+```luau
+export type RunPackage = Run.Package
+```
+
+### `core.quest.RunRunStatus`
+
+```luau
+export type RunRunStatus = Run.RunStatus
+```
+
+### `core.quest.RunMember`
+
+```luau
+export type RunMember = Run.Member
+```
+
+### `core.quest.RunRunState`
+
+```luau
+export type RunRunState = Run.RunState
+```
+
+### `core.quest.RunStartEvent`
+
+```luau
+export type RunStartEvent = Run.StartEvent
+```
+
+### `core.quest.RunCompletePhaseEvent`
+
+```luau
+export type RunCompletePhaseEvent = Run.CompletePhaseEvent
+```
+
+### `core.quest.RunMemberEvent`
+
+```luau
+export type RunMemberEvent = Run.MemberEvent
+```
+
+### `core.quest.RunWipeEvent`
+
+```luau
+export type RunWipeEvent = Run.WipeEvent
+```
+
+### `core.quest.RunEvent`
+
+```luau
+export type RunEvent = Run.Event
+```
+
+### `core.quest.RunRecovery`
+
+```luau
+export type RunRecovery = Run.Recovery
+```
+
+### `core.quest.RunTransitionApplied`
+
+```luau
+export type RunTransitionApplied = Run.TransitionApplied
+```
+
+### `core.quest.RunTransitionRejected`
+
+```luau
+export type RunTransitionRejected = Run.TransitionRejected
+```
+
+### `core.quest.RunTransitionResult`
+
+```luau
+export type RunTransitionResult = Run.TransitionResult
+```
+
+### `core.quest.RunCore`
+
+```luau
+export type RunCore = Run.Core
+```
+
+### `core.quest.RunConfig`
+
+```luau
+export type RunConfig<P> = Run.Config<P>
+```
+
+### `core.quest.RunTracker`
+
+```luau
+export type RunTracker = Run.Tracker
+```
+
+### `core.quest.RunWaveReading`
+
+```luau
+export type RunWaveReading = Run.WaveReading
+```
+
+### `core.quest.RunWaveRoom`
+
+```luau
+export type RunWaveRoom = Run.WaveRoom
+```
+
+### `core.quest.RunWaveConfig`
+
+```luau
+export type RunWaveConfig<I, R, S> = Run.WaveConfig<I, R, S>
+```
+
+### `core.quest.RunDecision`
+
+```luau
+export type RunDecision = Run.Decision
+```
+
+### `core.quest.RunHealth`
+
+```luau
+export type RunHealth = Run.Health
+```
+
+### `core.quest.RunReinforcement`
+
+```luau
+export type RunReinforcement = Run.Reinforcement
+```
+
+### `core.quest.RunRepopulation`
+
+```luau
+export type RunRepopulation = Run.Repopulation
+```
+
+### `core.quest.RunRetreat`
+
+```luau
+export type RunRetreat = Run.Retreat
+```
+
+### `core.quest.RunCycleConfig`
+
+```luau
+export type RunCycleConfig = Run.CycleConfig
+```
+
+### `core.quest.API`
+
+```luau
+export type API = {
+	read claims: typeof(Claims),
+	read counter: typeof(Counter),
+	read index: typeof(Index),
+	read journal: typeof(Journal),
+	read lifecycle: typeof(Lifecycle),
+	read markers: typeof(Markers),
+	read objectives: typeof(Objectives),
+	read progress: typeof(Progress),
+	read run: typeof(Run),
+}
+```
+
+### `core.quest.claims`
+
+Exported value; see its declaration in [source](../src/core/quest/init.luau).
+
+### `core.quest.counter`
+
+Exported value; see its declaration in [source](../src/core/quest/init.luau).
+
+### `core.quest.index`
+
+Exported value; see its declaration in [source](../src/core/quest/init.luau).
+
+### `core.quest.journal`
+
+Exported value; see its declaration in [source](../src/core/quest/init.luau).
+
+### `core.quest.lifecycle`
+
+Exported value; see its declaration in [source](../src/core/quest/init.luau).
+
+### `core.quest.markers`
+
+Exported value; see its declaration in [source](../src/core/quest/init.luau).
+
+### `core.quest.objectives`
+
+Exported value; see its declaration in [source](../src/core/quest/init.luau).
+
+### `core.quest.progress`
+
+Exported value; see its declaration in [source](../src/core/quest/init.luau).
+
+### `core.quest.run`
+
+Exported value; see its declaration in [source](../src/core/quest/init.luau).
 
 ## `core.quest.journal`
 
@@ -18810,554 +19358,6 @@ presenceActive = function cycle.presenceActive(lastActiveAt: number, now: number
 moved = function cycle.moved(from: Point, to: Point, studs: number): boolean
 ```
 
-## `core.quest`
-
-[Source](../src/core/quest.luau)
-
-```luau
-local Claims = require("./quest/claims")
-```
-
-```luau
-local Counter = require("./quest/counter")
-```
-
-```luau
-local Index = require("./quest/index")
-```
-
-```luau
-local Journal = require("./quest/journal")
-```
-
-```luau
-local Lifecycle = require("./quest/lifecycle")
-```
-
-```luau
-local Markers = require("./quest/markers")
-```
-
-```luau
-local Objectives = require("./quest/objectives")
-```
-
-```luau
-local Progress = require("./quest/progress")
-```
-
-```luau
-local Run = require("./quest/run")
-```
-
-### `core.quest.ClaimsInvitation`
-
-```luau
-export type ClaimsInvitation = Claims.Invitation
-```
-
-### `core.quest.ClaimsReplacementIdentity`
-
-```luau
-export type ClaimsReplacementIdentity = Claims.ReplacementIdentity
-```
-
-### `core.quest.ClaimsMember`
-
-```luau
-export type ClaimsMember = Claims.Member
-```
-
-### `core.quest.ClaimsRecord`
-
-```luau
-export type ClaimsRecord = Claims.Record
-```
-
-### `core.quest.ClaimsTarget`
-
-```luau
-export type ClaimsTarget = Claims.Target
-```
-
-### `core.quest.ClaimsTransform`
-
-```luau
-export type ClaimsTransform = Claims.Transform
-```
-
-### `core.quest.ClaimsConfig`
-
-```luau
-export type ClaimsConfig = Claims.Config
-```
-
-### `core.quest.CounterBand`
-
-```luau
-export type CounterBand = Counter.Band
-```
-
-### `core.quest.CounterCounts`
-
-```luau
-export type CounterCounts = Counter.Counts
-```
-
-### `core.quest.CounterConfig`
-
-```luau
-export type CounterConfig = Counter.Config
-```
-
-### `core.quest.IndexConfig`
-
-```luau
-export type IndexConfig = Index.Config
-```
-
-### `core.quest.IndexTargetBinding`
-
-```luau
-export type IndexTargetBinding = Index.TargetBinding
-```
-
-### `core.quest.JournalQuestProgress`
-
-```luau
-export type JournalQuestProgress = Journal.QuestProgress
-```
-
-### `core.quest.JournalRecord`
-
-```luau
-export type JournalRecord = Journal.Record
-```
-
-### `core.quest.JournalConfig`
-
-```luau
-export type JournalConfig = Journal.Config
-```
-
-### `core.quest.JournalAPI`
-
-```luau
-export type JournalAPI = Journal.API
-```
-
-### `core.quest.LifecycleObjective`
-
-```luau
-export type LifecycleObjective = Lifecycle.Objective
-```
-
-### `core.quest.LifecycleBinding`
-
-```luau
-export type LifecycleBinding = Lifecycle.Binding
-```
-
-### `core.quest.LifecycleEvent`
-
-```luau
-export type LifecycleEvent = Lifecycle.Event
-```
-
-### `core.quest.LifecycleQuest`
-
-```luau
-export type LifecycleQuest = Lifecycle.Quest
-```
-
-### `core.quest.LifecycleProblem`
-
-```luau
-export type LifecycleProblem = Lifecycle.Problem
-```
-
-### `core.quest.LifecycleConfig`
-
-```luau
-export type LifecycleConfig = Lifecycle.Config
-```
-
-### `core.quest.MarkersQuestStatus`
-
-```luau
-export type MarkersQuestStatus = Markers.QuestStatus
-```
-
-### `core.quest.MarkersMarkerState`
-
-```luau
-export type MarkersMarkerState = Markers.MarkerState
-```
-
-### `core.quest.MarkersQuestEntry`
-
-```luau
-export type MarkersQuestEntry = Markers.QuestEntry
-```
-
-### `core.quest.MarkersConfig`
-
-```luau
-export type MarkersConfig = Markers.Config
-```
-
-### `core.quest.ObjectivesTargets`
-
-```luau
-export type ObjectivesTargets = Objectives.Targets
-```
-
-### `core.quest.ObjectivesKindSpec`
-
-```luau
-export type ObjectivesKindSpec = Objectives.KindSpec
-```
-
-### `core.quest.ObjectivesObjective`
-
-```luau
-export type ObjectivesObjective = Objectives.Objective
-```
-
-### `core.quest.ObjectivesQuest`
-
-```luau
-export type ObjectivesQuest = Objectives.Quest
-```
-
-### `core.quest.ObjectivesEvent`
-
-```luau
-export type ObjectivesEvent = Objectives.Event
-```
-
-### `core.quest.ObjectivesBinding`
-
-```luau
-export type ObjectivesBinding = Objectives.Binding
-```
-
-### `core.quest.ObjectivesProblem`
-
-```luau
-export type ObjectivesProblem = Objectives.Problem
-```
-
-### `core.quest.ObjectivesEventContract`
-
-```luau
-export type ObjectivesEventContract = Objectives.EventContract
-```
-
-### `core.quest.ObjectivesAliases`
-
-```luau
-export type ObjectivesAliases = Objectives.Aliases
-```
-
-### `core.quest.ObjectivesConfig`
-
-```luau
-export type ObjectivesConfig = Objectives.Config
-```
-
-### `core.quest.ObjectivesRoomProgress`
-
-```luau
-export type ObjectivesRoomProgress = Objectives.RoomProgress
-```
-
-### `core.quest.ObjectivesPlacement`
-
-```luau
-export type ObjectivesPlacement = Objectives.Placement
-```
-
-### `core.quest.ObjectivesRoomStep`
-
-```luau
-export type ObjectivesRoomStep = Objectives.RoomStep
-```
-
-### `core.quest.ObjectivesRunProjection`
-
-```luau
-export type ObjectivesRunProjection = Objectives.RunProjection
-```
-
-### `core.quest.ObjectivesCatalog`
-
-```luau
-export type ObjectivesCatalog = Objectives.Catalog
-```
-
-### `core.quest.ProgressQuestProgress`
-
-```luau
-export type ProgressQuestProgress = Progress.QuestProgress
-```
-
-### `core.quest.ProgressRule`
-
-```luau
-export type ProgressRule = Progress.Rule
-```
-
-### `core.quest.ProgressBranch`
-
-```luau
-export type ProgressBranch = Progress.Branch
-```
-
-### `core.quest.ProgressStatuses`
-
-```luau
-export type ProgressStatuses = Progress.Statuses
-```
-
-### `core.quest.ProgressObjectiveView`
-
-```luau
-export type ProgressObjectiveView = Progress.ObjectiveView
-```
-
-### `core.quest.ProgressQuestView`
-
-```luau
-export type ProgressQuestView<O> = Progress.QuestView<O>
-```
-
-### `core.quest.ProgressActorView`
-
-```luau
-export type ProgressActorView = Progress.ActorView
-```
-
-### `core.quest.ProgressContentView`
-
-```luau
-export type ProgressContentView<Q> = Progress.ContentView<Q>
-```
-
-### `core.quest.ProgressConfig`
-
-```luau
-export type ProgressConfig<C, A, Q, O> = Progress.Config<C, A, Q, O>
-```
-
-### `core.quest.ProgressAPI`
-
-```luau
-export type ProgressAPI<C, A, Q, O> = Progress.API<C, A, Q, O>
-```
-
-### `core.quest.RunPackage`
-
-```luau
-export type RunPackage = Run.Package
-```
-
-### `core.quest.RunRunStatus`
-
-```luau
-export type RunRunStatus = Run.RunStatus
-```
-
-### `core.quest.RunMember`
-
-```luau
-export type RunMember = Run.Member
-```
-
-### `core.quest.RunRunState`
-
-```luau
-export type RunRunState = Run.RunState
-```
-
-### `core.quest.RunStartEvent`
-
-```luau
-export type RunStartEvent = Run.StartEvent
-```
-
-### `core.quest.RunCompletePhaseEvent`
-
-```luau
-export type RunCompletePhaseEvent = Run.CompletePhaseEvent
-```
-
-### `core.quest.RunMemberEvent`
-
-```luau
-export type RunMemberEvent = Run.MemberEvent
-```
-
-### `core.quest.RunWipeEvent`
-
-```luau
-export type RunWipeEvent = Run.WipeEvent
-```
-
-### `core.quest.RunEvent`
-
-```luau
-export type RunEvent = Run.Event
-```
-
-### `core.quest.RunRecovery`
-
-```luau
-export type RunRecovery = Run.Recovery
-```
-
-### `core.quest.RunTransitionApplied`
-
-```luau
-export type RunTransitionApplied = Run.TransitionApplied
-```
-
-### `core.quest.RunTransitionRejected`
-
-```luau
-export type RunTransitionRejected = Run.TransitionRejected
-```
-
-### `core.quest.RunTransitionResult`
-
-```luau
-export type RunTransitionResult = Run.TransitionResult
-```
-
-### `core.quest.RunCore`
-
-```luau
-export type RunCore = Run.Core
-```
-
-### `core.quest.RunConfig`
-
-```luau
-export type RunConfig<P> = Run.Config<P>
-```
-
-### `core.quest.RunTracker`
-
-```luau
-export type RunTracker = Run.Tracker
-```
-
-### `core.quest.RunWaveReading`
-
-```luau
-export type RunWaveReading = Run.WaveReading
-```
-
-### `core.quest.RunWaveRoom`
-
-```luau
-export type RunWaveRoom = Run.WaveRoom
-```
-
-### `core.quest.RunWaveConfig`
-
-```luau
-export type RunWaveConfig<I, R, S> = Run.WaveConfig<I, R, S>
-```
-
-### `core.quest.RunDecision`
-
-```luau
-export type RunDecision = Run.Decision
-```
-
-### `core.quest.RunHealth`
-
-```luau
-export type RunHealth = Run.Health
-```
-
-### `core.quest.RunReinforcement`
-
-```luau
-export type RunReinforcement = Run.Reinforcement
-```
-
-### `core.quest.RunRepopulation`
-
-```luau
-export type RunRepopulation = Run.Repopulation
-```
-
-### `core.quest.RunRetreat`
-
-```luau
-export type RunRetreat = Run.Retreat
-```
-
-### `core.quest.RunCycleConfig`
-
-```luau
-export type RunCycleConfig = Run.CycleConfig
-```
-
-### `core.quest.API`
-
-```luau
-export type API = {
-	read claims: typeof(Claims),
-	read counter: typeof(Counter),
-	read index: typeof(Index),
-	read journal: typeof(Journal),
-	read lifecycle: typeof(Lifecycle),
-	read markers: typeof(Markers),
-	read objectives: typeof(Objectives),
-	read progress: typeof(Progress),
-	read run: typeof(Run),
-}
-```
-
-### `core.quest.claims`
-
-Exported value; see its declaration in [source](../src/core/quest.luau).
-
-### `core.quest.counter`
-
-Exported value; see its declaration in [source](../src/core/quest.luau).
-
-### `core.quest.index`
-
-Exported value; see its declaration in [source](../src/core/quest.luau).
-
-### `core.quest.journal`
-
-Exported value; see its declaration in [source](../src/core/quest.luau).
-
-### `core.quest.lifecycle`
-
-Exported value; see its declaration in [source](../src/core/quest.luau).
-
-### `core.quest.markers`
-
-Exported value; see its declaration in [source](../src/core/quest.luau).
-
-### `core.quest.objectives`
-
-Exported value; see its declaration in [source](../src/core/quest.luau).
-
-### `core.quest.progress`
-
-Exported value; see its declaration in [source](../src/core/quest.luau).
-
-### `core.quest.run`
-
-Exported value; see its declaration in [source](../src/core/quest.luau).
-
 ## `core.social.allies`
 
 [Source](../src/core/social/allies.luau)
@@ -20222,710 +20222,9 @@ claimed = function GuildBankLedgerCore.claimed(profile: T, receiptId: string): b
 canWithdraw = function GuildBankLedgerCore.canWithdraw(profile: T): boolean
 ```
 
-## `core.social.membership`
-
-[Source](../src/core/social/membership.luau)
-
-```luau
-local Value = require("../../kernel/value")
-```
-
-### `core.social.membership.LootMode`
-
-```luau
-export type LootMode = "round_robin" | "need_greed"
-```
-
-### `core.social.membership.Member`
-
-```luau
-export type Member = {
-	accountId: string,
-	characterId: string?,
-	joinedAt: number,
-	absentSince: number?,
-}
-```
-
-### `core.social.membership.Invite`
-
-```luau
-export type Invite = {
-	accountId: string,
-	invitedBy: string,
-	at: number,
-}
-```
-
-### `core.social.membership.LeaderTransfer`
-
-```luau
-export type LeaderTransfer = { accountId: string, by: string, at: number }
-```
-
-### `core.social.membership.State`
-
-```luau
-export type State = {
-	partyId: string,
-	realmId: string,
-	leaderId: string,
-	leaderTransfer: LeaderTransfer?,
-	members: { Member },
-	invites: { Invite },
-	lootMode: LootMode,
-	lootCursor: string?,
-	createdAt: number,
-	lastAt: number,
-	disbandedAt: number?,
-}
-```
-
-### `core.social.membership.Result`
-
-```luau
-export type Result = {
-	state: State,
-	replayed: boolean,
-}
-```
-
-### `core.social.membership.Config`
-
-```luau
-export type Config = {
-	maxMembers: number,
-	minimumPartyMembers: number,
-	disconnectGraceSec: number,
-	leaderSuccessionSec: number,
-	leaderTransferTtlSec: number,
-	inviteTtlSec: number,
-	maxText: number,
-	maxAt: number,
-	realms: { [string]: boolean },
-	defaultLootMode: LootMode,
-}
-```
-
-### `core.social.membership.Core`
-
-```luau
-export type Core = {
-	read projectState: (unknown) -> (State?, string?),
-	read open: (unknown) -> (Result?, string?),
-	read invite: (unknown, unknown) -> (Result?, string?),
-	read accept: (unknown, unknown) -> (Result?, string?),
-	read decline: (unknown, unknown) -> (Result?, string?),
-	read leave: (unknown, unknown) -> (Result?, string?),
-	read kick: (unknown, unknown) -> (Result?, string?),
-	read transferLeader: (unknown, unknown) -> (Result?, string?),
-	read acceptLeaderTransfer: (unknown, unknown) -> (Result?, string?),
-	read disband: (unknown, unknown) -> (Result?, string?),
-	read setLootMode: (unknown, unknown) -> (Result?, string?),
-	read markAbsent: (unknown, unknown) -> (Result?, string?),
-	read markPresent: (unknown, unknown) -> (Result?, string?),
-	read sweep: (unknown, unknown) -> (Result?, string?),
-}
-```
-
-### `core.social.membership.membership`
-
-```luau
-function System.membership(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-projectState = function PartyCore.projectState(value: unknown): (State?, string?)
-open = function PartyCore.open(requestValue: unknown): (Result?, string?)
-invite = function PartyCore.invite(stateValue: unknown, requestValue: unknown): (Result?, string?)
-accept = function PartyCore.accept(stateValue: unknown, requestValue: unknown): (Result?, string?)
-decline = function PartyCore.decline(stateValue: unknown, requestValue: unknown): (Result?, string?)
-leave = function PartyCore.leave(stateValue: unknown, requestValue: unknown): (Result?, string?)
-kick = function PartyCore.kick(stateValue: unknown, requestValue: unknown): (Result?, string?)
-transferLeader = function PartyCore.transferLeader(stateValue: unknown, requestValue: unknown): (Result?, string?)
-acceptLeaderTransfer = function PartyCore.acceptLeaderTransfer(stateValue: unknown, requestValue: unknown): (Result?, string?)
-disband = function PartyCore.disband(stateValue: unknown, requestValue: unknown): (Result?, string?)
-setLootMode = function PartyCore.setLootMode(stateValue: unknown, requestValue: unknown): (Result?, string?)
-markAbsent = function PartyCore.markAbsent(stateValue: unknown, requestValue: unknown): (Result?, string?)
-markPresent = function PartyCore.markPresent(stateValue: unknown, requestValue: unknown): (Result?, string?)
-sweep = function PartyCore.sweep(stateValue: unknown, requestValue: unknown): (Result?, string?)
-```
-
-## `core.social.notes`
-
-[Source](../src/core/social/notes.luau)
-
-```luau
-local SocialShape = require("./shape")
-```
-
-### `core.social.notes.Note`
-
-```luau
-export type Note = {
-	id: string,
-	fromUserId: number,
-	fromName: string,
-	phraseId: string,
-	sentAtSec: number,
-	read: boolean,
-}
-```
-
-### `core.social.notes.State`
-
-```luau
-export type State = {
-	schemaVersion: number,
-	ownerUserId: number,
-	notes: { Note },
-	receiptOrder: { string },
-}
-```
-
-### `core.social.notes.Result`
-
-```luau
-export type Result = { ok: boolean, state: State?, changed: boolean, reason: string? }
-```
-
-### `core.social.notes.Phrase`
-
-```luau
-export type Phrase = { id: string, text: string }
-```
-
-### `core.social.notes.Catalog`
-
-```luau
-export type Catalog = { label: string, phrases: { Phrase } }
-```
-
-### `core.social.notes.Delivery`
-
-```luau
-export type Delivery = { noteId: string, fromUserId: number, fromName: string, phraseId: string }
-```
-
-### `core.social.notes.Config`
-
-```luau
-export type Config = {
-	maxNotes: number,
-	maxNameLength: number,
-	maxIdLength: number,
-	maxPhraseIdLength: number,
-	maxPhraseTextLength: number,
-	maxReceipts: number,
-	maxPhrases: number,
-	noteTtlSec: number,
-	maxTime: number,
-	presetLabel: string,
-}
-```
-
-### `core.social.notes.notes`
-
-```luau
-function System.notes(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function PhraseNoteCore.emptyState(ownerUserId: unknown): State?
-projectState = function PhraseNoteCore.projectState(value: unknown): State?
-phrases = function PhraseNoteCore.phrases(catalog: unknown): { Phrase }?
-deliver = function PhraseNoteCore.deliver(previous: unknown, request: unknown, nowSecValue: unknown): Result
-markRead = function PhraseNoteCore.markRead(previous: unknown, noteId: unknown): Result
-live = function PhraseNoteCore.live(notes: { Note }, nowSec: number): { Note }
-```
-
-## `core.social.profile`
-
-[Source](../src/core/social/profile.luau)
-
-```luau
-local Allies = require("./allies")
-```
-
-```luau
-local Chronicle = require("./chronicle")
-```
-
-```luau
-local Shape = require("./shape")
-```
-
-### `core.social.profile.FellowshipIdentity`
-
-```luau
-export type FellowshipIdentity = {
-	fellowshipId: string,
-	nameId: string,
-	realmId: string,
-	memberUserId: number,
-	lastKnownStewardUserId: number,
-	observedRevision: number,
-}
-```
-
-### `core.social.profile.State`
-
-```luau
-export type State =
-	{ fellowship: FellowshipIdentity | false, recentAllies: Allies.State, vowChronicle: Chronicle.State }
-```
-
-### `core.social.profile.Config`
-
-```luau
-export type Config = {
-	maxId: number,
-	realms: { [string]: boolean },
-	nameIds: { [string]: boolean },
-	definitions: { Chronicle.Definition },
-	emptyAllies: (unknown) -> Allies.State?,
-	projectAllies: (unknown) -> Allies.State?,
-	emptyChronicle: (unknown) -> Chronicle.State?,
-	projectChronicle: (unknown, unknown) -> Chronicle.State?,
-}
-```
-
-### `core.social.profile.profile`
-
-```luau
-function Profiles.profile(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-default = function(userId: unknown, characterId: unknown): State?
-project = function(value: unknown, userId: unknown, characterId: unknown): State?
-```
-
-## `core.social.rally`
-
-[Source](../src/core/social/rally.luau)
-
-```luau
-local Shape = require("./shape")
-```
-
-### `core.social.rally.Row`
-
-```luau
-export type Row = {
-	objectiveId: string,
-	objectiveKind: string,
-	titleId: string,
-	landmarkId: string,
-	zoneId: string,
-	realmId: string,
-	expiresAtSec: number,
-}
-```
-
-### `core.social.rally.Config`
-
-```luau
-export type Config = {
-	maxRows: number,
-	maxTime: number,
-	maxId: number,
-	kinds: { [string]: boolean },
-	titles: { [string]: boolean },
-	landmarks: { [string]: boolean },
-	realms: { [string]: boolean },
-	sharedRealm: string,
-}
-```
-
-### `core.social.rally.rally`
-
-```luau
-function Boards.rally(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-project = function(source: unknown, zone: unknown, realm: unknown, now: unknown): { Row }?
-```
-
-## `core.social.roster`
-
-[Source](../src/core/social/roster.luau)
-
-```luau
-local Value = require("../../kernel/value")
-```
-
-### `core.social.roster.Member`
-
-```luau
-export type Member = { accountId: string, characterId: string? }
-```
-
-### `core.social.roster.Party`
-
-```luau
-export type Party = { partyId: string, realmId: string, disbandedAt: number?, members: { Member } }
-```
-
-### `core.social.roster.Actor`
-
-```luau
-export type Actor = { id: string, characterId: string?, realm: string?, partyId: string? }
-```
-
-### `core.social.roster.Runtime`
-
-```luau
-export type Runtime<S> = { state: S, tick: number }
-```
-
-### `core.social.roster.Result`
-
-```luau
-export type Result<S, A> = { parties: { [string]: Runtime<S> }, actors: { [string]: A } }
-```
-
-### `core.social.roster.Config`
-
-```luau
-export type Config<S, A> = {
-	project: (unknown) -> S?,
-	party: (S) -> Party,
-	lootCursor: (S) -> string?,
-	withLootCursor: (S, string?) -> S,
-	actor: (A) -> Actor,
-	withParty: (A, string?) -> A,
-	subject: (string) -> string,
-}
-```
-
-### `core.social.roster.Point`
-
-```luau
-export type Point = { read x: number, read y: number, read z: number }
-```
-
-### `core.social.roster.Presence`
-
-```luau
-export type Presence = { [string]: Point }
-```
-
-### `core.social.roster.RewardParty`
-
-```luau
-export type RewardParty = {
-	read realmId: string,
-	read disbandedAt: number?,
-	read members: { read [number]: { read accountId: string, read absentSince: number? } },
-}
-```
-
-### `core.social.roster.XpEvent`
-
-```luau
-export type XpEvent = { eventId: string, at: number, origin: Point, amount: number, groupBonus: number? }
-```
-
-### `core.social.roster.ContributionEvent`
-
-```luau
-export type ContributionEvent<K> = { eventId: string, at: number, origin: Point, kind: K, units: number }
-```
-
-### `core.social.roster.Share`
-
-```luau
-export type Share = { read accountId: string, read amount: number }
-```
-
-### `core.social.roster.Contribution`
-
-```luau
-export type Contribution<K> = {
-	read eventId: string,
-	read kind: K,
-	read accountId: string,
-	read realmId: string,
-	read units: number,
-	read at: number,
-}
-```
-
-### `core.social.roster.SharingConfig`
-
-```luau
-export type SharingConfig<K> = {
-	read projectParty: (unknown) -> (RewardParty?, string?),
-	read contributionKind: (string) -> (K & string)?,
-	read eventIdFor: (eventId: string, accountId: string) -> string,
-	read radius: number,
-	read maxCoordinate: number,
-	read maxText: number,
-	read maxAt: number,
-	read maxAmount: number,
-	read maxUnits: number,
-}
-```
-
-### `core.social.roster.Sharing`
-
-```luau
-export type Sharing<K> = {
-	read projectPresence: (unknown) -> (Presence?, string?),
-	read eligible: (party: unknown, origin: unknown, presence: unknown) -> ({ string }?, string?),
-	read shareXp: (party: unknown, event: unknown, presence: unknown) -> ({ Share }?, string?),
-	read splitContribution: (party: unknown, event: unknown, presence: unknown) -> ({ Contribution<K> }?, string?),
-}
-```
-
-### `core.social.roster.roster`
-
-```luau
-function System.roster<S, A>(config: Config<S, A>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-reduce = function reduce(
-		parties: { [string]: Runtime<S> },
-		actors: { [string]: A },
-		raw: unknown,
-		tick: number
-	): Result<S, A>?
-subject = config.subject
-```
-
-### `core.social.roster.sharing`
-
-```luau
-function System.sharing<K>(config: SharingConfig<K>): Sharing<K>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-projectPresence = function projectPresence(value: unknown): (Presence?, string?)
-eligible = function eligible(partyValue: unknown, origin: unknown, presence: unknown): ({ string }?, string?)
-shareXp = function shareXp(party: unknown, value: unknown, presence: unknown): ({ Share }?, string?)
-splitContribution = function splitContribution(party: unknown, value: unknown, presence: unknown): ({ Contribution<K> }?, string?)
-```
-
-## `core.social.shape`
-
-[Source](../src/core/social/shape.luau)
-
-```luau
-local Internal = require("../internal/shape")
-```
-
-### `core.social.shape.Raw`
-
-```luau
-export type Raw = Internal.Raw
-```
-
-### `core.social.shape.array`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.boolean`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.dense`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.denseLength`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.exact`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.freezeDeep`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.freezeDeepWithKeys`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.map`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.number`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.onlyFields`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.opaque`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.raw`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.string`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-### `core.social.shape.whole`
-
-Exported value; see its declaration in [source](../src/core/social/shape.luau).
-
-## `core.social.warband`
-
-[Source](../src/core/social/warband.luau)
-
-```luau
-local SocialShape = require("./shape")
-```
-
-### `core.social.warband.Party`
-
-```luau
-export type Party = {
-	realmId: string,
-	leaderId: string,
-	characterId: string,
-	connected: boolean,
-	absentSinceSec: number?,
-	closed: boolean?,
-}
-```
-
-### `core.social.warband.Unit`
-
-```luau
-export type Unit = { partyId: string, joinedAtSec: number, membershipRevision: number }
-```
-
-### `core.social.warband.Invite`
-
-```luau
-export type Invite = { byPartyId: string, expiresAtSec: number }
-```
-
-### `core.social.warband.Transfer`
-
-```luau
-export type Transfer = { partyId: string, expiresAtSec: number }
-```
-
-### `core.social.warband.Order`
-
-```luau
-export type Order = { kind: string, objectiveId: string, byPartyId: string, byActorId: string?, atSec: number }
-```
-
-### `core.social.warband.State`
-
-```luau
-export type State = {
-	schemaVersion: number,
-	warbandId: string,
-	realmId: string,
-	revision: number,
-	lastClockSec: number,
-	units: { Unit },
-	commanderPartyId: string?,
-	commanderAbsentSinceSec: number?,
-	assistants: { string },
-	invites: { [string]: Invite },
-	transfer: Transfer?,
-	order: Order?,
-	rallyObjectiveId: string?,
-	targetObjectiveId: string?,
-	rallyByActorId: string?,
-	targetByActorId: string?,
-}
-```
-
-### `core.social.warband.Event`
-
-```luau
-export type Event = {
-	kind: string,
-	actorPartyId: string,
-	actorId: string,
-	expectedRevision: number,
-	targetPartyId: string?,
-	membershipRevision: number?,
-	orderKind: string?,
-	objectiveId: string?,
-}
-```
-
-### `core.social.warband.Parties`
-
-```luau
-export type Parties = { [string]: Party }
-```
-
-### `core.social.warband.Result`
-
-```luau
-export type Result = { ok: boolean, state: State?, reason: string? }
-```
-
-### `core.social.warband.Config`
-
-```luau
-export type Config = {
-	maxParties: number,
-	inviteSeconds: number,
-	transferSeconds: number,
-	successionSeconds: number,
-	orders: { [string]: boolean },
-	realms: { [string]: boolean },
-	maxId: number,
-	maxInteger: number,
-	maxAssistants: number,
-}
-```
-
-### `core.social.warband.warband`
-
-```luau
-function System.warband(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-project = function Core.project<T>(value: T): T?
-found = function Core.found(
-		warbandId: string,
-		partyId: string,
-		party: Party,
-		membershipRevision: number,
-		now: number
-	): Result
-transition = function Core.transition(previous: State, event: Event, parties: Parties, now: number): Result
-read = function Core.read(value: unknown): State?
-```
-
 ## `core.social`
 
-[Source](../src/core/social.luau)
+[Source](../src/core/social/init.luau)
 
 ```luau
 local Allies = require("./social/allies")
@@ -21696,59 +20995,858 @@ export type API = {
 
 ### `core.social.allies`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.chronicle`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.fellowship`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.formation`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.group`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.guildbank`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.guildhome`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.guildledger`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.membership`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.notes`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.profile`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.rally`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.roster`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
 
 ### `core.social.warband`
 
-Exported value; see its declaration in [source](../src/core/social.luau).
+Exported value; see its declaration in [source](../src/core/social/init.luau).
+
+## `core.social.membership`
+
+[Source](../src/core/social/membership.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.social.membership.LootMode`
+
+```luau
+export type LootMode = "round_robin" | "need_greed"
+```
+
+### `core.social.membership.Member`
+
+```luau
+export type Member = {
+	accountId: string,
+	characterId: string?,
+	joinedAt: number,
+	absentSince: number?,
+}
+```
+
+### `core.social.membership.Invite`
+
+```luau
+export type Invite = {
+	accountId: string,
+	invitedBy: string,
+	at: number,
+}
+```
+
+### `core.social.membership.LeaderTransfer`
+
+```luau
+export type LeaderTransfer = { accountId: string, by: string, at: number }
+```
+
+### `core.social.membership.State`
+
+```luau
+export type State = {
+	partyId: string,
+	realmId: string,
+	leaderId: string,
+	leaderTransfer: LeaderTransfer?,
+	members: { Member },
+	invites: { Invite },
+	lootMode: LootMode,
+	lootCursor: string?,
+	createdAt: number,
+	lastAt: number,
+	disbandedAt: number?,
+}
+```
+
+### `core.social.membership.Result`
+
+```luau
+export type Result = {
+	state: State,
+	replayed: boolean,
+}
+```
+
+### `core.social.membership.Config`
+
+```luau
+export type Config = {
+	maxMembers: number,
+	minimumPartyMembers: number,
+	disconnectGraceSec: number,
+	leaderSuccessionSec: number,
+	leaderTransferTtlSec: number,
+	inviteTtlSec: number,
+	maxText: number,
+	maxAt: number,
+	realms: { [string]: boolean },
+	defaultLootMode: LootMode,
+}
+```
+
+### `core.social.membership.Core`
+
+```luau
+export type Core = {
+	read projectState: (unknown) -> (State?, string?),
+	read open: (unknown) -> (Result?, string?),
+	read invite: (unknown, unknown) -> (Result?, string?),
+	read accept: (unknown, unknown) -> (Result?, string?),
+	read decline: (unknown, unknown) -> (Result?, string?),
+	read leave: (unknown, unknown) -> (Result?, string?),
+	read kick: (unknown, unknown) -> (Result?, string?),
+	read transferLeader: (unknown, unknown) -> (Result?, string?),
+	read acceptLeaderTransfer: (unknown, unknown) -> (Result?, string?),
+	read disband: (unknown, unknown) -> (Result?, string?),
+	read setLootMode: (unknown, unknown) -> (Result?, string?),
+	read markAbsent: (unknown, unknown) -> (Result?, string?),
+	read markPresent: (unknown, unknown) -> (Result?, string?),
+	read sweep: (unknown, unknown) -> (Result?, string?),
+}
+```
+
+### `core.social.membership.membership`
+
+```luau
+function System.membership(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+projectState = function PartyCore.projectState(value: unknown): (State?, string?)
+open = function PartyCore.open(requestValue: unknown): (Result?, string?)
+invite = function PartyCore.invite(stateValue: unknown, requestValue: unknown): (Result?, string?)
+accept = function PartyCore.accept(stateValue: unknown, requestValue: unknown): (Result?, string?)
+decline = function PartyCore.decline(stateValue: unknown, requestValue: unknown): (Result?, string?)
+leave = function PartyCore.leave(stateValue: unknown, requestValue: unknown): (Result?, string?)
+kick = function PartyCore.kick(stateValue: unknown, requestValue: unknown): (Result?, string?)
+transferLeader = function PartyCore.transferLeader(stateValue: unknown, requestValue: unknown): (Result?, string?)
+acceptLeaderTransfer = function PartyCore.acceptLeaderTransfer(stateValue: unknown, requestValue: unknown): (Result?, string?)
+disband = function PartyCore.disband(stateValue: unknown, requestValue: unknown): (Result?, string?)
+setLootMode = function PartyCore.setLootMode(stateValue: unknown, requestValue: unknown): (Result?, string?)
+markAbsent = function PartyCore.markAbsent(stateValue: unknown, requestValue: unknown): (Result?, string?)
+markPresent = function PartyCore.markPresent(stateValue: unknown, requestValue: unknown): (Result?, string?)
+sweep = function PartyCore.sweep(stateValue: unknown, requestValue: unknown): (Result?, string?)
+```
+
+## `core.social.notes`
+
+[Source](../src/core/social/notes.luau)
+
+```luau
+local SocialShape = require("./shape")
+```
+
+### `core.social.notes.Note`
+
+```luau
+export type Note = {
+	id: string,
+	fromUserId: number,
+	fromName: string,
+	phraseId: string,
+	sentAtSec: number,
+	read: boolean,
+}
+```
+
+### `core.social.notes.State`
+
+```luau
+export type State = {
+	schemaVersion: number,
+	ownerUserId: number,
+	notes: { Note },
+	receiptOrder: { string },
+}
+```
+
+### `core.social.notes.Result`
+
+```luau
+export type Result = { ok: boolean, state: State?, changed: boolean, reason: string? }
+```
+
+### `core.social.notes.Phrase`
+
+```luau
+export type Phrase = { id: string, text: string }
+```
+
+### `core.social.notes.Catalog`
+
+```luau
+export type Catalog = { label: string, phrases: { Phrase } }
+```
+
+### `core.social.notes.Delivery`
+
+```luau
+export type Delivery = { noteId: string, fromUserId: number, fromName: string, phraseId: string }
+```
+
+### `core.social.notes.Config`
+
+```luau
+export type Config = {
+	maxNotes: number,
+	maxNameLength: number,
+	maxIdLength: number,
+	maxPhraseIdLength: number,
+	maxPhraseTextLength: number,
+	maxReceipts: number,
+	maxPhrases: number,
+	noteTtlSec: number,
+	maxTime: number,
+	presetLabel: string,
+}
+```
+
+### `core.social.notes.notes`
+
+```luau
+function System.notes(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+emptyState = function PhraseNoteCore.emptyState(ownerUserId: unknown): State?
+projectState = function PhraseNoteCore.projectState(value: unknown): State?
+phrases = function PhraseNoteCore.phrases(catalog: unknown): { Phrase }?
+deliver = function PhraseNoteCore.deliver(previous: unknown, request: unknown, nowSecValue: unknown): Result
+markRead = function PhraseNoteCore.markRead(previous: unknown, noteId: unknown): Result
+live = function PhraseNoteCore.live(notes: { Note }, nowSec: number): { Note }
+```
+
+## `core.social.profile`
+
+[Source](../src/core/social/profile.luau)
+
+```luau
+local Allies = require("./allies")
+```
+
+```luau
+local Chronicle = require("./chronicle")
+```
+
+```luau
+local Shape = require("./shape")
+```
+
+### `core.social.profile.FellowshipIdentity`
+
+```luau
+export type FellowshipIdentity = {
+	fellowshipId: string,
+	nameId: string,
+	realmId: string,
+	memberUserId: number,
+	lastKnownStewardUserId: number,
+	observedRevision: number,
+}
+```
+
+### `core.social.profile.State`
+
+```luau
+export type State =
+	{ fellowship: FellowshipIdentity | false, recentAllies: Allies.State, vowChronicle: Chronicle.State }
+```
+
+### `core.social.profile.Config`
+
+```luau
+export type Config = {
+	maxId: number,
+	realms: { [string]: boolean },
+	nameIds: { [string]: boolean },
+	definitions: { Chronicle.Definition },
+	emptyAllies: (unknown) -> Allies.State?,
+	projectAllies: (unknown) -> Allies.State?,
+	emptyChronicle: (unknown) -> Chronicle.State?,
+	projectChronicle: (unknown, unknown) -> Chronicle.State?,
+}
+```
+
+### `core.social.profile.profile`
+
+```luau
+function Profiles.profile(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+default = function(userId: unknown, characterId: unknown): State?
+project = function(value: unknown, userId: unknown, characterId: unknown): State?
+```
+
+## `core.social.rally`
+
+[Source](../src/core/social/rally.luau)
+
+```luau
+local Shape = require("./shape")
+```
+
+### `core.social.rally.Row`
+
+```luau
+export type Row = {
+	objectiveId: string,
+	objectiveKind: string,
+	titleId: string,
+	landmarkId: string,
+	zoneId: string,
+	realmId: string,
+	expiresAtSec: number,
+}
+```
+
+### `core.social.rally.Config`
+
+```luau
+export type Config = {
+	maxRows: number,
+	maxTime: number,
+	maxId: number,
+	kinds: { [string]: boolean },
+	titles: { [string]: boolean },
+	landmarks: { [string]: boolean },
+	realms: { [string]: boolean },
+	sharedRealm: string,
+}
+```
+
+### `core.social.rally.rally`
+
+```luau
+function Boards.rally(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+project = function(source: unknown, zone: unknown, realm: unknown, now: unknown): { Row }?
+```
+
+## `core.social.roster`
+
+[Source](../src/core/social/roster.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.social.roster.Member`
+
+```luau
+export type Member = { accountId: string, characterId: string? }
+```
+
+### `core.social.roster.Party`
+
+```luau
+export type Party = { partyId: string, realmId: string, disbandedAt: number?, members: { Member } }
+```
+
+### `core.social.roster.Actor`
+
+```luau
+export type Actor = { id: string, characterId: string?, realm: string?, partyId: string? }
+```
+
+### `core.social.roster.Runtime`
+
+```luau
+export type Runtime<S> = { state: S, tick: number }
+```
+
+### `core.social.roster.Result`
+
+```luau
+export type Result<S, A> = { parties: { [string]: Runtime<S> }, actors: { [string]: A } }
+```
+
+### `core.social.roster.Config`
+
+```luau
+export type Config<S, A> = {
+	project: (unknown) -> S?,
+	party: (S) -> Party,
+	lootCursor: (S) -> string?,
+	withLootCursor: (S, string?) -> S,
+	actor: (A) -> Actor,
+	withParty: (A, string?) -> A,
+	subject: (string) -> string,
+}
+```
+
+### `core.social.roster.Point`
+
+```luau
+export type Point = { read x: number, read y: number, read z: number }
+```
+
+### `core.social.roster.Presence`
+
+```luau
+export type Presence = { [string]: Point }
+```
+
+### `core.social.roster.RewardParty`
+
+```luau
+export type RewardParty = {
+	read realmId: string,
+	read disbandedAt: number?,
+	read members: { read [number]: { read accountId: string, read absentSince: number? } },
+}
+```
+
+### `core.social.roster.XpEvent`
+
+```luau
+export type XpEvent = { eventId: string, at: number, origin: Point, amount: number, groupBonus: number? }
+```
+
+### `core.social.roster.ContributionEvent`
+
+```luau
+export type ContributionEvent<K> = { eventId: string, at: number, origin: Point, kind: K, units: number }
+```
+
+### `core.social.roster.Share`
+
+```luau
+export type Share = { read accountId: string, read amount: number }
+```
+
+### `core.social.roster.Contribution`
+
+```luau
+export type Contribution<K> = {
+	read eventId: string,
+	read kind: K,
+	read accountId: string,
+	read realmId: string,
+	read units: number,
+	read at: number,
+}
+```
+
+### `core.social.roster.SharingConfig`
+
+```luau
+export type SharingConfig<K> = {
+	read projectParty: (unknown) -> (RewardParty?, string?),
+	read contributionKind: (string) -> (K & string)?,
+	read eventIdFor: (eventId: string, accountId: string) -> string,
+	read radius: number,
+	read maxCoordinate: number,
+	read maxText: number,
+	read maxAt: number,
+	read maxAmount: number,
+	read maxUnits: number,
+}
+```
+
+### `core.social.roster.Sharing`
+
+```luau
+export type Sharing<K> = {
+	read projectPresence: (unknown) -> (Presence?, string?),
+	read eligible: (party: unknown, origin: unknown, presence: unknown) -> ({ string }?, string?),
+	read shareXp: (party: unknown, event: unknown, presence: unknown) -> ({ Share }?, string?),
+	read splitContribution: (party: unknown, event: unknown, presence: unknown) -> ({ Contribution<K> }?, string?),
+}
+```
+
+### `core.social.roster.roster`
+
+```luau
+function System.roster<S, A>(config: Config<S, A>)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+reduce = function reduce(
+		parties: { [string]: Runtime<S> },
+		actors: { [string]: A },
+		raw: unknown,
+		tick: number
+	): Result<S, A>?
+subject = config.subject
+```
+
+### `core.social.roster.sharing`
+
+```luau
+function System.sharing<K>(config: SharingConfig<K>): Sharing<K>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+projectPresence = function projectPresence(value: unknown): (Presence?, string?)
+eligible = function eligible(partyValue: unknown, origin: unknown, presence: unknown): ({ string }?, string?)
+shareXp = function shareXp(party: unknown, value: unknown, presence: unknown): ({ Share }?, string?)
+splitContribution = function splitContribution(party: unknown, value: unknown, presence: unknown): ({ Contribution<K> }?, string?)
+```
+
+## `core.social.shape`
+
+[Source](../src/core/social/shape.luau)
+
+```luau
+local Internal = require("../internal/shape")
+```
+
+### `core.social.shape.Raw`
+
+```luau
+export type Raw = Internal.Raw
+```
+
+### `core.social.shape.array`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.boolean`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.dense`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.denseLength`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.exact`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.freezeDeep`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.freezeDeepWithKeys`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.map`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.number`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.onlyFields`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.opaque`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.raw`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.string`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+### `core.social.shape.whole`
+
+Exported value; see its declaration in [source](../src/core/social/shape.luau).
+
+## `core.social.warband`
+
+[Source](../src/core/social/warband.luau)
+
+```luau
+local SocialShape = require("./shape")
+```
+
+### `core.social.warband.Party`
+
+```luau
+export type Party = {
+	realmId: string,
+	leaderId: string,
+	characterId: string,
+	connected: boolean,
+	absentSinceSec: number?,
+	closed: boolean?,
+}
+```
+
+### `core.social.warband.Unit`
+
+```luau
+export type Unit = { partyId: string, joinedAtSec: number, membershipRevision: number }
+```
+
+### `core.social.warband.Invite`
+
+```luau
+export type Invite = { byPartyId: string, expiresAtSec: number }
+```
+
+### `core.social.warband.Transfer`
+
+```luau
+export type Transfer = { partyId: string, expiresAtSec: number }
+```
+
+### `core.social.warband.Order`
+
+```luau
+export type Order = { kind: string, objectiveId: string, byPartyId: string, byActorId: string?, atSec: number }
+```
+
+### `core.social.warband.State`
+
+```luau
+export type State = {
+	schemaVersion: number,
+	warbandId: string,
+	realmId: string,
+	revision: number,
+	lastClockSec: number,
+	units: { Unit },
+	commanderPartyId: string?,
+	commanderAbsentSinceSec: number?,
+	assistants: { string },
+	invites: { [string]: Invite },
+	transfer: Transfer?,
+	order: Order?,
+	rallyObjectiveId: string?,
+	targetObjectiveId: string?,
+	rallyByActorId: string?,
+	targetByActorId: string?,
+}
+```
+
+### `core.social.warband.Event`
+
+```luau
+export type Event = {
+	kind: string,
+	actorPartyId: string,
+	actorId: string,
+	expectedRevision: number,
+	targetPartyId: string?,
+	membershipRevision: number?,
+	orderKind: string?,
+	objectiveId: string?,
+}
+```
+
+### `core.social.warband.Parties`
+
+```luau
+export type Parties = { [string]: Party }
+```
+
+### `core.social.warband.Result`
+
+```luau
+export type Result = { ok: boolean, state: State?, reason: string? }
+```
+
+### `core.social.warband.Config`
+
+```luau
+export type Config = {
+	maxParties: number,
+	inviteSeconds: number,
+	transferSeconds: number,
+	successionSeconds: number,
+	orders: { [string]: boolean },
+	realms: { [string]: boolean },
+	maxId: number,
+	maxInteger: number,
+	maxAssistants: number,
+}
+```
+
+### `core.social.warband.warband`
+
+```luau
+function System.warband(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+project = function Core.project<T>(value: T): T?
+found = function Core.found(
+		warbandId: string,
+		partyId: string,
+		party: Party,
+		membershipRevision: number,
+		now: number
+	): Result
+transition = function Core.transition(previous: State, event: Event, parties: Parties, now: number): Result
+read = function Core.read(value: unknown): State?
+```
+
+## `core.stats`
+
+[Source](../src/core/stats/init.luau)
+
+```luau
+local Sheet = require("./stats/sheet")
+```
+
+### `core.stats.SheetValues`
+
+```luau
+export type SheetValues = Sheet.Values
+```
+
+### `core.stats.SheetEquipment`
+
+```luau
+export type SheetEquipment = Sheet.Equipment
+```
+
+### `core.stats.SheetContribution`
+
+```luau
+export type SheetContribution = Sheet.Contribution
+```
+
+### `core.stats.SheetResolver`
+
+```luau
+export type SheetResolver = Sheet.Resolver
+```
+
+### `core.stats.SheetTerm`
+
+```luau
+export type SheetTerm = Sheet.Term
+```
+
+### `core.stats.SheetFormula`
+
+```luau
+export type SheetFormula = Sheet.Formula
+```
+
+### `core.stats.SheetTier`
+
+```luau
+export type SheetTier = Sheet.Tier
+```
+
+### `core.stats.SheetHealth`
+
+```luau
+export type SheetHealth = Sheet.Health
+```
+
+### `core.stats.SheetArmor`
+
+```luau
+export type SheetArmor = Sheet.Armor
+```
+
+### `core.stats.SheetChanceInputs`
+
+```luau
+export type SheetChanceInputs = Sheet.ChanceInputs
+```
+
+### `core.stats.SheetConfig`
+
+```luau
+export type SheetConfig = Sheet.Config
+```
+
+### `core.stats.SheetSheet`
+
+```luau
+export type SheetSheet = Sheet.Sheet
+```
+
+### `core.stats.SheetRules`
+
+```luau
+export type SheetRules = Sheet.Rules
+```
+
+### `core.stats.API`
+
+```luau
+export type API = {
+	read sheet: typeof(Sheet),
+}
+```
+
+### `core.stats.sheet`
+
+Exported value; see its declaration in [source](../src/core/stats/init.luau).
 
 ## `core.stats.sheet`
 
@@ -21896,104 +21994,6 @@ value = function value(name: string, stats: Values, inputs: Values?): number
 chances = function chances(stats: Values, subject: unknown, resolve: Resolver): Values
 forSubject = function forSubject(subject: unknown, resolve: Resolver): Sheet
 ```
-
-## `core.stats`
-
-[Source](../src/core/stats.luau)
-
-```luau
-local Sheet = require("./stats/sheet")
-```
-
-### `core.stats.SheetValues`
-
-```luau
-export type SheetValues = Sheet.Values
-```
-
-### `core.stats.SheetEquipment`
-
-```luau
-export type SheetEquipment = Sheet.Equipment
-```
-
-### `core.stats.SheetContribution`
-
-```luau
-export type SheetContribution = Sheet.Contribution
-```
-
-### `core.stats.SheetResolver`
-
-```luau
-export type SheetResolver = Sheet.Resolver
-```
-
-### `core.stats.SheetTerm`
-
-```luau
-export type SheetTerm = Sheet.Term
-```
-
-### `core.stats.SheetFormula`
-
-```luau
-export type SheetFormula = Sheet.Formula
-```
-
-### `core.stats.SheetTier`
-
-```luau
-export type SheetTier = Sheet.Tier
-```
-
-### `core.stats.SheetHealth`
-
-```luau
-export type SheetHealth = Sheet.Health
-```
-
-### `core.stats.SheetArmor`
-
-```luau
-export type SheetArmor = Sheet.Armor
-```
-
-### `core.stats.SheetChanceInputs`
-
-```luau
-export type SheetChanceInputs = Sheet.ChanceInputs
-```
-
-### `core.stats.SheetConfig`
-
-```luau
-export type SheetConfig = Sheet.Config
-```
-
-### `core.stats.SheetSheet`
-
-```luau
-export type SheetSheet = Sheet.Sheet
-```
-
-### `core.stats.SheetRules`
-
-```luau
-export type SheetRules = Sheet.Rules
-```
-
-### `core.stats.API`
-
-```luau
-export type API = {
-	read sheet: typeof(Sheet),
-}
-```
-
-### `core.stats.sheet`
-
-Exported value; see its declaration in [source](../src/core/stats.luau).
 
 ## `core.threat.contribution`
 
@@ -22144,95 +22144,9 @@ eligible = function CombatContribution.eligible(
 	): boolean
 ```
 
-## `core.threat.table`
-
-[Source](../src/core/threat/table.luau)
-
-### `core.threat.table.Config`
-
-```luau
-export type Config = { meleeTakeover: number, rangedTakeover: number, tauntLead: number }
-```
-
-### `core.threat.table.State`
-
-```luau
-export type State = { threat: { [string]: number }, targetActorId: string }
-```
-
-### `core.threat.table.Candidate`
-
-```luau
-export type Candidate = { alive: boolean, eligible: boolean, insideLeash: boolean }
-```
-
-### `core.threat.table.Pruned`
-
-```luau
-export type Pruned = { removed: { string }, outsideLeash: { string }, wasEngaged: boolean }
-```
-
-### `core.threat.table.empty`
-
-```luau
-function Threat.empty(): State
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-threat = {}
-targetActorId = ""
-```
-
-### `core.threat.table.prune`
-
-```luau
-function Threat.prune(state: State, candidates: { [string]: Candidate }): (State, Pruned)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-threat = threat
-targetActorId = Threat.targetFor(threat)
-```
-
-### `core.threat.table.remove`
-
-```luau
-function Threat.remove(state: State, actorId: string): State
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-threat = threat
-targetActorId = Threat.targetFor(threat)
-```
-
-### `core.threat.table.rules`
-
-```luau
-function Threat.rules(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-add = function add(state: State, actorId: string, amount: number, inMelee: boolean): (State, boolean)
-taunt = function taunt(state: State, actorId: string): State
-```
-
-### `core.threat.table.targetFor`
-
-```luau
-function Threat.targetFor(threat: { [string]: number }): string
-```
-
 ## `core.threat`
 
-[Source](../src/core/threat.luau)
+[Source](../src/core/threat/init.luau)
 
 ```luau
 local Contribution = require("./threat/contribution")
@@ -22337,11 +22251,97 @@ export type API = {
 
 ### `core.threat.contribution`
 
-Exported value; see its declaration in [source](../src/core/threat.luau).
+Exported value; see its declaration in [source](../src/core/threat/init.luau).
 
 ### `core.threat.table`
 
-Exported value; see its declaration in [source](../src/core/threat.luau).
+Exported value; see its declaration in [source](../src/core/threat/init.luau).
+
+## `core.threat.table`
+
+[Source](../src/core/threat/table.luau)
+
+### `core.threat.table.Config`
+
+```luau
+export type Config = { meleeTakeover: number, rangedTakeover: number, tauntLead: number }
+```
+
+### `core.threat.table.State`
+
+```luau
+export type State = { threat: { [string]: number }, targetActorId: string }
+```
+
+### `core.threat.table.Candidate`
+
+```luau
+export type Candidate = { alive: boolean, eligible: boolean, insideLeash: boolean }
+```
+
+### `core.threat.table.Pruned`
+
+```luau
+export type Pruned = { removed: { string }, outsideLeash: { string }, wasEngaged: boolean }
+```
+
+### `core.threat.table.empty`
+
+```luau
+function Threat.empty(): State
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+threat = {}
+targetActorId = ""
+```
+
+### `core.threat.table.prune`
+
+```luau
+function Threat.prune(state: State, candidates: { [string]: Candidate }): (State, Pruned)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+threat = threat
+targetActorId = Threat.targetFor(threat)
+```
+
+### `core.threat.table.remove`
+
+```luau
+function Threat.remove(state: State, actorId: string): State
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+threat = threat
+targetActorId = Threat.targetFor(threat)
+```
+
+### `core.threat.table.rules`
+
+```luau
+function Threat.rules(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+add = function add(state: State, actorId: string, amount: number, inMelee: boolean): (State, boolean)
+taunt = function taunt(state: State, actorId: string): State
+```
+
+### `core.threat.table.targetFor`
+
+```luau
+function Threat.targetFor(threat: { [string]: number }): string
+```
 
 ## `core.trade.exchange`
 
@@ -22412,82 +22412,9 @@ step = function Core.step(state: State, actorId: number, commandValue: unknown):
 settled = function Core.settled(state: State): State?
 ```
 
-## `core.trade.receipt`
-
-[Source](../src/core/trade/receipt.luau)
-
-```luau
-local Exchange = require("./exchange")
-```
-
-```luau
-local Value = require("../../kernel/value")
-```
-
-### `core.trade.receipt.Record`
-
-```luau
-export type Record<K> = {
-	tradeId: string,
-	players: { number },
-	offers: { [K]: Exchange.Offer },
-	characters: { [K]: string },
-	revision: number,
-	expiresAt: number,
-	phase: "prepared" | "committed" | "resolved" | "cancelled",
-	grants: { [K]: boolean? },
-}
-```
-
-### `core.trade.receipt.Projected`
-
-```luau
-export type Projected = Record<number>
-```
-
-### `core.trade.receipt.Wire`
-
-```luau
-export type Wire = Record<string>
-```
-
-### `core.trade.receipt.Pointer`
-
-```luau
-export type Pointer = { tradeId: string, receipt: Wire }
-```
-
-### `core.trade.receipt.Config`
-
-```luau
-export type Config = {
-	offer: (unknown) -> Exchange.Offer?,
-	tradeIdLimit: number,
-	characterIdLimit: number,
-	maxUserId: number,
-	maxRevision: number,
-	maxTimestamp: number,
-	maxPointers: number,
-}
-```
-
-### `core.trade.receipt.receipts`
-
-```luau
-function Receipts.receipts(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-project = function Receipt.project(value: unknown): Projected?
-wire = function Receipt.wire(raw: unknown): Wire?
-pointers = function Receipt.pointers(value: unknown): { [string]: Pointer }?
-```
-
 ## `core.trade`
 
-[Source](../src/core/trade.luau)
+[Source](../src/core/trade/init.luau)
 
 ```luau
 local Exchange = require("./trade/exchange")
@@ -22568,11 +22495,84 @@ export type API = {
 
 ### `core.trade.exchange`
 
-Exported value; see its declaration in [source](../src/core/trade.luau).
+Exported value; see its declaration in [source](../src/core/trade/init.luau).
 
 ### `core.trade.receipt`
 
-Exported value; see its declaration in [source](../src/core/trade.luau).
+Exported value; see its declaration in [source](../src/core/trade/init.luau).
+
+## `core.trade.receipt`
+
+[Source](../src/core/trade/receipt.luau)
+
+```luau
+local Exchange = require("./exchange")
+```
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.trade.receipt.Record`
+
+```luau
+export type Record<K> = {
+	tradeId: string,
+	players: { number },
+	offers: { [K]: Exchange.Offer },
+	characters: { [K]: string },
+	revision: number,
+	expiresAt: number,
+	phase: "prepared" | "committed" | "resolved" | "cancelled",
+	grants: { [K]: boolean? },
+}
+```
+
+### `core.trade.receipt.Projected`
+
+```luau
+export type Projected = Record<number>
+```
+
+### `core.trade.receipt.Wire`
+
+```luau
+export type Wire = Record<string>
+```
+
+### `core.trade.receipt.Pointer`
+
+```luau
+export type Pointer = { tradeId: string, receipt: Wire }
+```
+
+### `core.trade.receipt.Config`
+
+```luau
+export type Config = {
+	offer: (unknown) -> Exchange.Offer?,
+	tradeIdLimit: number,
+	characterIdLimit: number,
+	maxUserId: number,
+	maxRevision: number,
+	maxTimestamp: number,
+	maxPointers: number,
+}
+```
+
+### `core.trade.receipt.receipts`
+
+```luau
+function Receipts.receipts(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+project = function Receipt.project(value: unknown): Projected?
+wire = function Receipt.wire(raw: unknown): Wire?
+pointers = function Receipt.pointers(value: unknown): { [string]: Pointer }?
+```
 
 ## `core.vendors.exchange`
 
@@ -22714,7 +22714,7 @@ buyBack = function buyBack(
 
 ## `core.vendors`
 
-[Source](../src/core/vendors.luau)
+[Source](../src/core/vendors/init.luau)
 
 ```luau
 local Exchange = require("./vendors/exchange")
@@ -22778,7 +22778,7 @@ export type API = {
 
 ### `core.vendors.exchange`
 
-Exported value; see its declaration in [source](../src/core/vendors.luau).
+Exported value; see its declaration in [source](../src/core/vendors/init.luau).
 
 ## `kernel.codec`
 

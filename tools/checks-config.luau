@@ -52,7 +52,7 @@ end
 local packages: { Surface.Package } = {}
 for _, file in Walk.paths("src", { ".luau" }) do
 	if string.match(file, "%.verify%.luau$") == nil and string.find(file, "/internal/", 1, true) == nil then
-		local module = string.sub(file, 1, -6)
+		local module = string.gsub(string.sub(file, 1, -6), "/init$", "")
 		table.insert(packages, {
 			prefix = string.gsub(string.sub(module, 5), "/", "."),
 			entry = file,
