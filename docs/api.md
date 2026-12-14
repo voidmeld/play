@@ -1,4 +1,10 @@
 # API reference
+## Optional consumer lint
+
+Register the installed `src/checks/lint-rules/play_boundaries.luau` in Lute's `rulepaths` for code outside host adapters. The rule identifies direct channel operations, service lookups and input signals by syntax. Consumers can budget findings by file and `category` (`remote`, `input`, `store`, `cross-server`). Computed names and runtime authority remain the host's responsibility.
+
+Use `remote-events.transport` and `remote-admission.new` for channels, `input-contexts.mount` and `input-bindings.forContext` for gameplay input, and `persistence/store.new` for budgeted stores. The host supplies native cross-server operations. Use kernel leases and confirmed readbacks for durable coordination.
+
 
 This page owns public signatures, return values and failure behavior.
 The public-surface check requires an entry here for each public export.
@@ -5066,6 +5072,32 @@ The gate checks exact declarations and factory return operations against source.
 
 <details>
 <summary>Exact declarations and factory returns</summary>
+
+## `checks.lint-rules.play_boundaries`
+
+[Source](../src/checks/lint-rules/play_boundaries.luau)
+
+```luau
+local path = require("@std/path")
+```
+
+```luau
+local syntax = require("@std/syntax")
+```
+
+```luau
+local visitor = require("@std/syntax/visitor")
+```
+
+### `checks.lint-rules.play_boundaries.lint`
+
+```luau
+function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
+```
+
+### `checks.lint-rules.play_boundaries.name`
+
+Exported value; see its declaration in [source](../src/checks/lint-rules/play_boundaries.luau).
 
 ## `core.actors.aggro`
 
