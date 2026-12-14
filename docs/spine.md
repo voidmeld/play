@@ -23,6 +23,7 @@ real-time combat and roaming actors.
 | Need | Families |
 | --- | --- |
 | Saved players and safe writes | [`identity`](api.md#identity), [`persistence`](api.md#persistence), [`character`](api.md#character) |
+| Turn-based matches | [`match`](api.md#match) |
 | Growth over time | [`progression`](api.md#progression), [`quest`](api.md#quest) |
 | Items and value | [`inventory`](api.md#inventory), [`loot`](api.md#loot), [`trade`](api.md#trade), [`mail`](api.md#mail), [`market`](api.md#market), [`vendors`](api.md#vendors), [`bank`](api.md#bank) |
 | People | [`social`](api.md#social), [`chat`](api.md#chat), [`events`](api.md#events) |

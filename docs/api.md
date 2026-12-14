@@ -20,6 +20,7 @@ The hand-written sections explain how to use those declarations.
 | Decode requests and apply state | [Inventory](#inventory), [progression](#progression) and [quest](#quest) |
 | Release, revive and recover after a defeat | [Death](#death) |
 | Talk to NPCs and route their choices | [Dialogue](#dialogue) |
+| Take turns in a saved match with retries and deadlines | [Match](#match) |
 | Derive stats, health, mitigation and combat chances from level and gear | [Stats](#stats) |
 | Divide rewards among nearby party members | [Party reward sharing](#party-reward-sharing) |
 | Select another area | [Area index](#area-index) |
@@ -1314,6 +1315,44 @@ This example exercises: reads detached envelopes and refuses malformed or execut
 ### Invariants
 
 Malformed/executable records refuse. Accepted reads are detached. Attachments cannot be claimed twice or duplicated by return/recovery.
+
+## match
+
+Admit and commit turns in a saved match: idempotent request receipts, revision and seat checks, clock skew, and per-kind turn deadlines.
+
+### State shape
+
+`Record<S>` holds the players, the match kind, a revision, creation and update times, an optional deadline, the game's own state `S` and a receipt per request. `Request` names a request id, the revision it was made against and a fingerprint of its intent.
+
+Types and configuration are exported from [src/core/match.luau](../src/core/match.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [turns](../src/core/match/turns.luau) | `rules`, `seat`; the rules return `deadline`, `new`, `admit`, `commit`, `expire` | `Config`, `Record`, `Receipt`, `Request`, `Refusal`, `Admission` |
+
+Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
+
+### Required host operations
+
+The game supplies its rules, the seat whose turn it is, an intent fingerprint and the timeout outcome. Persist each committed record with a compare-and-swap on its revision through the [kernel store](#kernel-store), and read it back before reporting success.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/core/match/turns.verify.luau --name "replays a retried request as applied and refuses a reused request id"
+```
+
+The [executable specification](../src/core/match/turns.verify.luau) supplies complete configured inputs and expected results.
+
+This example exercises: replays a retried request as applied and refuses a reused request id.
+
+### Invariants
+
+A request id applies at most once; a retry with the same actor and fingerprint reports applied, and any other reuse refuses. A commit advances the revision by one and never moves time backwards. Only an overdue match with a seat to move expires, and the game decides its outcome.
 
 ## map
 
@@ -12922,6 +12961,161 @@ Exported value; see its declaration in [source](../src/core/market.luau).
 ### `core.market.wallet`
 
 Exported value; see its declaration in [source](../src/core/market.luau).
+
+## `core.match.turns`
+
+[Source](../src/core/match/turns.luau)
+
+### `core.match.turns.Receipt`
+
+```luau
+export type Receipt = { actor: number, fingerprint: string, revision: number }
+```
+
+### `core.match.turns.Record`
+
+```luau
+export type Record<S> = {
+	id: string,
+	players: { number },
+	kind: string,
+	revision: number,
+	createdAt: number,
+	updatedAt: number,
+	deadline: number?,
+	state: S,
+	receipts: { [string]: Receipt },
+}
+```
+
+### `core.match.turns.Request`
+
+```luau
+export type Request = { id: string, revision: number, fingerprint: string }
+```
+
+### `core.match.turns.Refusal`
+
+```luau
+export type Refusal = "REQUEST_REUSED" | "REVISION" | "CLOCK" | "TURN" | "ENDED" | "FORBIDDEN"
+```
+
+### `core.match.turns.Admission`
+
+```luau
+export type Admission =
+	{ status: "admitted", at: number, seat: number }
+	| { status: "applied" }
+	| {
+		status: "refused",
+		reason: Refusal,
+	}
+```
+
+### `core.match.turns.Config`
+
+```luau
+export type Config = {
+	deadlines: { [string]: number },
+	clockSkew: number,
+	maximumPlayers: number,
+}
+```
+
+### `core.match.turns.rules`
+
+```luau
+function Turns.rules(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+deadline = function deadline(kind: string, now: number): number?
+new = function new<S>(id: string, players: { number }, kind: string, state: S, now: number): Record<S>
+admit = function admit<S>(
+		record: Record<S>,
+		actor: number,
+		request: Request,
+		now: number,
+		turn: number?,
+		anySeat: boolean
+	): Admission
+commit = function commit<S>(
+		record: Record<S>,
+		actor: number,
+		request: Request,
+		state: S,
+		at: number,
+		ended: boolean
+	): Record<S>
+expire = function expire<S>(
+		record: Record<S>,
+		now: number,
+		timeout: (state: S, seat: number) -> S,
+		turn: number?
+	): Record<S>
+```
+
+### `core.match.turns.seat`
+
+Exported value; see its declaration in [source](../src/core/match/turns.luau).
+
+## `core.match`
+
+[Source](../src/core/match.luau)
+
+```luau
+local Turns = require("./match/turns")
+```
+
+### `core.match.TurnsConfig`
+
+```luau
+export type TurnsConfig = Turns.Config
+```
+
+### `core.match.TurnsRecord`
+
+```luau
+export type TurnsRecord<S> = Turns.Record<S>
+```
+
+### `core.match.TurnsReceipt`
+
+```luau
+export type TurnsReceipt = Turns.Receipt
+```
+
+### `core.match.TurnsRequest`
+
+```luau
+export type TurnsRequest = Turns.Request
+```
+
+### `core.match.TurnsRefusal`
+
+```luau
+export type TurnsRefusal = Turns.Refusal
+```
+
+### `core.match.TurnsAdmission`
+
+```luau
+export type TurnsAdmission = Turns.Admission
+```
+
+### `core.match.API`
+
+```luau
+export type API = {
+	read turns: typeof(Turns),
+}
+```
+
+### `core.match.turns`
+
+Exported value; see its declaration in [source](../src/core/match.luau).
 
 ## `core.net.payload`
 
