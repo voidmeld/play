@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Mount each family as one module in a Roblox place: every `src/core/<family>.luau` moves to `src/core/<family>/init.luau`. Rojo no longer creates two siblings with one name, so a place's string require reaches the module. `require("@play/src/core/<family>")` resolves as before.
+
 - Add `core.match.turns` for saved turn-based matches: request receipts so a retried turn applies once, revision and seat checks, clock-skew refusal and per-kind turn deadlines, over the game's own state. The game supplies its moves, whose turn it is and the timeout outcome.
 
 - Describe Play as reusable game systems with a genre index in `docs/spine.md`. The persistent-world walkthrough is now the MMORPG example in `docs/examples/mmorpg.md`, beside a real-time-strategy example.
