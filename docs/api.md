@@ -1356,7 +1356,7 @@ A request id applies at most once; a retry with the same actor and fingerprint r
 
 ## map
 
-Track discoveries and project normalized world markers into a viewport.
+Track discoveries, project normalized world markers into a viewport and find paths across a cell grid.
 
 ### State shape
 
@@ -1371,6 +1371,7 @@ Types and configuration are exported from [src/core/map/init.luau](../src/core/m
 | [coordinates](../src/core/map/coordinates.luau) | `mapToWorld`, `worldToMap` | `Bounds`, `WorldPoint`, `NormalizedPoint` |
 | [exploration](../src/core/map/exploration.luau) | `new` | `Record`, `CatalogValue`, `ExploredState`, `Identity`, `WorldPoint`, `Poi`, `Observation`, `RevealResult`, `Presentation`, `Transition`, `System` |
 | [geometry](../src/core/map/geometry.luau) | `imagePan`, `projectMarker`, `projectTrackedWaypoint` | `PanOffset`, `MarkerProjection` |
+| [grid-path](../src/core/map/grid-path.luau) | `find` | `Cell`, `Point`, `Grid`, `Options` |
 | [polyline](../src/core/map/polyline.luau) | `simplifyPolyline`, `smoothPolyline` | `PixelPoint` |
 | [renderer](../src/core/map/renderer.luau) | `compose`, `new` | `PreferredInput`, `Surface`, `Input`, `Result` |
 | [updates](../src/core/map/updates.luau) | `emptyState`, `new`, `transition` | `NormalizedPoint`, `Sample`, `State`, `PanUpdate`, `MarkerUpdate`, `Output`, `Result` |
@@ -1380,7 +1381,7 @@ Exact signatures and returned operations are in the [signature appendix](#signat
 
 ### Required host operations
 
-Supply catalog normalization, marker-kind decoding, reveal radius, surface policy, observed position/time and marker revisions. The game renders native UI.
+Supply catalog normalization, marker-kind decoding, reveal radius, surface policy, observed position/time and marker revisions. The game renders native UI. For a grid path, supply the grid size, an `open` rule per cell and, optionally, a `pass` rule for steps into closed cells such as a building's own footprint.
 
 ### Runnable example
 
@@ -1398,6 +1399,7 @@ This example exercises: reveals the configured boundary once without mutating pr
 ### Invariants
 
 A discovery presents once. Zones do not share mutable discoveries. Coordinates clamp to valid bounds; only tracked waypoints clamp to the viewport edge.
+A grid path starts at the start cell and ends at the goal cell, or is empty. It moves in eight directions and never cuts a diagonal past a closed corner. Its cost is the lowest available within the search budget, which defaults to every cell. A closed goal moves to the nearest open cell within `snap` rings, which default to none.
 
 ## market
 
@@ -11830,6 +11832,45 @@ withinWindow = false
 edgeClamped = true
 ```
 
+## `core.map.grid-path`
+
+[Source](../src/core/map/grid-path.luau)
+
+### `core.map.grid-path.Cell`
+
+```luau
+export type Cell = { x: number, y: number }
+```
+
+### `core.map.grid-path.Point`
+
+```luau
+export type Point = { read x: number, read y: number }
+```
+
+### `core.map.grid-path.Grid`
+
+```luau
+export type Grid = {
+	read width: number,
+	read height: number,
+	read open: (x: number, y: number) -> boolean,
+	read pass: ((x: number, y: number, nextX: number, nextY: number) -> boolean)?,
+}
+```
+
+### `core.map.grid-path.Options`
+
+```luau
+export type Options = { read budget: number?, read snap: number? }
+```
+
+### `core.map.grid-path.find`
+
+```luau
+function find(grid: Grid, from: Point, to: Point, options: Options?): { Cell }
+```
+
 ## `core.map`
 
 [Source](../src/core/map/init.luau)
@@ -11844,6 +11885,10 @@ local Exploration = require("./map/exploration")
 
 ```luau
 local Geometry = require("./map/geometry")
+```
+
+```luau
+local GridPath = require("./map/grid-path")
 ```
 
 ```luau
@@ -11956,6 +12001,30 @@ export type GeometryPanOffset = Geometry.PanOffset
 
 ```luau
 export type GeometryMarkerProjection = Geometry.MarkerProjection
+```
+
+### `core.map.GridPathCell`
+
+```luau
+export type GridPathCell = GridPath.Cell
+```
+
+### `core.map.GridPathPoint`
+
+```luau
+export type GridPathPoint = GridPath.Point
+```
+
+### `core.map.GridPathGrid`
+
+```luau
+export type GridPathGrid = GridPath.Grid
+```
+
+### `core.map.GridPathOptions`
+
+```luau
+export type GridPathOptions = GridPath.Options
 ```
 
 ### `core.map.PolylinePixelPoint`
@@ -12073,6 +12142,7 @@ export type API = {
 	read coordinates: typeof(Coordinates),
 	read exploration: typeof(Exploration),
 	read geometry: typeof(Geometry),
+	read gridPath: typeof(GridPath),
 	read polyline: typeof(Polyline),
 	read renderer: typeof(Renderer),
 	read updates: typeof(Updates),
@@ -12089,6 +12159,10 @@ Exported value; see its declaration in [source](../src/core/map/init.luau).
 Exported value; see its declaration in [source](../src/core/map/init.luau).
 
 ### `core.map.geometry`
+
+Exported value; see its declaration in [source](../src/core/map/init.luau).
+
+### `core.map.gridPath`
 
 Exported value; see its declaration in [source](../src/core/map/init.luau).
 
