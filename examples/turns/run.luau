@@ -56,12 +56,19 @@ local function create(id: string, players: { number }, now: number): Turns.Recor
 	for seat, player in players do
 		assert(lists.reserve(inboxOf(player), id, { token = "create", peer = players[3 - seat] }) == nil)
 	end
-	local record = law.new(id, players, "friend", { total = 0, turn = 1 }, now)
+	local start: Count = { total = 0, turn = 1 }
+	local record = law.new(id, players, "friend", start, now)
 	project(record, "create")
 	return record
 end
 
-local function add(record: Turns.Record<Count>, player: number, request: Turns.Request, amount: number, now: number)
+local function add(
+	record: Turns.Record<Count>,
+	player: number,
+	request: Turns.Request,
+	amount: number,
+	now: number
+): (Turns.Record<Count>, Turns.Admission)
 	local admission = law.admit(record, player, request, now, record.state.turn, false)
 	if admission.status ~= "admitted" then
 		return record, admission
@@ -69,7 +76,7 @@ local function add(record: Turns.Record<Count>, player: number, request: Turns.R
 	assert(amount >= 1 and amount <= 3)
 	local total = record.state.total + amount
 	local won = total >= 21
-	local state =
+	local state: Count =
 		{ total = total, turn = if won then nil else 3 - admission.seat, winner = if won then admission.seat else nil }
 	local saved = law.commit(record, player, request, state, admission.at, won)
 	project(saved, request.id)
