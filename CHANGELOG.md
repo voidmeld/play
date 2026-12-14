@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- `src/checks/lint-rules/play_boundaries` is a Lute lint rule for consumers that checks their use of Play host adapters; register it in a product's `lint.config.luau`.
+
 - Add `core.match.inbox` for one player's list of saved matches: reserve before the write with active, per-opponent and retained limits, project a newer summary after it and clear only the matching pending entry, and order rows newest first. The game keeps its own row and entry shapes behind accessors. `examples/turns` plays an async turn-based game through `match.turns` and `match.inbox`.
 
 - Add `core.map.gridPath.find` for tile games: an eight-direction A* over a cell grid with no corner cutting, a node budget, a snap radius for closed goals and a host `pass` rule for steps into closed cells.
