@@ -1,6 +1,8 @@
 --!strict
 
 local Inbox = require("../../src/core/match/inbox")
+local Invitations = require("../../src/core/match/invitations")
+local Mail = require("../../tools/fixtures/invitations")
 local Pairing = require("../../src/core/match/pairing")
 local Rating = require("../../src/core/match/rating")
 local Search = require("../../src/core/match/search")
@@ -201,3 +203,46 @@ for _, row in lists.ordered(inboxOf(11)) do
 end
 assert(table.concat(order, ",") == "m2:open,m1:over", table.concat(order, ","))
 assert(inboxOf(11).pending.m3 ~= nil and second.revision == 0)
+
+local nextGame = 3
+local invites: Invitations.Config<string, string, Turns.Record<Count>> = {
+	mail = Mail.mail(),
+	sent = Mail.sent(),
+	capacity = 8,
+	blockLimit = 8,
+	pageSize = 4,
+	lifetime = DAY,
+	retention = 3 * DAY,
+	now = function()
+		return start
+	end,
+	identity = function()
+		local id = "m" .. tostring(nextGame)
+		nextGame += 1
+		return id, 42
+	end,
+	source = function(actor, id): (Invitations.Source<string, string>?, string)
+		local seat = table.find(timedOut.players, actor)
+		if id ~= timedOut.id or not seat or not timedOut.state.winner then
+			return nil, "UNAVAILABLE"
+		end
+		return { opponent = timedOut.players[3 - seat], mode = "count", language = "en" }, "READY"
+	end,
+	create = function(item): ("saved" | "pending" | "closed", string)
+		games[item.matchId] = games[item.matchId] or create(item.matchId, { item.from, item.to }, item.createdAt)
+		return "saved", "CREATED"
+	end,
+	open = function(actor, id): (Turns.Record<Count>?, string)
+		local game = games[id]
+		if not game or not table.find(game.players, actor) then
+			return nil, "FORBIDDEN"
+		end
+		return game, "READY"
+	end,
+}
+local mail = Invitations.new(invites)
+local offer = assert(mail.rematch(11, "m1", "again", "Host").invitation)
+assert(offer.status == "pending" and not games[offer.matchId])
+assert(assert(mail.rematch(11, "m1", "retry", "Host").invitation).id == offer.id)
+local replayed = assert(mail.respond(22, offer.id, true).game)
+assert(replayed.revision == 0 and replayed.id ~= timedOut.id and timedOut.state.winner == 2)

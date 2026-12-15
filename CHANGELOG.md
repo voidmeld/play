@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `core.match.invitations` for direct starts, consent, sender history, contact controls and rematches. The turns example reuses a pending offer and starts a new game after acceptance.
+
 - Add `core.match.pairing` to reserve two search tickets, check eligibility before commit and recover interrupted match creation. The turn-based example loses a creation reply and finishes the pair with a new coordinator.
 
 - Add `core.match.search` to select an opponent from a bounded page of active tickets. The game defines search pools and how far ratings may differ as players wait. The turn-based example uses the result to start a second match.

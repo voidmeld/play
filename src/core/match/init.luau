@@ -1,6 +1,7 @@
 --!strict
 
 local Inbox = require("./match/inbox")
+local Invitations = require("./match/invitations")
 local Pairing = require("./match/pairing")
 local Rating = require("./match/rating")
 local Search = require("./match/search")
@@ -29,8 +30,19 @@ export type PairStore<T> = Pairing.Store<T>
 export type PairEffect = Pairing.Effect
 export type PairAPI<E> = Pairing.API<E>
 
+export type InvitationStatus = Invitations.Status
+export type InvitationCursor = Invitations.Cursor
+export type Invitation<M, L> = Invitations.Invitation<M, L>
+export type InvitationEntry<M, L> = Invitations.Entry<M, L>
+export type InvitationReference<M, L> = Invitations.Reference<M, L>
+export type InvitationMailbox<M, L> = Invitations.Mailbox<M, L>
+export type InvitationOutbox<M, L> = Invitations.Outbox<M, L>
+export type InvitationStore<T> = Invitations.Store<T>
+export type InvitationConfig<M, L, G> = Invitations.Config<M, L, G>
+
 export type API = {
 	read inbox: typeof(Inbox),
+	read invitations: typeof(Invitations),
 	read pairing: typeof(Pairing),
 	read rating: typeof(Rating),
 	read search: typeof(Search),
@@ -39,6 +51,7 @@ export type API = {
 
 local api: API = {
 	inbox = Inbox,
+	invitations = Invitations,
 	pairing = Pairing,
 	rating = Rating,
 	search = Search,
