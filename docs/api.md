@@ -1337,6 +1337,12 @@ For ranked search, supply validated entries, a pure `ticket` projection and a sy
 
 Pass a dense page of at most `maximumCandidates` entries and a set of excluded player ids to `choose`. It returns the original eligible entry with the nearest rating, then earliest creation, lowest player id and smallest ticket id, or nil. The host owns paging, cancellation and atomic claims. Recheck both tickets before committing a pair.
 
+For invitations, bind your mode, language and viewer-specific game types to `invitations.new`. Validate the actor, request id, display name, cursor and terms before calling. The server alone chooses whether `send` can start immediately. Ordinary offers and rematches need recipient consent. Resolve `source` from a finished match the actor participated in. It supplies the opponent and terms. Another request for that source reuses the active offer or accepted game within retention.
+
+Keep recipient mailboxes and sender outboxes in separate namespaces. Decode version 1 records, check the owner and entry keys, enforce bounds and supply empty records for absent keys. `read` returns a snapshot and a code. `change` applies its callback to a fresh private copy on each atomic retry. A returned refusal string discards that attempt. Return the committed snapshot and code on success, or nil and a failure code on refusal or uncertainty. A missing sender confirmation stops delivery. Sent history reads at most one page of references, newest first with ascending ids for ties. A reference without a matching delivery has no invitation. Only an explicit retry attempts delivery.
+
+Use one time unit for lifetime, retention and the authoritative clock. Bind `identity` to a fresh match id and private seed. Both players’ blocks prevent new contact. Recipient opt-out stops new delivery. Accepted consent can recover after expiry or a later block. Make `create` idempotent by match id. Return `saved` for durable success, `pending` for uncertainty, and `closed` only on permanent refusal with no game created. `open` must check membership and return only that actor’s view. Keep private entries on the server. The public projection omits seed and readiness.
+
 For durable pairing, call `pairing.new` with two separately namespaced atomic stores and an authoritative clock. Validate actors, ids, seed, dense two-id lists and entries before calling. Project each entry to search facts. Equality must cover every immutable field. Decode version 1 records at the store boundary. A reserved or matched ticket carries its pair id, other states have none. A pair holds two distinct ticket ids in ascending player order. A wrong identity is a corrupt host record and raises an error.
 
 A store returns success and the actual committed row, or nil for absence. An update may retry its pure transform. Nil from the transform cancels a write. Report uncertain writes as unsuccessful. Reuse the same ticket ids, pair id and seed on retry. Never reuse an id for a different transaction. Ticket replies are private to the authenticated owner. Cancellation wins only while open.
@@ -1353,6 +1359,7 @@ Types and configuration are exported from [src/core/match/init.luau](../src/core
 | --- | --- | --- |
 | [turns](../src/core/match/turns.luau) | `rules`, `seat`; the rules return `deadline`, `new`, `admit`, `commit`, `expire` | `Config`, `Record`, `Receipt`, `Request`, `Refusal`, `Admission` |
 | [inbox](../src/core/match/inbox.luau) | `rules`; the rules return `reserve`, `project`, `ordered` | `Config`, `Inbox`, `Refusal` |
+| [invitations](../src/core/match/invitations.luau) | `new`, `sameTerms`, `public`. The service supports `send`, `rematch`, `list`, `sent`, `respond`, `cancel`, `allow`, `block` and `contact` | `Config<M,L,G>`, `API<M,L,G>`, `Mailbox<M,L>`, `Outbox<M,L>`, `Store<T>`, `Reply<M,L,G>` |
 | [pairing](../src/core/match/pairing.luau) | `new` returns `enqueue`, `get`, `cancel`, `claim` and `repair` | `Config<E>`, `API<E>`, `Ticket<E>`, `Pair<E>`, `Store<T>`, `Guard<E>`, `Effect`, `Reply<E>` |
 | [search](../src/core/match/search.luau) | `rules` returns `active`, `window`, `compatible` and `choose` | `Config<Entry>`, `Ticket` |
 | [rating](../src/core/match/rating.luau) | `rules`, `expected`; the rules return `empty`, `read`, `pair`, `expected` | `Config`, `Standing`, `Change` |
@@ -13195,6 +13202,10 @@ local Inbox = require("./match/inbox")
 ```
 
 ```luau
+local Invitations = require("./match/invitations")
+```
+
+```luau
 local Pairing = require("./match/pairing")
 ```
 
@@ -13330,11 +13341,72 @@ export type PairEffect = Pairing.Effect
 export type PairAPI<E> = Pairing.API<E>
 ```
 
+### `core.match.InvitationStatus`
+
+```luau
+export type InvitationStatus = Invitations.Status
+```
+
+### `core.match.InvitationCursor`
+
+```luau
+export type InvitationCursor = Invitations.Cursor
+```
+
+### `core.match.Invitation`
+
+```luau
+export type Invitation<M, L> = Invitations.Invitation<M, L>
+```
+
+### `core.match.InvitationEntry`
+
+```luau
+export type InvitationEntry<M, L> = Invitations.Entry<M, L>
+```
+
+### `core.match.InvitationReference`
+
+```luau
+export type InvitationReference<M, L> = Invitations.Reference<M, L>
+```
+
+### `core.match.InvitationMailbox`
+
+```luau
+export type InvitationMailbox<M, L> = Invitations.Mailbox<M, L>
+```
+
+### `core.match.InvitationOutbox`
+
+```luau
+export type InvitationOutbox<M, L> = Invitations.Outbox<M, L>
+```
+
+### `core.match.InvitationStore`
+
+```luau
+export type InvitationStore<T> = Invitations.Store<T>
+```
+
+### `core.match.InvitationReply`
+
+```luau
+export type InvitationReply<M, L, G> = Invitations.Reply<M, L, G>
+```
+
+### `core.match.InvitationConfig`
+
+```luau
+export type InvitationConfig<M, L, G> = Invitations.Config<M, L, G>
+```
+
 ### `core.match.API`
 
 ```luau
 export type API = {
 	read inbox: typeof(Inbox),
+	read invitations: typeof(Invitations),
 	read pairing: typeof(Pairing),
 	read rating: typeof(Rating),
 	read search: typeof(Search),
@@ -13343,6 +13415,10 @@ export type API = {
 ```
 
 ### `core.match.inbox`
+
+Exported value; see its declaration in [source](../src/core/match/init.luau).
+
+### `core.match.invitations`
 
 Exported value; see its declaration in [source](../src/core/match/init.luau).
 
@@ -13361,6 +13437,218 @@ Exported value; see its declaration in [source](../src/core/match/init.luau).
 ### `core.match.turns`
 
 Exported value; see its declaration in [source](../src/core/match/init.luau).
+
+## `core.match.invitations`
+
+[Source](../src/core/match/invitations.luau)
+
+### `core.match.invitations.Status`
+
+```luau
+export type Status = "pending" | "accepted" | "declined" | "cancelled"
+```
+
+### `core.match.invitations.Cursor`
+
+```luau
+export type Cursor = { id: string, createdAt: number }
+```
+
+### `core.match.invitations.Terms`
+
+```luau
+export type Terms<M, L> = { mode: M, language: L, sourceMatchId: string? }
+```
+
+### `core.match.invitations.Invitation`
+
+```luau
+export type Invitation<M, L> = {
+	mode: M,
+	language: L,
+	sourceMatchId: string?,
+	id: string,
+	createdAt: number,
+	from: number,
+	to: number,
+	senderName: string,
+	matchId: string,
+	expiresAt: number,
+	status: Status,
+}
+```
+
+### `core.match.invitations.Entry`
+
+```luau
+export type Entry<M, L> = {
+	mode: M,
+	language: L,
+	sourceMatchId: string?,
+	id: string,
+	createdAt: number,
+	from: number,
+	to: number,
+	senderName: string,
+	matchId: string,
+	expiresAt: number,
+	status: Status,
+	seed: number,
+	ready: boolean,
+}
+```
+
+### `core.match.invitations.Reference`
+
+```luau
+export type Reference<M, L> = {
+	mode: M,
+	language: L,
+	sourceMatchId: string?,
+	id: string,
+	createdAt: number,
+	userId: number,
+	invitation: Invitation<M, L>?,
+}
+```
+
+### `core.match.invitations.Mailbox`
+
+```luau
+export type Mailbox<M, L> = {
+	schemaVersion: number,
+	allowed: boolean,
+	blocked: { [string]: boolean },
+	entries: { [string]: Entry<M, L> },
+}
+```
+
+### `core.match.invitations.Outbox`
+
+```luau
+export type Outbox<M, L> = { schemaVersion: number, entries: { [string]: Reference<M, L> } }
+```
+
+### `core.match.invitations.Store`
+
+```luau
+export type Store<T> = {
+	read: (number) -> (T?, string),
+	change: (number, (T) -> string?) -> (T?, string),
+}
+```
+
+### `core.match.invitations.Source`
+
+```luau
+export type Source<M, L> = { opponent: number, mode: M, language: L }
+```
+
+### `core.match.invitations.Reply`
+
+```luau
+export type Reply<M, L, G> = {
+	ok: boolean,
+	code: string,
+	view: G?,
+	allowed: boolean?,
+	invitation: Invitation<M, L>?,
+	invitations: { Invitation<M, L> }?,
+	outgoing: { Reference<M, L> }?,
+	nextSentCursor: Cursor?,
+}
+```
+
+### `core.match.invitations.Config`
+
+```luau
+export type Config<M, L, G> = {
+	mail: Store<Mailbox<M, L>>,
+	sent: Store<Outbox<M, L>>,
+	lifetime: number,
+	retention: number,
+	capacity: number,
+	blockLimit: number,
+	pageSize: number,
+	now: () -> number,
+	identity: () -> (string, number),
+	source: (number, string) -> (Source<M, L>?, string),
+	create: (Entry<M, L>) -> ("saved" | "pending" | "closed", string),
+	open: (number, string) -> (G?, string),
+}
+```
+
+### `core.match.invitations.API`
+
+```luau
+export type API<M, L, G> = {
+	read send: (number, number, string, string, M, L, boolean) -> Reply<M, L, G>,
+	read rematch: (number, string, string, string) -> Reply<M, L, G>,
+	read list: (number) -> Reply<M, L, G>,
+	read sent: (number, Cursor?) -> Reply<M, L, G>,
+	read respond: (number, string, boolean) -> Reply<M, L, G>,
+	read cancel: (number, number, string) -> Reply<M, L, G>,
+	read allow: (number, boolean) -> Reply<M, L, G>,
+	read block: (number, number) -> Reply<M, L, G>,
+	read contact: (number, number) -> (boolean, string),
+}
+```
+
+### `core.match.invitations.new`
+
+```luau
+function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+send = function send(
+		from: number,
+		to: number,
+		id: string,
+		name: string,
+		mode: M,
+		language: L,
+		immediate: boolean
+	): Reply<M, L, G>
+rematch = function again(actor: number, sourceId: string, id: string, name: string): Reply<M, L, G>
+respond = function respond(actor: number, id: string, accept: boolean): Reply<M, L, G>
+cancel = function cancel(actor: number, to: number, id: string): Reply<M, L, G>
+list = function list(actor: number): Reply<M, L, G>
+sent = function history(actor: number, cursor: Cursor?): Reply<M, L, G>
+allow = function allow(actor: number, value: boolean): Reply<M, L, G>
+block = function block(actor: number, peer: number): Reply<M, L, G>
+contact = function contact(a: number, b: number): (boolean, string)
+```
+
+### `core.match.invitations.public`
+
+```luau
+function Invitations.public<M, L>(entry: Entry<M, L>): Invitation<M, L>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+id = entry.id
+createdAt = entry.createdAt
+expiresAt = entry.expiresAt
+from = entry.from
+to = entry.to
+senderName = entry.senderName
+status = entry.status
+matchId = entry.matchId
+mode = entry.mode
+language = entry.language
+sourceMatchId = entry.sourceMatchId
+```
+
+### `core.match.invitations.sameTerms`
+
+```luau
+function Invitations.sameTerms<M, L>(a: Terms<M, L>, b: Terms<M, L>): boolean
+```
 
 ## `core.match.pairing`
 

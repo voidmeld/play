@@ -15,6 +15,7 @@ Run it with `lute run examples/turns/run.luau`; the source is [examples/turns/ru
 | Rate the two players when a match ends | [`match` rating](../api.md#match) | Equal and opposite changes, a factor the game chooses, a rating floor and win, loss and draw counts |
 | Find the next opponent | [`match` search](../api.md#match) | After 30 seconds the rating window widens to 40 points, enough to cover the 32-point gap |
 | Claim both tickets and recover a lost reply | [`match` pairing](../api.md#match) | A new coordinator finds the saved game and completes both tickets without creating another game |
+| Offer a rematch of the finished game | [`match` invitations](../api.md#match) | A repeated offer resolves to the same invitation. The recipient accepts before the fresh game starts. |
 
 ## What the game supplies
 
