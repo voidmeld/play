@@ -47,19 +47,21 @@ local function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
 		return false
 	end
 	local function check(key: string?, location: syntax.Span)
-		if
+		if key == "OnClientEvent" or key == "OnClientInvoke" or key == "FireServer" or key == "InvokeServer" then
+			report(
+				location,
+				"remote",
+				"Keep client channel calls in the client's host adapter; Play's network adapters admit them on the server."
+			)
+		elseif
 			key == "RemoteEvent"
 			or key == "RemoteFunction"
 			or key == "UnreliableRemoteEvent"
 			or key == "OnServerEvent"
-			or key == "OnClientEvent"
 			or key == "OnServerInvoke"
-			or key == "OnClientInvoke"
-			or key == "FireServer"
 			or key == "FireClient"
 			or key == "FireAllClients"
 			or key == "InvokeClient"
-			or key == "InvokeServer"
 		then
 			report(
 				location,
