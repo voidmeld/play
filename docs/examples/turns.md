@@ -13,8 +13,9 @@ Run it with `lute run examples/turns/run.luau`; the source is [examples/turns/ru
 | Close a match whose player let the deadline pass | [`match` turns](../api.md#match) | The game decides the outcome; the deadline clears |
 | Keep each player's list of matches | [`match` inbox](../api.md#match) | Reservation before the write, projection after it, a per-opponent limit and newest-first order |
 | Rate the two players when a match ends | [`match` rating](../api.md#match) | Equal and opposite changes, a factor the game chooses, a rating floor and win, loss and draw counts |
+| Find the next opponent | [`match` search](../api.md#match) | After 30 seconds the rating window widens to 40 points, enough to cover the 32-point gap |
 
 ## What the game supplies
 
 The game owns its board or state, its move rules, the fingerprint of a move and the outcome of a timeout. It also owns each list row's summary, its rating factor and floor, and where the records, lists and ratings are stored.
-Board drawing, notifications and matchmaking stay in the game, because they are specific to it.
+The game defines its search pools and wait intervals, supplies candidates and claims the selected pair. It also handles board drawing and notifications.

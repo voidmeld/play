@@ -131,8 +131,13 @@ local search = Search.rules {
 }
 local start = 5 * DAY
 local function enter(player: number, seat: number): Search.Ticket
-	return { id = tostring(player), userId = player, rating = settled[seat].after.rating, createdAt = start - 30, expiresAt = start
-		+ 90 }
+	return {
+		id = tostring(player),
+		userId = player,
+		rating = settled[seat].after.rating,
+		createdAt = start - 30,
+		expiresAt = start + 90,
+	}
 end
 local host, guest = enter(11, 1), enter(22, 2)
 assert(not search.compatible(host, guest, start - 1))
