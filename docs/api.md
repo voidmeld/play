@@ -26,7 +26,7 @@ The hand-written sections explain how to use those declarations.
 | Decode requests and apply state | [Inventory](#inventory), [progression](#progression) and [quest](#quest) |
 | Release, revive and recover after a defeat | [Death](#death) |
 | Talk to NPCs and route their choices | [Dialogue](#dialogue) |
-| Take turns in a saved match with retries and deadlines | [Match](#match) |
+| Find an opponent and take turns in a saved match with retries and deadlines | [Match](#match) |
 | Choose a character's gait and time an action clip | [Motion](#motion) |
 | Derive stats, health, mitigation and combat chances from level and gear | [Stats](#stats) |
 | Divide rewards among nearby party members | [Party reward sharing](#party-reward-sharing) |
@@ -1333,6 +1333,10 @@ Admit and commit turns in a saved match: idempotent request receipts, revision a
 
 `Inbox<Row, Entry>` is one player's list: match ids in arrival order, the game's summary `Row` for each projected match, and a pending `Entry` for each match whose write is not yet projected. The game keeps its own row and entry shapes and reads them through `InboxConfig` accessors, so a stored list keeps its format.
 
+For ranked search, supply validated entries, a pure `ticket` projection and a symmetric `samePool` predicate. Use one time unit throughout. Tickets are active from creation up to, but excluding, expiry. Distinct players with different ticket ids can meet within the longer waiter's rating window. It starts at `initialWindow`, grows by `step` every `interval` and becomes unlimited at `unrestrictedAfter`. Use nonnegative whole limits and a positive interval and page size.
+
+Pass a dense page of at most `maximumCandidates` entries and a set of excluded player ids to `choose`. It returns the original eligible entry with the nearest rating, then earliest creation, lowest player id and smallest ticket id, or nil. The host owns paging, cancellation and atomic claims. Recheck both tickets before committing a pair.
+
 `Standing` is one player's rating with games, wins, losses and draws. `rules` takes the initial rating, a floor, the largest factor and a factor chosen from each standing. `pair` returns equal and opposite changes for a win, a loss or a draw (`winner` nil), never below the floor. `read` returns nil for a stored standing that its counts cannot reach.
 
 Types and configuration are exported from [src/core/match/init.luau](../src/core/match/init.luau).
@@ -1343,6 +1347,7 @@ Types and configuration are exported from [src/core/match/init.luau](../src/core
 | --- | --- | --- |
 | [turns](../src/core/match/turns.luau) | `rules`, `seat`; the rules return `deadline`, `new`, `admit`, `commit`, `expire` | `Config`, `Record`, `Receipt`, `Request`, `Refusal`, `Admission` |
 | [inbox](../src/core/match/inbox.luau) | `rules`; the rules return `reserve`, `project`, `ordered` | `Config`, `Inbox`, `Refusal` |
+| [search](../src/core/match/search.luau) | `rules` returns `active`, `window`, `compatible` and `choose` | `Config<Entry>`, `Ticket` |
 | [rating](../src/core/match/rating.luau) | `rules`, `expected`; the rules return `empty`, `read`, `pair`, `expected` | `Config`, `Standing`, `Change` |
 
 Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
@@ -13187,6 +13192,10 @@ local Rating = require("./match/rating")
 ```
 
 ```luau
+local Search = require("./match/search")
+```
+
+```luau
 local Turns = require("./match/turns")
 ```
 
@@ -13262,12 +13271,25 @@ export type RatingStanding = Rating.Standing
 export type RatingChange = Rating.Change
 ```
 
+### `core.match.SearchTicket`
+
+```luau
+export type SearchTicket = Search.Ticket
+```
+
+### `core.match.SearchConfig`
+
+```luau
+export type SearchConfig<Entry> = Search.Config<Entry>
+```
+
 ### `core.match.API`
 
 ```luau
 export type API = {
 	read inbox: typeof(Inbox),
 	read rating: typeof(Rating),
+	read search: typeof(Search),
 	read turns: typeof(Turns),
 }
 ```
@@ -13277,6 +13299,10 @@ export type API = {
 Exported value; see its declaration in [source](../src/core/match/init.luau).
 
 ### `core.match.rating`
+
+Exported value; see its declaration in [source](../src/core/match/init.luau).
+
+### `core.match.search`
 
 Exported value; see its declaration in [source](../src/core/match/init.luau).
 
@@ -13343,6 +13369,45 @@ empty = function empty(): Standing
 read = function read(value: unknown): Standing?
 pair = function pair(first: Standing, second: Standing, winner: number?): { Change }
 expected = Rating.expected
+```
+
+## `core.match.search`
+
+[Source](../src/core/match/search.luau)
+
+### `core.match.search.Ticket`
+
+```luau
+export type Ticket = { id: string, userId: number, rating: number, createdAt: number, expiresAt: number }
+```
+
+### `core.match.search.Config`
+
+```luau
+export type Config<Entry> = {
+	maximumCandidates: number,
+	initialWindow: number,
+	step: number,
+	interval: number,
+	unrestrictedAfter: number,
+	ticket: (entry: Entry) -> Ticket,
+	samePool: (a: Entry, b: Entry) -> boolean,
+}
+```
+
+### `core.match.search.rules`
+
+```luau
+function Search.rules<Entry>(config: Config<Entry>)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+active = function(entry: Entry, at: number): boolean
+window = function window(waited: number): number
+compatible = function compatible(a: Entry, b: Entry, at: number): boolean
+choose = function choose(origin: Entry, candidates: { Entry }, at: number, excluded: { [number]: boolean }): Entry?
 ```
 
 ## `core.match.turns`
