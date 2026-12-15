@@ -2,6 +2,7 @@
 
 local Inbox = require("../../src/core/match/inbox")
 local Invitations = require("../../src/core/match/invitations")
+local Leaderboard = require("../../src/core/match/leaderboard")
 local Mail = require("../../tools/fixtures/invitations")
 local Pairing = require("../../src/core/match/pairing")
 local Rating = require("../../src/core/match/rating")
@@ -13,7 +14,7 @@ type Row = { id: string, open: boolean, at: number, peer: number, revision: numb
 type Entry = { token: string, peer: number? }
 
 local DAY = 86400
-local law = Turns.rules { deadlines = { friend = 3 * DAY }, clockSkew = 5, maximumPlayers = 2 }
+local law = Turns.rules { deadlines = { friend = 3 * DAY, ranked = 3 * DAY }, clockSkew = 5, maximumPlayers = 2 }
 local config: Inbox.Config<Row, Entry> = {
 	activeLimit = 20,
 	peerLimit = 2,
@@ -57,12 +58,12 @@ local function project(record: Turns.Record<Count>, token: string?)
 	end
 end
 
-local function create(id: string, players: { number }, now: number): Turns.Record<Count>
+local function create(id: string, players: { number }, now: number, kind: string?): Turns.Record<Count>
 	for seat, player in players do
 		assert(lists.reserve(inboxOf(player), id, { token = "create", peer = players[3 - seat] }) == nil)
 	end
 	local start: Count = { total = 0, turn = 1 }
-	local record = law.new(id, players, "friend", start, now)
+	local record = law.new(id, players, kind or "friend", start, now)
 	project(record, "create")
 	return record
 end
@@ -184,7 +185,8 @@ local binding: Pairing.Config<Search.Ticket> = {
 	end,
 	create = function(pair)
 		if not games[pair.id] then
-			games[pair.id] = create(pair.id, { pair.searches[1].userId, pair.searches[2].userId }, pair.createdAt)
+			games[pair.id] =
+				create(pair.id, { pair.searches[1].userId, pair.searches[2].userId }, pair.createdAt, "ranked")
 			return { ok = false, code = "REPLY_LOST" }
 		end
 		return { ok = true, code = "FOUND" }
@@ -246,3 +248,31 @@ assert(offer.status == "pending" and not games[offer.matchId])
 assert(assert(mail.rematch(11, "m1", "retry", "Host").invitation).id == offer.id)
 local replayed = assert(mail.respond(22, offer.id, true).view)
 assert(replayed.revision == 0 and replayed.id ~= timedOut.id and timedOut.state.winner == 2)
+
+local weekly = Leaderboard.rules({ period = 7 * DAY, anchor = 4 * DAY, maximumPoints = 1000 })
+local standings: { Leaderboard.Entry } = {}
+local ranked = second
+for seat, player in second.players do
+	local previous = ranked.state.total
+	ranked =
+		add(ranked, player, { id = "score-" .. seat, revision = ranked.revision, fingerprint = "3" }, 3, start + seat)
+	local event: Leaderboard.Contribution = {
+		matchId = ranked.id,
+		move = ranked.revision,
+		userId = player,
+		opponentId = ranked.players[3 - seat],
+		points = ranked.state.total - previous,
+		at = ranked.updatedAt,
+		ranked = ranked.kind == "ranked",
+		human = true,
+		eligible = true,
+	}
+	local ledger = weekly.post(Leaderboard.empty(), event)
+	assert(weekly.post(ledger, event).points == 3)
+	table.insert(
+		standings,
+		{ userId = player, points = ledger.points, achievedAt = ledger.achievedAt, name = tostring(player), image = "" }
+	)
+end
+local top = weekly.page(standings, 22, 0, 1, start, nil)
+assert(top.rows[1].userId == 11 and assert(Leaderboard.pinned(top)).rank == 2)

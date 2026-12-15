@@ -1337,6 +1337,14 @@ For ranked search, supply validated entries, a pure `ticket` projection and a sy
 
 Pass a dense page of at most `maximumCandidates` entries and a set of excluded player ids to `choose`. It returns the original eligible entry with the nearest rating, then earliest creation, lowest player id and smallest ticket id, or nil. The host owns paging, cancellation and atomic claims. Recheck both tickets before committing a pair.
 
+For period leaderboards, choose a positive integer period and a nonnegative anchor in one time unit. For Monday weeks in Unix milliseconds use 604800000 and 345600000. Pick a point cap that keeps the largest packed score at or below the largest exact integer. More points rank first, then earlier achievement within the period, then lower player id. `page` filters to the optional friends set plus the viewer before assigning ranks. `pinned` returns the viewer only when ranked outside this page.
+
+Validate contributions on the server and use one ledger per scope, period and player. `post` counts positive eligible human ranked scores against another player. It deduplicates match id and move, credits only one match per opponent and never backdates a combined score. Use colon-free match ids. `writer` takes a decoder (nil means empty), a ledger key function and an ordered store selector. The ordered store uses decimal player ids. Supply actual committed snapshots from retryable updates. On unconfirmed writes retry the same contribution. `repair` rebuilds a monotone projection from a confirmed ledger.
+
+`batch` consumes ordered, validated two-player history after the minimum scoring turns per seat. Pass a match-specific progress key. The emitter takes revision, seat, positive points and recorded time and must confirm both ledger and projection. Undated scores are skipped. Repeat pending batches with the same history or a newer authoritative revision. The host checks freshness before posting.
+
+Feed descending packed rows to `append` with a single period and scope per index. `prefix` withholds the last tie group until a lower score arrives or the stream completes. Discard the index after a failed page advance or malformed input. The host owns pagination, caches, identity lookup and the authority to read friends.
+
 For invitations, bind your mode, language and viewer-specific game types to `invitations.new`. Validate the actor, request id, display name, cursor and terms before calling. The server alone chooses whether `send` can start immediately. Ordinary offers and rematches need recipient consent. Resolve `source` from a finished match the actor participated in. It supplies the opponent and terms. Another request for that source reuses the active offer or accepted game within retention.
 
 Keep recipient mailboxes and sender outboxes in separate namespaces. Decode version 1 records, check the owner and entry keys, enforce bounds and supply empty records for absent keys. `read` returns a snapshot and a code. `change` applies its callback to a fresh private copy on each atomic retry. A returned refusal string discards that attempt. Return the committed snapshot and code on success, or nil and a failure code on refusal or uncertainty. A missing sender confirmation stops delivery. Sent history reads at most one page of references, newest first with ascending ids for ties. A reference without a matching delivery has no invitation. Only an explicit retry attempts delivery.
@@ -1360,6 +1368,7 @@ Types and configuration are exported from [src/core/match/init.luau](../src/core
 | [turns](../src/core/match/turns.luau) | `rules`, `seat`; the rules return `deadline`, `new`, `admit`, `commit`, `expire` | `Config`, `Record`, `Receipt`, `Request`, `Refusal`, `Admission` |
 | [inbox](../src/core/match/inbox.luau) | `rules`; the rules return `reserve`, `project`, `ordered` | `Config`, `Inbox`, `Refusal` |
 | [invitations](../src/core/match/invitations.luau) | `new`, `sameTerms`, `public`. The service supports `send`, `rematch`, `list`, `sent`, `respond`, `cancel`, `allow`, `block` and `contact` | `Config<M,L,G>`, `API<M,L,G>`, `Mailbox<M,L>`, `Outbox<M,L>`, `Store<T>`, `Reply<M,L,G>` |
+| [leaderboard](../src/core/match/leaderboard.luau) | `rules`, `empty`, `index`, `pinned`, `batch`. The rules supply period arithmetic, posting, projection, incremental ranking and paging. | `Config`, `Ledger`, `Contribution`, `Projection<S>`, `Batch`, `Index`, `Page` |
 | [pairing](../src/core/match/pairing.luau) | `new` returns `enqueue`, `get`, `cancel`, `claim` and `repair` | `Config<E>`, `API<E>`, `Ticket<E>`, `Pair<E>`, `Store<T>`, `Guard<E>`, `Effect`, `Reply<E>` |
 | [search](../src/core/match/search.luau) | `rules` returns `active`, `window`, `compatible` and `choose` | `Config<Entry>`, `Ticket` |
 | [rating](../src/core/match/rating.luau) | `rules`, `expected`; the rules return `empty`, `read`, `pair`, `expected` | `Config`, `Standing`, `Change` |
@@ -13206,6 +13215,10 @@ local Invitations = require("./match/invitations")
 ```
 
 ```luau
+local Leaderboard = require("./match/leaderboard")
+```
+
+```luau
 local Pairing = require("./match/pairing")
 ```
 
@@ -13401,12 +13414,49 @@ export type InvitationReply<M, L, G> = Invitations.Reply<M, L, G>
 export type InvitationConfig<M, L, G> = Invitations.Config<M, L, G>
 ```
 
+### `core.match.LeaderboardLedger`
+
+```luau
+export type LeaderboardLedger = Leaderboard.Ledger
+```
+
+### `core.match.LeaderboardEntry`
+
+```luau
+export type LeaderboardEntry = Leaderboard.Entry
+```
+
+### `core.match.LeaderboardRow`
+
+```luau
+export type LeaderboardRow = Leaderboard.Row
+```
+
+### `core.match.LeaderboardPage`
+
+```luau
+export type LeaderboardPage = Leaderboard.Page
+```
+
+### `core.match.LeaderboardIndex`
+
+```luau
+export type LeaderboardIndex = Leaderboard.Index
+```
+
+### `core.match.LeaderboardProjection`
+
+```luau
+export type LeaderboardProjection<S> = Leaderboard.Projection<S>
+```
+
 ### `core.match.API`
 
 ```luau
 export type API = {
 	read inbox: typeof(Inbox),
 	read invitations: typeof(Invitations),
+	read leaderboard: typeof(Leaderboard),
 	read pairing: typeof(Pairing),
 	read rating: typeof(Rating),
 	read search: typeof(Search),
@@ -13419,6 +13469,10 @@ export type API = {
 Exported value; see its declaration in [source](../src/core/match/init.luau).
 
 ### `core.match.invitations`
+
+Exported value; see its declaration in [source](../src/core/match/init.luau).
+
+### `core.match.leaderboard`
 
 Exported value; see its declaration in [source](../src/core/match/init.luau).
 
@@ -13648,6 +13702,193 @@ sourceMatchId = entry.sourceMatchId
 
 ```luau
 function Invitations.sameTerms<M, L>(a: Terms<M, L>, b: Terms<M, L>): boolean
+```
+
+## `core.match.leaderboard`
+
+[Source](../src/core/match/leaderboard.luau)
+
+### `core.match.leaderboard.Config`
+
+```luau
+export type Config = { period: number, anchor: number, maximumPoints: number }
+```
+
+### `core.match.leaderboard.Ledger`
+
+```luau
+export type Ledger = {
+	schemaVersion: number,
+	points: number,
+	achievedAt: number,
+	receipts: { [string]: boolean },
+	opponents: { [string]: string },
+}
+```
+
+### `core.match.leaderboard.Contribution`
+
+```luau
+export type Contribution = {
+	read matchId: string,
+	read move: number,
+	read userId: number,
+	read opponentId: number,
+	read points: number,
+	read at: number,
+	read ranked: boolean,
+	read human: boolean,
+	read eligible: boolean,
+}
+```
+
+### `core.match.leaderboard.Entry`
+
+```luau
+export type Entry = { userId: number, points: number, achievedAt: number, name: string, image: string }
+```
+
+### `core.match.leaderboard.Row`
+
+```luau
+export type Row = Entry & { rank: number }
+```
+
+### `core.match.leaderboard.Page`
+
+```luau
+export type Page = {
+	rows: { Row },
+	own: Row?,
+	nextCursor: number?,
+	startsAt: number,
+	endsAt: number,
+	friends: boolean,
+	updating: boolean?,
+}
+```
+
+### `core.match.leaderboard.Index`
+
+```luau
+export type Index = { entries: { Entry }, seen: { [number]: Entry }, safe: number, lastPacked: number? }
+```
+
+### `core.match.leaderboard.Store`
+
+```luau
+export type Store = {
+	get: (string) -> (boolean, unknown),
+	update: (string, (unknown) -> unknown?) -> (boolean, unknown),
+}
+```
+
+### `core.match.leaderboard.Projection`
+
+```luau
+export type Projection<S> = {
+	ledger: Store,
+	decode: (unknown) -> Ledger,
+	key: (number, number, S) -> string,
+	ordered: (number, S) -> Store,
+}
+```
+
+### `core.match.leaderboard.Turn`
+
+```luau
+export type Turn = {
+	read revision: number,
+	read player: number,
+	read kind: string,
+	read points: number,
+	read at: number?,
+}
+```
+
+### `core.match.leaderboard.Batch`
+
+```luau
+export type Batch = {
+	progress: Store,
+	key: string,
+	revision: number,
+	maximumRevision: number,
+	history: { read [number]: Turn },
+	minimumPerPlayer: number,
+	limit: number,
+	scoringKind: string,
+	emit: (number, number, number, number) -> boolean,
+}
+```
+
+### `core.match.leaderboard.batch`
+
+```luau
+function Board.batch(batch: Batch): (boolean, string)
+```
+
+### `core.match.leaderboard.empty`
+
+```luau
+function Board.empty(): Ledger
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+schemaVersion = 1
+points = 0
+achievedAt = 0
+receipts = {}
+opponents = {}
+```
+
+### `core.match.leaderboard.index`
+
+```luau
+function Board.index(): Index
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+entries = {}
+seen = {}
+safe = 0
+```
+
+### `core.match.leaderboard.pinned`
+
+```luau
+function Board.pinned(page: Page): Row?
+```
+
+### `core.match.leaderboard.rules`
+
+```luau
+function Board.rules(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+start = function start(at: number): number
+packed = function packed(points: number, at: number): number
+points = function points(value: number): number
+post = function post(ledger: Ledger, move: Contribution): Ledger
+page = function page(
+		entries: { Entry },
+		actor: number,
+		cursor: number,
+		limit: number,
+		at: number,
+		friends: { [number]: boolean }?,
+		updating: boolean?
+	): Page
+writer = function writer<S>(host: Projection<S>)
+append = function append(index: Index, at: number, user: number, value: number, name: string, image: string)
+prefix = function prefix(index: Index, complete: boolean): { Entry }
 ```
 
 ## `core.match.pairing`

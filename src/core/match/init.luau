@@ -2,6 +2,7 @@
 
 local Inbox = require("./match/inbox")
 local Invitations = require("./match/invitations")
+local Leaderboard = require("./match/leaderboard")
 local Pairing = require("./match/pairing")
 local Rating = require("./match/rating")
 local Search = require("./match/search")
@@ -41,9 +42,17 @@ export type InvitationStore<T> = Invitations.Store<T>
 export type InvitationReply<M, L, G> = Invitations.Reply<M, L, G>
 export type InvitationConfig<M, L, G> = Invitations.Config<M, L, G>
 
+export type LeaderboardLedger = Leaderboard.Ledger
+export type LeaderboardEntry = Leaderboard.Entry
+export type LeaderboardRow = Leaderboard.Row
+export type LeaderboardPage = Leaderboard.Page
+export type LeaderboardIndex = Leaderboard.Index
+export type LeaderboardProjection<S> = Leaderboard.Projection<S>
+
 export type API = {
 	read inbox: typeof(Inbox),
 	read invitations: typeof(Invitations),
+	read leaderboard: typeof(Leaderboard),
 	read pairing: typeof(Pairing),
 	read rating: typeof(Rating),
 	read search: typeof(Search),
@@ -53,6 +62,7 @@ export type API = {
 local api: API = {
 	inbox = Inbox,
 	invitations = Invitations,
+	leaderboard = Leaderboard,
 	pairing = Pairing,
 	rating = Rating,
 	search = Search,
