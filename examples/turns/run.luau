@@ -2,6 +2,7 @@
 
 local Inbox = require("../../src/core/match/inbox")
 local Rating = require("../../src/core/match/rating")
+local Search = require("../../src/core/match/search")
 local Turns = require("../../src/core/match/turns")
 
 type Count = { total: number, turn: number?, winner: number? }
@@ -115,7 +116,28 @@ assert(firstSaved ~= nil and firstSaved.rating == first.rating)
 local settled = ratings.pair(first, ratings.empty(), timedOut.state.winner)
 assert(settled[1].delta == -16 and settled[2].after.rating == 1016 and settled[2].after.wins == 1)
 
-local second = create("m2", { 11, 22 }, 5 * DAY)
+local search = Search.rules {
+	maximumCandidates = 8,
+	initialWindow = 20,
+	step = 10,
+	interval = 15,
+	unrestrictedAfter = 120,
+	ticket = function(entry: Search.Ticket): Search.Ticket
+		return entry
+	end,
+	samePool = function(_a: Search.Ticket, _b: Search.Ticket): boolean
+		return true
+	end,
+}
+local start = 5 * DAY
+local function enter(player: number, seat: number): Search.Ticket
+	return { id = tostring(player), userId = player, rating = settled[seat].after.rating, createdAt = start - 30, expiresAt = start
+		+ 90 }
+end
+local host, guest = enter(11, 1), enter(22, 2)
+assert(not search.compatible(host, guest, start - 1))
+local opponent = assert(search.choose(host, { guest }, start, {}))
+local second = create("m2", { host.userId, opponent.userId }, start)
 assert((lists.reserve(inboxOf(11), "m3", { token = "create", peer = 22 })) == nil)
 assert((lists.reserve(inboxOf(11), "m4", { token = "create", peer = 22 })) == "PEER_LIMIT")
 local order: { string } = {}
