@@ -55,7 +55,7 @@ export type Source<M, L> = { opponent: number, mode: M, language: L }
 export type Reply<M, L, G> = {
 	ok: boolean,
 	code: string,
-	game: G?,
+	view: G?,
 	allowed: boolean?,
 	invitation: Invitation<M, L>?,
 	invitations: { Invitation<M, L> }?,
@@ -197,14 +197,14 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 				return { ok = false, code = code, invitation = Invitations.public(item) }
 			end
 		end
-		local game, code = config.open(actor, item.matchId)
-		if game ~= nil and not item.ready then
+		local view, code = config.open(actor, item.matchId)
+		if view ~= nil and not item.ready then
 			local saved, reason = settle(item, true)
 			if not saved then
 				return fail(reason)
 			end
 		end
-		return { ok = game ~= nil, code = code, game = game, invitation = Invitations.public(item) }
+		return { ok = view ~= nil, code = code, view = view, invitation = Invitations.public(item) }
 	end
 	local function retained(item: Entry<M, L>, at: number): boolean
 		return at < item.expiresAt + config.retention or (item.status == "accepted" and not item.ready)

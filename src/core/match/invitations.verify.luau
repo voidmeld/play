@@ -89,7 +89,7 @@ return function(suite: Verify.Harness)
 			assert(api.block(1, 2).ok)
 			state.at, state.pending = 50, false
 			local recovered = Invitations.new(config).respond(2, "a", true)
-			expect(recovered.game):toBe("2:" .. first.matchId)
+			expect(recovered.view):toBe("2:" .. first.matchId)
 			expect(api.cancel(1, 2, "a").code):toBe("CLOSED")
 			expect(api.send(2, 1, "c", "other", "duel", "fr", true).code):toBe("UNAVAILABLE")
 		end)

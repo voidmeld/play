@@ -13389,6 +13389,12 @@ export type InvitationOutbox<M, L> = Invitations.Outbox<M, L>
 export type InvitationStore<T> = Invitations.Store<T>
 ```
 
+### `core.match.InvitationReply`
+
+```luau
+export type InvitationReply<M, L, G> = Invitations.Reply<M, L, G>
+```
+
 ### `core.match.InvitationConfig`
 
 ```luau
@@ -13544,7 +13550,7 @@ export type Source<M, L> = { opponent: number, mode: M, language: L }
 export type Reply<M, L, G> = {
 	ok: boolean,
 	code: string,
-	game: G?,
+	view: G?,
 	allowed: boolean?,
 	invitation: Invitation<M, L>?,
 	invitations: { Invitation<M, L> }?,

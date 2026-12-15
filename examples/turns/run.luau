@@ -233,16 +233,16 @@ local invites: Invitations.Config<string, string, Turns.Record<Count>> = {
 		return "saved", "CREATED"
 	end,
 	open = function(actor, id): (Turns.Record<Count>?, string)
-		local game = games[id]
-		if not game or not table.find(game.players, actor) then
+		local view = games[id]
+		if not view or not table.find(view.players, actor) then
 			return nil, "FORBIDDEN"
 		end
-		return game, "READY"
+		return view, "READY"
 	end,
 }
 local mail = Invitations.new(invites)
 local offer = assert(mail.rematch(11, "m1", "again", "Host").invitation)
 assert(offer.status == "pending" and not games[offer.matchId])
 assert(assert(mail.rematch(11, "m1", "retry", "Host").invitation).id == offer.id)
-local replayed = assert(mail.respond(22, offer.id, true).game)
+local replayed = assert(mail.respond(22, offer.id, true).view)
 assert(replayed.revision == 0 and replayed.id ~= timedOut.id and timedOut.state.winner == 2)

@@ -38,6 +38,7 @@ export type InvitationReference<M, L> = Invitations.Reference<M, L>
 export type InvitationMailbox<M, L> = Invitations.Mailbox<M, L>
 export type InvitationOutbox<M, L> = Invitations.Outbox<M, L>
 export type InvitationStore<T> = Invitations.Store<T>
+export type InvitationReply<M, L, G> = Invitations.Reply<M, L, G>
 export type InvitationConfig<M, L, G> = Invitations.Config<M, L, G>
 
 export type API = {
