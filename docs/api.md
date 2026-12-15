@@ -1325,13 +1325,15 @@ Malformed/executable records refuse. Accepted reads are detached. Attachments ca
 
 ## match
 
-Admit and commit turns in a saved match: idempotent request receipts, revision and seat checks, clock skew, and per-kind turn deadlines. Keep each player's list of saved matches within limits.
+Admit and commit turns in a saved match: idempotent request receipts, revision and seat checks, clock skew, and per-kind turn deadlines. Keep each player's list of saved matches within limits. Rate the two players when a match ends.
 
 ### State shape
 
 `Record<S>` holds the players, the match kind, a revision, creation and update times, an optional deadline, the game's own state `S` and a receipt per request. `Request` names a request id, the revision it was made against and a fingerprint of its intent.
 
 `Inbox<Row, Entry>` is one player's list: match ids in arrival order, the game's summary `Row` for each projected match, and a pending `Entry` for each match whose write is not yet projected. The game keeps its own row and entry shapes and reads them through `InboxConfig` accessors, so a stored list keeps its format.
+
+`Standing` is one player's rating with games, wins, losses and draws. `rules` takes the initial rating, a floor, the largest factor and a factor chosen from each standing. `pair` returns equal and opposite changes for a win, a loss or a draw (`winner` nil), never below the floor. `read` returns nil for a stored standing that its counts cannot reach.
 
 Types and configuration are exported from [src/core/match/init.luau](../src/core/match/init.luau).
 
@@ -1341,6 +1343,7 @@ Types and configuration are exported from [src/core/match/init.luau](../src/core
 | --- | --- | --- |
 | [turns](../src/core/match/turns.luau) | `rules`, `seat`; the rules return `deadline`, `new`, `admit`, `commit`, `expire` | `Config`, `Record`, `Receipt`, `Request`, `Refusal`, `Admission` |
 | [inbox](../src/core/match/inbox.luau) | `rules`; the rules return `reserve`, `project`, `ordered` | `Config`, `Inbox`, `Refusal` |
+| [rating](../src/core/match/rating.luau) | `rules`, `expected`; the rules return `empty`, `read`, `pair`, `expected` | `Config`, `Standing`, `Change` |
 
 Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
 
@@ -13180,6 +13183,10 @@ local Inbox = require("./match/inbox")
 ```
 
 ```luau
+local Rating = require("./match/rating")
+```
+
+```luau
 local Turns = require("./match/turns")
 ```
 
@@ -13237,11 +13244,30 @@ export type Inbox<Row, Entry> = Inbox.Inbox<Row, Entry>
 export type InboxRefusal = Inbox.Refusal
 ```
 
+### `core.match.RatingConfig`
+
+```luau
+export type RatingConfig = Rating.Config
+```
+
+### `core.match.RatingStanding`
+
+```luau
+export type RatingStanding = Rating.Standing
+```
+
+### `core.match.RatingChange`
+
+```luau
+export type RatingChange = Rating.Change
+```
+
 ### `core.match.API`
 
 ```luau
 export type API = {
 	read inbox: typeof(Inbox),
+	read rating: typeof(Rating),
 	read turns: typeof(Turns),
 }
 ```
@@ -13250,9 +13276,74 @@ export type API = {
 
 Exported value; see its declaration in [source](../src/core/match/init.luau).
 
+### `core.match.rating`
+
+Exported value; see its declaration in [source](../src/core/match/init.luau).
+
 ### `core.match.turns`
 
 Exported value; see its declaration in [source](../src/core/match/init.luau).
+
+## `core.match.rating`
+
+[Source](../src/core/match/rating.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.match.rating.Standing`
+
+```luau
+export type Standing = { rating: number, games: number, wins: number, losses: number, draws: number }
+```
+
+### `core.match.rating.Change`
+
+```luau
+export type Change = {
+	before: Standing,
+	after: Standing,
+	delta: number,
+	unclamped: number,
+	clamped: boolean,
+	factor: number,
+	expected: number,
+}
+```
+
+### `core.match.rating.Config`
+
+```luau
+export type Config = {
+	initial: number,
+	floor: number,
+	maximumGames: number,
+	maximumFactor: number,
+	factor: (standing: Standing) -> number,
+}
+```
+
+### `core.match.rating.expected`
+
+```luau
+function Rating.expected(first: number, second: number): number
+```
+
+### `core.match.rating.rules`
+
+```luau
+function Rating.rules(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+empty = function empty(): Standing
+read = function read(value: unknown): Standing?
+pair = function pair(first: Standing, second: Standing, winner: number?): { Change }
+expected = Rating.expected
+```
 
 ## `core.match.turns`
 
