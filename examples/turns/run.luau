@@ -1,6 +1,7 @@
 --!strict
 
 local Inbox = require("../../src/core/match/inbox")
+local Pairing = require("../../src/core/match/pairing")
 local Rating = require("../../src/core/match/rating")
 local Search = require("../../src/core/match/search")
 local Turns = require("../../src/core/match/turns")
@@ -142,7 +143,56 @@ end
 local host, guest = enter(11, 1), enter(22, 2)
 assert(not search.compatible(host, guest, start - 1))
 local opponent = assert(search.choose(host, { guest }, start, {}))
-local second = create("m2", { host.userId, opponent.userId }, start)
+local function memory<T>(rows: { [string]: T }): Pairing.Store<T>
+	return {
+		get = function(id: string): (boolean, T?)
+			return true, rows[id]
+		end,
+		update = function(id: string, transform: (T?) -> T?): (boolean, T?)
+			local value = transform(rows[id])
+			if value then
+				rows[id] = value
+			end
+			return true, value
+		end,
+	}
+end
+local tickets: { [string]: Pairing.Ticket<Search.Ticket> } = {}
+local pairs: { [string]: Pairing.Pair<Search.Ticket> } = {}
+local games: { [string]: Turns.Record<Count> } = {}
+local binding: Pairing.Config<Search.Ticket> = {
+	tickets = memory(tickets),
+	pairs = memory(pairs),
+	now = function()
+		return start
+	end,
+	project = function(entry)
+		return entry
+	end,
+	equal = function(a, b)
+		return a.id == b.id
+			and a.userId == b.userId
+			and a.rating == b.rating
+			and a.createdAt == b.createdAt
+			and a.expiresAt == b.expiresAt
+	end,
+	compatible = search.compatible,
+	eligible = function(_a, _b)
+		return true
+	end,
+	create = function(pair)
+		if not games[pair.id] then
+			games[pair.id] = create(pair.id, { pair.searches[1].userId, pair.searches[2].userId }, pair.createdAt)
+			return { ok = false, code = "REPLY_LOST" }
+		end
+		return { ok = true, code = "FOUND" }
+	end,
+}
+local coordinator = Pairing.new(binding)
+assert(coordinator.enqueue(host).ok and coordinator.enqueue(opponent).ok)
+assert(coordinator.claim("m2", { opponent.id, host.id }, 42).code == "REPLY_LOST")
+local recovered = Pairing.new(binding).repair("m2")
+local second = games[assert(recovered.matchId)]
 assert((lists.reserve(inboxOf(11), "m3", { token = "create", peer = 22 })) == nil)
 assert((lists.reserve(inboxOf(11), "m4", { token = "create", peer = 22 })) == "PEER_LIMIT")
 local order: { string } = {}

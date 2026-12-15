@@ -1337,6 +1337,12 @@ For ranked search, supply validated entries, a pure `ticket` projection and a sy
 
 Pass a dense page of at most `maximumCandidates` entries and a set of excluded player ids to `choose`. It returns the original eligible entry with the nearest rating, then earliest creation, lowest player id and smallest ticket id, or nil. The host owns paging, cancellation and atomic claims. Recheck both tickets before committing a pair.
 
+For durable pairing, call `pairing.new` with two separately namespaced atomic stores and an authoritative clock. Validate actors, ids, seed, dense two-id lists and entries before calling. Project each entry to search facts. Equality must cover every immutable field. Decode version 1 records at the store boundary. A reserved or matched ticket carries its pair id, other states have none. A pair holds two distinct ticket ids in ascending player order. A wrong identity is a corrupt host record and raises an error.
+
+A store returns success and the actual committed row, or nil for absence. An update may retry its pure transform. Nil from the transform cancels a write. Report uncertain writes as unsuccessful. Reuse the same ticket ids, pair id and seed on retry. Never reuse an id for a different transaction. Ticket replies are private to the authenticated owner. Cancellation wins only while open.
+
+`claim` reserves both tickets, optionally reserves an opponent guard and checks eligibility again before commit. Keep `compatible` pure and time-aware. Only `eligible` may consult external policy outside transforms. A definitive guard denial aborts the pair, while transient errors leave it repairable. Guard methods and `create` must be idempotent by pair id. Report success only after all creation effects, including indexes, are durable. On an interrupted claim, retry it or call `repair` by pair id. Committed consent survives expiry. Aborts release only their own reservations. Completion requires both matched tickets and a complete pair readback.
+
 `Standing` is one player's rating with games, wins, losses and draws. `rules` takes the initial rating, a floor, the largest factor and a factor chosen from each standing. `pair` returns equal and opposite changes for a win, a loss or a draw (`winner` nil), never below the floor. `read` returns nil for a stored standing that its counts cannot reach.
 
 Types and configuration are exported from [src/core/match/init.luau](../src/core/match/init.luau).
@@ -1347,6 +1353,7 @@ Types and configuration are exported from [src/core/match/init.luau](../src/core
 | --- | --- | --- |
 | [turns](../src/core/match/turns.luau) | `rules`, `seat`; the rules return `deadline`, `new`, `admit`, `commit`, `expire` | `Config`, `Record`, `Receipt`, `Request`, `Refusal`, `Admission` |
 | [inbox](../src/core/match/inbox.luau) | `rules`; the rules return `reserve`, `project`, `ordered` | `Config`, `Inbox`, `Refusal` |
+| [pairing](../src/core/match/pairing.luau) | `new` returns `enqueue`, `get`, `cancel`, `claim` and `repair` | `Config<E>`, `API<E>`, `Ticket<E>`, `Pair<E>`, `Store<T>`, `Guard<E>`, `Effect`, `Reply<E>` |
 | [search](../src/core/match/search.luau) | `rules` returns `active`, `window`, `compatible` and `choose` | `Config<Entry>`, `Ticket` |
 | [rating](../src/core/match/rating.luau) | `rules`, `expected`; the rules return `empty`, `read`, `pair`, `expected` | `Config`, `Standing`, `Change` |
 
@@ -13188,6 +13195,10 @@ local Inbox = require("./match/inbox")
 ```
 
 ```luau
+local Pairing = require("./match/pairing")
+```
+
+```luau
 local Rating = require("./match/rating")
 ```
 
@@ -13283,11 +13294,48 @@ export type SearchTicket = Search.Ticket
 export type SearchConfig<Entry> = Search.Config<Entry>
 ```
 
+### `core.match.PairTicket`
+
+```luau
+export type PairTicket<E> = Pairing.Ticket<E>
+```
+
+### `core.match.Pair`
+
+```luau
+export type Pair<E> = Pairing.Pair<E>
+```
+
+### `core.match.PairReply`
+
+```luau
+export type PairReply<E> = Pairing.Reply<E>
+```
+
+### `core.match.PairStore`
+
+```luau
+export type PairStore<T> = Pairing.Store<T>
+```
+
+### `core.match.PairEffect`
+
+```luau
+export type PairEffect = Pairing.Effect
+```
+
+### `core.match.PairAPI`
+
+```luau
+export type PairAPI<E> = Pairing.API<E>
+```
+
 ### `core.match.API`
 
 ```luau
 export type API = {
 	read inbox: typeof(Inbox),
+	read pairing: typeof(Pairing),
 	read rating: typeof(Rating),
 	read search: typeof(Search),
 	read turns: typeof(Turns),
@@ -13295,6 +13343,10 @@ export type API = {
 ```
 
 ### `core.match.inbox`
+
+Exported value; see its declaration in [source](../src/core/match/init.luau).
+
+### `core.match.pairing`
 
 Exported value; see its declaration in [source](../src/core/match/init.luau).
 
@@ -13309,6 +13361,114 @@ Exported value; see its declaration in [source](../src/core/match/init.luau).
 ### `core.match.turns`
 
 Exported value; see its declaration in [source](../src/core/match/init.luau).
+
+## `core.match.pairing`
+
+[Source](../src/core/match/pairing.luau)
+
+```luau
+local Search = require("./search")
+```
+
+### `core.match.pairing.Ticket`
+
+```luau
+export type Ticket<E> = {
+	schemaVersion: number,
+	search: E,
+	state: "open" | "reserved" | "matched" | "cancelled" | "expired",
+	pairId: string?,
+}
+```
+
+### `core.match.pairing.Pair`
+
+```luau
+export type Pair<E> = {
+	schemaVersion: number,
+	id: string,
+	createdAt: number,
+	searches: { E },
+	seed: number,
+	phase: "preparing" | "aborted" | "committed" | "complete",
+}
+```
+
+### `core.match.pairing.Reply`
+
+```luau
+export type Reply<E> = { ok: boolean, code: string, blockedBy: string?, matchId: string?, ticket: Ticket<E>? }
+```
+
+### `core.match.pairing.Store`
+
+```luau
+export type Store<T> = {
+	get: (id: string) -> (boolean, T?),
+	update: (id: string, transform: (T?) -> T?) -> (boolean, T?),
+}
+```
+
+### `core.match.pairing.Effect`
+
+```luau
+export type Effect = { ok: boolean, code: string, blockedBy: string? }
+```
+
+### `core.match.pairing.Guard`
+
+```luau
+export type Guard<E> = {
+	reserve: (Pair<E>) -> Effect,
+	release: (Pair<E>) -> Effect,
+	complete: (Pair<E>) -> Effect,
+	denied: (code: string) -> boolean,
+}
+```
+
+### `core.match.pairing.Config`
+
+```luau
+export type Config<E> = {
+	tickets: Store<Ticket<E>>,
+	pairs: Store<Pair<E>>,
+	now: () -> number,
+	project: (E) -> Search.Ticket,
+	equal: (E, E) -> boolean,
+	compatible: (E, E, number) -> boolean,
+	eligible: (E, E) -> boolean,
+	guard: Guard<E>?,
+	create: (Pair<E>) -> Effect,
+}
+```
+
+### `core.match.pairing.API`
+
+```luau
+export type API<E> = {
+	enqueue: (E) -> Reply<E>,
+	get: (number, string) -> Reply<E>,
+	cancel: (number, string) -> Reply<E>,
+	claim: (string, { string }, number) -> Reply<E>,
+	repair: (string) -> Reply<E>,
+}
+```
+
+### `core.match.pairing.new`
+
+```luau
+function Pairing.new<E>(config: Config<E>): API<E>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+enqueue = function enqueue(entry: E): Reply<E>
+get = function get(actor: number, key: string): Reply<E>
+cancel = function cancel(actor: number, key: string): Reply<E>
+claim = function claim(id: string, ids: { string }, seed: number): Reply<E>
+repair = function repair(id: string): Reply<E>
+```
 
 ## `core.match.rating`
 
