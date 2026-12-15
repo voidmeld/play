@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `core.match.rating` for rating the two players of a match: `rules` takes an initial rating, a floor, the largest factor and a factor chosen from each standing. `pair` returns equal and opposite changes with win, loss and draw counts, never below the floor, and `read` refuses a stored standing its counts cannot reach. The turn-based example rates its timed-out match.
+
 - `play_boundaries` gives client channel calls (`FireServer`, `InvokeServer`, `OnClientEvent`, `OnClientInvoke`) their own advice: keep them in the client's host adapter. Before, it pointed them at `remote-events.transport` and `remote-admission.new`, which admit channels on the server.
 
 - Add a `core.motion` family. `locomotion` picks a gait from speed and holds it through brief flicker until a new gait settles, and returns to rest at once. `action` times an action's anticipation, contact and recovery, waits for a late confirmation, and maps the elapsed time to an animation clip's position and speed so contact lands on the clip's contact mark.

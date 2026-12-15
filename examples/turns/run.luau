@@ -1,6 +1,7 @@
 --!strict
 
 local Inbox = require("../../src/core/match/inbox")
+local Rating = require("../../src/core/match/rating")
 local Turns = require("../../src/core/match/turns")
 
 type Count = { total: number, turn: number?, winner: number? }
@@ -99,6 +100,20 @@ local timedOut = law.expire(match, 4 * DAY, function(state: Count, seat: number)
 end, match.state.turn)
 assert(timedOut.state.winner == 2 and timedOut.deadline == nil)
 project(timedOut, nil)
+
+local ratings = Rating.rules {
+	initial = 1000,
+	floor = 600,
+	maximumGames = 100000,
+	maximumFactor = 32,
+	factor = function(standing: Rating.Standing): number
+		return if standing.games < 10 then 32 else 16
+	end,
+}
+local first, firstSaved = ratings.empty(), ratings.read({ rating = 1000, games = 0, wins = 0, losses = 0, draws = 0 })
+assert(firstSaved ~= nil and firstSaved.rating == first.rating)
+local settled = ratings.pair(first, ratings.empty(), timedOut.state.winner)
+assert(settled[1].delta == -16 and settled[2].after.rating == 1016 and settled[2].after.wins == 1)
 
 local second = create("m2", { 11, 22 }, 5 * DAY)
 assert((lists.reserve(inboxOf(11), "m3", { token = "create", peer = 22 })) == nil)
