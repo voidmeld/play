@@ -1,6 +1,7 @@
 --!strict
 
 local Inbox = require("./match/inbox")
+local Pairing = require("./match/pairing")
 local Rating = require("./match/rating")
 local Search = require("./match/search")
 local Turns = require("./match/turns")
@@ -21,8 +22,16 @@ export type RatingChange = Rating.Change
 export type SearchTicket = Search.Ticket
 export type SearchConfig<Entry> = Search.Config<Entry>
 
+export type PairTicket<E> = Pairing.Ticket<E>
+export type Pair<E> = Pairing.Pair<E>
+export type PairReply<E> = Pairing.Reply<E>
+export type PairStore<T> = Pairing.Store<T>
+export type PairEffect = Pairing.Effect
+export type PairAPI<E> = Pairing.API<E>
+
 export type API = {
 	read inbox: typeof(Inbox),
+	read pairing: typeof(Pairing),
 	read rating: typeof(Rating),
 	read search: typeof(Search),
 	read turns: typeof(Turns),
@@ -30,6 +39,7 @@ export type API = {
 
 local api: API = {
 	inbox = Inbox,
+	pairing = Pairing,
 	rating = Rating,
 	search = Search,
 	turns = Turns,
