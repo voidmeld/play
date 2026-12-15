@@ -52,6 +52,7 @@ return table.freeze {
 	"src/core/market/wallet.verify.luau",
 	"src/core/match/inbox.verify.luau",
 	"src/core/match/invitations.verify.luau",
+	"src/core/match/leaderboard.verify.luau",
 	"src/core/match/pairing.verify.luau",
 	"src/core/match/rating.verify.luau",
 	"src/core/match/search.verify.luau",
