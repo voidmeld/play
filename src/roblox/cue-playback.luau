@@ -3,6 +3,7 @@
 export type VoiceProps = {
 	SoundId: string,
 	Volume: number,
+	PlaybackSpeed: number?,
 	RollOffMinDistance: number?,
 	RollOffMaxDistance: number?,
 }
@@ -10,6 +11,7 @@ export type VoiceProps = {
 export type PlaySpec = {
 	soundId: string,
 	volume: number,
+	playbackSpeed: number?,
 	spatial: boolean,
 	rollOffMinDistance: number,
 	rollOffMaxDistance: number,
@@ -36,7 +38,7 @@ function Playback.make<N, V>(deps: Deps<N, V>): (cueId: string, at: N?) -> boole
 		if spec == nil or not deps.admit(cueId) then
 			return false
 		end
-		local props: VoiceProps = { SoundId = spec.soundId, Volume = spec.volume }
+		local props: VoiceProps = { SoundId = spec.soundId, Volume = spec.volume, PlaybackSpeed = spec.playbackSpeed }
 		if spec.spatial and at ~= nil then
 			props.RollOffMinDistance = spec.rollOffMinDistance
 			props.RollOffMaxDistance = spec.rollOffMaxDistance
@@ -51,16 +53,29 @@ end
 function Playback.animator(host: { clock: () -> number, connect: (() -> ()) -> () -> () })
 	return function(duration: number, step: (number) -> (), finish: () -> ())
 		local started = host.clock()
-		local release: () -> () = function() end
+		local release: (() -> ())?
+		local done = false
 		step(0)
-		release = host.connect(function()
+		local disconnect = host.connect(function()
+			if done then
+				return
+			end
 			local alpha = math.clamp((host.clock() - started) / duration, 0, 1)
+			local final = alpha >= 1
+			done = final
 			step(alpha)
-			if alpha >= 1 then
-				release()
+			local stop = release
+			if final and stop then
+				stop()
 				finish()
 			end
 		end)
+		if done then
+			disconnect()
+			finish()
+		else
+			release = disconnect
+		end
 	end
 end
 

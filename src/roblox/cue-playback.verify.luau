@@ -44,8 +44,9 @@ return function(suite: Verify.Harness)
 			local retire: (() -> ())? = nil
 			local target = ""
 			local play = Playback.make({
-				mountVoice = function(_name: string, _props: Playback.VoiceProps, at: string): (() -> (), string)
+				mountVoice = function(_name: string, props: Playback.VoiceProps, at: string): (() -> (), string)
 					target = at
+					expect(props.PlaybackSpeed):toBe(1.25)
 					return function()
 						disposed += 1
 					end, "voice"
@@ -67,6 +68,7 @@ return function(suite: Verify.Harness)
 							then {
 								soundId = "asset",
 								volume = 0.5,
+								playbackSpeed = 1.25,
 								spatial = true,
 								rollOffMinDistance = 4,
 								rollOffMaxDistance = 40,
@@ -84,6 +86,31 @@ return function(suite: Verify.Harness)
 			assert(retire)
 			retire()
 			expect(disposed):toBe(1)
+		end)
+		it("releases a connection returned after a synchronous final frame exactly once", function()
+			local now, released, finished = 0, 0, 0
+			local frames: { number } = {}
+			local animate = Playback.animator({
+				clock = function()
+					return now
+				end,
+				connect = function(callback: () -> ()): () -> ()
+					now = 2
+					callback()
+					callback()
+					return function()
+						released += 1
+					end
+				end,
+			})
+			animate(1, function(alpha: number)
+				table.insert(frames, alpha)
+			end, function()
+				finished += 1
+			end)
+			expect(released):toBe(1)
+			expect(finished):toBe(1)
+			expect(frames):toEqual({ 0, 1 })
 		end)
 		it("advances VFX from the injected render clock and disconnects at completion", function()
 			local now, finished = 0, 0

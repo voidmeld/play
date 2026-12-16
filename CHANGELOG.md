@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Forward optional cue playback speed to the voice host. Release the animation connection exactly once when the last frame arrives during setup.
+
 - Add `core.match.leaderboard` for period scoring, bounded posting recovery, ordered projections, stable ties and friends pages. The turns example ranks a paired match and retries each contribution.
 
 - Add `core.match.invitations` for direct starts, consent, sender history, contact controls and rematches. The turns example reuses a pending offer and starts a new game after acceptance.

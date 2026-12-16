@@ -2777,7 +2777,9 @@ This example exercises: limits voices and retriggers with a clock seam and ducks
 
 ### Invariants
 
-Voices retire after configured lifetime/tail. Animation begins at zero, clamps progress and disconnects on completion.
+The optional `playbackSpeed` is forwarded as `PlaybackSpeed`. Set `voiceSec` to the duration at that speed. The adapter adds the configured tail before retiring the voice.
+
+Animation begins at zero and clamps progress. Even if the host delivers the final frame during connection setup, the adapter disconnects once before calling the completion handler and ignores later frames.
 
 ## roblox-data-store
 
@@ -26161,6 +26163,7 @@ setVoiceActive = function setVoiceActive(_self: Mixer, active: boolean)
 export type VoiceProps = {
 	SoundId: string,
 	Volume: number,
+	PlaybackSpeed: number?,
 	RollOffMinDistance: number?,
 	RollOffMaxDistance: number?,
 }
@@ -26172,6 +26175,7 @@ export type VoiceProps = {
 export type PlaySpec = {
 	soundId: string,
 	volume: number,
+	playbackSpeed: number?,
 	spatial: boolean,
 	rollOffMinDistance: number,
 	rollOffMaxDistance: number,
