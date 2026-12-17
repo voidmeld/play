@@ -123,6 +123,9 @@ local function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
 		local signal = method == "connect" or method == "on"
 		local arg = call.arguments[if signal then 2 else 1]
 		if (lookup or signal) and arg and arg.tag == "string" then
+			if method == "IsA" and (arg.value.text == "MemoryStoreService" or arg.value.text == "MessagingService") then
+				return true
+			end
 			check(arg.value.text, arg.location)
 		end
 		return true

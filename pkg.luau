@@ -3,7 +3,7 @@
 return {
 	package = {
 		name = "voidmeld/play",
-		version = "0.41.0",
+		version = "0.41.1",
 		files = {
 			"/src/**",
 			"/tools/fixtures/**",
