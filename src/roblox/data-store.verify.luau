@@ -10,6 +10,50 @@ return function(suite: Verify.Harness)
 	local describe, it, expect = test.describe, test.it, test.expect
 
 	describe("data store", function()
+		it("opens the named map only on demand and propagates acquisition errors", function()
+			local calls = 0
+			local open = DataStore.hashMaps(function(name)
+				expect(name):toBe("MemoryStoreService")
+				calls += 1
+				return {
+					GetHashMap = function(_self, key: string): string
+						if key == "missing" then
+							error("offline", 0)
+						end
+						return "map-" .. key
+					end,
+				}
+			end)
+			expect(calls):toBe(0)
+			expect(open("rooms")):toBe("map-rooms")
+			local ok, failure = pcall(open, "missing")
+			expect(ok):toBe(false)
+			expect(failure):toBe("offline")
+			expect(calls):toBe(2)
+		end)
+
+		it("finds the first live key without reading beyond the page budget", function()
+			local read = 0
+			local advanced = 0
+			local function first(): string?
+				read += 1
+				return if read == 3 then "receipt" else nil
+			end
+			local function advance(): boolean
+				advanced += 1
+				return true
+			end
+			expect(DataStore.firstKey(2, first, advance)):toBeNil()
+			expect(advanced):toBe(1)
+			read = 0
+			expect(DataStore.firstKey(3, first, advance)):toBe("receipt")
+			expect(advanced):toBe(3)
+			read = 0
+			expect(DataStore.firstKey(5, first, function()
+				return false
+			end)):toBeNil()
+			expect(read):toBe(1)
+		end)
 		it("retries transient failures on the fake host clock and returns the committed result", function()
 			local clock = Engine.clock()
 			local retry = DataStore.retryPolicy({ attempts = 4, baseDelay = 0.5, maxDelay = 8 })

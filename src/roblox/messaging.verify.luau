@@ -11,6 +11,40 @@ return function(suite: Verify.Harness)
 	local describe, it, expect = test.describe, test.it, test.expect
 
 	describe("messaging", function()
+		it("connects native notices lazily and releases the subscription exactly once", function()
+			local requests, stops = 0, 0
+			local messages: { unknown } = {}
+			local service = {
+				PublishAsync = function(_self, topic: string, value: unknown)
+					expect(topic):toBe("rooms")
+					table.insert(messages, value)
+				end,
+				SubscribeAsync = function(_self, topic: string, receive: (unknown) -> ())
+					expect(topic):toBe("rooms")
+					receive("joined")
+					return {
+						Disconnect = function()
+							stops += 1
+						end,
+					}
+				end,
+			}
+			local host = Messaging.native(function(name)
+				expect(name):toBe("MessagingService")
+				requests += 1
+				return service
+			end)
+			expect(requests):toBe(0)
+			host.publish("rooms", "open")
+			local release = host.subscribe("rooms", function(raw)
+				table.insert(messages, raw)
+			end)
+			expect(messages):toEqual({ "open", "joined" })
+			release()
+			release()
+			expect(stops):toBe(1)
+			expect(requests):toBe(2)
+		end)
 		it("fanout decodes notices, isolates unavailable service and disconnects", function()
 			local clock = Engine.clock()
 			local engine = Roblox.testEnvironment({ handlerErrors = "raise" })
