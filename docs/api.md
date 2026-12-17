@@ -2795,13 +2795,17 @@ Types and configuration are exported from [src/roblox/data-store.luau](../src/ro
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [data-store](../src/roblox/data-store.luau) | `delay`, `retryPolicy`, `run` | `RetryPolicy` |
+| [data-store](../src/roblox/data-store.luau) | `delay`, `firstKey`, `hashMaps`, `retryPolicy`, `run` | `RetryPolicy` |
 
 Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
 
 ### Required host operations
 
 Inject operation, sleep and random jitter; bind the actual backend in the game.
+
+`hashMaps(resolve)` returns a map opener. Each open asks the resolver for MemoryStoreService and calls GetHashMap with the supplied nonempty name. Choose any session-only backend before calling the opener. Acquisition failures propagate to the caller.
+
+`firstKey(maxPages, first, advance)` reads at most the given positive whole number of pages. Return a key or nil from `first` and return true from `advance` only after moving to another page. The scan stops on a key, exhaustion or the page limit. Host errors propagate.
 
 ### Runnable example
 
@@ -3496,13 +3500,15 @@ Types and configuration are exported from [src/roblox/messaging.luau](../src/rob
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [messaging](../src/roblox/messaging.luau) | `bind`, `publish`, `subscribe` | `Host` |
+| [messaging](../src/roblox/messaging.luau) | `bind`, `native`, `publish`, `subscribe` | `Host` |
 
 Exact signatures and returned operations are in the [signature appendix](#signature-appendix).
 
 ### Required host operations
 
 Inject publish, subscribe, notice decode and error reporting; own the returned disconnect.
+
+`native(resolve)` provides the publish and subscribe operations for `bind`. It resolves MessagingService on each operation, passes through the original message and returns a disconnect function that runs at most once. Direct users receive host errors. The bound transport reports them through the configured warning handler.
 
 ### Runnable example
 
@@ -26225,6 +26231,18 @@ function Playback.make<N, V>(deps: Deps<N, V>): (cueId: string, at: N?) -> boole
 export type RetryPolicy = { attempts: number, baseDelay: number, maxDelay: number }
 ```
 
+### `roblox.data-store.firstKey`
+
+```luau
+function DataStore.firstKey(maxPages: number, first: () -> string?, advance: () -> boolean): string?
+```
+
+### `roblox.data-store.hashMaps`
+
+```luau
+function DataStore.hashMaps<S, M>(resolve: ("MemoryStoreService") -> S & { read GetHashMap: (S, string) -> M }): (string) -> M
+```
+
 ### `roblox.data-store.retryPolicy`
 
 ```luau
@@ -27890,6 +27908,24 @@ Returned operations and values (declarations; unannotated results are inferred):
 ```luau
 publish = function publish(payload: T)
 subscribe = function subscribe(onNotice: (T) -> ()): (() -> ())
+```
+
+### `roblox.messaging.native`
+
+```luau
+function Messaging.native<S, C>(resolve: (
+	"MessagingService"
+) -> S & {
+	read PublishAsync: (S, string, unknown) -> (),
+	read SubscribeAsync: (S, string, (unknown) -> ()) -> C & { read Disconnect: (C) -> () },
+})
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+publish = function publish(topic: string, payload: unknown)
+subscribe = function subscribe(topic: string, receive: (unknown) -> ()): () -> ()
 ```
 
 ## `roblox.movement-intake`

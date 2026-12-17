@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Open named memory maps and subscribe to native topics on demand. Bound key scans stop before fetching an extra page.
+
 - Forward optional cue playback speed to the voice host. Release the animation connection exactly once when the last frame arrives during setup.
 
 - Add `core.match.leaderboard` for period scoring, bounded posting recovery, ordered projections, stable ties and friends pages. The turns example ranks a paired match and retries each contribution.
