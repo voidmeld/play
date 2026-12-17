@@ -3,7 +3,7 @@
 
 Register the installed `src/checks/lint-rules/play_boundaries.luau` in Lute's `rulepaths` for code outside host adapters. The rule identifies direct channel operations, service lookups and input signals by syntax. Consumers can budget findings by file and `category` (`remote`, `input`, `store`, `cross-server`). Computed names and runtime authority remain the host's responsibility.
 
-Use `remote-events.transport` and `remote-admission.new` for server channels. Client channel calls belong in the client's host adapter, which the rule reports with that advice. Use `input-contexts.mount` and `input-bindings.forContext` for gameplay input, and `persistence/store.new` for budgeted stores. The host supplies native cross-server operations. Use kernel leases and confirmed readbacks for durable coordination.
+Use `remote-events.transport` and `remote-admission.new` for server channels. Client channel calls belong in the client's host adapter, which the rule reports with that advice. Use `input-contexts.mount` and `input-bindings.forContext` for gameplay input, and `persistence/store.new` for budgeted stores. The host supplies native cross-server operations. It can validate a resolved service with `IsA` for `MemoryStoreService` or `MessagingService` without reporting a lookup. Use kernel leases and confirmed readbacks for durable coordination.
 
 
 This page owns public signatures, return values and failure behavior.

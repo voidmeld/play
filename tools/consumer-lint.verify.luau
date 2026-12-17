@@ -8,6 +8,24 @@ local parser = require("@std/syntax/parser")
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
+	it("allows service type checks while reporting acquisition and channel checks", function()
+		local hits = Rule.lint(
+			parser.parse([[
+				assert(memory:IsA("MemoryStoreService"))
+				assert(bus:IsA("MessagingService"))
+				game:GetService("MemoryStoreService"):GetHashMap(name)
+				game:FindService("MessagingService")
+				event:IsA("RemoteEvent")
+			]]).root,
+			nil
+		)
+		expect(#hits):toBe(4)
+		expect(hits[1].category):toBe("cross-server")
+		expect(hits[2].category):toBe("cross-server")
+		expect(hits[3].category):toBe("cross-server")
+		expect(hits[4].category):toBe("remote")
+	end)
+
 	describe("Play consumer boundaries", function()
 		it("requires adapters for raw transport, input and storage", function()
 			local hits = Rule.lint(
