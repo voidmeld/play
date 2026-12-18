@@ -5,6 +5,8 @@ release may change a public contract.
 
 ## Unreleased
 
+- Support `context.options.allow` path and glob exemptions in `src/checks/lint-rules/play_boundaries.luau` so consumers can declare host-adapter files in `lint.config.luau`.
+
 - Distinguish cross-server service class checks from lookups in the consumer lint rule.
 
 - Open named memory maps and subscribe to native topics on demand. Bound key scans stop before fetching an extra page.

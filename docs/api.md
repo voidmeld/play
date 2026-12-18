@@ -5172,7 +5172,7 @@ local visitor = require("@std/syntax/visitor")
 ### `checks.lint-rules.play_boundaries.lint`
 
 ```luau
-function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
+function lint(root: syntax.CstStatBlock, file: path.Path?, context: unknown?): { Finding }
 ```
 
 ### `checks.lint-rules.play_boundaries.name`

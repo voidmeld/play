@@ -30,7 +30,72 @@ local function nameOf(expr: syntax.CstExpr): string?
 	return nil
 end
 
-local function lint(root: syntax.CstStatBlock, file: path.Path?): { Finding }
+local function toSlashes(value: string): string
+	local normalized = string.gsub(value, "\\", "/")
+	local trimmed = string.gsub(normalized, "^%./", "")
+	return trimmed
+end
+
+local function matchesPattern(actual: string, entry: string): boolean
+	local wanted = toSlashes(entry)
+	if wanted == "" then
+		return false
+	end
+	if string.sub(wanted, -3) == "/**" then
+		local prefix = string.sub(wanted, 1, -3)
+		return string.sub(actual, 1, #prefix) == prefix or string.find(actual, "/" .. prefix, 1, true) ~= nil
+	end
+	if string.sub(wanted, -1) == "/" then
+		return string.sub(actual, 1, #wanted) == wanted or string.find(actual, "/" .. wanted, 1, true) ~= nil
+	end
+	if string.find(wanted, "[%*%?]") ~= nil then
+		local escaped = string.gsub(wanted, "([%^%$%(%)%%%.%[%]%+%-])", "%%%1")
+		local withDouble = string.gsub(escaped, "%*%*", "\0")
+		local withSingle = string.gsub(withDouble, "%*", "[^/]*")
+		local withAny = string.gsub(withSingle, "%?", "[^/]")
+		local pattern = string.gsub(withAny, "%z", ".*")
+		return string.match(actual, "^" .. pattern .. "$") ~= nil or string.match(actual, "/" .. pattern .. "$") ~= nil
+	end
+	return actual == wanted or string.sub(actual, -(#wanted + 1)) == "/" .. wanted
+end
+
+local function isAllowed(file: path.Path?, context: unknown?): boolean
+	if file == nil or type(context) ~= "table" then
+		return false
+	end
+	local options: unknown = nil
+	for key, value in context do
+		if key == "options" then
+			options = value
+			break
+		end
+	end
+	if type(options) ~= "table" then
+		return false
+	end
+	local allow: unknown = nil
+	for key, value in options do
+		if key == "allow" then
+			allow = value
+			break
+		end
+	end
+	if type(allow) ~= "table" then
+		return false
+	end
+	local actual = toSlashes(tostring(file))
+	for _, entry in allow do
+		if type(entry) == "string" and matchesPattern(actual, entry) then
+			return true
+		end
+	end
+	return false
+end
+
+local function lint(root: syntax.CstStatBlock, file: path.Path?, context: unknown?): { Finding }
+	if isAllowed(file, context) then
+		return {}
+	end
 	local findings: { Finding } = {}
 	local function report(location: syntax.Span, category: string, message: string)
 		table.insert(findings, {

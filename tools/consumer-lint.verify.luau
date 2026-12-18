@@ -4,10 +4,33 @@ local Bdd = require("@verify/src/bdd")
 local Rule = require("../src/checks/lint-rules/play_boundaries")
 local Verify = require("@verify/src/core")
 local parser = require("@std/syntax/parser")
+local path = require("@std/path")
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
+	it("respects context.options.allow path and glob exemptions", function()
+		local ast = parser.parse([[
+			local event = Instance.new("RemoteEvent")
+			event:FireServer(payload)
+		]]).root
+		local context = {
+			options = {
+				allow = {
+					"src/client/remotes.luau",
+					"src/host/**",
+					"src/adapters/*.luau",
+				},
+			},
+		}
+		expect(#Rule.lint(ast, path.parse("src/client/remotes.luau"), context)):toBe(0)
+		expect(#Rule.lint(ast, path.parse("/repo/src/client/remotes.luau"), context)):toBe(0)
+		expect(#Rule.lint(ast, path.parse("src/host/net/bridge.luau"), context)):toBe(0)
+		expect(#Rule.lint(ast, path.parse("src/adapters/input.luau"), context)):toBe(0)
+		expect(#Rule.lint(ast, path.parse("src/adapters/nested/input.luau"), context)):toBe(2)
+		expect(#Rule.lint(ast, path.parse("src/client/hud.luau"), context)):toBe(2)
+	end)
+
 	it("allows service type checks while reporting acquisition and channel checks", function()
 		local hits = Rule.lint(
 			parser.parse([[
