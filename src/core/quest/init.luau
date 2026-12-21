@@ -9,6 +9,7 @@ local Lockout = require("./quest/lockout")
 local Markers = require("./quest/markers")
 local Objectives = require("./quest/objectives")
 local Progress = require("./quest/progress")
+local Rotation = require("./quest/rotation")
 local Run = require("./quest/run")
 
 export type ClaimsInvitation = Claims.Invitation
@@ -76,6 +77,16 @@ export type ProgressActorView = Progress.ActorView
 export type ProgressContentView<Q> = Progress.ContentView<Q>
 export type ProgressConfig<C, A, Q, O> = Progress.Config<C, A, Q, O>
 export type ProgressAPI<C, A, Q, O> = Progress.API<C, A, Q, O>
+export type RotationCalendar = Rotation.Calendar
+export type RotationSchedule = Rotation.Schedule
+export type RotationWindow = Rotation.Window
+export type RotationPick = Rotation.Pick
+export type RotationIndex = Rotation.Index
+export type RotationPool = Rotation.Pool
+export type RotationConfig = Rotation.Config
+export type RotationOffers = Rotation.Offers
+export type RotationRecord = Rotation.Record
+export type RotationRoll = Rotation.Roll
 export type RunPackage = Run.Package
 export type RunRunStatus = Run.RunStatus
 export type RunMember = Run.Member
@@ -113,6 +124,7 @@ export type API = {
 	read markers: typeof(Markers),
 	read objectives: typeof(Objectives),
 	read progress: typeof(Progress),
+	read rotation: typeof(Rotation),
 	read run: typeof(Run),
 }
 
@@ -126,6 +138,7 @@ local api: API = {
 	markers = Markers,
 	objectives = Objectives,
 	progress = Progress,
+	rotation = Rotation,
 	run = Run,
 }
 

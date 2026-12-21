@@ -223,6 +223,9 @@ local function new(
 		end,
 		elapsed = clock.clock,
 		schedule = clock.schedule,
+		spawn = function(run)
+			engine.scheduler.spawn(run)
+		end,
 		newId = function(): string
 			serial += 1
 			return serverId .. "-" .. tostring(serial)
@@ -461,8 +464,8 @@ local function new(
 		reports = function()
 			return table.clone(reports)
 		end,
-		rawRequest = function(player: Mount.Subject, request: unknown)
-			assert(requestHandler)(player, request)
+		rawRequest = function(player: Mount.Subject, ...: unknown)
+			assert(requestHandler)(player, ...)
 		end,
 	})
 end

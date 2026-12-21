@@ -36,7 +36,7 @@ sessions, renewal, restart and uncertain writes.
 | [state.luau](../../examples/world/state.luau) | Saved-world decoder, character creation and committed-readback configuration. |
 | [protocol.luau](../../examples/world/protocol.luau) | Exact intentions and public projections, decoded in both directions. |
 | [server.luau](../../examples/world/server.luau) | Authority: leases, transactions, progression, inventory, quests, contact, crafting, market, trade and chat. |
-| [roblox-server.luau](../../examples/world/roblox-server.luau) | Storage, staged character admission and plain typed remote events. |
+| [roblox-server.luau](../../examples/world/roblox-server.luau) | Storage, staged character admission and remote admission in front of the typed request event. |
 | [roblox-client.luau](../../examples/world/roblox-client.luau) | Intent sending, response admission, bounded chat and presentation subscriptions. |
 | [ui.luau](../../examples/world/ui.luau) | Example-only Compose state and Facet controls. |
 | [scene.luau](../../examples/world/scene.luau) | Verify Instances and scheduler, native ports and explicit storage faults. |
@@ -110,6 +110,16 @@ Chat captures recipient acquisitions and gathers bounded platform-filtered text 
 A native filter exception reports `chat_unavailable` without partial delivery or raw-text fallback.
 Sender changes during filtering cancel the broadcast; replaced recipients are skipped.
 
+Every inbound request passes [remote admission](../api.md#roblox-remote-admission) before the
+authority sees it. The server keys senders by user id, spends one aggregate channel token per
+request and bounds the payload to one argument before `Protocol.decode`. The request handler has
+a narrower lane equal to the authority's own budget. A refusal sends that sender one
+`rate_limited`, `busy` or `request_invalid` reply and one `world:<reason>` report per refusal
+window. Repeats inside the window are dropped without a reply, and other senders are unaffected.
+The host supplies `spawn`, so each admitted request runs on its own thread as a native remote
+handler would, and a departing player's budgets are forgotten. Budgets, payload bounds and the
+refusal window are configuration in `roblox-server.luau`; choose your own.
+
 ## Subscribe from any UI
 
 Play's runtime has no Compose or Facet imports. Its events and network ports remain typed
@@ -141,7 +151,7 @@ share one graph. Vendored packages retain upstream licenses. None belongs in a P
 ## Replace the host
 
 Start with content and the saved-record boundary, then bind the typed server and client ports to
-your native storage, authentication, character operations, observations, text filtering and remotes.
+your native storage, authentication, character operations, observations, text filtering, thread spawn and remotes.
 The simulator's storage failure controls and deterministic filter are verification inputs.
 Keep source/destination configuration and globally unique session/acquisition IDs in the consumer.
 Choose storage partitioning and recovery before increasing the example's bounds.

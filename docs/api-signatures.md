@@ -9619,6 +9619,10 @@ function newer(previous: number?, seq: number): boolean
 [Source](../src/core/net/init.luau)
 
 ```luau
+local Messages = require("./net/messages")
+```
+
+```luau
 local Payload = require("./net/payload")
 ```
 
@@ -9662,14 +9666,73 @@ export type PayloadArguments = Payload.Arguments
 export type PayloadConfig = Payload.Config
 ```
 
+### `core.net.MessagesDirection`
+
+```luau
+export type MessagesDirection = Messages.Direction
+```
+
+### `core.net.MessagesSide`
+
+```luau
+export type MessagesSide = Messages.Side
+```
+
+### `core.net.MessagesWire`
+
+```luau
+export type MessagesWire = Messages.Wire
+```
+
+### `core.net.MessagesDefinition`
+
+```luau
+export type MessagesDefinition = Messages.Definition
+```
+
+### `core.net.MessagesOptions`
+
+```luau
+export type MessagesOptions = Messages.Options
+```
+
+### `core.net.MessagesDescription`
+
+```luau
+export type MessagesDescription = Messages.Description
+```
+
+### `core.net.MessagesPacket`
+
+```luau
+export type MessagesPacket = Messages.Packet
+```
+
+### `core.net.MessagesMessage`
+
+```luau
+export type MessagesMessage = Messages.Message
+```
+
+### `core.net.MessagesRegistry`
+
+```luau
+export type MessagesRegistry = Messages.Registry
+```
+
 ### `core.net.API`
 
 ```luau
 export type API = {
 	read rate_limit: typeof(RateLimit),
 	read payload: typeof(Payload),
+	read messages: typeof(Messages),
 }
 ```
+
+### `core.net.messages`
+
+Exported value; see its declaration in [source](../src/core/net/init.luau).
 
 ### `core.net.payload`
 
@@ -9678,6 +9741,105 @@ Exported value; see its declaration in [source](../src/core/net/init.luau).
 ### `core.net.rate_limit`
 
 Exported value; see its declaration in [source](../src/core/net/init.luau).
+
+## `core.net.messages`
+
+[Source](../src/core/net/messages.luau)
+
+```luau
+local Payload = require("./payload")
+```
+
+```luau
+local Result = require("../../kernel/result")
+```
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.net.messages.Direction`
+
+```luau
+export type Direction = "client_to_server" | "server_to_client" | "both"
+```
+
+### `core.net.messages.Side`
+
+```luau
+export type Side = "client" | "server"
+```
+
+### `core.net.messages.Wire`
+
+```luau
+export type Wire = string | number
+```
+
+### `core.net.messages.Definition`
+
+```luau
+export type Definition = {
+	read name: string,
+	read direction: Direction,
+	read decode: (unknown) -> (unknown?, string?),
+	read encode: ((unknown) -> (unknown?, string?))?,
+	read bounds: Payload.Bounds?,
+	read cost: number?,
+}
+```
+
+### `core.net.messages.Options`
+
+```luau
+export type Options = { read bounds: Payload.Bounds?, read compact: boolean? }
+```
+
+### `core.net.messages.Description`
+
+```luau
+export type Description = {
+	read id: number,
+	read name: string,
+	read direction: Direction,
+	read cost: number,
+	read bounds: Payload.Bounds,
+}
+```
+
+### `core.net.messages.Packet`
+
+```luau
+export type Packet = { read name: string, read wire: Wire, read payload: unknown }
+```
+
+### `core.net.messages.Message`
+
+```luau
+export type Message = { read name: string, read value: unknown, read cost: number }
+```
+
+### `core.net.messages.Registry`
+
+```luau
+export type Registry = typeof(registry({}, nil))
+```
+
+### `core.net.messages.registry`
+
+```luau
+function registry(definitions: { Definition }, options: Options?)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+names = function names(): { string }
+describe = function describe(name: string): Description?
+fingerprint = function fingerprint(): string
+encode = function encode(side: Side, name: string, value: unknown): Result.Result<Packet>
+decode = function decode(side: Side, wire: unknown, ...: unknown): Result.Result<Message>
+```
 
 ## `core.net.payload`
 
@@ -11904,6 +12066,118 @@ export type FishRow = {
 }
 ```
 
+## `core.progression.achievements`
+
+[Source](../src/core/progression/achievements.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.progression.achievements.Criterion`
+
+```luau
+export type Criterion = { key: string, threshold: number }
+```
+
+### `core.progression.achievements.Achievement`
+
+```luau
+export type Achievement = {
+	criteria: { Criterion },
+	points: number?,
+	requires: { string }?,
+	hidden: boolean?,
+}
+```
+
+### `core.progression.achievements.Config`
+
+```luau
+export type Config = {
+	catalog: { [string]: Achievement },
+	order: { string }?,
+	maxAchievements: number,
+	maxCounter: number,
+	maxReceipts: number,
+	ignoreUnknown: boolean?,
+}
+```
+
+### `core.progression.achievements.Record`
+
+```luau
+export type Record = {
+	counters: { [string]: number },
+	unlocked: { [string]: string },
+	receipts: { string },
+}
+```
+
+### `core.progression.achievements.Outcome`
+
+```luau
+export type Outcome = { record: Record, unlocked: { string }, replayed: boolean, applied: number }
+```
+
+### `core.progression.achievements.Progress`
+
+```luau
+export type Progress = { key: string, value: number, threshold: number, met: boolean }
+```
+
+### `core.progression.achievements.Row`
+
+```luau
+export type Row = {
+	id: string?,
+	masked: boolean,
+	hidden: boolean,
+	unlocked: boolean,
+	available: boolean,
+	receiptId: string?,
+	points: number,
+	criteria: { Progress },
+}
+```
+
+### `core.progression.achievements.Projection`
+
+```luau
+export type Projection = { rows: { Row }, points: number, possible: number, unlocked: number, total: number }
+```
+
+### `core.progression.achievements.empty`
+
+```luau
+function Achievements.empty(): Record
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+counters = {}
+unlocked = {}
+receipts = {}
+```
+
+### `core.progression.achievements.rules`
+
+```luau
+function Achievements.rules(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+empty = Achievements.empty
+copy = function copy(raw: unknown): (Record?, string?)
+record = function record(source: Record, key: string, amount: number, receiptId: string): (Outcome?, string?)
+set = function set(source: Record, key: string, value: number, receiptId: string): (Outcome?, string?)
+project = function project(source: Record): Projection
+points = function points(source: Record): number
+```
+
 ## `core.progression.actionbar`
 
 [Source](../src/core/progression/actionbar.luau)
@@ -12481,6 +12755,10 @@ arrived = function Core.arrived(state: unknown): State
 [Source](../src/core/progression/init.luau)
 
 ```luau
+local Achievements = require("./progression/achievements")
+```
+
+```luau
 local Actionbar = require("./progression/actionbar")
 ```
 
@@ -12542,6 +12820,54 @@ local Tracking = require("./progression/tracking")
 
 ```luau
 local Transactions = require("./progression/transactions")
+```
+
+### `core.progression.AchievementsCriterion`
+
+```luau
+export type AchievementsCriterion = Achievements.Criterion
+```
+
+### `core.progression.AchievementsAchievement`
+
+```luau
+export type AchievementsAchievement = Achievements.Achievement
+```
+
+### `core.progression.AchievementsConfig`
+
+```luau
+export type AchievementsConfig = Achievements.Config
+```
+
+### `core.progression.AchievementsRecord`
+
+```luau
+export type AchievementsRecord = Achievements.Record
+```
+
+### `core.progression.AchievementsOutcome`
+
+```luau
+export type AchievementsOutcome = Achievements.Outcome
+```
+
+### `core.progression.AchievementsProgress`
+
+```luau
+export type AchievementsProgress = Achievements.Progress
+```
+
+### `core.progression.AchievementsRow`
+
+```luau
+export type AchievementsRow = Achievements.Row
+```
+
+### `core.progression.AchievementsProjection`
+
+```luau
+export type AchievementsProjection = Achievements.Projection
 ```
 
 ### `core.progression.ActionbarState`
@@ -13118,6 +13444,7 @@ export type TransactionsConfig<T> = Transactions.Config<T>
 
 ```luau
 export type API = {
+	read achievements: typeof(Achievements),
 	read actionbar: typeof(Actionbar),
 	read consumables: typeof(Consumables),
 	read grants: typeof(Grants),
@@ -13136,6 +13463,10 @@ export type API = {
 	read transactions: typeof(Transactions),
 }
 ```
+
+### `core.progression.achievements`
+
+Exported value; see its declaration in [source](../src/core/progression/init.luau).
 
 ### `core.progression.actionbar`
 
@@ -14412,6 +14743,10 @@ local Progress = require("./quest/progress")
 ```
 
 ```luau
+local Rotation = require("./quest/rotation")
+```
+
+```luau
 local Run = require("./quest/run")
 ```
 
@@ -14805,6 +15140,66 @@ export type ProgressConfig<C, A, Q, O> = Progress.Config<C, A, Q, O>
 export type ProgressAPI<C, A, Q, O> = Progress.API<C, A, Q, O>
 ```
 
+### `core.quest.RotationCalendar`
+
+```luau
+export type RotationCalendar = Rotation.Calendar
+```
+
+### `core.quest.RotationSchedule`
+
+```luau
+export type RotationSchedule = Rotation.Schedule
+```
+
+### `core.quest.RotationWindow`
+
+```luau
+export type RotationWindow = Rotation.Window
+```
+
+### `core.quest.RotationPick`
+
+```luau
+export type RotationPick = Rotation.Pick
+```
+
+### `core.quest.RotationIndex`
+
+```luau
+export type RotationIndex = Rotation.Index
+```
+
+### `core.quest.RotationPool`
+
+```luau
+export type RotationPool = Rotation.Pool
+```
+
+### `core.quest.RotationConfig`
+
+```luau
+export type RotationConfig = Rotation.Config
+```
+
+### `core.quest.RotationOffers`
+
+```luau
+export type RotationOffers = Rotation.Offers
+```
+
+### `core.quest.RotationRecord`
+
+```luau
+export type RotationRecord = Rotation.Record
+```
+
+### `core.quest.RotationRoll`
+
+```luau
+export type RotationRoll = Rotation.Roll
+```
+
 ### `core.quest.RunPackage`
 
 ```luau
@@ -14968,6 +15363,7 @@ export type API = {
 	read markers: typeof(Markers),
 	read objectives: typeof(Objectives),
 	read progress: typeof(Progress),
+	read rotation: typeof(Rotation),
 	read run: typeof(Run),
 }
 ```
@@ -15005,6 +15401,10 @@ Exported value; see its declaration in [source](../src/core/quest/init.luau).
 Exported value; see its declaration in [source](../src/core/quest/init.luau).
 
 ### `core.quest.progress`
+
+Exported value; see its declaration in [source](../src/core/quest/init.luau).
+
+### `core.quest.rotation`
 
 Exported value; see its declaration in [source](../src/core/quest/init.luau).
 
@@ -15769,6 +16169,134 @@ canAcceptQuest = function Quest.canAcceptQuest(content: C?, actor: A?, quest: Q?
 completedPrefix = function Quest.completedPrefix(quest: Q, progress: QuestProgress): number
 reconcileOrdered = function Quest.reconcileOrdered(content: C?, actor: A)
 claimableObjective = function Quest.claimableObjective(content: C?, quest: Q, progress: QuestProgress, objectiveId: string?): O?
+```
+
+## `core.quest.rotation`
+
+[Source](../src/core/quest/rotation.luau)
+
+```luau
+local Lockout = require("./lockout")
+```
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.quest.rotation.Calendar`
+
+```luau
+export type Calendar = Lockout.Calendar
+```
+
+### `core.quest.rotation.Schedule`
+
+```luau
+export type Schedule = Lockout.Schedule
+```
+
+### `core.quest.rotation.Window`
+
+```luau
+export type Window = Lockout.Window
+```
+
+### `core.quest.rotation.Pick`
+
+```luau
+export type Pick = (seed: string, poolId: string, period: number, slot: number) -> number
+```
+
+### `core.quest.rotation.Index`
+
+```luau
+export type Index = (periodStart: number) -> number
+```
+
+### `core.quest.rotation.Pool`
+
+```luau
+export type Pool = { quests: { string }, count: number }
+```
+
+### `core.quest.rotation.Config`
+
+```luau
+export type Config = {
+	seed: string,
+	schedule: Schedule,
+	pools: { [string]: Pool },
+	maxQuests: number,
+	cap: number?,
+	index: Index?,
+	pick: Pick?,
+}
+```
+
+### `core.quest.rotation.Offers`
+
+```luau
+export type Offers = {
+	period: number,
+	periodStart: number,
+	resetsAt: number,
+	pools: { [string]: { string } },
+	quests: { string },
+}
+```
+
+### `core.quest.rotation.Record`
+
+```luau
+export type Record = {
+	periodStart: number?,
+	accepted: { string },
+	completed: { string },
+	claimed: { string },
+}
+```
+
+### `core.quest.rotation.Roll`
+
+```luau
+export type Roll = {
+	record: Record,
+	rolled: boolean,
+	lapsed: { string },
+	abandoned: { string },
+	periodStart: number,
+	resetsAt: number,
+}
+```
+
+### `core.quest.rotation.empty`
+
+```luau
+function Rotation.empty(): Record
+```
+
+### `core.quest.rotation.pick`
+
+```luau
+function Rotation.pick(seed: string, poolId: string, period: number, slot: number): number
+```
+
+### `core.quest.rotation.rules`
+
+```luau
+function Rotation.rules(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+empty = Rotation.empty
+copy = function copy(raw: unknown): (Record?, string?)
+offers = function offers(now: number): (Offers?, string?)
+roll = function roll(record: Record, now: number): (Roll?, string?)
+accept = function accept(record: Record, questId: string, now: number): (Record?, string?)
+complete = function complete(record: Record, questId: string, now: number): (Record?, string?)
+claim = function claim(record: Record, questId: string, now: number): (Record?, string?)
 ```
 
 ## `core.quest.run`
@@ -23013,6 +23541,125 @@ hub = function MailService.hub(depsValue: HubDependencies<P, Surface>): (Hub?, s
 inbox = function MailService.inbox(deps: InboxDependencies): (Inbox?, string?)
 ```
 
+## `roblox.map`
+
+[Source](../src/roblox/map.luau)
+
+```luau
+local Exploration = require("../core/map/exploration")
+```
+
+```luau
+local Renderer = require("../core/map/renderer")
+```
+
+```luau
+local Updates = require("../core/map/updates")
+```
+
+```luau
+local Viewport = require("../core/map/viewport")
+```
+
+### `roblox.map.ScreenPoint`
+
+```luau
+export type ScreenPoint = { read x: number, read y: number }
+```
+
+### `roblox.map.MarkerRow`
+
+```luau
+export type MarkerRow = { read zoneId: string, read poiId: string, read x: number, read y: number }
+```
+
+### `roblox.map.WaypointView`
+
+```luau
+export type WaypointView = { read x: number, read y: number, read edgeClamped: boolean }
+```
+
+### `roblox.map.Host`
+
+```luau
+export type Host<H> = {
+	mountMarker: (MarkerRow) -> H?,
+	moveMarker: (H, MarkerRow) -> (),
+	unmountMarker: (H) -> (),
+	setPan: (ScreenPoint) -> (),
+	setPlayer: (ScreenPoint) -> (),
+	setWaypoint: (WaypointView?) -> (),
+	setVisible: (boolean) -> (),
+}
+```
+
+### `roblox.map.Sample`
+
+```luau
+export type Sample<K> = {
+	preferredInput: Renderer.PreferredInput,
+	explicitEnabled: boolean?,
+	sample: Updates.Sample,
+	zoneId: string,
+	markerRows: { Exploration.Record<K> },
+	exploredMap: Exploration.ExploredState,
+	imageScale: number,
+	trackedWaypoint: Viewport.TrackedWaypoint?,
+}
+```
+
+### `roblox.map.Config`
+
+```luau
+export type Config<H> = {
+	compose: (unknown) -> Renderer.Result?,
+	host: Host<H>,
+}
+```
+
+### `roblox.map.WorldPoint`
+
+```luau
+export type WorldPoint = { x: number, z: number }
+```
+
+### `roblox.map.Waypoint`
+
+```luau
+export type Waypoint = { read zoneId: string, read position: { read x: number, read z: number } }
+```
+
+### `roblox.map.create`
+
+```luau
+function Map.create<H>(config: Config<H>)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+sample = function sample<K>(input: Sample<K>): (boolean, string?)
+mounted = function count(): number
+updateState = function(): Updates.State
+dispose = function dispose()
+```
+
+### `roblox.map.waypoint`
+
+```luau
+function Map.waypoint(config: { radius: number, normalize: (string, WorldPoint) -> Viewport.NormalizedPoint? })
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+set = function set(zoneId: string, position: WorldPoint): (boolean, string?)
+clear = function clear(): boolean
+get = function get(): Waypoint?
+tracked = function tracked(zoneId: string): Viewport.TrackedWaypoint?
+arrived = function arrived(zoneId: string, position: WorldPoint): boolean
+```
+
 ## `roblox.market-profile-wallet`
 
 [Source](../src/roblox/market-profile-wallet.luau)
@@ -28789,6 +29436,105 @@ function Travel.entrance<Frame, Point, Floor>(host: EntranceHost<Frame, Point, F
 
 ```luau
 function Travel.place<Frame, Floor>(host: PlacementHost<Frame, Floor>): Frame?
+```
+
+## `roblox.world-prompts`
+
+[Source](../src/roblox/world-prompts.luau)
+
+### `roblox.world-prompts.Point`
+
+```luau
+export type Point = { x: number, y: number, z: number }
+```
+
+### `roblox.world-prompts.Actor`
+
+```luau
+export type Actor = { position: Point, look: Point }
+```
+
+### `roblox.world-prompts.Prompt`
+
+```luau
+export type Prompt = {
+	id: string,
+	position: () -> Point?,
+	range: number,
+	label: string,
+	onTrigger: (string) -> (),
+	facing: number?,
+	priority: number?,
+	enabled: (() -> boolean)?,
+	holdSeconds: number?,
+}
+```
+
+### `roblox.world-prompts.View`
+
+```luau
+export type View = { read id: string, read label: string, read action: string, read holdSeconds: number? }
+```
+
+### `roblox.world-prompts.HoldPhase`
+
+```luau
+export type HoldPhase = "started" | "completed" | "cancelled"
+```
+
+### `roblox.world-prompts.Host`
+
+```luau
+export type Host = {
+	actor: () -> Actor?,
+	clock: () -> number,
+	show: (string, View) -> (),
+	hide: (string) -> (),
+	bind: (string, (boolean) -> ()) -> () -> (),
+	hold: ((string, HoldPhase) -> ())?,
+}
+```
+
+### `roblox.world-prompts.Config`
+
+```luau
+export type Config = { action: string, margin: number, host: Host }
+```
+
+### `roblox.world-prompts.Outcome`
+
+```luau
+export type Outcome = "triggered" | "holding"
+```
+
+### `roblox.world-prompts.create`
+
+```luau
+function Prompts.create(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+register = function register(prompt: Prompt): () -> ()
+update = function update(): string?
+trigger = function trigger(): (Outcome?, string?)
+release = function release()
+winner = function(): string?
+holding = function(): string?
+dispose = function dispose()
+```
+
+### `roblox.world-prompts.facing`
+
+```luau
+function Prompts.facing(actor: Actor, target: Point, maxAngle: number): boolean
+```
+
+### `roblox.world-prompts.reach`
+
+```luau
+function Prompts.reach(actor: Point, prompt: { position: Point, range: number }, tolerance: number): boolean
 ```
 
 

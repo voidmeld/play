@@ -139,6 +139,22 @@ continues to apply before replay deduplication and to new appends.
 
 Run `lute run tools/gate.luau --only specs --file src/kernel/event-log.verify.luau`.
 
+Create a log from your decoder, identity, equality, seed and ordered apply callbacks, then append events and rebuild the projection from the stored shape, as in [kernel-event-log.luau](../examples/snippets/kernel-event-log.luau):
+
+```luau
+local log = Log.create({ maxId = 16, decode = decode, identity = identity, equal = equal, seed = seed, apply = apply })
+local credit = log.append(empty, { id = "event-1", actor = "actor-a", delta = 5 })
+assert(credit.ok and credit.value.value["actor-a"] == 5 and not credit.value.replayed)
+local retry = log.append(credit.value.state, { id = "event-1", actor = "actor-a", delta = 5 })
+assert(retry.ok and retry.value.replayed and #retry.value.state.events == 1)
+local conflict = log.append(credit.value.state, { id = "event-1", actor = "actor-a", delta = 6 })
+assert(not conflict.ok and conflict.reason == "event_id_conflict")
+local overdraw = log.append(credit.value.state, { id = "event-2", actor = "actor-a", delta = -6 })
+assert(not overdraw.ok and overdraw.reason == "balance_negative")
+local rebuilt = log.project({ events = credit.value.state.events })
+assert(rebuilt.ok and rebuilt.value.value["actor-a"] == 5)
+```
+
 ## kernel-codec
 
 `src/kernel/codec` owns the shared record-codec contract, versioned record admission
@@ -195,6 +211,26 @@ admission, detached field policy, decoder refusals, shared-reference copying, re
 of invalid graphs, storable shapes and limits, and complete equality. Account and character records use versioned
 admission; storage hosts use the same data primitives.
 
+Build a versioned record decoder from your field set and domain decoder, then admit the current format and refuse an older schema, as in [kernel-codec.luau](../examples/snippets/kernel-codec.luau):
+
+```luau
+local copy = Codec.versioned({
+	version = 2,
+	fields = { schemaVersion = true, amount = true },
+	required = true,
+	decode = function(raw: Value.Raw): (Row?, string?)
+		local amount = Value.whole(raw.amount, 0, 100)
+		if amount == nil then
+			return nil, "amount_invalid"
+		end
+		return { schemaVersion = 2, amount = amount }, nil
+	end,
+})
+local row = assert(copy({ schemaVersion = 2, amount = 7 }))
+assert(row.amount == 7)
+assert(select(2, copy({ schemaVersion = 1, amount = 7 })) == "schema_unsupported")
+```
+
 ## kernel-lease
 
 The lease kernel supplies pure acquisition, renewal and release rules. Its state contains a
@@ -245,6 +281,25 @@ generation fencing, the opt-in fencing token across replay, renewal, release and
 detached transitions, live and uncertain ownership, and invalid state/time refusal. The identity account and character specifications prove their stored formats and host
 readback contracts while consuming these same rules.
 
+Configure the lease rules with your bounds, then acquire, renew and take over an expired lease while the fence advances only on a change of owner, as in [kernel-lease.luau](../examples/snippets/kernel-lease.luau):
+
+```luau
+local lease = Lease.configure(bounds)
+local first = lease.acquire(free, { sessionId = "session-a", acquisitionId = "claim-1", now = 100, ttl = 30 })
+assert(first.ok and first.value.kind == "acquired" and first.value.state.fence == 1)
+local rival =
+	lease.acquire(first.value.state, { sessionId = "session-b", acquisitionId = "claim-2", now = 110, ttl = 30 })
+assert(not rival.ok and rival.reason == "lease_held")
+local kept = lease.renew(
+	first.value.state,
+	{ sessionId = "session-a", acquisitionId = "claim-1", revision = 1, now = 120, ttl = 30 }
+)
+assert(kept.ok and kept.value.state.expiresAt == 150 and kept.value.state.fence == 1)
+local taken =
+	lease.acquire(kept.value.state, { sessionId = "session-b", acquisitionId = "claim-2", now = 150, ttl = 30 })
+assert(taken.ok and taken.value.state.revision == 3 and taken.value.state.fence == 2)
+```
+
 ## kernel-result
 
 `src/kernel/result` owns the shared success or refusal envelope. Exact exported
@@ -271,6 +326,26 @@ lute run tools/gate.luau --only specs --file src/kernel/store.verify.luau
 
 It exercises successful absent reads, required refusal reasons, malformed backend
 envelopes and divergent committed readbacks against fake storage ports.
+
+Return the shared envelope from an operation, branch on `ok` at a runtime boundary and unwrap where failure should abort, as in [kernel-result.luau](../examples/snippets/kernel-result.luau):
+
+```luau
+local function halve(amount: number): Result.Result<number>
+	if amount % 2 ~= 0 then
+		return Result.fail("amount_odd", tostring(amount))
+	end
+	return Result.ok(amount / 2)
+end
+
+local even = halve(8)
+assert(even.ok and even.value == 4 and Result.reason(even) == nil)
+local odd = halve(7)
+assert(not odd.ok and odd.reason == "amount_odd" and odd.detail == "7")
+assert(Result.reason(odd) == "amount_odd")
+assert(Result.unwrap(even) == 4)
+local raised, message = pcall(Result.unwrap, odd)
+assert(not raised and string.find(tostring(message), "amount_odd", 1, true) ~= nil)
+```
 
 ## kernel-store
 
@@ -336,6 +411,24 @@ detached read values, and transactions with change refusals, clock regression, b
 reasons and divergent readback. It uses the real binding and fake backend, and does not
 claim native cross-server or network proof.
 
+Write through your atomic port with a compare-and-swap transform, accept only the committed readback, confirm an uncertain write and run a clocked transaction, as in [kernel-store.luau](../examples/snippets/kernel-store.luau):
+
+```luau
+local one: Record = { revision = 1, payload = "one" }
+local two: Record = { revision = 2, payload = "two" }
+local created = port.update("record", Store.compareAndSwap(false, one, one, codec))
+assert(created.ok and Store.committed(created.value, one, codec).ok)
+local swapped = port.update("record", Store.compareAndSwap(true, one, two, codec))
+assert(swapped.ok and Result.unwrap(Store.committed(swapped.value, two, codec)).payload == "two")
+local stale = port.update("record", Store.compareAndSwap(true, one, two, codec))
+assert(not stale.ok and Store.confirm(port, "record", Codec.copyData(two)).ok)
+local transact = Store.transactor(port, clock)
+local stamped = transact("stamp", function(_current: unknown, at: number): (unknown, string?)
+	return { at = at }, nil
+end)
+assert(stamped.ok and Codec.equalData(stamped.value, { at = 10 }))
+```
+
 ## kernel-value
 
 `src/kernel/value` is the single boundary primitive for field copies, plain records,
@@ -370,7 +463,46 @@ rejects the original table. It also checks finite numbers, nonempty strings and
 whole-number bounds. Inventory cargo and identity records consume
 these same operations; their system specifications own domain invariants.
 
+Admit an untrusted row with an exact field set and bounded scalars, then freeze the detached result, as in [kernel-value.luau](../examples/snippets/kernel-value.luau):
+
+```luau
+local function decode(raw: unknown): { id: string, count: number, tags: { unknown } }?
+	local row = Value.record(raw, fields, true)
+	if row == nil then
+		return nil
+	end
+	local id, count, tags = Value.identifier(row.id, 16), Value.whole(row.count, 0, 99), Value.dense(row.tags, 4)
+	if id == nil or count == nil or tags == nil then
+		return nil
+	end
+	return Value.freezeDeep({ id = id, count = count, tags = tags })
+end
+local item = assert(decode({ id = "copper_ore", count = 3, tags = { "ore" } }))
+assert(item.count == 3 and table.isfrozen(item.tags))
+assert(decode({ id = "copper_ore", count = 3, tags = { "ore" }, extra = true }) == nil)
+assert(decode({ id = "copper ore", count = 3, tags = {} }) == nil)
+```
+
 ## actors
+
+Configure the leash rules with your tuning, restart pursuit at the attacker, read each frame's verdict and walk the actor home when the leash breaks, as in [actors.luau](../examples/snippets/actors.luau):
+
+```luau
+local leash = Actors.leash.rules({
+	pursuitTimeoutSec = 6,
+	strayMultiplier = 2,
+	unreachableSec = 4,
+	evadeSpeedMultiplier = 2,
+})
+local pursuit = leash.engage({ x = 5, z = 0 })
+local chasing, verdict = leash.pursue(pursuit, watch, 1)
+assert(verdict == "hold" and chasing.idleSec == 1)
+watch.position = { x = 31, z = 0 }
+local _, broken = leash.pursue(chasing, watch, 1)
+assert(broken == "leash")
+local home, arrived = leash.evade(watch.position, origin, 8, 1)
+assert(home.x == 15 and not arrived)
+```
 
 ### Compose actor groups
 
@@ -473,6 +605,21 @@ and keep no state.
 
 Move items between carried inventory and a vault with bounded receipt replay.
 
+Build the vault over your profile callbacks, then apply a deposit, replay its receipt and read each refusal, as in [bank.luau](../examples/snippets/bank.luau):
+
+```luau
+local vault = Bank.vault.vault(settings)
+local carried: Profile = { inventory = { copper_ore = 3, keepsake = 1 }, bank = vault.default(), bagSlots = 2 }
+local deposit = { kind = "deposit", itemId = "copper_ore", count = 2, bankerId = "banker-a", requestId = "request-1" }
+local stored = assert(vault.apply(carried, deposit))
+assert(stored.inventory.copper_ore == 1 and stored.bank.items.copper_ore == 2)
+assert(vault.apply(stored, deposit) == stored)
+local changed = { kind = "deposit", itemId = "copper_ore", count = 1, bankerId = "banker-a", requestId = "request-1" }
+assert(select(2, vault.apply(stored, changed)) == "request_conflict")
+local keepsake = { kind = "deposit", itemId = "keepsake", count = 1, bankerId = "banker-a", requestId = "request-2" }
+assert(select(2, vault.apply(stored, keepsake)) == "item_permanent")
+```
+
 ### State shape
 
 `State = { items, receipts, receiptOrder }`; requests identify direction, item, count, banker and receipt.
@@ -511,6 +658,22 @@ A refused transfer moves nothing. Receipt replay cannot move an item twice. Perm
 ## cast
 
 Queue a cast near its cooldown deadline and reject stale wakeups.
+
+Configure the queue window, admit a cast that arrives just inside its cooldown and consume it only with the matching token once it is due, as in [cast.luau](../examples/snippets/cast.luau):
+
+```luau
+local rules = Cast.queue.rules({ windowSec = 0.4, minRetrySec = 0.05, maxRequeues = 4 })
+local windows = Cast.queue.windows(10, 1.5, 0, 0)
+local remaining = Cast.queue.remaining(windows, 11.25)
+assert(remaining == 0.25 and not Cast.queue.ready(windows, 11.25))
+local idle = Cast.queue.empty<<string>>()
+local queued, entry = rules.enqueue(idle, "ability-a", 0, "on_gcd", remaining, 11.25)
+assert(entry ~= nil and entry.dueAt == 11.5 and entry.requeues == 1)
+local early, nothing = Cast.queue.take(queued, entry.token, 11.4)
+assert(early == queued and nothing == nil)
+local drained, due = Cast.queue.take(queued, entry.token, 11.5)
+assert(due ~= nil and due.payload == "ability-a" and drained.queued == nil)
+```
 
 ### State shape
 
@@ -551,6 +714,21 @@ Window admission is inclusive. Only a matching due token is consumed. Refusals r
 
 Keep one character session authoritative across renewal, takeover, departure/arrival and deletion recovery.
 Import [core/identity](../src/core/identity/init.luau); it exports the component APIs and their types.
+
+Create the record policy and the store coordinator, then acquire, renew and release one character through your atomic store port, as in [character-leases.luau](../examples/snippets/character-leases.luau):
+
+```luau
+local record = Identity.character_lease.create(policy)
+local leases = Identity.character_lease_store.create({ record = record, identityLimit = 32, zoneIdLimit = 16 })
+local held = leases.acquire(port, keyFor, "character-1", "session-a", "claim-1", 0, 20)
+assert(held.ok and held.value.revision == 1 and held.value.expiresAt == 20)
+local rival = leases.acquire(port, keyFor, "character-1", "session-b", "claim-2", 10, 20)
+assert(not rival.ok)
+local renewed = leases.renew(port, keyFor, "character-1", "session-a", "claim-1", 1, 10, 20)
+assert(renewed.ok and renewed.value.revision == 2 and renewed.value.expiresAt == 30)
+local released = leases.release(port, keyFor, "character-1", "session-a", "claim-1", 2)
+assert(released.ok and released.value.sessionId == nil)
+```
 
 ### State shape
 
@@ -629,6 +807,18 @@ See [adoption](adoption.md) for consumer boundary and cutover requirements.
 
 Coordinate death observations, recovery timers and cancellable body replacement.
 
+Create the respawn host over your injected dependencies, track a player, schedule recovery after an observed death and let the timer respawn it, as in [character.luau](../examples/snippets/character.luau):
+
+```luau
+local host = Character.respawn_host.create(deps)
+host.track("player-1")
+died()
+host.schedulePending("player-1")
+assert(host.pendingAt["player-1"] == 0 and respawns == 0)
+advance(5)
+assert(respawns == 1 and host.pendingAt["player-1"] == nil)
+```
+
 ### State shape
 
 A `Host<P,C,O>` owns character generations and watches; `Observation<C>` carries current body/death observations.
@@ -668,6 +858,22 @@ A body change revokes old waits. Spawn retries are bounded. Restoration requires
 
 Project channel audiences, parse commands and budget senders.
 
+Parse a channel command, test whether a listener is in the audience and charge the sender's budget, as in [chat.luau](../examples/snippets/chat.luau):
+
+```luau
+local channels = Chat.channels
+local scope, text = channels.parse("/p regroup at the gate", { p = "party", w = "whisper" })
+assert(scope == "party" and text == "regroup at the gate")
+local party: Chat.ChannelsRule = { audience = "party", sameRealm = true, selfDelivery = true }
+assert(channels.allows(party, speaker, ally, false))
+assert(not channels.allows(party, speaker, stranger, true))
+local budget: Chat.ChannelsBudget = { capacity = 1, refillPerSec = 0.5 }
+local sent, bucket = channels.consume(nil, budget, 10)
+local again, drained = channels.consume(bucket, budget, 10)
+assert(sent and not again and drained.tokens == 0)
+assert((channels.consume(drained, budget, 12)))
+```
+
 ### State shape
 
 `Member` describes audience admission; `Bucket` and `Budget` track consumption; `Audience` and `Rule` describe channel scope.
@@ -679,6 +885,7 @@ Types and configuration are exported from [src/core/chat/init.luau](../src/core/
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [channels](../src/core/chat/channels.luau) | `allows`, `consume`, `pairName`, `parse`, `trim`, `window` | `Member`, `Audience`, `Rule`, `Bucket`, `Budget` |
+| [phrases](../src/core/chat/phrases.luau) | `catalog`, `rules` | `Phrase`, `Config`, `Admitted`, `Refusal`, `API` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -705,6 +912,58 @@ Private pair identities are deterministic. Realm/group/proximity filters do not 
 The [example chat specification](../examples/world/chat.verify.luau) covers native filter failures
 and sender/recipient session changes during filtering at the consumer's transport boundary.
 
+### Quick phrases
+
+Quick phrases let a player send a preset line instead of free text. The game supplies the list. Play checks the requested phrase id against the list and the channel, then spends the same sender budget that free text spends.
+
+`Phrase` holds an id, its `text`, an optional category and an optional list of allowed channels. `text` is opaque to Play: use the line itself or a key the client translates. A phrase without `channels` is allowed in every channel. `Config` holds the list, `maximumPhrases` and `maximumLength`, which bounds each id, text, category and channel name.
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [phrases](../src/core/chat/phrases.luau) | `rules`, `catalog`; the rules return `admit`, `catalog` | `Phrase`, `Config`, `Admitted`, `Refusal`, `API` |
+
+- `admit(bucket, budget, now, phraseId, channel, cost)` returns the admitted phrase, a refusal and the bucket to keep. An admitted phrase carries its id, the channel, its text and its category.
+- It refuses with `phrase_unknown` or `channel_not_allowed` before spending and hands back the bucket it was given. It refuses with `rate_limited` when [`channels.consume`](../src/core/chat/channels.luau) refuses, and returns that refilled bucket.
+- `catalog(channel)` lists fresh copies of the phrases in the supplied order, all of them or only those allowed in one channel. `Phrases.catalog(config, channel)` does the same from a configuration.
+
+A list past `maximumPhrases`, a duplicate id, an empty or overlong id, text, category or channel name and a repeated channel raise.
+
+#### Required host operations
+
+The game supplies the phrase list, the channel names, each sender's bucket and budget and the clock value. Pass the same bucket and budget that the sender's free text uses, and store the returned bucket. The game authenticates the sender, checks the audience with `channels.allows`, performs platform privacy checks and delivers the admitted phrase. Clients send only a phrase id and a channel.
+
+#### Binding
+
+One sender budget admits a team phrase, refuses it in another channel and then refuses a second phrase, from [chat-phrases.luau](../examples/snippets/chat-phrases.luau):
+
+```luau
+local Chat = require("@play/src/core/chat")
+local phrases = Chat.phrases.rules({
+	maximumPhrases = 8,
+	maximumLength = 32,
+	phrases = {
+		{ id = "hello", text = "phrase.hello" },
+		{ id = "push", text = "phrase.push", channels = { "team" } },
+	},
+})
+local budget = { capacity = 1, refillPerSec = 1 }
+local admitted, _, bucket = phrases.admit(nil, budget, 10, "push", "team")
+local _, wrongChannel = phrases.admit(bucket, budget, 10, "push", "lobby")
+local _, limited = phrases.admit(bucket, budget, 10, "hello", "lobby")
+```
+
+#### Invariants
+
+Only a listed phrase in an allowed channel is admitted, and its text always comes from the list. A phrase and a free-text line draw from one bucket. A refused phrase never gains budget. The catalog keeps the supplied order and never exceeds `maximumPhrases`. The rules keep their own copy of the list, so later changes to the configuration or to a returned catalog do not alter them.
+
+#### Focused gate
+
+```sh
+lute run tools/gate.luau --file src/core/chat/phrases.verify.luau
+```
+
+The [executable specification](../src/core/chat/phrases.verify.luau) covers an unknown id, a channel restriction, the budget shared with free text, catalog order, invalid configuration and purity.
+
 ## combat
 
 The combat family has two components. `contact` decides whether an attack connects at all: admit an
@@ -713,6 +972,26 @@ evidence, and retain recovery until its deadline. `hits` decides what a connecti
 misses, crits, is dodged, parried or blocked, and whether the attacker's weapon skill improves. Import
 `src/core/combat/contact` and use `configure(config)`, or `src/core/combat/hits` and use `rules(config)`.
 Cast retry windows remain a separate [cast](api.md#cast) concern.
+
+Configure contact with your payload decoder and the hit rules with your tuning, then admit a swing, reserve and resolve its contact and roll the strike, as in [combat.luau](../examples/snippets/combat.luau):
+
+```luau
+local contact = Combat.contact.configure<<Payload>>({ copyPayload = copyPayload, epsilon = 1e-6, idLimit = 64 })
+local hits = Combat.hits.rules(tuning)
+local swing = Result.unwrap(contact.admit(plan))
+local windup = contact.advance(swing, { tick = 11, dt = 0.25, source = source })
+assert(windup.status == "contact" and windup.next ~= nil and windup.next.reserved)
+local landed = contact.resolve(windup.next, observed(3))
+assert(landed.status == "contact" and landed.next ~= nil and landed.next.contacted)
+local miss = hits.missChance(10, 12, 48, hits.skillCap(10))
+local struck = hits.strike({
+	damage = swing.plan.payload.impact,
+	kind = "physical",
+	miss = miss,
+	keys = { miss = "swing-1", crit = "swing-1" },
+})
+assert(struck.outcome == "crit" and struck.damage == 40)
+```
 
 ### Hit resolution
 
@@ -820,6 +1099,26 @@ audible playback, native spatial sampling or a game's atomic resource wiring.
 
 Apply diminishing control durations with fixed reset deadlines.
 
+Configure the duration steps and categories, then apply repeated control and install each returned state, as in [control.luau](../examples/snippets/control.luau):
+
+```luau
+local rules = Control.diminishing.rules({
+	resetSec = 18,
+	multipliers = { 1, 0.5, 0.25, 0 },
+	categories = {
+		stun = { family = "hard", durationCapSec = 6, immunityPrice = 0, immunityMinSec = 0, immunityMaxSec = 0 },
+	},
+})
+local fresh = Control.diminishing.empty()
+local first = rules.apply(fresh, "stun", 8, 100)
+assert(first.step == "full" and first.grantedSec == 6)
+local second = rules.apply(first.dr, "stun", 4, 105)
+assert(second.step == "reduced" and second.grantedSec == 2 and second.dr.stun.windowExpiry == 118)
+local third = rules.apply(second.dr, "stun", 4, 110)
+local fourth = rules.apply(third.dr, "stun", 4, 117)
+assert(third.grantedSec == 1 and fourth.immune and fourth.grantedSec == 0)
+```
+
 ### State shape
 
 `State` maps families to `Bucket` values; `Category` selects policy and `Result` returns the admitted duration and next state.
@@ -858,6 +1157,26 @@ Steps saturate at immunity until reset. Exact expiry resets the bucket. A repeat
 ## craft
 
 Validate and project recipe definitions into immutable material requirements.
+
+Build a catalog from your source and rung rules, then project an authored row into a frozen recipe, as in [craft.luau](../examples/snippets/craft.luau):
+
+```luau
+local catalog = Craft.recipes.catalog({
+	sources = { common = true, contested = true },
+	rungs = {
+		basic = { contested = { max = 0 } },
+		advanced = { contested = { min = 1 } },
+	},
+})
+local authored = {
+	id = "recipe.copper_blade",
+	rung = "basic",
+	outputItemId = "item.copper_blade",
+	inputs = { { materialId = "copper_ore", source = "common", quantity = 2 } },
+}
+local recipe = assert(catalog.projectRecipe(authored))
+assert(recipe.inputs[1].quantity == 2 and table.isfrozen(recipe.inputs))
+```
 
 ### State shape
 
@@ -902,6 +1221,21 @@ revive it, and how much experience the defeat costs until the character walks ba
 The death record itself (generation, phase, corpse, anchor and declared cost) is
 [progression recovery](#progression); bind and hearth return is [progression hearth](#progression). This family
 supplies the rules around them.
+
+Configure release, revive and debt, stamp the defeat, gate recovery on the hold, charge the debt and apply the chosen release outcome, as in [death.luau](../examples/snippets/death.luau):
+
+```luau
+local release = Death.release.release({ holdSec = 3 })
+local revive = Death.revive.revive({ windowSec = 60, nearbyRange = 80, reach = 12, healthFraction = 0.25 })
+local debt = Death.debt.debt({ startLevel = 10, slice = 0.1 })
+local deadAt = assert(release.nextPendingAt(true, false, nil, 100))
+assert(not release.canRecover(0, true, deadAt, 102, release.delaySec(1)))
+assert(release.canRecover(0, true, deadAt, 103, release.delaySec(1)))
+local owed = debt.amount(12, 12400, xpForLevel)
+assert(owed == 100 and debt.floor(12, 12050, -owed, xpForLevel) == 12000)
+local outcome = release.choose("bind", { anchor = point(0, 0), corpse = echo, bind = point(200, 50) })
+assert(outcome.target.x == 200 and outcome.clearsEcho and outcome.debt == "forgive")
+```
 
 ### State shape
 
@@ -976,6 +1310,18 @@ missing choice resolves to the camp. Malformed configuration refuses at construc
 
 Admit NPC conversations, hold one open conversation per actor and route each choice to the host.
 
+Bind conversation admission, your reach test and your offer hook into a session coordinator, then open a conversation and route a decoded choice to its offer, as in [dialogue.luau](../examples/snippets/dialogue.luau):
+
+```luau
+local rules = Dialogue.conversation.rules({ services = { "vendor" }, maxChoiceIndex = 8 })
+local sessions = Dialogue.session.new({ admit = rules.admit, reach = reach, prepare = prepare, changed = changed })
+local opened = assert(sessions.open("player-1", authored, { x = 3, y = 0, z = 0 }))
+local request = rules.request("npc-a", 2)
+assert(request.kind == "choice" and sessions.matches("player-1", request.npcId))
+local selected = sessions.select("player-1", request.index)
+assert(selected.ok and selected.choice.offer == "open_vendor" and #opened.choices == 2)
+```
+
 ### State shape
 
 `ConversationConversation` is the published conversation: title, body, choices, speaker `npcId`, optional
@@ -1036,6 +1382,23 @@ refresh keeps it. `changed` fires once per publish and once per close of an open
 
 Advance timed effects, stacks, periodic deadlines and dispels.
 
+Apply a timed effect, advance it, stack it to the authored cap and refresh its duration, as in [effects.luau](../examples/snippets/effects.luau):
+
+```luau
+local timed = Effects.timed
+local bleed: Effects.TimedApplication = { durationSec = 6, stackLimit = 2, tickInSec = 2 }
+local applied = timed.application(nil, bleed)
+assert(applied.stacks == 1 and applied.remainingSec == 6 and applied.tickInSec == 2)
+local ticking = timed.advance(applied, 2)
+assert(ticking.remainingSec == 4 and ticking.tickInSec == 0)
+local stacked = timed.application(timed.application(ticking, bleed), bleed)
+assert(stacked.stacks == 2 and stacked.remainingSec == 6 and stacked.tickInSec == 2)
+local extended = timed.refresh(ticking, 3, "extend")
+assert(extended.remainingSec == 7 and extended.totalSec == 9)
+local spent = timed.advance(extended, 10)
+assert(spent.remainingSec == 0 and timed.expired(spent, 1e-6) and not timed.expired(extended, 1e-6))
+```
+
 ### State shape
 
 `Entry` holds source, stack count, duration/expiry and periodic timing. `Application` and `Refresh` describe requested updates.
@@ -1074,6 +1437,26 @@ Stack caps hold. Refresh resets the selected duration/tick phase. Expired effect
 ## events
 
 Resolve configured event schedules and track participation through reward-ticket recovery.
+
+Configure the schedule over your catalog and reward keys, then resolve the active events and their merged effect for a moment in time, as in [events.luau](../examples/snippets/events.luau):
+
+```luau
+local schedule = Events.schedule.schedule({
+	catalog = catalog,
+	schemaVersion = 1,
+	maxRewardMultiplier = 3,
+	multiplierKeys = { "xpMultiplier" },
+	bonusKeys = { "tokens" },
+	contentKeys = { "questIds" },
+	killSwitch = "events",
+	enabledFlag = "enabled",
+})
+assert((schedule.validateCatalog(nil)))
+local active = schedule.resolve(nil, { nowUnix = 160 })
+assert(#active.events == 2 and active.events[1].id == "muster")
+assert(active.effect.rewards.xpMultiplier == 3 and active.effect.rewards.tokens == 3)
+assert(table.concat(active.effect.contentScale.questIds, ",") == "quest-b,quest-c,quest-a")
+```
 
 ### State shape
 
@@ -1121,6 +1504,21 @@ retirement planner and a standalone fake-host example. The [adoption guide](adop
 the displaced game implementations and their remaining policy/host bindings.
 Account and character leases share the [kernel lease rules](api.md#kernel-lease); their stored schemas
 and domain fences remain in their record codecs.
+
+Acquire one fenced account lease, refuse a second session before expiry, then renew and release it with the exact revision and fence, as in [identity.luau](../examples/snippets/identity.luau):
+
+```luau
+local Lease = Identity.account_lease
+local empty = assert(Lease.empty(101))
+local held, status = Lease.acquire(empty, 101, "session-a", "acquisition-a", 100, 180)
+assert(held ~= nil and status == "acquired" and held.fence == 1 and held.expiresAtUnix == 280)
+local _, contested = Lease.acquire(held, 101, "session-b", "acquisition-b", 279, 180)
+assert(contested == "held")
+local renewed, renewal = Lease.renew(held, 101, "session-a", "acquisition-a", held.revision, held.fence, 120, 180)
+assert(renewed ~= nil and renewal == "renewed" and renewed.fence == 1 and renewed.expiresAtUnix == 300)
+local released, release = Lease.release(renewed, 101, "session-a", "acquisition-a", renewed.revision, renewed.fence)
+assert(released ~= nil and release == "released" and released.sessionId == false)
+```
 
 ### State shape
 
@@ -1184,6 +1582,25 @@ Foreign names survive stale release. Fences reject old owners. Missing or confli
 ## inventory
 
 Manage stack capacity, equipment exchanges and wear, plus replay-safe cargo custody, drops, recovery and delivery.
+
+Configure stack, capacity and permanent-item policy, then add and remove through plans that leave the input bag intact, as in [inventory.luau](../examples/snippets/inventory.luau):
+
+```luau
+local stacks = Inventory.stacks.stacks({
+	maxStack = 20,
+	baseCapacity = 2,
+	permanentItems = { keepsake = true },
+	bagBonus = { satchel = 1 },
+})
+local bag = { keepsake = 1, copper_ore = 18 }
+local filled = stacks.addToBag(bag, "copper_ore", 5)
+assert(filled.copper_ore == 20 and bag.copper_ore == 18)
+local spent, removed = stacks.removeFromBag(filled, "copper_ore", 20)
+assert(removed and spent.copper_ore == nil)
+local kept, refused = stacks.removeFromBag(filled, "keepsake", 1)
+assert(not refused and kept == filled)
+assert(stacks.capacity("satchel") == 3 and stacks.entries(filled) == 1)
+```
 
 ### State shape
 
@@ -1249,6 +1666,22 @@ Broken items contribute no active equipment. A changed quote or insufficient fun
 
 Draw configured loot and settle party need/greed/pass choices.
 
+Roll a deterministic drop with its receipt, open a party decision on it and settle the declared choices at the deadline, as in [loot.luau](../examples/snippets/loot.luau):
+
+```luau
+local roll = Loot.roll.roll({ receiptPrefix = "loot" })
+local drop = assert(roll.dropFor(tables, "mob-a", "player-1", 7))
+local receipt = roll.receiptFor(drop, "mob-a", "player-1", 7)
+local decisions = Loot.decision.decision({ windowSeconds = 30 })
+local opened = assert(decisions.open(receipt, drop.itemId, seats, 100, 0))
+local needed = assert(decisions.declare(opened, "player-1", "need", 101))
+local _, refusal = decisions.declare(needed, "player-2", "need", 102)
+assert(refusal == "need_not_legal")
+local settled = assert(decisions.settle(needed, opened.deadline))
+local result = assert(settled.result)
+assert(result.winner == "player-1" and result.by == "need")
+```
+
 ### State shape
 
 Roll tables produce `Drop` values with receipt identity. A party `Decision` holds seats, choices, fixed deadline and saved `Result`.
@@ -1289,6 +1722,23 @@ Choice deadlines are fixed. Each seat chooses once under the configured decision
 
 Manage attachment custody, claims, returns and uncertain-write recovery.
 
+Build the mailbox over your profile conversion, escrow the sender's attachments and advance the envelope until the recipient is credited, as in [mail.luau](../examples/snippets/mail.luau):
+
+```luau
+local mailbox = Mail.mailbox.mailbox(config)
+local mailId = assert(mailbox.id(11, "send-1"))
+local parcel = { coin = 5, items = { { itemId = "copper_ore", count = 2 } } }
+local prepared = assert(mailbox.prepare(mailId, 11, 20, parcel, 100, 60))
+local escrowed = assert(mailbox.debit(sender, prepared.attachments))
+local sent = assert(mailbox.advance(prepared, "dispatch"))
+local claiming = assert(mailbox.advance(sent, "claim"))
+local received = assert(mailbox.credit(recipient, claiming.attachments))
+local claimed = assert(mailbox.advance(claiming, "deliver"))
+assert(claimed.phase == "claimed" and mailbox.advance(claimed, "claim") == nil)
+assert(escrowed.balance == 2 and escrowed.goods.copper_ore == 1)
+assert(received.balance == 5 and received.goods.copper_ore == 2)
+```
+
 ### State shape
 
 `Envelope` contains phase, sender/recipient, attachments and receipts. `Pointer` indexes mailbox entries; `Account` holds coin and inventory.
@@ -1327,6 +1777,21 @@ Malformed/executable records refuse. Accepted reads are detached. Attachments ca
 ## match
 
 Admit and commit turns in a saved match: idempotent request receipts, revision and seat checks, clock skew, and per-kind turn deadlines. Keep each player's list of saved matches within limits. Rate the two players when a match ends.
+
+Configure turn rules, admit the seat to move, commit its turn and replay the retried request as applied, as in [match.luau](../examples/snippets/match.luau):
+
+```luau
+local turns = Match.turns.rules({ deadlines = { ranked = 600 }, clockSkew = 5, maximumPlayers = 2 })
+local record = turns.new("match-1", { 11, 22 }, "ranked", board, 100)
+local request = { id = "request-1", revision = record.revision, fingerprint = "place:5" }
+local admission = turns.admit(record, 11, request, 160, record.state.turn, false)
+assert(admission.status == "admitted" and admission.seat == 1)
+local committed = turns.commit(record, 11, request, played, admission.at, false)
+assert(committed.revision == 1 and committed.deadline == 760)
+assert(turns.admit(committed, 11, request, 161, committed.state.turn, false).status == "applied")
+local early = turns.admit(committed, 11, { id = "request-2", revision = 1, fingerprint = "place:1" }, 162, 2, false)
+assert(early.status == "refused" and early.reason == "TURN")
+```
 
 ### State shape
 
@@ -1367,6 +1832,7 @@ Types and configuration are exported from [src/core/match/init.luau](../src/core
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [turns](../src/core/match/turns.luau) | `rules`, `seat`; the rules return `deadline`, `new`, `admit`, `commit`, `expire` | `Config`, `Record`, `Receipt`, `Request`, `Refusal`, `Admission` |
+| [lobby](../src/core/match/lobby.luau) | `rules` | `Config`, `Check`, `Launch`, `State`, `Outcome`, `Step`, `Refusal`, `API` |
 | [inbox](../src/core/match/inbox.luau) | `rules`; the rules return `reserve`, `project`, `ordered` | `Config`, `Inbox`, `Refusal` |
 | [invitations](../src/core/match/invitations.luau) | `new`, `sameTerms`, `public`. The service supports `send`, `rematch`, `list`, `sent`, `respond`, `cancel`, `allow`, `block` and `contact` | `Config<M,L,G>`, `API<M,L,G>`, `Mailbox<M,L>`, `Outbox<M,L>`, `Store<T>`, `Reply<M,L,G>` |
 | [leaderboard](../src/core/match/leaderboard.luau) | `rules`, `empty`, `index`, `pinned`, `batch`. The rules supply period arithmetic, posting, projection, incremental ranking and paging. | `Config`, `Ledger`, `Contribution`, `Projection<S>`, `Batch`, `Index`, `Page` |
@@ -1400,9 +1866,85 @@ A request id applies at most once; a retry with the same actor and fingerprint r
 
 An inbox counts open matches and unprojected pending entries against its limits, and evicts only the oldest finished match that is neither pending nor pinned. A projection never replaces a newer row, and clears a pending entry only for its own token.
 
+### Casual lobby
+
+A lobby gathers players before an unrated match. Members join up to a capacity and mark themselves ready. The host opens a ready check with a deadline. The check launches a frozen roster once every member accepts, or ends by naming who declined or who did not answer.
+
+`State` holds the member ids in join order, a ready flag per member, the host, the open `Check` if any, the last `Launch` and a revision. `Check` holds its id, its deadline and the set of members who accepted. `Launch` holds the check id, the launch time, the roster in join order and the teams when configured. A launch and its lists are frozen.
+
+`rules(config)` takes `capacity`, `minimum`, `checkSeconds`, `maximumIdLength` and optional `teams`. `minimum` is at most `capacity`, and `teams` is at most `minimum`. Member ids and check ids are non-empty strings up to `maximumIdLength`. Use one time unit for `checkSeconds` and every `now`.
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [lobby](../src/core/match/lobby.luau) | `rules`; the rules return `empty`, `join`, `leave`, `setReady`, `begin`, `respond`, `settle`, `copy` | `Config`, `State`, `Check`, `Launch`, `Outcome`, `Step`, `Refusal`, `API` |
+
+- `join(state, memberId)` appends a member who is not ready. It refuses with `member_invalid`, `already_member`, `check_open` or `lobby_full`.
+- `leave(state, memberId)` removes a member, passes the host to the next member in join order and cancels an open check. It leaves the other ready flags and the last launch as they were. It refuses with `not_member`.
+- `setReady(state, memberId, ready)` sets one flag. An unchanged flag returns the same state.
+- `begin(state, memberId, checkId, now)` opens a check that closes at `now + checkSeconds`. The host counts as accepted and ready. It refuses with `not_member`, `not_host`, `check_open`, `check_invalid`, `check_reused` or `below_minimum`.
+- `respond(state, memberId, checkId, accept, now)` returns a `Step` with the next state and an `Outcome`. An accept marks the member ready, and the last accept launches. A decline cancels the check, clears the decliner's ready flag and reports `declined` with their id. It refuses with `not_member`, `check_stale` or `check_expired`.
+- `settle(state, now)` never refuses. It reports `idle`, `waiting` with the deadline and the members still pending, `launched` with the launch, or `expired` with the members who did not answer. An expiry closes the check and clears those members' ready flags.
+- `copy(raw)` decodes stored or remote state into fresh tables, or returns nil when any field breaks the rules above.
+
+Refusals return `nil` and a reason. Invalid configuration and a non-finite `now` raise.
+
+#### Required host operations
+
+The game supplies the capacity, the minimum, the check length, the team count, member and check ids and the clock value. The game owns what a launch means: it reads the frozen roster and teams and starts its own match. The game authenticates each member, stores the state, compares revisions when it saves, and calls `settle` on its own schedule. Choose a fresh check id for every check.
+
+#### Binding
+
+Two players gather, the host opens a check and the second accept launches two teams, from [match-lobby.luau](../examples/snippets/match-lobby.luau):
+
+```luau
+local Match = require("@play/src/core/match")
+local lobbies = Match.lobby.rules({ capacity = 4, minimum = 2, checkSeconds = 20, maximumIdLength = 32, teams = 2 })
+local lobby = lobbies.empty()
+lobby = assert(lobbies.join(lobby, "player-1"))
+lobby = assert(lobbies.join(lobby, "player-2"))
+lobby = assert(lobbies.begin(lobby, "player-1", "check-1", 100))
+local step = assert(lobbies.respond(lobby, "player-2", "check-1", true, 104))
+local outcome = step.outcome
+assert(outcome.status == "launched")
+local teams = assert(outcome.launch.teams)
+assert(teams[1][1] == "player-1" and teams[2][1] == "player-2")
+```
+
+The [casual lobby example](examples/casual-lobby.md) runs a full session with `lute run examples/casual-lobby/run.luau`.
+
+#### Invariants
+
+No operation changes the state it is given. Every change adds one to the revision. The host is always the first member in join order. A check stays open only while every member who was present when it opened remains, and nobody joins while it is open. A member can answer strictly before the deadline; at the deadline the check expires unless everyone has accepted. A check id launches at most once: `settle`, or `respond` from a roster member, returns the same launch afterwards, and `begin` refuses that id with `check_reused`. Teams deal the roster in join order, one member to each team in turn, so team sizes differ by at most one and the same roster always gives the same teams.
+
+#### Focused gate
+
+```sh
+lute run tools/gate.luau --file src/core/match/lobby.verify.luau
+```
+
+The [executable specification](../src/core/match/lobby.verify.luau) covers each refusal, host succession, the launch replay, a decline, the deadline boundary, a leave during a check, team assignment, the decoder and purity.
+
 ## map
 
 Track discoveries, project normalized world markers into a viewport and find paths across a cell grid.
+
+Convert a world position into normalized map coordinates and back, then find a path across a cell grid from your own open rule, as in [map.luau](../examples/snippets/map.luau):
+
+```luau
+local marker = assert(Map.coordinates.worldToMap(bounds, { x = 0, z = 100 }))
+assert(marker.u == 0.5 and marker.v == 0.25)
+local world = assert(Map.coordinates.mapToWorld(bounds, marker))
+assert(world.x == 0 and world.z == 100)
+local grid: Map.GridPathGrid = {
+	width = 5,
+	height = 3,
+	open = function(x: number, y: number): boolean
+		return string.sub(rows[y], x, x) ~= "#"
+	end,
+}
+local path = Map.gridPath.find(grid, { x = 1, y = 1 }, { x = 5, y = 1 })
+assert(path[1].x == 1 and path[#path].x == 5 and path[#path].y == 1)
+```
 
 ### State shape
 
@@ -1451,6 +1993,26 @@ A grid path starts at the start cell and ends at the goal cell, or is empty. It 
 
 Choose a moving character's gait from its speed without flicker, and time an action's anticipation, contact and recovery onto an animation clip.
 
+Settle a gait from the speed sampled each frame and time an action's phase and clip position, as in [motion.luau](../examples/snippets/motion.luau):
+
+```luau
+local config = {
+	gaits = { { name = "idle", speed = 0 }, { name = "walk", speed = 0.5 }, { name = "run", speed = 10 } },
+	settle = 0.15,
+}
+local tracker = Locomotion.new(config)
+assert(Locomotion.step(config, tracker, 6, 0) == "walk")
+assert(Locomotion.step(config, tracker, 12, 0.05) == "walk")
+assert(Locomotion.step(config, tracker, 12, 0.2) == "run")
+assert(Locomotion.step(config, tracker, 0, 0.25) == "idle")
+local swing: Motion.ActionTiming = { anticipation = 0.2, contact = 0.1, recovery = 0.3 }
+local marks: Motion.ActionMarks = { contact = 0.4, recovery = 0.5, ending = 1 }
+assert(Motion.action.phase(swing, 0.5) == "hold")
+assert(Motion.action.phase(swing, 0.5, 0.05) == "contact")
+local position, speed = Motion.action.position(swing, 0.1, marks)
+assert(position == 0.2 and speed == 2)
+```
+
 ### State shape
 
 `Settle` holds the gait shown, when it started and how long each other candidate has been seen since. `Timing` gives an action's phase lengths in seconds; `Marks` gives the clip positions of contact, optional recovery and the end.
@@ -1463,6 +2025,7 @@ Types and configuration are exported from [src/core/motion/init.luau](../src/cor
 | --- | --- | --- |
 | [action](../src/core/motion/action.luau) | `phase`, `position` | `Timing`, `Phase`, `Marks` |
 | [locomotion](../src/core/motion/locomotion.luau) | `advance`, `classify`, `new`, `settle`, `step` | `Gait`, `Config`, `Settle` |
+| [pose](../src/core/motion/pose.luau) | `codec`, `following`, `newer` | `Config`, `Sample`, `Codec` |
 
 `settle` and `step` update the caller-owned `Settle` in place and return the gait shown; use them for a per-frame tracker that one owner holds.
 `advance(config, state, candidate, now)` leaves `state` untouched and returns a new `Settle` with the gait shown, for replicated or replayed state.
@@ -1490,9 +2053,109 @@ This example exercises: holds a gait through a brief flicker and switches once t
 
 A gait changes only after the new one is seen for the settle time, except a return to rest, which is immediate. When several candidates compete, the one seen longest wins, and a tie goes to the first name in order. An action waits in `hold` until its outcome is confirmed, then plays contact and recovery for their full lengths; a refused action plays recovery only. A held action stays in contact after recovery. During anticipation the clip reaches its contact mark exactly as anticipation ends, and the clip position never passes its end.
 
+### Pose sync
+
+Send one small, self-contained pose so other players' clients can show a character's gait, action and facing.
+Import [core/motion/pose](../src/core/motion/pose.luau), or use `motion.pose`. It is not snapshot replication: each value stands alone, carries no position and depends on no earlier value.
+
+`codec(config)` takes the game's ordered gait names and action ids, which travel as one-byte indexes, the `elapsedStep` in seconds used to quantize an action's elapsed time, and optional `yawBytes` (1 by default, or 2). Both ends must build the codec from the same configuration. It returns a `Codec` whose `size` is the fixed length in bytes: 5, or 6 with two yaw bytes.
+
+| Byte | Field | Range |
+| --- | --- | --- |
+| 1 | Gait index | 1 to the number of gaits |
+| 2 | Action index | 0 for no action, else 1 to the number of actions |
+| 3 | Action elapsed time in steps | 0 to 255; longer times stay at 255, and it is 0 without an action |
+| 4, or 4 and 5 | Facing yaw | One turn in 256 or 65536 steps, low byte first |
+| Last | Sequence number | 0 to 255, wrapping |
+
+`encode(sample)` returns the string, or nil and a reason: `gait_unknown`, `action_unknown`, `elapsed_invalid`, `yaw_invalid` or `seq_invalid`. Yaw is in radians and wraps into one turn; `seq` is any whole number from zero and is sent modulo `SEQUENCE_MODULUS` (256). `decode(value)` returns a `Sample`, or nil and a reason: `pose_not_string`, `pose_wrong_length`, `gait_unknown`, `action_unknown` or `elapsed_without_action`. It accepts any value and never raises.
+
+`changed(previous, sample)` is true when the gait, action, quantized elapsed time or quantized yaw differ, or when there is no previous sample; the sequence number is ignored. `newer(previous, seq)` is true when `seq` is 1 to 127 steps ahead of `previous` around the wrap, or when there is no previous one. `following(seq)` is the next sequence number.
+
+A sender skips unchanged poses and numbers the rest, as in [motion-pose.luau](../examples/snippets/motion-pose.luau):
+
+```luau
+local codec = Pose.codec({ gaits = { "idle", "walk", "run" }, actions = { "swing" }, elapsedStep = 0.02 })
+local last: Pose.Sample? = nil
+local seq = 255
+local function send(gait: string, action: string?, elapsed: number, yaw: number): string?
+	local sample: Pose.Sample = { gait = gait, action = action, elapsed = elapsed, yaw = yaw, seq = seq }
+	if not codec.changed(last, sample) then
+		return nil
+	end
+	last, seq = sample, Pose.following(seq)
+	return (codec.encode(sample))
+end
+```
+
+A receiver treats every value as untrusted and drops stale or repeated poses, as in [motion-pose.luau](../examples/snippets/motion-pose.luau):
+
+```luau
+local shownSeq: number? = nil
+local function receive(packet: unknown): Pose.Sample?
+	local sample = codec.decode(packet)
+	if sample == nil or not Pose.newer(shownSeq, sample.seq) then
+		return nil
+	end
+	shownSeq = sample.seq
+	return sample
+end
+```
+
+#### State shape
+
+`Sample` is `{ gait, action?, elapsed, yaw, seq }`. `Config` is `{ gaits, actions, elapsedStep, yawBytes? }`. A `Codec` keeps its own copy of the configured names and holds no per-character state; the sender keeps its last sent sample and next sequence number, and the receiver keeps the last sequence number shown.
+
+Types are exported from [src/core/motion/pose.luau](../src/core/motion/pose.luau), and as `PoseConfig`, `PoseSample` and `PoseCodec` from [src/core/motion/init.luau](../src/core/motion/init.luau).
+
+#### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [pose](../src/core/motion/pose.luau) | `codec`, `encode`, `decode`, `changed`, `newer`, `following` | `Config`, `Sample`, `Codec` |
+
+#### Required host operations
+
+Supply the same ordered gait names and action ids on every client and the server, the character's gait, action, elapsed time and facing yaw each time it sends, and the transport. The game decides the send rate, who receives a pose, and whether the server relays or rewrites it; admit the value through the game's remote admission and rate limit before decoding. With one sequence byte, a receiver that misses more than 127 sent poses in a row treats the next ones as stale until the sequence comes round, so a sender that pauses for long should resend at a steady low rate.
+
+#### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/core/motion/pose.verify.luau --name "refuses malformed, truncated, oversize and out-of-range input without raising"
+```
+
+The [executable specification](../src/core/motion/pose.verify.luau) supplies complete configured inputs and expected results. The gate runs it through Verify; a module load alone is not a test.
+
+This example exercises: refuses malformed, truncated, oversize and out-of-range input without raising.
+
+#### Invariants
+
+- Every encoded pose has the codec's fixed size and decodes to the same gait, action and sequence number.
+- Decoded elapsed time is within half an `elapsedStep` of the sent value up to 255 steps, and decoded yaw is within half a yaw step.
+- `decode` returns a sample or a reason for every input and never raises.
+- Every accepted string re-encodes to itself, so equal strings mean equal poses.
+- `encode`, `decode` and `changed` leave their inputs untouched, and the same configuration and sample always give the same string.
+- A configuration with no gait, more than 255 gaits or actions, a repeated or empty name, a step that is not positive, or a yaw width other than 1 or 2 is rejected when the codec is built.
+
 ## market
 
 Coordinate listings, fills, fees, wallet holds and economic conservation.
+
+Configure a book, list goods into a realm-local state, fill the listing against the buyer's hold and replay the same operation, as in [market.luau](../examples/snippets/market.luau):
+
+```luau
+local book = Market.book.book(settings)
+local empty = assert(book.emptyState("north", "copper_ore"))
+local listed = book.apply(empty, listing, 1000)
+assert(listed.ok and assert(listed.state).listings[1].listingId == "list-1")
+local filled = book.apply(listed.state, purchase, 1010)
+assert(filled.ok and assert(filled.state).burnedCoin == 2 and #assert(filled.state).listings == 0)
+local proceeds = assert(book.receiptsFor(filled.state, 11))
+assert(#proceeds == 1 and proceeds[1].kind == "proceeds" and proceeds[1].coin == 38)
+assert(book.apply(filled.state, purchase, 1011).replayed)
+```
 
 ### State shape
 
@@ -1535,6 +2198,25 @@ Goods and coin are conserved across holds and settlement except configured burns
 ## net
 
 Apply token buckets independently to network senders.
+
+Bound an incoming payload graph before any handler reads it, then charge each sender's own token bucket, as in [net.luau](../examples/snippets/net.luau):
+
+```luau
+local payload = Net.payload.create({
+	bounds = { maxArguments = 2, maxEntries = 8, maxDepth = 2, maxString = 16, maxKey = 16 },
+})
+local decoded = payload.decode("buy", request)
+assert(decoded.ok and decoded.value.n == 2 and decoded.value[2] ~= request)
+local oversized = payload.decode("buy", request, "extra")
+assert(not oversized.ok and oversized.reason == "arguments_exceeded")
+local first, afterFirst = Net.rate_limit.consume({}, "player-1", budget, 10)
+local second, afterSecond = Net.rate_limit.consume(afterFirst, "player-1", budget, 10)
+local third, afterThird = Net.rate_limit.consume(afterSecond, "player-1", budget, 10)
+assert(first and second and not third)
+local other = Net.rate_limit.consume(afterThird, "player-2", budget, 10)
+local refilled = Net.rate_limit.consume(afterThird, "player-1", budget, 11)
+assert(other and refilled)
+```
 
 ### State shape
 
@@ -1580,9 +2262,76 @@ This example exercises: keyed budgets isolate senders and preserve the input sta
 
 One sender cannot spend another sender's budget. Refusal preserves state. Reversed or invalid time cannot manufacture tokens.
 
+### Message registry
+
+Declare each named message once so both ends encode and decode with the same codec, bounds, direction and cost.
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [messages](../src/core/net/messages.luau) | `decode`, `describe`, `encode`, `fingerprint`, `names`, `registry` | `Direction`, `Side`, `Wire`, `Definition`, `Options`, `Description`, `Packet`, `Message`, `Registry` |
+
+`messages.registry(definitions, options?)` takes an ordered list. Each `Definition` has a unique `name`, a
+`direction` (`client_to_server`, `server_to_client` or `both`), a `decode(unknown) -> (value?, reason?)`, an
+optional `encode(unknown) -> (wire?, reason?)`, optional payload `bounds` and an optional `cost` (default 1).
+`options.bounds` is the default for definitions without their own; `options.compact` makes `encode` emit the
+numeric id instead of the name. Declaration asserts unique non-empty names, a valid direction, a finite
+non-negative cost and valid bounds for every message. Ids are 1-based declaration positions, so appending a
+message keeps earlier ids and reordering changes them.
+
+`encode(side, name, value)` returns a `Packet` (`name`, `wire`, `payload`) or refuses `message_unknown`,
+`direction_refused` when that side may not send it, `encode_refused` with the encoder's reason as `detail`, or
+`payload_refused` when the outgoing value would not pass the receiver's bounds. `decode(side, wire, ...)`
+accepts a name or an id and returns a `Message` (`name`, `value`, `cost`). It refuses `message_unknown`, then
+`direction_refused` when that side may not receive it, then `payload_refused` with the
+[payload](../src/core/net/payload.luau) reason as `detail` (more than one argument is `arguments_exceeded`),
+then `decode_refused` with the decoder's reason as `detail`. The decoder only ever sees an admitted, owned
+copy. `names()` lists names in id order and `describe(name)` returns the frozen `id`, `name`, `direction`,
+`cost` and `bounds`. `fingerprint()` is a short string over every id, name, direction and bounds; exchange it
+at connect and refuse a peer whose value differs.
+
+The registry composes with [remote admission](api.md#roblox-remote-admission) without changing it: admission
+keeps channel budgets, handler lanes and graph admission, and the handler decodes through the registry. The
+message `cost` is the declared weight for a game-owned [rate limit](../src/core/net/rate-limit.luau) bucket.
+The fragment declares two messages and serves one through an admission lane, from [net-messages.luau](../examples/snippets/net-messages.luau):
+
+```luau
+local messages = Net.messages.registry({
+	{ name = "step", direction = "client_to_server", decode = step, cost = 2 },
+	{ name = "notice", direction = "server_to_client", decode = text },
+}, { bounds = bounds })
+local packet = Result.unwrap(messages.encode("client", "step", { x = 3, z = -4 }))
+admission.register("step", function(player: string, args: Net.PayloadArguments)
+	local message = messages.decode("server", "step", table.unpack(args, 1, args.n))
+	if message.ok then
+		steps[player] = message.value.value
+		spent[player] = (spent[player] or 0) + message.value.cost
+	end
+end, { lane = { capacity = 2, refillPerSec = 1 } })
+admission.receive("step", "player-1", packet.payload)
+```
+
+Run `lute run tools/gate.luau --only specs --file src/core/net/messages.verify.luau`.
+
+Invariants: both ends built from the same declaration agree on ids, bounds and directions, and a changed
+declaration changes the fingerprint. A message is never decoded for a side that may not receive it. Decoders
+never see unbounded, cyclic or executable input. Refusals are values; the registry holds no clock, sender or
+transport state and never mutates its declaration or its arguments.
+
 ## orders
 
 Advance work orders and realm patron payouts with durable claims.
+
+Admit the authored patron catalog, pay one turn-in for the goods it consumes and replay the same turn-in id without a second payout, as in [orders.luau](../examples/snippets/orders.luau):
+
+```luau
+local patron = Orders.patron.patron(settings)
+local catalog = assert(patron.catalog(authored))
+local delivery = { turnInId = "turn-in-1", orderId = "order-a", realmId = "north", held = 7, atSec = 345610 }
+local paid = patron.turnIn(patron.emptyState(), catalog, delivery)
+assert(paid.ok and paid.payout == 24 and paid.consume == 6 and paid.itemId == "copper_ore")
+local replay = patron.turnIn(paid.state, catalog, delivery)
+assert(replay.replayed and replay.payout == 0 and replay.consume == 0)
+```
 
 ### State shape
 
@@ -1683,6 +2432,26 @@ snapshots; native backup history and production restore policy remain with the h
 
 ## professions
 
+Configure the progression model, restore a saved state for its character, admit the issued tokens and accept the active order, as in [professions.luau](../examples/snippets/professions.luau):
+
+```luau
+local progression = Professions.progression.create({
+	nodeIds = { copper_ore = true },
+	milestones = { gather = { transactionId = "first:gather", eventKind = "gathered" } },
+	orders = { supply = order },
+	maxTokenLength = 12,
+})
+local saved = progression.default()
+saved.gatherSlots.copper_ore = 2
+saved.milestones.gather = progression.milestone("actor-a", "gather")
+local restored = assert(progression.normalize(saved, "actor-a"))
+local tokens = assert(progression.tokens(issued))
+local accepted = assert(Professions.workOrders.step(restored.workOrder.state, order, { kind = "accept" }, 1))
+assert(tokens.order == "order:1" and accepted.state.phase == "accepted")
+local forged, reason = progression.normalize(saved, "actor-b")
+assert(forged == nil and reason == "milestone_invalid")
+```
+
 ### Tokens, work orders and milestones
 
 `professions.tokens.create({ names, maxLength })` returns `normalize` and `matches`.
@@ -1766,6 +2535,26 @@ Failed crafting spends nothing. Interrupted sessions cannot complete. Node claim
 
 Compose levels, talents, recovery, bind and hearth, consumables, action bars, reputation, seasons and reward settlement.
 
+Validate the authored level curve and commit an experience reward once per transaction id over your profile's receipts, as in [progression.luau](../examples/snippets/progression.luau):
+
+```luau
+local levels = Progression.levels.levels({
+	curve = { id = "curve-a", maxLevel = 3, rows = rows },
+	curveId = "curve-a",
+	maxLevel = 3,
+})
+local transactions = Progression.fingerprinted_transactions.create(ledger)
+local function grant(value: Profile): (Profile?, string?)
+	return levels.awardXp(value, reward.xp), nil
+end
+local granted = transactions.commit(profile, "reward-1", reward, grant)
+assert(granted.outcome == "committed" and granted.state.xp == 110 and granted.state.level == 2)
+local replayed = transactions.commit(granted.state, "reward-1", reward, grant)
+assert(replayed.outcome == "replayed" and replayed.state.xp == 110)
+local changed = transactions.commit(granted.state, "reward-1", { xp = 500 }, grant)
+assert(changed.outcome == "rejected" and changed.reason == "transaction_conflict")
+```
+
 ### State shape
 
 Each component has its own saved shape: talent ranks/loadouts, consumable channels/buffs, death records, actionbar slots, event ledgers, seasonal tracks and settlement receipts.
@@ -1777,6 +2566,7 @@ Types and configuration are exported from [src/core/progression/init.luau](../sr
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [actionbar](../src/core/progression/actionbar.luau) | `actionbar`, `apply`, `assign`, `clear`, `contextFor`, `copy`, `decodeWire`, `default`, `effective`, `encodeWire`, `itemAction`, `itemId`, `layerEntries`, `normalize`, `placed`, `project`, `resolvePress`, `slotFor`, `swap` | `State`, `Context`, `Layout`, `Intent`, `Config` |
+| [achievements](../src/core/progression/achievements.luau) | `empty`, `rules` | `Criterion`, `Achievement`, `Config`, `Record`, `Outcome`, `Progress`, `Row`, `Projection` |
 | [consumables](../src/core/progression/consumables.luau) | `activeStats`, `advance`, `begin`, `copy`, `create`, `eligibility`, `interrupt`, `interruptActor`, `item`, `register`, `registerAll` | `Buff`, `Item`, `Channel`, `ActiveBuff`, `State`, `Actor`, `ActorView`, `Mob`, `Config` |
 | [grants](../src/core/progression/grants.luau) | `compileProductionRegistry`, `forClass`, `gateFor`, `grantedIds`, `grants`, `indexOf`, `isGranted`, `problemsFor`, `problemsForClassSchema` | `Grant`, `GrantIndex`, `ProductionRegistry`, `ProductionRegistryResult`, `Config` |
 | [hearth](../src/core/progression/hearth.luau) | `arrived`, `bind`, `destination`, `hearth`, `homeZone`, `normalize` | `Destination`, `Bind`, `State`, `BoundState`, `Config` |
@@ -1869,9 +2659,113 @@ This example exercises: skips malformed and unearned loadout rows while retainin
 
 Refused transitions preserve caller state. Talent budgets and tier gates hold. Recovery deadlines do not pay twice. Personal grants must agree with both settlement ledgers.
 
+### Achievements
+
+`achievements` counts tracked statistics for one player and unlocks catalog entries when their criteria are
+met. It holds rules only. The game supplies the catalog, the events and their receipt IDs, and grants any reward.
+
+`achievements.rules(config)` takes a `catalog` keyed by achievement ID, `maxAchievements`, `maxCounter`,
+`maxReceipts`, and optional `order` and `ignoreUnknown`. Each achievement has `criteria`, a list of
+`{ key, threshold }`, and optional `points`, `requires` and `hidden`. Every criterion must be met.
+`requires` lists achievements that must unlock first. An achievement with no criteria needs a prerequisite.
+`order` lists every ID once and sets the catalog order. Without it the order is by ID.
+`maxAchievements` bounds the catalog. `maxCounter` is where counters stop and the largest threshold.
+`maxReceipts` bounds the stored receipt IDs and is at most 4096. IDs and keys are at most 128 bytes.
+Invalid configuration raises, including an unknown prerequisite and a prerequisite cycle.
+
+| Operation | Result |
+| --- | --- |
+| `empty()` | A frozen record with no counters, unlocks or receipts. |
+| `copy(raw)` | `(Record?, reason?)`. Admits stored data into a new frozen record. Refuses `record_invalid`, `counter_invalid`, `unlocked_invalid` or `receipts_invalid`. |
+| `record(record, key, amount, receiptId)` | `(Outcome?, reason?)`. Adds a whole `amount` of at least 1 to a counter, once per receipt ID. |
+| `set(record, key, value, receiptId)` | `(Outcome?, reason?)`. Raises a counter to `value`. A lower value changes nothing. |
+| `project(record)` | A `Projection` with `rows` in catalog order, `points`, `possible`, `unlocked` and `total`. |
+| `points(record)` | The points of every unlocked achievement in the catalog. |
+
+A `Record` is `{ counters, unlocked, receipts }`. `unlocked` maps an achievement ID to the receipt ID that
+unlocked it. An `Outcome` is `{ record, unlocked, replayed, applied }`. `unlocked` lists the achievements
+this event unlocked, in catalog order, including any that a new unlock made available. `applied` is the
+amount the counter rose. A receipt ID already in `receipts` returns `replayed = true` and an equal record.
+`set` does not store its receipt ID, because repeating it changes nothing.
+
+`record` and `set` refuse `receipt_invalid` and `key_unknown`. `record` refuses `amount_invalid` and `set`
+refuses `value_invalid`. With `ignoreUnknown = true` an unknown key returns an equal record with `applied = 0`.
+A key is known when a criterion names it.
+
+A projected `Row` has `id`, `masked`, `hidden`, `unlocked`, `available`, `receiptId`, `points` and `criteria`
+with `key`, `value`, `threshold` and `met`. `available` says the prerequisites are unlocked. A hidden
+achievement that is still locked is masked: its row has no `id`, no criteria and 0 points, and `possible`
+leaves its points out.
+
+`copy` drops counters for keys the catalog no longer tracks and unlocks for achievements it no longer lists.
+It lowers a counter above `maxCounter` to that maximum and keeps the newest `maxReceipts` receipt IDs.
+
+#### Required host operations
+
+Supply one stable receipt ID per counted event and each player's stored record. Decode a stored record with
+`copy`. Save the returned record and grant rewards for `Outcome.unlocked` under one storage authority.
+Keep an achievement in the catalog for as long as its unlocks should be kept.
+
+#### Invariants
+
+- No operation mutates a configuration or a record. Returned values are new and frozen.
+- An event with a stored receipt ID counts once and unlocks once.
+- A replay older than the newest `maxReceipts` events counts again. Size the window for the game's retries.
+- A counter never passes `maxCounter` and never falls. An unlock is never taken back by an operation.
+- An achievement unlocks only after every prerequisite. A newly added achievement whose criteria are already
+  met unlocks on the next applied event.
+- Rows and unlock lists follow the catalog order.
+
+This fragment is from [progression-achievements.luau](../examples/snippets/progression-achievements.luau):
+
+```luau
+local Progression = require("@play/src/core/progression")
+local achievements = Progression.achievements.rules({
+	catalog = {
+		miner = { criteria = { { key = "copper_ore", threshold = 3 } }, points = 5 },
+		veteran = { criteria = { { key = "copper_ore", threshold = 5 } }, points = 10, requires = { "miner" } },
+	},
+	maxAchievements = 16,
+	maxCounter = 1000000,
+	maxReceipts = 32,
+})
+local first = assert(achievements.record(achievements.empty(), "copper_ore", 3, "event-1"))
+local replay = assert(achievements.record(first.record, "copper_ore", 3, "event-1"))
+local second = assert(achievements.record(replay.record, "copper_ore", 2, "event-2"))
+local view = achievements.project(second.record)
+```
+
+Run the [achievements specification](../src/core/progression/achievements.verify.luau) with:
+
+```sh
+lute run tools/gate.luau --file src/core/progression/achievements.verify.luau
+```
+
+It exercises the threshold boundary, multiple criteria, prerequisites and cascades, catalog order, replayed
+receipts, the receipt window, saturation, absolute stats, every refusal, ignored keys, the projection and
+hidden masking, stored-data admission, invalid configuration and purity.
+
 ## quest
 
 Index declarative objectives and coordinate saved journals, quest progress projections, runs and claims.
+
+Declare objective kinds, index your quests and route a gameplay event to the objectives it credits, as in [quest.luau](../examples/snippets/quest.luau):
+
+```luau
+local catalog = Quest.objectives.catalog({
+	order = { "kill", "collect" },
+	kinds = {
+		kill = { event = "mob_killed", required = { "mobId" } },
+		collect = { event = "item_collected", required = { "itemId" }, targetIdField = "itemId" },
+	},
+})
+local index = Quest.index.index({ catalog = catalog, quests = quests })
+local credited = index.bindingsForEvent({ kind = "mob_killed", targets = { mobId = "mob-a" } })
+assert(#credited == 1 and credited[1].questId == "quest-a" and credited[1].objectiveId == "slay")
+assert(#index.bindingsForEvent({ kind = "mob_killed", targets = { mobId = "mob-b" } }) == 0)
+local sources = index.byTarget("item_collected", "itemId")
+assert(sources.copper_ore[1].objectiveId == "gather")
+```
 
 ### State shape
 
@@ -1890,9 +2784,11 @@ Types and configuration are exported from [src/core/quest/init.luau](../src/core
 | [index](../src/core/quest/index.luau) | `bindingsForEvent`, `byTarget`, `index`, `objectiveBindings` | `Config`, `TargetBinding` |
 | [journal](../src/core/quest/journal.luau) | `journal` configures creation, decoding, bounded copying, saved-quest conversion and identity keys | `QuestProgress`, `Record`, `Config`, `API` |
 | [lifecycle](../src/core/quest/lifecycle.luau) | `bindingForObjective`, `lifecycle`, `projectObjective`, `validateObjective` | `Objective`, `Binding`, `Event`, `Quest`, `Problem`, `Config` |
+| [lockout](../src/core/quest/lockout.luau) | `empty`, `rules`, `window` | `Calendar`, `Schedule`, `Activity`, `Config`, `Entry`, `Record`, `Scope`, `Window`, `Status`, `Subject`, `Request`, `Admitted`, `Refused`, `Admission` |
 | [markers](../src/core/quest/markers.luau) | `colorForState`, `isActionable`, `markers`, `shownState`, `stateForEntry`, `stateForGiver` | `QuestStatus`, `MarkerState`, `QuestEntry`, `Config` |
 | [objectives](../src/core/quest/objectives.luau) | `binding`, `bindings`, `bindingsFor`, `catalog`, `contract`, `eventOf`, `events`, `kinds`, `known`, `matches`, `targetsOf`, `validate` | `Targets`, `KindSpec`, `Objective`, `Quest`, `Event`, `Binding`, `Problem`, `EventContract`, `Aliases`, `Config`, `Catalog` |
 | [progress](../src/core/quest/progress.luau) | `progress` configures admission, prerequisites, exclusive paths, objective lookup, ordered counts and replay status | `QuestProgress`, `Rule`, `Branch`, `Statuses`, `ObjectiveView`, `QuestView`, `ActorView`, `ContentView`, `Config`, `API` |
+| [rotation](../src/core/quest/rotation.luau) | `empty`, `pick`, `rules` | `Calendar`, `Schedule`, `Window`, `Pick`, `Index`, `Pool`, `Config`, `Offers`, `Record`, `Roll` |
 | [run](../src/core/quest/run.luau) | `run` | `Package`, `RunStatus`, `Member`, `RunState`, `StartEvent`, `CompletePhaseEvent`, `MemberEvent`, `WipeEvent`, `Event`, `Recovery`, `TransitionApplied`, `TransitionRejected`, `TransitionResult`, `Core`, `Config` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
@@ -1971,11 +2867,307 @@ Quest admission requires known matching realms, current eligibility, satisfied p
 exclusive path and no existing progress. Ordered reconciliation advances only the completed prefix and
 preserves replay identity. Conflicting or incomplete branch metadata fails closed.
 
+### Lockouts and reset periods
+
+`lockout` limits how many distinct runs of an activity a character or a party may enter in one period.
+It answers whether a roster may enter, who is locked and when entry opens again. It holds rules only.
+The game supplies activities, limits, periods, the clock and any calendar. Every operation takes `now` in seconds.
+
+A `Schedule` is either a fixed period `{ length, offset }` or `{ calendar }`. A day is `length = 86400` and a
+week is `length = 604800`; `offset` places the reset instant. A period runs from its start up to, but not
+including, its reset. `calendar(now)` returns `(periodStart, nextReset)` for irregular periods.
+`lockout.window(schedule, now)` returns `{ periodStart, resetsAt }`, or `nil, "clock_invalid"` for a
+non-finite clock. A calendar answer that is not finite or does not hold `periodStart <= now < nextReset`
+is refused with `calendar_invalid`.
+
+`lockout.rules(config)` takes `activities` keyed by ID, optional shared `schedules` keyed by ID, `maxEntries`
+and `maxRuns`. Each activity names exactly one of `schedule` or `scheduleId`, a whole `limit` of at least 1
+and an optional `partyLimit`. `maxEntries` bounds the activities stored in one record. `maxRuns` bounds the
+run IDs in one entry and every limit. IDs are at most 128 bytes. Invalid configuration raises.
+
+| Operation | Result |
+| --- | --- |
+| `empty()` | A frozen record with no entries. |
+| `copy(raw)` | `(Record?, reason?)`. Admits stored data into a new frozen record. Refuses `record_invalid`, `entry_invalid` or `entries_full`. |
+| `prune(record, now)` | A new record without entries from elapsed periods, emptied entries or activities the rules no longer know. |
+| `window(activityId, now)` | `(Window?, reason?)` for a configured activity. |
+| `status(record, activityId, now, runId?, scope?)` | `(Status?, reason?)` with `used`, `limit`, `remaining`, `periodStart`, `resetsAt` and `saved` for `runId`. |
+| `admit(request)` | `Admitted` or `Refused`. Reads records and never spends. |
+| `commit(record, activityId, runId, now, scope?)` | `(Record?, reason?)`. Counts the run once in the current period. |
+| `release(record, activityId, runId, now)` | `(Record?, reason?)`. Gives the entry back for a run that never started. |
+
+A `Record` is `{ entries = { [activityId] = { periodStart, runIds } } }`. Keep one per subject: a character or a
+party. `scope` is `"character"` by default and uses `limit`; `"party"` uses `partyLimit`.
+A party operation on an activity without a party limit is refused with `party_unlimited`.
+
+`admit` takes `activityId`, `runId`, `now`, a `roster` of subject IDs in the caller's order, `members` records
+keyed by subject ID and an optional `party = { id, record }`. It checks the members in roster order, then the
+party. A refusal carries `reason`, the first refused `subjectId` and `resetsAt` when the period is known.
+Reasons are `run_invalid`, `activity_unknown`, `clock_invalid`, `calendar_invalid`, `roster_invalid`,
+`member_missing`, `locked`, `party_locked` and `entries_full`. A subject that already holds the run ID is
+admitted without spending. An admission lists `spends`, the roster IDs that still need a commit, and `partySpends`.
+
+`commit` refuses `locked` when the limit is spent and `entries_full` when a new entry would pass `maxEntries`
+after elapsed entries are dropped. It also refuses `run_invalid`, `activity_unknown`, `clock_invalid`,
+`calendar_invalid` and `party_unlimited`.
+
+#### Required host operations
+
+Supply a server clock in seconds, one stable run ID per run, the roster order and each subject's stored record.
+Decode every stored record with `copy` before use. Commit each ID in `spends`, and the party record when
+`partySpends` is true, then save those records under the game's own storage authority.
+Admission and commit are separate steps. Serialize them per subject, or commit inside the atomic store transform
+and treat a commit refusal as the final answer. Release a committed entry only for a run that never started.
+A calendar must be pure and must return the same period for every instant inside it.
+
+#### Invariants
+
+- No operation mutates a record it is given. Returned records are new and frozen.
+- A run ID counts at most once per subject and period. Replaying a commit or a release changes nothing.
+- An entry from another period counts as unused. The first commit in a new period replaces it.
+- A refusal for a spent limit names the first locked subject in roster order and the reset instant.
+- A record never holds more than `maxEntries` entries or more than `maxRuns` run IDs in one entry.
+- A lowered limit keeps stored runs: `remaining` is never negative and entry stays refused until the reset.
+
+This fragment is from [quest-lockout.luau](../examples/snippets/quest-lockout.luau):
+
+```luau
+local Quest = require("@play/src/core/quest")
+local lockout = Quest.lockout.rules({
+	activities = { hall = { schedule = { length = 86400, offset = 3600 }, limit = 1 } },
+	maxEntries = 8,
+	maxRuns = 4,
+})
+local roster = { "actor-a" }
+local saved = { ["actor-a"] = lockout.empty() }
+local first = lockout.admit({ activityId = "hall", runId = "run-1", now = 90000, roster = roster, members = saved })
+assert(first.ok and first.spends[1] == "actor-a")
+saved["actor-a"] = assert(lockout.commit(saved["actor-a"], "hall", "run-1", 90000))
+local second = lockout.admit({ activityId = "hall", runId = "run-2", now = 90001, roster = roster, members = saved })
+assert(not second.ok and second.reason == "locked" and second.subjectId == "actor-a")
+assert(second.resetsAt == 176400)
+```
+
+Run the [lockout specification](../src/core/quest/lockout.verify.luau) with:
+
+```sh
+lute run tools/gate.luau --file src/core/quest/lockout.verify.luau
+```
+
+It exercises period boundaries and offsets, calendars, spending and refusals, party records, re-entry,
+replayed commits and releases, rollover, pruning, stored-data admission, the entry bound and invalid configuration.
+
+### Periodic quest rotations
+
+`rotation` chooses which quests from each pool are on offer in a period, and tracks which of them a player
+accepted, completed and claimed in that period. It decides eligibility only. Objective counting stays with
+`counter` and `progress`. The game grants rewards. Every operation takes `now` in seconds.
+
+`rotation.rules(config)` takes a `seed`, a `schedule`, `pools` keyed by ID, `maxQuests`, and optional `cap`,
+`index` and `pick`. The `schedule` is a lockout `Schedule`: a fixed period `{ length, offset }` or `{ calendar }`.
+A week is `length = 604800`. A period runs from its start up to, but not including, its reset.
+Each pool is `{ quests, count }` with `count` between 1 and the number of quests. A quest belongs to one pool.
+`maxQuests` bounds the quest IDs in one record and the total offered in a period. `cap` limits completions in
+one period. A calendar schedule needs `index(periodStart)`, which returns a whole period number that rises by
+one each period. A fixed schedule numbers its periods from `offset`. IDs are at most 128 bytes.
+Invalid configuration raises.
+
+| Operation | Result |
+| --- | --- |
+| `empty()` | A frozen record with no period. |
+| `copy(raw)` | `(Record?, reason?)`. Admits stored data into a new frozen record. Refuses `record_invalid`, `quest_invalid` or `quests_full`. |
+| `offers(now)` | `(Offers?, reason?)` with `period`, `periodStart`, `resetsAt`, `pools` of quest IDs keyed by pool ID, and `quests`, every offered ID. |
+| `roll(record, now)` | `(Roll?, reason?)` with the `record` for the current period, `rolled`, `lapsed`, `abandoned`, `periodStart` and `resetsAt`. |
+| `accept(record, questId, now)` | `(Record?, reason?)`. Adds an offered quest to `accepted`. |
+| `complete(record, questId, now)` | `(Record?, reason?)`. Moves an accepted quest to `completed`. |
+| `claim(record, questId, now)` | `(Record?, reason?)`. Moves a completed quest to `claimed`. |
+
+The selection is a function of the seed, the pool ID and the period number only. It does not depend on the
+order of `quests` in the configuration. Even periods pick first. An odd period picks around the picks of
+both neighbouring periods. A pool with at least twice its `count` never repeats a quest in the next period.
+A smaller pool repeats as few quests as it must, and a pool whose `count` equals its size offers all of it.
+`rotation.pick(seed, poolId, period, slot)` is the default hash. It uses exact 32-bit integer arithmetic.
+A game may pass its own `pick`. It must return a whole number of at least 0 and be pure.
+
+A `Record` is `{ periodStart, accepted, completed, claimed }`. A quest ID is in at most one list.
+`roll` on a record from another period returns a fresh record. `lapsed` lists completions that were never
+claimed. `abandoned` lists quests that were accepted and not completed. `roll` inside the same period
+returns an equal record with `rolled = false`.
+
+`accept`, `complete` and `claim` refuse `period_stale` when the record is not from the current period,
+and `not_offered` when the quest is not on offer. `accept` also refuses `already_accepted`,
+`already_completed` and `quests_full`. `complete` refuses `already_completed`, `not_accepted` and
+`cap_reached`. `claim` refuses `already_claimed` and `not_completed`. `offers`, `roll` and the transitions
+refuse `clock_invalid` or `calendar_invalid` for a bad clock or calendar. `offers` and the transitions refuse
+`period_invalid` when `index` does not return a whole number, and `pick_invalid` for a bad `pick` result.
+
+#### Required host operations
+
+Supply a server clock in seconds and each player's stored record. Decode a stored record with `copy`.
+Call `roll` before any transition, save the returned record, and settle `lapsed` under the game's own policy.
+Call `complete` when the game's objective counting says the quest is done. Grant the reward and save the
+claimed record under one storage authority. Keep the seed, the pools and the schedule the same on every
+server. Changing them inside a period changes that period's offers.
+
+#### Invariants
+
+- No operation mutates a configuration, a record or an offer. Returned values are new and frozen.
+- The same seed, pools, schedule and instant give the same offers on every server.
+- Every instant of a period gives the same offers. The next period starts exactly at `resetsAt`.
+- A quest is accepted, completed and claimed at most once per period, in that order.
+- A record never holds more than `maxQuests` quest IDs. Completions in a period never pass `cap`.
+
+This fragment is from [quest-rotation.luau](../examples/snippets/quest-rotation.luau):
+
+```luau
+local Quest = require("@play/src/core/quest")
+local rotation = Quest.rotation.rules({
+	seed = "season-1",
+	schedule = { length = 604800, offset = 0 },
+	pools = { hunt = { quests = { "hunt-a", "hunt-b", "hunt-c", "hunt-d" }, count = 2 } },
+	maxQuests = 8,
+	cap = 1,
+})
+local now = 700000
+local offers = assert(rotation.offers(now))
+local saved = assert(rotation.roll(rotation.empty(), now)).record
+saved = assert(rotation.accept(saved, offers.pools.hunt[1], now))
+saved = assert(rotation.complete(saved, offers.pools.hunt[1], now))
+saved = assert(rotation.claim(saved, offers.pools.hunt[1], now))
+local _, twice = rotation.claim(saved, offers.pools.hunt[1], now)
+```
+
+Run the [rotation specification](../src/core/quest/rotation.verify.luau) with:
+
+```sh
+lute run tools/gate.luau --file src/core/quest/rotation.verify.luau
+```
+
+It exercises the default hash, determinism, seed and period changes, the no-repeat rule, small pools, the
+reset boundary, calendars and custom picks, rolling and lapses, every refusal, the cap, stored-data admission,
+the quest bound, invalid configuration and purity.
+
+## roblox-animator
+
+Play a character's gait and one-shot actions through an animator with clips the game supplies.
+Import [roblox/animator](../src/roblox/animator.luau). It is presentation only: it holds no clip catalog, rig, joint model or asset id, and it never changes simulation.
+
+`create(config)` returns an `Animator` for one character. `config.gaits` maps each gait name and `config.actions` maps each action id to an opaque clip handle; `config.host` turns a clip into a track and drives it. Tracks load the first time they are needed and are cached per clip, so two names that share a clip share a track.
+
+`locomotion(gait)` shows a gait and reports whether its clip is showing. A change stops the previous gait track and plays the new one, both with `config.fade` seconds (default `DEFAULT_FADE`, 0.2); the same gait again, or a gait that shares the showing clip, makes no host call. A gait with no clip, or one whose clip fails to load, leaves the previous gait playing and returns false.
+
+`action(actionId, phase, position, speed?)` drives a one-shot clip from [`motion` action](#motion) and reports whether it is playing. Pass the phase from `phase` and the clip position and speed from `position` each frame. The first call with a phase other than `done` plays the clip with `config.actionFade` seconds (default `DEFAULT_ACTION_FADE`, 0.1), sets its speed and sets its time. Later calls set the speed only when it changes and set the time again when the phase or the speed changes; between those points the track runs at the speed it was given. In `hold`, or at speed zero, the track is frozen and its time follows each supplied position. Positions are kept within the clip's length once the host reports one. Phase `done` stops the clip with the action fade; pass it when the action ends or when the game cuts a refused action short. `done` for an action that is not playing does nothing and loads nothing. A different action id stops the playing action and starts the new one.
+
+`stopAll()` stops the gait and the action with their fades and forgets them, so the next request plays again. `dispose()` stops what is playing without a fade and destroys every loaded track; afterwards every operation is a no-op that returns false. `loaded()` counts the tracks currently held.
+
+`config.report(reason, name)` is optional and is called once per name with `clip_missing` or `load_failed`.
+
+A binding creates one animator per character, then feeds it the gait and the action each frame, as in [roblox-animator.luau](../examples/snippets/roblox-animator.luau):
+
+```luau
+local animator = Animator.create({
+	host = host,
+	gaits = { idle = "clip-idle", run = "clip-run" },
+	actions = { swing = "clip-swing" },
+})
+local timing: MotionAction.Timing = { anticipation = 0.25, contact = 0.125, recovery = 0.5 }
+local marks: MotionAction.Marks = { contact = 0.5, recovery = 0.75, ending = 1.25 }
+animator.locomotion("idle")
+animator.locomotion("run")
+local at, speed = MotionAction.position(timing, elapsed, marks)
+local playing = animator.action("swing", MotionAction.phase(timing, elapsed, elapsed), at, speed)
+animator.dispose()
+```
+
+### State shape
+
+An `Animator` holds the loaded track per clip in load order, the clips that failed to load, the names already reported, the gait requested and its track, and the playing action's id, track, phase, speed and last position.
+
+Types and configuration are exported from [src/roblox/animator.luau](../src/roblox/animator.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [animator](../src/roblox/animator.luau) | `create`, `locomotion`, `action`, `stopAll`, `dispose`, `loaded` | `Phase`, `Host`, `Config`, `Animator` |
+
+Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
+
+### Required host operations
+
+`Host` supplies `load` (clip to track, or nil when it cannot load), `play` and `stop` (track and fade seconds), `setSpeed`, `setTime`, `length` (seconds, or zero while unknown) and `destroy`. A Roblox client binds them thinly over one `Animator` instance; this engine fragment is not run by the snippet check:
+
+```luau
+local host = {
+	load = function(clip: Animation)
+		local loaded, track = pcall(animator.LoadAnimation, animator, clip)
+		return if loaded then track else nil
+	end,
+	play = function(track: AnimationTrack, fade: number)
+		track:Play(fade)
+	end,
+	stop = function(track: AnimationTrack, fade: number)
+		track:Stop(fade)
+	end,
+	setSpeed = function(track: AnimationTrack, speed: number)
+		track:AdjustSpeed(speed)
+	end,
+	setTime = function(track: AnimationTrack, seconds: number)
+		track.TimePosition = seconds
+	end,
+	length = function(track: AnimationTrack)
+		return track.Length
+	end,
+	destroy = function(track: AnimationTrack)
+		track:Destroy()
+	end,
+}
+```
+
+The game supplies the clips, which gait and action to show, looping and priority on its own clips, and the moment to dispose, such as when the character is removed.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/roblox/animator.verify.luau --name "cross-fades from the previous gait track to the new one once and reuses loaded tracks"
+```
+
+The [executable specification](../src/roblox/animator.verify.luau) supplies complete configured inputs, fake host
+operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
+
+This example exercises: cross-fades from the previous gait track to the new one once and reuses loaded tracks.
+
+### Invariants
+
+- Only the supplied host operations touch tracks; the adapter names no clip, rig or asset.
+- Each clip is loaded at most once, and a failed load is never retried.
+- An unchanged gait makes no host call, and a gait change stops one track and plays one track.
+- A missing clip or failed load never raises and is reported once per name.
+- An action that ends or is refused is stopped once, and one that is refused before it plays is never loaded.
+- `dispose` destroys every loaded track exactly once, and no host call follows it.
+
 ## roblox-bank
 
 Admit authenticated personal-bank transfers and commit them with a durable profile receipt.
 Import [roblox/bank](../src/roblox/bank.luau), call `configure(config)`, then `create(dependencies)`,
 or `hub(dependencies)` for a per-viewer banker panel over the same host.
+
+Configure the bank with your vault rules and profile commit, create it over your session, position and banker lookups, then admit transfer requests, as in [roblox-bank.luau](../examples/snippets/roblox-bank.luau):
+
+```luau
+local host = Bank.configure(config)
+local bank = assert(host.create(dependencies))
+local saved = bank.intent(player, deposit("request-1", "copper_ore"))
+assert(saved.ok and saved.outcome == "committed" and assert(saved.bank).items.copper_ore == 1)
+local replayed = bank.intent(player, deposit("request-1", "copper_ore"))
+assert(replayed.ok and replayed.outcome == "replayed" and store.value.inventory.copper_ore == 2)
+local forged = bank.intent({ UserId = 1 }, deposit("request-2", "copper_ore"))
+assert(not forged.ok and forged.reason == "actor_or_rate_invalid")
+local bound = bank.intent(player, deposit("request-3", "soulbound_key"))
+assert(not bound.ok and bound.reason == "item_bound")
+```
 
 ### State shape
 
@@ -2044,6 +3236,26 @@ Project configured follow-camera dynamics and obstruction response.
 
 The default angles stay well away from the attacker-to-foe line. In melee the foe stands within a body length or two of the attacker, so a camera within about 15 degrees of that line looks almost straight past the attacker's shoulder and the attacker's own body covers the foe. Swinging 30 to 75 degrees off the line separates the two bodies on screen while keeping both facing the camera; the near-reverse fallback only applies when every preferred angle is obstructed.
 
+Create the camera from your tuning, pick the first encounter yaw whose fit distance is clear and step the zoom spring and field of view, as in [roblox-camera.luau](../examples/snippets/roblox-camera.luau):
+
+```luau
+local camera = Camera.create(tuning)
+local distance = Camera.fitDistance(subjects, 16 / 9, 70, 0.8)
+local pose = Camera.chooseFit(
+	{ 15 },
+	Camera.encounterYaws(1),
+	function(pitch: number, yaw: number): (Pose, number, number)
+		return { pitch = pitch, yaw = yaw }, clearanceAt(pitch, yaw), distance
+	end
+)
+assert(pose ~= nil and pose.yaw == -45)
+local zoom = camera.newSpring(12)
+zoom = camera.springStep(zoom, camera.obstructedDistance(12, 6.5), 10, 1 / 60)
+assert(zoom.position < 12 and zoom.position > 6)
+local fov = camera.fovTarget(camera.sprintWiden(24, 16, false))
+assert(fov > 70 and fov <= 78)
+```
+
 ### State shape
 
 `Spring` holds position/velocity; `Obstruction` holds smoothing state.
@@ -2086,6 +3298,18 @@ Stage a leased character's arrival into a host's profile, session, actor, body a
 then unwind those owners safely on failure or departure. Import
 [roblox/character-admission](../src/roblox/character-admission.luau) and call `start(config, dependencies)`.
 The result is a started runtime or a structured setup refusal. Profiles remain opaque generic values.
+
+Start admission with your profile projection config and native owner ports; players already present are admitted in stage order and unwound in reverse on cleanup, as in [roblox-character-admission.luau](../examples/snippets/roblox-character-admission.luau):
+
+```luau
+local runtime = Admission.start(config, dependencies)
+assert(runtime.phase == "character_admission_started")
+assert(runtime.isAdmitted(subject))
+local departure = assert(runtime.previewDeparture(subject))
+assert(departure.characterId == "character-1" and departure.fence == 1)
+assert(runtime.cleanup(subject) and not runtime.isAdmitted(subject))
+assert(runtime.dispose())
+```
 
 ### State shape
 
@@ -2155,6 +3379,26 @@ with the identity policy, the configured account aggregate (`identity.account.cr
 catalog of the choices you offer. The family is generic over the account extension and the selection you present,
 so adopter fields on the account survive every creation write and your client receives your own selection shape.
 
+Create the family from your policy, account aggregate and catalog, bind its repository to your stores and submit a creation through the authority, as in [roblox-character-creation.luau](../examples/snippets/roblox-character-creation.luau):
+
+```luau
+local family = Creation.create({ policy = Accounts.policy, account = Accounts.accounts, catalog = Accounts.catalog })
+local repository = assert(family.repository({
+	accounts = stores,
+	names = stores,
+	leases = stores,
+	accountKeyFor = world.accountKey,
+	nameKeyFor = world.nameKey,
+	leaseKeyFor = world.leaseKey,
+}))
+local authority =
+	assert(family.authority({ repository = repository, now = now, identity = identity, approveName = approve }))
+local created = authority.submit(101, request(" Example One "))
+assert(created.ok and created.selection.name == "Example One" and created.selection.characterId == "character.1")
+local taken = authority.submit(102, request("example one"))
+assert(not taken.ok and taken.error == "name_taken")
+```
+
 ### State shape
 
 The account owns the roster, the committed profiles and receipts and the single live creation transaction. The
@@ -2222,6 +3466,24 @@ store kernel (`identity.character-lease-store.create`) and the lease duration. T
 account extension and your profile shape, and its `binding(...)` supplies the `character` and `fence` ports that
 [character admission](#roblox-character-admission) consumes, so the runtime admits your profiles unchanged.
 
+Create the family from your account aggregate, seed hooks and lease store, bind it to one atomic store and admit a committed character under its lease, as in [roblox-character-profile-admission.luau](../examples/snippets/roblox-character-profile-admission.luau):
+
+```luau
+local family = ProfileAdmission.create({ account = accounts, seed = seeding, leases = leases, leaseSeconds = 180 })
+local binding = family.binding({
+	loadAccount = loadAccount,
+	store = world.scene.store,
+	leaseKey = Accounts.leaseKey,
+	profiles = Accounts.profiles,
+	liveHolder = Accounts.liveHolder,
+	clock = clock,
+})
+local admitted = binding.admit(request)
+assert(admitted.ok and assert(admitted.profile).name == "Example One")
+assert(binding.admit(rival).reason == "lease_held")
+assert(binding.release(101, "character.a", "session.1", "acquire.1", assert(admitted.lease).revision).ok)
+```
+
 ### State shape
 
 The family keeps no state. Each admission reads the account (or uses one the caller already holds), the character
@@ -2288,6 +3550,25 @@ identity policy, the configured account aggregate (`identity.account.create(poli
 lease record and store kernels and the retirement planner. The family is generic over the account extension, so
 adopter fields on the account survive deletion and restore unchanged.
 
+Create the family from your policy, account aggregate, lease kernels and retirement planner, then delete a character through the authority and list it as restorable, as in [roblox-character-deletion.luau](../examples/snippets/roblox-character-deletion.luau):
+
+```luau
+local family = Deletion.create({
+	policy = Accounts.policy,
+	account = Accounts.accounts,
+	lease = Accounts.leaseRecord,
+	leases = Accounts.leases,
+	retirement = retirement,
+})
+local ledger = assert(family.persistence(records))
+local authority =
+	assert(family.authority({ repository = repository, persistence = ledger, now = clock, identity = mint }))
+local deleted = authority.submit(101, { characterId = "character.a" })
+assert(deleted.ok and deleted.deletion.name == "Example One")
+local recent = authority.recentlyDeleted(101)
+assert(recent.ok and #recent.entries == 1 and recent.entries[1].characterId == "character.a")
+```
+
 ### State shape
 
 The account owns the roster, profiles, receipts and the single live deletion transaction. Each user has one
@@ -2349,6 +3630,19 @@ handle, your account aggregate and your teleport options. It composes the famili
 [character profile admission](#roblox-character-profile-admission) for `admission.admit`, and
 [identity routing](#identity) for the route and its refusals. Your game keeps the wire format, the creation catalog,
 the destination catalog, reservations and every name the player reads.
+
+Start the lobby over your ports, open a visit for an arriving player and answer their roster projection through the served channel, as in [roblox-roster-lobby.luau](../examples/snippets/roblox-roster-lobby.luau):
+
+```luau
+local lobby = Lobby.start(portsFor(policy))
+assert(lobby.phase == "started" and lobby.stop ~= nil)
+assert(added)(player)
+local answer = assert(Value.raw(assert(project)(true, player, { requestId = "request-1" })))
+assert(answer.kind == "projected" and marks[player] == "awaiting_selection")
+local projection = assert(Value.raw(answer.detail))
+assert(projection.revision == Result.unwrap(world.repository.loadAccount(101)).revision)
+assert(lobby.stop() == "released")
+```
 
 ### State shape
 
@@ -2425,6 +3719,23 @@ kernels, your profile admission, creation and deletion factories, and the roster
 operations, so your game writes only its wire format, catalogs, destinations, channels and telemetry. The assembly
 is generic over the account extension, the creation selection and your profile shape.
 
+Assemble the lobby persistence from your repository, stores, lease kernels and creation, deletion and admission factories, then create a character and admit it under its lease, as in [roblox-roster-lobby-assembly.luau](../examples/snippets/roblox-roster-lobby-assembly.luau):
+
+```luau
+local lobby = assert(Assembly.assemble(config))
+local created = lobby.submit(101, choice)
+assert(created.ok and created.selection.characterId == "character:guid-1")
+local characterId = created.selection.characterId
+local admitted = lobby.admission.admit({
+	userId = 101,
+	characterId = characterId,
+	sessionId = "session-1",
+	acquisitionId = "acquire-1",
+	account = assert(lobby.accounts.load(101).value),
+})
+assert(admitted.ok and assert(admitted.lease).acquisitionId == "acquire-1")
+```
+
 ### State shape
 
 The assembly keeps no state of its own. Character leases live under `keys.lease(characterId)` and the tombstone
@@ -2490,6 +3801,26 @@ where and why. Your game supplies the admission rules, the readiness and project
 and the native moves. The journey is generic over the member record, the seat row, the readiness, the projection,
 the per-run extension, the acceptance and the accepted member.
 
+Create the ledger over your run core, build the journey from your ports and admit the party its leader brings, as in [roblox-party-run.luau](../examples/snippets/roblox-party-run.luau):
+
+```luau
+local ledger = assert(PartyRun.ledger({
+	core = core,
+	package = package,
+	recoveryWindowSec = package.recoveryWindowSec,
+	instanced = true,
+	admit = admitRequest,
+	identity = identity,
+	memberId = memberId,
+	substitute = substitute,
+}))
+local journey = assert(PartyRun.journey(ports(ledger, host)))
+local started = journey.start(host.leader)
+assert(started.ok and started.state.leaderId == "character-1")
+local again = journey.start(2)
+assert(not again.ok and again.reason == "run_already_active")
+```
+
 ### State shape
 
 The ledger holds, per run id, the frozen acceptance and the current run state, and per request id the accepted
@@ -2553,6 +3884,18 @@ transitions and the reserved-server claim records beneath it.
 
 Bind admitted users to native channels and check platform privacy.
 
+Pass your chat-permission query, channel seating and privacy lookups to the chat helpers, which bound the retries and report each refusal, as in [roblox-chat.luau](../examples/snippets/roblox-chat.luau):
+
+```luau
+local permission = Chat.permission(canChat, waitFor, false, 7, 3, 0.5)
+assert(permission == "allowed")
+local refusals = Chat.seat(channels, 7, nameOf, addUser)
+assert(#refusals == 1 and refusals[1] == "trade:chat_off_or_absent")
+assert(Chat.directAllowed(canWhisper, 7, 8) and not Chat.directAllowed(canWhisper, 7, 9))
+local removed = Chat.removeForeign(children, nameOf, isChannel, keep, destroy)
+assert(#removed == 1 and removed[1] == "legacy")
+```
+
 ### State shape
 
 The adapter returns permission/refusal results and lists of removed/refused channels; native channel ownership stays with the game.
@@ -2591,6 +3934,21 @@ One failed channel does not stop other seats. Unavailable privacy queries remain
 ## roblox-consumables
 
 Coordinate durable item consumption before recovery dispatch.
+
+Create the service over your consumable rules, snapshot, profile-commit and begin/cancel operations; the item is spent durably before recovery starts, as in [roblox-consumables.luau](../examples/snippets/roblox-consumables.luau):
+
+```luau
+local consumables = Host.create(dependencies)
+local started, outcome = consumables.use("player-1", "food", 1)
+assert(started and outcome == "rest_started" and bag.food == 1)
+local replayed, stale = consumables.use("player-1", "food", 1)
+assert(not replayed and stale == "stale_use" and bag.food == 1)
+local status = consumables.status("player-1")
+assert(status.cue == "resting" and status.hpRemaining == 20)
+moving = true
+consumables.enforce("player-1")
+assert(cancelled == 1)
+```
 
 ### State shape
 
@@ -2631,6 +3989,20 @@ No recovery starts before consumption commits. Uncertain writes retain identity.
 
 Share animation-track watchers and confirm stamped contacts once.
 
+Create the contact watcher over your stamp, track and marker operations, then present a contact once when the admitted marker fires for its stamp, as in [roblox-contact-markers.luau](../examples/snippets/roblox-contact-markers.luau):
+
+```luau
+local contacts = Markers.create(host)
+local release = contacts.watch("actor-a")
+assert(started)("swing")
+local cancel = contacts.onContact("actor-a", "strike", 1, function()
+	table.insert(landed, "strike@1")
+end, true)
+assert(contacts.confirmed("actor-a", "strike", 1) and #landed == 0)
+markers.swing()
+assert(#landed == 1 and landed[1] == "strike@1")
+```
+
 ### State shape
 
 Per-character watches retain track stamps, waiter identity and release callbacks.
@@ -2669,6 +4041,22 @@ Old tracks cannot confirm a new action. A contact presents once per stamp. The l
 ## roblox-conversation-camera
 
 Own conversation framing while allowing temporary obstruction and player override.
+
+Create the conversation camera over your spring operations and tuning, frame the speaker in the space the card leaves free and release ownership on a player camera gesture, as in [roblox-conversation-camera.luau](../examples/snippets/roblox-conversation-camera.luau):
+
+```luau
+local conversation = Conversation.create(springs, tuning)
+local state = conversation.new()
+local region = assert(conversation.space(safe, card))
+local views = conversation.views(speaker, listener, safe.width, safe.height, 70, region)
+local view = assert(conversation.choose(views, clear))
+state = conversation.step(state, "speaker-1", true, false, 1 / 60)
+assert(state.key == "speaker-1" and state.blend.position > 0 and not state.released)
+if conversation.cameraGesture("MouseWheel", 0, 0, false, false) then
+	state = conversation.step(state, "speaker-1", true, true, 1 / 60)
+end
+assert(state.released and state.blend.position == 0)
+```
 
 ### State shape
 
@@ -2709,6 +4097,24 @@ Temporary obstruction allows reacquisition. Manual override releases ownership u
 
 Admit cue voices with retrigger, family caps and ducking.
 
+Create the mixer over your cue catalog and clock, then admit cues against their interval and family voice budget and read the bed gain, as in [roblox-cue-mixer.luau](../examples/snippets/roblox-cue-mixer.luau):
+
+```luau
+local mixer = Mixer.new({
+	specFor = function(cueId: string): Mixer.MixSpec?
+		return specs[cueId]
+	end,
+	duck = function(): Mixer.DuckSpec
+		return duck
+	end,
+}, clock)
+assert(mixer:admit("hit") and not mixer:admit("hit"))
+assert(mixer:admit("thud") and not mixer:admit("thud"))
+assert(mixer:activeVoices("impact") == 2 and mixer:duckGain() == 0.5)
+mixer:setVoiceActive(true)
+assert(mixer:duckGain() == 0.25)
+```
+
 ### State shape
 
 `Mixer` retains cue deadlines and active voices by family; `MixSpec`/`DuckSpec` carry policy.
@@ -2747,6 +4153,26 @@ Unknown cues refuse admission. Retrigger/cap admission is deterministic. Only co
 ## roblox-cue-playback
 
 Play admitted cue identities and drive bounded frame effects.
+
+Build the cue player from your voice mount, scheduler, admission gate and catalog, then play a cue at a place or at the listener, as in [roblox-cue-playback.luau](../examples/snippets/roblox-cue-playback.luau):
+
+```luau
+local play = Playback.make({
+	mountVoice = mountVoice,
+	play = function(voice: Voice)
+		voice.played = true
+	end,
+	schedule = function(seconds: number, callback: () -> ())
+		table.insert(timers, { seconds = seconds, callback = callback })
+	end,
+	home = "listener",
+	admit = admit,
+	catalog = catalog,
+	tailSec = 0.5,
+})
+assert(play("hit", "anvil") and play("hit"))
+assert(not play("unlisted"))
+```
 
 ### State shape
 
@@ -2788,6 +4214,19 @@ Animation begins at zero and clamps progress. Even if the host delivers the fina
 ## roblox-data-store
 
 Retry injected operations with bounded exponential delay and jitter.
+
+Open a named hash map on demand, scan a bounded number of pages for the first key and retry a write under your backoff policy, as in [roblox-data-store.luau](../examples/snippets/roblox-data-store.luau):
+
+```luau
+local open = DataStore.hashMaps(resolve)
+local leases = open("leases")
+assert(leases.name == "leases")
+local key = DataStore.firstKey(5, first, advance)
+assert(key == "receipt-9")
+local retry = DataStore.retryPolicy({ attempts = 4, baseDelay = 0.5, maxDelay = 8 })
+local ok, result = retry.run(write, sleep, jitter)
+assert(ok and result == "saved")
+```
 
 ### State shape
 
@@ -2832,6 +4271,20 @@ Attempts are bounded. The final committed result is returned. Delays respect con
 
 Serialize equipment application per owner across yielding work.
 
+Create the apply queue over your spawn, liveness and apply operations; a newer request for the same player fences off the one still in flight, as in [roblox-equipment-queue.luau](../examples/snippets/roblox-equipment-queue.luau):
+
+```luau
+local queue = Queue.create({ spawn = spawn, active = active, current = current, perform = perform, warn = warn })
+queue.request("player-1", "body-a")
+queue.request("player-1", "body-b")
+assert(queue.running("player-1") and queue.generation("player-1") == 2)
+
+resume()
+assert(#fences == 1 and fences[1] == false and #applied == 0)
+resume()
+assert(#fences == 2 and fences[2] == true and applied[1] == "body-b")
+```
+
 ### State shape
 
 `Queue<P,C>` retains latest pending body and per-owner generation.
@@ -2870,6 +4323,25 @@ Pending requests coalesce. Generations fence stale completion. Invalidate/forget
 ## roblox-equipment-rig
 
 Scope construction attempts, join meshes and settle equipment slots.
+
+Bind the ownership lifetime and the bounded mesh cache to your host operations, roll back a refused attempt and settle a batch of slots, as in [roblox-equipment-rig.luau](../examples/snippets/roblox-equipment-rig.luau):
+
+```luau
+local lifetime = Rig.lifetime(ownership, adopt, report)
+local meshes = Rig.meshCache(cache, 2)
+local mesh = lifetime.attempt(function(): string?
+	return meshes.resolve("head", step, clock)
+end)
+assert(mesh == "mesh:head" and not meshes.isInFlight("head"))
+local refused = lifetime.attempt(function(): string?
+	assert(ownership.current()).resources = 3
+	return nil
+end)
+assert(refused == nil and owners[2].resources == 0)
+local applied, failures = Rig.applyBatch(batchHost, state, { "head", "back" }, {}, {}, {}, retiredOwners, retiredPieces)
+assert(#applied == 1 and failures[1].reason == "slot_locked")
+lifetime.disposeLoose()
+```
 
 ### State shape
 
@@ -2912,6 +4384,26 @@ Settle authoritative profile inventory against a shared guild bank with durable 
 Import [roblox/guild-bank](../src/roblox/guild-bank.luau), configure profile/ledger projections
 and limits, then call `mount(dependencies)`. Call `bankLedger(core, dependencies)` to bind each
 guild's bank to one atomic store.
+
+Bind the shared bank to one atomic store, configure the host with your profile projections and mount it over your profile and membership ports, as in [roblox-guild-bank.luau](../examples/snippets/roblox-guild-bank.luau):
+
+```luau
+local bank = assert(GuildBank.bankLedger(bankRules, { store = scene.store, keyFor = keyFor, clock = clock }))
+local guildBank = assert(GuildBank.configure(config).mount({
+	bank = bank,
+	materials = { { id = "copper_ore", label = "Copper ore" } },
+	profileFor = profileFor,
+	membershipFor = membershipFor,
+	clock = clock,
+	newOpId = newOpId,
+}))
+local deposited = guildBank.deposit(1, "copper_ore", 6)
+assert(deposited.ok and profiles[1].inventory.copper_ore == 2)
+local withdrawn = guildBank.withdraw(2, "copper_ore", 3)
+assert(withdrawn.ok and profiles[2].inventory.copper_ore == 3)
+local over = guildBank.withdraw(2, "copper_ore", 3)
+assert(not over.ok and over.reason == "withdrawal_limit")
+```
 
 ### State shape
 
@@ -2971,6 +4463,18 @@ Import [roblox/hit-pause](../src/roblox/hit-pause.luau). It is presentation only
 `create(host, durations?)` returns a `Pause`. `hit(class, bodies)` sets every playing track of each body to speed zero, remembering its previous speed, and returns the freeze length for `class`. Defaults are `DEFAULT_DURATIONS`: `light` 0.05 s, `heavy` 0.095 s and `finisher` 0.13 s; pass `Durations` to replace them. A track that is already frozen is not frozen again; its release time becomes the later of the pending and new release times. Each frame after a freeze, tracks whose release time has passed get their remembered speed back in the order they were frozen, but only if the track is still playing. The frame connection starts with the first freeze and disconnects when nothing is held. `release()` restores every held track at once and disconnects, for teardown. `held()` counts held tracks. `classify(heavy, finisher)` maps hit facts to a `HitClass`; `finisher` wins over `heavy`.
 
 `flasher(host, style?)` returns a function that flashes a target and reports whether it did. A target that already shows a flash is skipped. Otherwise the host mounts a fill in `style.color` (default white) at starting fill transparency `style.fill` (default 0.4), fades it to fully transparent over `style.seconds` (default 0.09 s), and disposes it `style.linger` (default 0.02 s) after the fade. Defaults are `DEFAULT_FLASH`. A mount that returns no handle is disposed at once.
+
+Create the pause and the flasher over your animation-track and highlight operations, freeze both bodies on a confirmed hit and let the frame step restore them, as in [roblox-hit-pause.luau](../examples/snippets/roblox-hit-pause.luau):
+
+```luau
+local pause = HitPause.create(host, { light = 0.05, heavy = 0.1, finisher = 0.2 })
+local flash = HitPause.flasher(flashHost, { fill = 0.5, seconds = 0.1, linger = 0.05 })
+local held = pause.hit(HitPause.classify(true, false), { "actor-a", "actor-b" })
+assert(held == 0.1 and pause.held() == 2 and swing.speed == 0 and recoil.speed == 0)
+assert(flash("actor-b") and not flash("actor-b"))
+advance(0.1)
+assert(pause.held() == 0 and swing.speed == 1.5 and recoil.speed == 1)
+```
 
 ### State shape
 
@@ -3042,6 +4546,19 @@ This example exercises: merges overlapping freezes by extending the release with
 
 Project configured keyboard/gamepad bindings, labels and chords.
 
+Create the binding table from your action list, display labels and chord modifier, then match raw input and read device labels, as in [roblox-input-bindings.luau](../examples/snippets/roblox-input-bindings.luau):
+
+```luau
+local bindings = Bindings.create(actions, labels, "ButtonL1")
+assert(bindings.keyboardLabel("close") == "Esc" and bindings.gamepadLabel("mount") == "LB+X")
+assert(bindings.matches("jump", "ButtonA") and not bindings.matches("mount", "ButtonX"))
+assert(bindings.matchesCode("mount", keys.G, keys))
+assert(not bindings.matchesInput("mount", keys.ButtonX, keys, held))
+heldChord = true
+assert(bindings.matchesInput("mount", keys.ButtonX, keys, held))
+assert(#bindings.forContext("world") == 2)
+```
+
 ### State shape
 
 `Action<C>` rows describe identity, context, keys, chord and touch affordance; the returned binding table indexes them.
@@ -3077,6 +4594,18 @@ Chorded gamepad actions require the held modifier. Keyboard admission is indepen
 ## roblox-input-contexts
 
 Resolve native readiness against one deadline and adopt server templates.
+
+Mount your planned server contexts through the surface operations, bind lookup to your instance operations and wait for an authored context and its actions under one deadline, as in [roblox-input-contexts.luau](../examples/snippets/roblox-input-contexts.luau):
+
+```luau
+local mounted = Contexts.mount(plan, surfaces, phases)
+assert(mounted.phase == "ready" and #mounted.names == 2)
+local input = Contexts.create(host)
+local context = input.context(root, { "World" }, { "Jump" }, 5)
+assert(context == world)
+local action = input.action(context, "Jump")
+assert(action == jump)
+```
 
 ### State shape
 
@@ -3117,6 +4646,25 @@ Readiness shares a deadline across the path. Wrong-class/missing actions refuse.
 
 Coordinate device reach, action coverage and rollback-safe sessions.
 
+Create the profiles with your phase names and start a session over your bind, thumbstick, dispatch and intent operations, as in [roblox-input-profile.luau](../examples/snippets/roblox-input-profile.luau):
+
+```luau
+local input = Profiles.create(profiles, { mounted = "mounted", refused = "refused" })
+assert(input.parity(input.profile("travel")) and #input.reach(input.profile("travel"), "touch") == 3)
+local session = input.start({
+	profile = "travel",
+	owns = { "move", "select", "confirm" },
+	bind = bind,
+	thumbstick = thumbstick,
+	dispatch = dispatch,
+	intent = intent,
+})
+assert(session.phase == "mounted" and session.press and session.move and session.stop)
+assert(session.press("confirm", "gamepad") and session.move({ x = 0, y = 1 }, "keyboard"))
+assert(not session.press("dodge", "keyboard"))
+session.stop()
+```
+
 ### State shape
 
 `Profile` lists actions and affordances; `Session` owns admitted bindings until stop.
@@ -3156,6 +4704,20 @@ Partial mounts roll back. Coverage is exclusive. Input after stop is ignored and
 
 Bind inventory reads, item mutation and receipt-backed reward bundles to an authoritative profile owner.
 Import [roblox/inventory](../src/roblox/inventory.luau) and construct it with `create(config)`.
+
+Create the service over your profile owner's configuration, then mutate items and commit one receipt-backed reward bundle, as in [roblox-inventory.luau](../examples/snippets/roblox-inventory.luau):
+
+```luau
+local inventory = Inventory.create(config)
+assert(inventory.addItem(1, "ore", 3))
+assert(inventory.getCount(peek, 1, "ore") == 5)
+assert(inventory.removeItem(1, "ore", 1))
+assert(not inventory.addItem(1, "key", 1))
+local reward = { { id = "bar", count = 2 } }
+assert(inventory.commitRewardTransaction(1, "reward-1", reward, 50, 7))
+assert(not inventory.commitRewardTransaction(1, "reward-1", reward, 50, 7))
+assert(inventory.hasItem(peek, 1, "bar", 2))
+```
 
 ### State shape
 
@@ -3201,6 +4763,26 @@ malformed rewards and receipt replay. See the [API reference](api.md) for exact 
 Coordinate durable lease acquisition, record hydration, takeover fencing and payload saves over opaque
 record schemas. Import [roblox/leased-record-session](../src/roblox/leased-record-session.luau) and
 call `configure(config)`. It composes the configured lease store, profile-session rules and record store.
+
+Configure the coordinator with your lease, session and record rules, acquire the lease and hydrate the record, then save a payload under that lease, as in [roblox-leased-record-session.luau](../examples/snippets/roblox-leased-record-session.luau):
+
+```luau
+local coordinator = LeasedRecords.configure({
+	leaseRecord = leases,
+	leaseStore = leaseStore,
+	session = session,
+	records = records,
+	copyRecord = copyRecord,
+	withPayload = withPayload,
+	characterId = characterId,
+	leaseSeconds = 20,
+	dirtyReason = "payload",
+})
+local opened = coordinator.acquireAndHydrate(dependencies, "hall", "character-1", "session-1", "attempt-1")
+assert(opened.ok and opened.zoneSnapshot.value.coin == 0)
+local saved = coordinator.savePayload(dependencies, opened.session, opened.lease, opened.zoneSnapshot, 9)
+assert(saved.ok and saved.zoneSnapshot.value.coin == 9)
+```
 
 ### State shape
 
@@ -3259,6 +4841,22 @@ partition-family and retirement bindings; these fixtures do not certify native s
 Coordinate receipt-backed mail delivery between authoritative profiles and an envelope store.
 Import [roblox/mail](../src/roblox/mail.luau), call `configure(config)`, then `create(dependencies)`.
 Call `inbox` to bind envelopes and per-player indexes to one store, and `hub` for a per-viewer mailbox panel.
+
+Configure the mail host with your mailbox rules and profile projections, create it over your envelope store and session ports, then send and claim one attachment exactly once, as in [roblox-mail.luau](../examples/snippets/roblox-mail.luau):
+
+```luau
+local mail = assert(Mail.configure(config).create(dependencies))
+local sent = mail.send(1, {
+	requestId = "gift",
+	recipientId = 2,
+	recipientCharacterId = "character-2",
+	attachments = { coin = 5, items = { { itemId = "ore", count = 2 } } },
+})
+assert(sent.ok and profiles[1].coin == 15 and profiles[1].bag.ore == 1)
+local claimed = mail.claim(2, "1:gift")
+assert(claimed.ok and profiles[2].coin == 15 and profiles[2].bag.ore == 2)
+assert(not mail.claim(2, "1:gift").ok)
+```
 
 ### State shape
 
@@ -3343,11 +4941,108 @@ hides mail for another character on the same account, and holds the index cap an
 - A claimed envelope never returns or expires, and a returned envelope never delivers.
 - A panel lists and acts only for the viewer's current character and session.
 
+## roblox-map
+
+Bind the map renderer and viewport to mounted markers, pan, player and waypoint through host operations.
+
+### State shape
+
+The adapter owns the renderer's update state, the last pan, player point, waypoint view and visibility it sent,
+and one entry per mounted marker keyed by zone and point of interest. `Sample<K>` is the renderer input without
+`previousUpdateState`. `MarkerRow` is `zoneId`, `poiId` and the projected `x`, `y`; `WaypointView` adds
+`edgeClamped`; `ScreenPoint` is `x`, `y`. `Waypoint` is one tracked world point in a zone.
+
+Types and configuration are exported from [src/roblox/map.luau](../src/roblox/map.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [map](../src/roblox/map.luau) | `arrived`, `clear`, `create`, `dispose`, `get`, `mounted`, `sample`, `set`, `tracked`, `updateState`, `waypoint` | `ScreenPoint`, `MarkerRow`, `WaypointView`, `Host`, `Sample`, `Config`, `WorldPoint`, `Waypoint` |
+
+`create({ compose, host })` takes the `compose` of a configured [map renderer](api.md#map). `sample(input)`
+composes with the adapter's own update state and returns `true`, or `false, "sample_refused"` when the renderer
+rejects the input and `false, "disposed"` after disposal; a refusal changes nothing. A composed sample sends
+`setVisible` when the surface's enabled state changes and, when the update policy produced a viewport, diffs it
+against what is mounted: `setPan`, `setPlayer` and `setWaypoint` only when their values change, `mountMarker`
+for a new marker, one `moveMarker` for a marker whose projection changed, one `unmountMarker` for a marker that
+left the viewport. `mounted()` counts markers holding a handle. `updateState()` returns a copy of the policy state.
+
+`waypoint({ radius, normalize })` tracks one world waypoint. `set(zoneId, point)` replaces it and refuses
+`zone_invalid` or `position_invalid`; `clear()` reports whether one was set; `get()` returns it;
+`tracked(zoneId)` returns the renderer's `trackedWaypoint` for that zone through `normalize`, or nil in another
+zone; `arrived(zoneId, point)` is true within `radius` of it in the same zone, edge inclusive.
+
+The fragment mounts one sample with a tracked waypoint, from [roblox-map.luau](../examples/snippets/roblox-map.luau):
+
+```luau
+local map = MapAdapter.create({ compose = renderer.compose, host = host })
+waypoint.set("hall", { x = 50, z = 62.5 })
+local mounted = map.sample({
+	preferredInput = "touch",
+	sample = { atSeconds = 1, player = { u = 0.5, v = 0.5 }, markerRevision = 0 },
+	zoneId = "hall",
+	markerRows = records,
+	exploredMap = { hall = { gate = true, well = true } },
+	imageScale = 2,
+	trackedWaypoint = waypoint.tracked("hall"),
+})
+```
+
+Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
+
+### Required host operations
+
+Supply `mountMarker(row) -> handle?`, `moveMarker(handle, row)`, `unmountMarker(handle)`, `setPan(pan)`,
+`setPlayer(point)`, `setWaypoint(view?)` and `setVisible(boolean)`. Coordinates are normalized to the map
+window; the host scales them to its frames. A handle is whatever the host mounts. Returning nil from
+`mountMarker` reports a failed mount. The waypoint helper takes `normalize(zoneId, worldPoint)`, usually the
+[map coordinates](api.md#map) projection over the zone's bounds.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/roblox/map.verify.luau --name "moves a changed marker once, unmounts a removed one once and mounts an added one"
+```
+
+The [executable specification](../src/roblox/map.verify.luau) supplies complete configured inputs, fake host
+operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
+
+This example exercises: moves a changed marker once, unmounts a removed one once and mounts an added one.
+
+### Invariants
+
+A quiet sample and a due sample that changes nothing make no host call. An unchanged marker costs nothing, a
+moved one costs one move, a removed one is unmounted once. A failed mount is not retried until its row changes
+or it leaves and returns. A disabled surface is hidden once and keeps its markers. `dispose` unmounts every
+marker, clears the waypoint and hides the surface once; later samples are refused without a host call.
+
 ## roblox-market-profile-wallet
 
 Project a market wallet from an authoritative profile and apply paired writes as deltas.
 Import [roblox/market-profile-wallet](../src/roblox/market-profile-wallet.luau), call
 `configure(config)`, then `create(dependencies)`.
+
+Configure the wallet host with your profile projections, create one wallet over the profile owner's read, update and save operations and apply a paired read and write, as in [roblox-market-profile-wallet.luau](../examples/snippets/roblox-market-profile-wallet.luau):
+
+```luau
+local wallets = MarketWallet.configure(config)
+local wallet = assert(wallets.create({
+	userId = 1,
+	materials = { "ore" },
+	maxItemCount = 10,
+	maxInventoryEntries = 2,
+	readProfile = readProfile,
+	updateProfile = updateProfile,
+	saveProfile = saveProfile,
+}))
+local base = assert(wallet.read())
+local bought = rules.npcTrade(base, "buy", "ore", 1, 5)
+assert(bought.ok and wallet.write(bought.state))
+assert(host.profile.coin == 95 and host.profile.bag.ore == 4)
+```
 
 ### State shape
 
@@ -3391,6 +5086,21 @@ Coordinate an authoritative wallet with a shared order book without assuming cro
 Import [roblox/market-settlement](../src/roblox/market-settlement.luau) and call
 `configure(config).create(dependencies)`. Call `bookLedger(core, dependencies)` to bind the order
 book's `BookService` to one atomic store.
+
+Configure settlement with your wallet transitions, bind the order book to an atomic store with bookLedger and settle one listing, purchase and claim between two wallets, as in [roblox-market-settlement.luau](../examples/snippets/roblox-market-settlement.luau):
+
+```luau
+local settlement = Settlement.configure({ wallet = wallet, receiptsFor = book.receiptsFor, healRetentionSec = 500 })
+local ledger = assert(Settlement.bookLedger(book, { store = store, keyFor = keyFor, clock = clock }))
+local seller = assert(settlement.create({ book = ledger, wallet = walletFor(1), clock = clock, newOpId = newOpId }))
+local buyer = assert(settlement.create({ book = ledger, wallet = walletFor(2), clock = clock, newOpId = newOpId }))
+local listed = seller.consign("north", "ore", 2, 5)
+assert(listed.ok and not listed.pending and host.accounts[1].goods.ore == 3)
+local bought = buyer.buy("north", "ore", 2, 5)
+assert(bought.ok and host.accounts[2].coin == 90)
+assert(buyer.claimAll("north", "ore").ok and host.accounts[2].goods.ore == 2)
+assert(seller.claimAll("north", "ore").ok and host.accounts[1].coin > 100)
+```
 
 ### State shape
 
@@ -3447,6 +5157,25 @@ races buyers and cancels, and audits that no coin or unit appears or vanishes.
 Coordinate market admission, catalog limits, cached book projections, merchant trades and item search.
 Import [roblox/market](../src/roblox/market.luau), call `configure(config)`, then `mount(dependencies)`.
 
+Bind the order book to your atomic store, configure the host and mount it over your catalog, wallets and admission policy, then list, buy and trade with the merchant, as in [roblox-market.luau](../examples/snippets/roblox-market.luau):
+
+```luau
+local ledger = assert(Settlement.bookLedger(book, { store = store, keyFor = keyFor, clock = clock }))
+local market = assert(Market.configure(config).mount({
+	book = ledger,
+	catalog = catalog,
+	walletFor = walletFor,
+	realmFor = realmFor,
+	clock = clock,
+	newOpId = newOpId,
+	tradingAllowed = tradingAllowed,
+}))
+assert(market.list(1, "ore", 2, 5).ok)
+assert(market.join(2).ok and market.buy(2, "ore", 2, 5).ok)
+assert(market.projection(2).materials[1].held == 2)
+assert(market.npcSell(1, "ore", 1).ok and host.accounts[1].coin == 101)
+```
+
 ### State shape
 
 `Catalog` describes material identities, labels, merchant prices and operation/search limits.
@@ -3494,6 +5223,20 @@ listings, holds sellers to the cross-book cap and audits conservation after each
 
 Publish and receive typed notices over injected messaging.
 
+Bind one topic to your messaging host and decoder, subscribe, publish and release the subscription, as in [roblox-messaging.luau](../examples/snippets/roblox-messaging.luau):
+
+```luau
+local rooms = Messaging.bind(host, "rooms", decode)
+local release = assert(rooms.subscribe(function(notice: Notice)
+	table.insert(received, notice.room)
+end))
+rooms.publish({ room = "hall" })
+assert(#received == 1 and received[1] == "hall")
+release()
+rooms.publish({ room = "vault" })
+assert(#received == 1)
+```
+
 ### State shape
 
 `Host` carries publication/subscription/decode capabilities; bind returns scoped lifetime operations.
@@ -3535,6 +5278,22 @@ Unavailable publication is observable. Malformed notices do not dispatch. Cleanu
 
 Validate authoritative movement against body epochs, ordering and speed bounds.
 
+Start the authority over your remote, step, player and snapshot ports, admit a player, and let a step acknowledge committed movement and revoke an impossible displacement, as in [roblox-movement-intake.luau](../examples/snippets/roblox-movement-intake.luau):
+
+```luau
+local authority = MovementIntake.start(dependencies)
+assert(authority.phase == "movement_authority_started")
+assert(authority.admitPlayer(player))
+host.receive(true, player, { sequence = 1, epoch = 1, intent = { x = 1, z = 0 } })
+body.x = 2
+host.step()
+local ack = host.acks[#host.acks]
+assert(ack.epoch == 1 and ack.sequence == 1 and ack.acceptedCount == 1)
+assert(host.applied.x == 1 and host.snapshots[#host.snapshots].x == 2)
+body.x = 600
+host.step()
+```
+
 ### State shape
 
 `State` retains epoch/sequence, baseline and motion budget; `Observation` and `Ack` carry host readback.
@@ -3573,6 +5332,21 @@ Displacement/sustained-speed violations revoke authority. A stale body or epoch 
 ## roblox-movement-sender
 
 Send client movement through an epoch handshake and acknowledgment ledger.
+
+Start the sender over your remote, heartbeat, input action and camera ports, activate the current body and let acknowledged epochs ride on the held movement it sends, as in [roblox-movement-sender.luau](../examples/snippets/roblox-movement-sender.luau):
+
+```luau
+local sender = MovementSender.start(dependencies)
+assert(sender.phase == "movement_sender_started")
+assert(sender.activate(body) and host.enabled)
+local handshake = host.sent[1]
+host.acknowledge({ epoch = 7, sequence = handshake.sequence, intent = handshake.intent, acceptedCount = 1 })
+assert(host.action({ x = 1, y = 0 }))
+local held = host.sent[#host.sent]
+assert(held.epoch == 7 and held.intent.x == 1 and held.intent.z == 0)
+assert(sender.revoke(body) and not host.enabled)
+local stopped = host.sent[#host.sent]
+```
 
 ### State shape
 
@@ -3613,6 +5387,24 @@ Placement invalidation clears held movement. Acknowledgments reclaim only admitt
 ## roblox-nameplates
 
 Decide how overhead name plates look, fade, size and share the screen, and cache the costly sight checks behind them.
+
+Build the plate model from your tones, lay out one plate, fade it by distance and admit it to the screen through the sight cache, as in [roblox-nameplates.luau](../examples/snippets/roblox-nameplates.luau):
+
+```luau
+local model = Nameplates.model({
+	tones = {
+		npc = { widthPx = 160, heightPx = 52, nameTextSizePx = 20, minimumTextHeightPx = 16, maxDistance = 40 },
+	},
+	healthBar = { heightPx = 14, gapPx = 3, textSizePx = 12, levelWidthPx = 36 },
+})
+local sights = Nameplates.sightCache(0.25)
+local meta = assert(model.meta("Ann", "npc", 3, "Smith"))
+local layout = model.layoutFor(meta, 390)
+local view = model.viewForDistance(meta.tone, 38)
+local sight = sights.read("actor-a", true, 0, probe)
+local shown =
+	Nameplates.admitsToScreen({ visibleAtDistance = view.visible, occluded = sight.occluded, focused = false })
+```
 
 ### State shape
 
@@ -3656,6 +5448,22 @@ Each plate's sight is measured at most once per refresh interval, and recomputat
 
 Project bounded planar movement and repair externally displaced bodies.
 
+Create the movement and projection helpers from your tuning, step a body toward its target inside its leash and plan the transform to apply, as in [roblox-npc-motion.luau](../examples/snippets/roblox-npc-motion.luau):
+
+```luau
+local movement = Motion.movement(1e-6)
+local projection = Motion.projection({ epsilon = 1e-4, facingEpsilon = 0.01, minimumDt = 0.001 })
+local step = movement.moveToward(home, target, 2.5)
+assert(step.x == 1.5 and step.y == 7 and step.z == 2)
+assert(movement.insideLeash(home, 5, step))
+local pose, changes = projection.plan(nil, observed, step, target, 0.1)
+assert(changes.transform and pose.planarSpeed == 25)
+local _, settled = projection.plan(pose, { position = pose.position, facing = pose.facing }, step, target, 0.1)
+assert(not settled.transform)
+local _, displaced = projection.plan(pose, observed, step, target, 0.1)
+assert(displaced.transform)
+```
+
 ### State shape
 
 `Point`/`Planar` describe geometry; `Projection` and `Changes` compare cached and observed transforms.
@@ -3694,6 +5502,26 @@ Steps cannot overshoot. Elevation is preserved. Leash edges are inclusive and di
 ## roblox-party
 
 Apply immutable party membership through an atomic store.
+
+Configure the party host with your membership rules and schema, mount it over your atomic store port and open, invite and read one party, as in [roblox-party.luau](../examples/snippets/roblox-party.luau):
+
+```luau
+local host = Party.party({ core = core, schemaVersion = 2, maxText = 128 })
+local mounted = host.mount({ store = store, keyForParty = keyForParty, readMembership = readMembership })
+local parties = assert(mounted.service, mounted.reason)
+local opened = parties.open({ partyId = "party-1", realmId = "realm", founderId = "player-1", at = 0 })
+assert(opened.ok and not opened.replayed)
+local invited = parties.invite({
+	partyId = "party-1",
+	accountId = "player-2",
+	invitedBy = "player-1",
+	targetRealmId = "realm",
+	at = 1,
+})
+assert(invited.ok and writes == 2)
+local read = parties.read("party-1")
+assert(read.ok and read.found and writes == 2)
+```
 
 ### State shape
 
@@ -3740,6 +5568,22 @@ Known absence comes from a successful fresh read; a speculative callback cannot 
 
 Coordinate profession requests with authoritative world/profile commits.
 
+Create the profession host over your profile, world and commit operations, route a decoded request into it and step it on your clock, as in [roblox-professions.luau](../examples/snippets/roblox-professions.luau):
+
+```luau
+local professions = Professions.new(deps, policy)
+local intent = assert(Professions.decodeIntent("craft", "recipe", nil))
+professions.handle(1, intent.action, intent.arg, intent.extra)
+host.at = 1
+professions.step()
+local crafted = host.results[#host.results]
+assert(crafted.ok and crafted.action == "craft" and crafted.recipeId == "recipe")
+assert(host.profile.inventory.bar == 1 and host.profile.inventory.ore == 2)
+professions.handle(1, "skin", nil, nil)
+local refused = host.results[#host.results]
+assert(not refused.ok and refused.reason == "no_corpse")
+```
+
 ### State shape
 
 `ProfilePort`, `World` and typed payloads describe observed inputs and durable effects.
@@ -3778,6 +5622,21 @@ Durable consumption precedes success. Interrupted sessions cannot grant. Replaye
 ## roblox-profile-sessions
 
 Own lease admission, coalesced saves, renewal and bounded close.
+
+Create the session owner over your clock, scheduler and lease-guarded write, admit a leased profile, save it now or on request and unload it, as in [roblox-profile-sessions.luau](../examples/snippets/roblox-profile-sessions.luau):
+
+```luau
+local sessions = Sessions.new(owner, dependencies)
+sessions.admit("profile-1", 10, profile, onReleased)
+local saved = sessions.save("profile-1")
+assert(saved.ok and host.writes == 1)
+host.profile = { coin = 5 }
+assert(sessions.requestSave("profile-1"))
+clock.advance(0)
+assert(host.writes == 2)
+local closed = sessions.unload("profile-1")
+assert(closed.ok and host.released and not sessions.isAdmitted("profile-1"))
+```
 
 ### State shape
 
@@ -3879,9 +5738,47 @@ capture the previous profile before installation, rather than reconstructing it 
 
 Run `lute run tools/gate.luau --only specs --file src/roblox/profile-transaction.verify.luau`.
 
+Create the coordinator over your session port, live profile authority and durable readback, then commit one guarded change and read its outcome, as in [roblox-profile-transaction.luau](../examples/snippets/roblox-profile-transaction.luau):
+
+```luau
+local transactions = Transaction.new({
+	sessions = sessions,
+	keyFor = keyFor,
+	live = live,
+	replace = replace,
+	readback = readback,
+	copy = copy,
+	equal = equal,
+	verify = equal,
+})
+local paid = transactions.commit("profile-1", spend(4))
+assert(paid.outcome == "committed" and host.stored.balance == 6)
+local refused = transactions.commit("profile-1", spend(50))
+assert(refused.outcome == "rejected" and refused.reason == "cannot_afford")
+```
+
 ## roblox-profile-transfer
 
 Read and settle profiles under exact session identity and per-key exclusion.
+
+Read the profile for the caller's current session, exclude concurrent work on its key and settle one write under strict session identity, as in [roblox-profile-transfer.luau](../examples/snippets/roblox-profile-transfer.luau):
+
+```luau
+local function spend(userId: number, amount: number): Transfer.Result
+	local current, identity = Transfer.profileFor(reader, contextFor, userId)
+	if current == nil or identity == nil then
+		return unavailable
+	end
+	return Transfer.exclusive(busy, identity.key, contended, function(): Transfer.Result
+		return Transfer.settle(contextFor, userId, identity, true, function(): Transfer.Result
+			current.coin -= amount
+			return { ok = true, outcome = "committed" }
+		end)
+	end)
+end
+local paid = spend(7, 4)
+assert(paid.ok and paid.outcome == "committed" and profile.coin == 6)
+```
 
 ### State shape
 
@@ -3929,6 +5826,26 @@ Coordinate journal hydration, dirty admission, coalesced saves, lease renewal an
 Import [roblox/quest-durability](../src/roblox/quest-durability.luau), call `configure(config)`,
 then `new(dependencies)`. Session snapshots remain generic; a typed projection exposes only existence,
 revision and encoded quest progress to the coordinator.
+
+Configure journal and lease rules, your session ports and cadence, create the coordinator over your store and scheduling, then attach a character before accepting progress, as in [roblox-quest-durability.luau](../examples/snippets/roblox-quest-durability.luau):
+
+```luau
+local durability = QuestDurability.configure({
+	journal = journal,
+	copyLease = lease.copy,
+	renew = leaseStore.renew,
+	release = leaseStore.release,
+	session = session,
+	snapshot = view,
+	leaseSeconds = 20,
+	renewSeconds = 5,
+	retrySeconds = 1,
+	defaultSaveDelay = 2,
+	maxConsecutiveSaveFailures = 2,
+	fenceLossReasons = { lease_stale = true, lease_lost = true, lease_expired = true, lease_not_owned = true },
+}).new(ports)
+local attached = durability.attach("hall", "character-1", "session-1", "acquisition-1")
+```
 
 ### State shape
 
@@ -4055,9 +5972,46 @@ dispatch is unchanged.
 Run
 `lute run tools/gate.luau --only specs --file src/roblox/remote-admission.verify.luau`.
 
+Serve a channel through aggregate admission with a narrower handler lane and a per-refusal hook, then forget a departed sender, as in [roblox-remote-admission.luau](../examples/snippets/roblox-remote-admission.luau):
+
+```luau
+local function move(player: Player, args: Payload.Arguments)
+	table.insert(host.moves, player.userId .. ":" .. tostring(args[1]))
+end
+local release = admission.serve("move", "move", move, {
+	lane = { capacity = 2, refillPerSec = 1 },
+	refused = function(player: Player, reason: string)
+		table.insert(host.refusals, player.userId .. ":" .. reason)
+	end,
+})
+for _ = 1, 3 do
+	host.fire.move(first, "north")
+end
+local passed = admission.receive("move", second, "south")
+local malformed = admission.receive("move", second, "south", "extra")
+admission.forget(tostring(first.userId))
+```
+
 ## roblox-remote-events
 
 Share one dispatcher per channel and release native handlers safely.
+
+Build one transport over your registry and native connect, serve two handlers on one channel and release one while the shared connection stays, as in [roblox-remote-events.luau](../examples/snippets/roblox-remote-events.luau):
+
+```luau
+local transport = RemoteEvents.transport({
+	register = register,
+	served = served,
+	connect = connect,
+	receive = receive,
+	own = own,
+})
+local releaseGreet = transport.serve("hello", "hello", greet, nil)
+local releaseCount = transport.serve("hello", "hello", count, nil)
+host.fire.hello("player-1", "wave")
+releaseGreet()
+host.fire.hello("player-2", "wave", "again")
+```
 
 ### State shape
 
@@ -4097,6 +6051,20 @@ Partial release retains a shared dispatcher. The last handler disconnects it. Re
 ## roblox-screen-labels
 
 Admit anchored labels around reserved screen rectangles.
+
+Configure the label policy once, then place each frame's projected plates against your HUD reserves, top bar floor and viewport, as in [roblox-screen-labels.luau](../examples/snippets/roblox-screen-labels.luau):
+
+```luau
+local labels = Labels.create({ maximum = 2, farDistance = 40, farCount = 1, focusPriority = 2, defaultPriority = 0 })
+local plates: { Labels.ScreenPlate } = {
+	{ id = "actor-a", distanceStuds = 10, rect = Labels.rect(100, 100, 120, 30) },
+	{ id = "actor-b", distanceStuds = 12, rect = Labels.rect(150, 110, 120, 30) },
+	{ id = "actor-c", distanceStuds = 60, rect = Labels.rect(40, 520, 120, 30) },
+	{ id = "actor-d", distanceStuds = 90, rect = Labels.rect(500, 200, 120, 30), priority = 2 },
+}
+local placed = labels.placementForScreen(plates, reserves, 36, viewport)
+local shift = Labels.horizontalAvoidance(plates[2].rect, plates[1].rect, 8)
+```
 
 ### State shape
 
@@ -4140,6 +6108,25 @@ Import [roblox/social-fellowship](../src/roblox/social-fellowship.luau) and conf
 home/group policies, TTLs, refresh interval, identifiers and fallback labels. `create` takes dependencies,
 a shared social host, member-name lookup, event-id source and notification callback.
 
+Configure home slots, group admission and lifetimes, bind the fellowship host with your records, names and event ids, then create a fellowship and admit a member, as in [roblox-social-fellowship.luau](../examples/snippets/roblox-social-fellowship.luau):
+
+```luau
+local fellowships = Fellowships.configure({
+	slots = homes.slots,
+	slotFor = homes.slotFor,
+	admit = group.admit,
+	visibleRoster = group.visibleRoster,
+	inviteTtlSec = 300,
+	stewardAbsenceSec = 2592000,
+	seenRefreshSec = 60,
+	fellowshipId = prefixed,
+	memberFallback = fallbackName,
+}).create(deps, SocialHost.fellowships(records), nameFor, eventId, notify)
+local created = fellowships.createFellowship(1, "group_a")
+local invited = fellowships.fellowshipInvite(1, 2)
+local joined = fellowships.answerFellowshipInvite(2, true)
+```
+
 ### State shape
 
 Durable fellowship and membership shapes come from `core/social/fellowship` and `roblox/social-records`.
@@ -4181,6 +6168,23 @@ durable seats, bank-role projection, privacy refusals, invitation expiry and con
 Coordinate a multi-founder charter and an idempotent profile fee across durable social records.
 Import [roblox/social-formation](../src/roblox/social-formation.luau), configure home/privacy policy,
 founder count, fee display and fallback label, then `create` it with the shared social host and ports.
+
+Configure founders and the fee, bind the fellowship host and your fee port, then take a charter from start through consent to completion, as in [roblox-social-formation.luau](../examples/snippets/roblox-social-formation.luau):
+
+```luau
+local formations = Formations.configure({
+	slotFor = homes.slotFor,
+	admit = group.admit,
+	requiredFounders = 2,
+	fee = 7,
+	proposerFallback = "player",
+}).create(deps, SocialHost.fellowships(records), nameFor, eventId, notify)
+local poor = formations.start(2, "group_a")
+local started = formations.start(1, "group_a")
+local invited = formations.invite(1, 2)
+local consented = formations.answer(2, "consent")
+local completed = formations.complete(1)
+```
 
 ### State shape
 
@@ -4224,6 +6228,22 @@ retry can create a fresh charter. Uncertain refunds or pointer-clear failures ke
 
 Coordinate actor exclusion, social caches and membership settlement.
 
+Wrap the record service in a fellowship host, then found under actor exclusion, read the cached membership and settle it, as in [roblox-social-host.luau](../examples/snippets/roblox-social-host.luau):
+
+```luau
+local host = SocialHost.fellowships(records)
+local founded = host.serially(1, function()
+	return host.claimThenCommit(1, "f1", function()
+		return records.found(charter)
+	end)
+end)
+local membership = host.membershipOf(1, false)
+local held = host.claimThenCommit(1, "f2", function()
+	return records.found(charter)
+end)
+local settled = host.settleUnlessBusy(1)
+```
+
 ### State shape
 
 `Membership`, `Response` and `Host` bind observed record and per-actor ownership.
@@ -4265,6 +6285,25 @@ Coordinate preset inbox delivery and projections without accepting arbitrary mes
 Import [roblox/social-notes](../src/roblox/social-notes.luau), configure phrase parsing,
 expiry projection, label and send interval, then call `create` with inbox and recipient ports.
 
+Configure phrase decoding and the send interval, bind your inbox, catalog, filter and recipient sources, then send and project a note, as in [roblox-social-notes.luau](../examples/snippets/roblox-social-notes.luau):
+
+```luau
+local notes = SocialNotes.configure({
+	phrases = function(_catalog: unknown): { Notes.Phrase }?
+		return catalog
+	end,
+	live = function(stored: { Notes.Note }, _now: number): { Notes.Note }
+		return stored
+	end,
+	presetLabel = "Set phrases",
+	sendIntervalSec = 3,
+}).create(deps, fellowshipOf, nearby, nameFor)
+local sent = notes.send(1, 2, "greeting")
+local hurried = notes.send(1, 2, "greeting")
+local loaded = notes.refresh(2)
+local view = notes.projection(2)
+```
+
 ### State shape
 
 Durable inbox records own note identities, authors, phrase identities, read status and receipt history.
@@ -4299,6 +6338,22 @@ coordination with neutral phrases, a three-second throttle and a fifty-second li
 ## roblox-social-panel
 
 Turn the social families' client projections into one pure list of panel rows with ready-built server intents.
+
+Build the panel rows from the published projections, your local state, host callbacks and content, then activate a row to send its ready-built intent, as in [roblox-social-panel.luau](../examples/snippets/roblox-social-panel.luau):
+
+```luau
+local rows = Panel.rows({
+	projection = projection,
+	state = state,
+	host = host,
+	content = content,
+})
+local refusal = find(rows, "Refusal").text
+local invite = assert(find(rows, "Invite_9").activated)
+local remove = assert(find(rows, "Remove_2").activated)
+invite()
+remove()
+```
 
 ### State shape
 
@@ -4349,6 +6404,26 @@ Each service exposes its bounded projection refusal history through `service.pro
 Compose durable membership with invitation tracking, projections, reconnect/succession and rally admission.
 Import [roblox/social-party](../src/roblox/social-party.luau), call `configure(config)`, then
 `create(dependencies, partyPort)`.
+
+Configure invitation lifetimes, projection bounds and party ids, bind the mounted party service with your membership projection and lookups, then invite and accept, as in [roblox-social-party.luau](../examples/snippets/roblox-social-party.luau):
+
+```luau
+local social = SocialParty.configure({
+	lootMode = "round_robin",
+	rally = rally.project,
+	inviteTtlSec = 10,
+	leaderTransferTtlSec = 5,
+	maxProjectionRefusals = 8,
+	maxDisplayName = 16,
+	maxCandidates = 2,
+	partyId = newPartyId,
+	memberFallback = fallbackName,
+	inviterFallback = "player",
+	reportProjectionRefusal = reportRefusal,
+}).create(deps, parties)
+local invited = social.partyInvite(1, 2)
+local accepted = social.partyAccept(2)
+```
 
 ### State shape
 
@@ -4401,6 +6476,25 @@ membership projection, pending-route cleanup, leadership succession, bounded ref
 
 Coordinate ordered durable records, ledgers, inboxes and indexes.
 
+Create the record service over your store, key functions, clock and configured social rules, then claim, found and confirm a fellowship, as in [roblox-social-records.luau](../examples/snippets/roblox-social-records.luau):
+
+```luau
+local records = assert(Records.create({
+	store = store,
+	keyFor = fellowshipKey,
+	memberKeyFor = memberKey,
+	clock = clock,
+	fellowship = fellowship,
+	formation = formation,
+	warband = { project = warband.read, found = warband.found, transition = warband.transition },
+}))
+local claimed = records.claimMembership(1, "f1")
+local founded = records.found(charter)
+local confirmed = records.confirmMembership(1, "f1")
+local duplicate = records.found(charter)
+local missing = records.read("f2")
+```
+
 ### State shape
 
 Typed store outcomes feed fellowship/formation/warband ports, settled ledgers, keyed records and bounded indexes.
@@ -4448,6 +6542,26 @@ Coordinate several intact parties through durable membership records, invitation
 Import [roblox/social-warband](../src/roblox/social-warband.luau), configure the rule projections,
 limits, request lifetime, rally location, identifiers and display fallback, then call `create(dependencies)`.
 
+Configure unit and command rules and the rally zone, bind records, party readback and consent checks, then found a warband and invite another party, as in [roblox-social-warband.luau](../examples/snippets/roblox-social-warband.luau):
+
+```luau
+local warbands = SocialWarband.configure({
+	unitOf = core.unitOf,
+	command = core.command,
+	maxParties = 20,
+	requestTtlSec = 30,
+	rallyZone = "zone_a",
+	warbandId = function(partyId: string, _now: number, sequence: number): string
+		return partyId .. ":band:" .. sequence
+	end,
+	memberFallback = fallbackName,
+}).create(deps)
+local founded = warbands.act(1, "found", 0, warbands.project(1, true).revision, "objective_a", "zone_a")
+local invited = warbands.act(1, "invite", 3, warbands.project(1, true).revision, "objective_a", "zone_a")
+local denied = warbands.act(2, "order:Regroup", 0, warbands.project(2, true).revision, "objective_a", "zone_a")
+local view = warbands.project(1, true)
+```
+
 ### State shape
 
 Durable records own warband units, command, invitations, revisions and per-party membership claims.
@@ -4486,6 +6600,23 @@ Coordinate platform-owned direct-chat channels and session projections.
 Import [roblox/social-whispers](../src/roblox/social-whispers.luau), configure a symmetric pair
 name and display fallback, then call `create` with realm, channel-open/close and name ports.
 
+Configure pair naming, bind your direct-channel operations and realm lookup, then open, list and close whispers, as in [roblox-social-whispers.luau](../examples/snippets/roblox-social-whispers.luau):
+
+```luau
+local whispers = Whispers.configure({
+	pairName = function(first: number, second: number): string
+		return math.min(first, second) .. ":" .. math.max(first, second)
+	end,
+	memberFallback = function(userId: number): string
+		return "player-" .. userId
+	end,
+}).create({ openWhisper = openChannel, closeWhisper = closeChannel, realmFor = realmFor }, nameFor)
+local opened = whispers.open(1, 2)
+local absent = whispers.open(1, 3)
+local listed = whispers.projection(2)
+local affected = whispers.close(1)
+```
+
 ### State shape
 
 The coordinator holds symmetric per-subject channel views and a per-pair pending flag. It stores no
@@ -4519,6 +6650,21 @@ symmetric views/disposal and a realm change during the asynchronous host operati
 ## roblox-target-selection
 
 Cycle ordered candidates, select pointer hits and release distant targets.
+
+Bind your screen point type, resolve a tap to the nearest candidate, step the ranked cycle and release a target held out of range, as in [roblox-target-selection.luau](../examples/snippets/roblox-target-selection.luau):
+
+```luau
+local projected = Selection.create(function(point: Point): (number, number)
+	return point.x, point.y
+end)
+local tapped = projected.tapSelection(nil, { x = 124, y = 104 }, candidates, 24)
+local missed = projected.pickNearestToTap({ x = 400, y = 400 }, candidates, 24)
+local first = assert(Selection.nextInCycle(nil, tapped, 0, 3, "actor-a,actor-b", ranked))
+local second = assert(Selection.nextInCycle(first.cycle, first.id, 1, 3, "actor-a,actor-b", ranked))
+local release = Selection.release(40, 2)
+local held = release.observe(55, 10)
+local dropped = release.observe(nil, 12)
+```
 
 ### State shape
 
@@ -4570,6 +6716,17 @@ Exact hits win. Equal distances use lexical identities. In-range observations re
 
 Convert touch displacement into dead-zone movement and a bounded knob.
 
+Create a pad from your radius, dead zone and touch zone, anchor it at the first touch and read the movement vector from each drag, as in [roblox-thumbstick.luau](../examples/snippets/roblox-thumbstick.luau):
+
+```luau
+local pad = Thumbstick.create({ radiusPx = 50, deadZone = 0.2, zoneWidth = 0.4, zoneHeight = 0.5 })
+local stick = pad.anchorAt(touch)
+local resting = pad.drag(stick, { x = 125, y = 400 })
+local pushed = pad.drag(stick, { x = 120, y = 300 })
+local half = pad.drag(stick, { x = 150, y = 400 })
+local released = pad.release()
+```
+
 ### State shape
 
 `Stick = { anchor, knob, vector }`; each `Vec2` is `{ x, y }`.
@@ -4607,6 +6764,22 @@ Dead-zone input yields zero. Movement magnitude and knob displacement clamp at t
 Coordinate a durable, revisioned two-profile exchange over injected profile and receipt stores.
 Import [roblox/trade](../src/roblox/trade.luau), call `configure(config)`, then `create(dependencies)`.
 Call `mount` to serve the intent remote, or `hub` for a per-viewer trade panel over the same service.
+
+Create the trade service from your configured exchange policy and host ports, then open an exchange, place a revisioned offer and watch a stale request refuse, as in [roblox-trade.luau](../examples/snippets/roblox-trade.luau):
+
+```luau
+local trade = assert(Trade.configure(policy).create(deps))
+local opened = trade.intent(first, { kind = "open", targetUserId = 2 })
+local tradeId = assert(opened.tradeId)
+local offered = trade.intent(first, {
+	kind = "offer",
+	tradeId = tradeId,
+	revision = 0,
+	offer = { coin = 5, items = { { itemId = "copper_ore", count = 2 } } },
+})
+local stale = trade.intent(second, { kind = "lock", tradeId = tradeId, revision = 0 })
+local current = assert(trade.stateFor(2))
+```
 
 ### State shape
 
@@ -4682,6 +6855,20 @@ revision, revive a cancelled exchange or deliver into another character on the s
 
 Find clear, grounded arrival/entrance positions through injected geometry.
 
+Search outward from a destination with your candidate, clearance, floor and commit operations until one frame is clear and on safe ground, as in [roblox-travel-placement.luau](../examples/snippets/roblox-travel-placement.luau):
+
+```luau
+local placed = Travel.place({
+	count = 2,
+	candidate = frameAt,
+	clear = clear,
+	ground = ground,
+	floor = floorUnder,
+	safe = level,
+	commit = commit,
+})
+```
+
 ### State shape
 
 `PlacementHost`/`EntranceHost` describe candidates and floor evidence; operations return a frame or nil.
@@ -4720,11 +6907,156 @@ The host supplies a practical nonnegative whole `count`; `2 * count + 1` must fi
 range. Both searches capture that count before observations. Invalid counts return nil without
 calling geometry or commit ports; exhausted searches return nil without committing a destination.
 
+## roblox-world-prompts
+
+Choose which nearby interactable an actor can use right now and bind the input that triggers it.
+
+### State shape
+
+A `Prompt` is one registered interactable: `id`, a `position` getter returning plain `Point` numbers (or nil while
+it has no place), an inclusive `range`, an optional `facing` cone in radians, `priority` (default 0), an optional
+`enabled` predicate, optional `holdSeconds`, a `label` key and `onTrigger`. `Actor` is a position and a look
+direction. `View` is what the host presents for the winner: `id`, `label`, the bound `action` and `holdSeconds`.
+The adapter holds the registered prompts, one winner, one optional hold and the pressed flag.
+
+Types and configuration are exported from [src/roblox/world-prompts.luau](../src/roblox/world-prompts.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [world-prompts](../src/roblox/world-prompts.luau) | `create`, `dispose`, `facing`, `holding`, `reach`, `register`, `release`, `trigger`, `update`, `winner` | `Point`, `Actor`, `Prompt`, `View`, `HoldPhase`, `Host`, `Config`, `Outcome` |
+
+`create({ action, margin, host })` binds `action` once and returns the adapter. `register(prompt)` returns its
+unregister. `update()` reads the actor, keeps every enabled prompt that is placed, within `range` and inside its
+`facing` cone, and picks one winner: highest `priority`, then nearest, then lowest `id`. The current winner keeps
+its place against an equal-priority rival until that rival is nearer by more than `margin`; a higher priority
+always takes over. `trigger()` returns `"triggered"` after calling the winner's `onTrigger`, or `"holding"` when
+the winner has `holdSeconds`; it refuses with `no_winner`, `already_pressed` or `disposed`. A hold completes in
+the first `update()` at or after its seconds and is cancelled by `release()`, by the winner changing or leaving,
+or by its unregister. One press fires at most once; `release()` arms the next press. The bound input calls
+`trigger()` on press and `release()` on release.
+
+`reach(actor, prompt, tolerance)` is the pure range check: true when the distance is at most
+`prompt.range + tolerance`, false for negative or non-finite numbers. `facing(actor, target, maxAngle)` is the
+cone check. The client adapter only proposes: the server re-validates every interaction request with `reach`
+(and its own rules) against positions it owns before it changes anything.
+
+The fragment binds one prompt to a host and triggers it, from [roblox-world-prompts.luau](../examples/snippets/roblox-world-prompts.luau):
+
+```luau
+local prompts = Prompts.create({ action = "interact", margin = 1, host = host })
+local unregister = prompts.register({
+	id = "crate",
+	position = function(): Prompts.Point?
+		return { x = 4, y = 0, z = 0 }
+	end,
+	range = 6,
+	facing = math.rad(60),
+	label = "open_crate",
+	onTrigger = function(id: string)
+		table.insert(opened, id)
+	end,
+})
+local winner = prompts.update()
+local outcome = prompts.trigger()
+```
+
+Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
+
+### Required host operations
+
+Supply `actor()` (position and look direction, or nil while there is no body), a monotonic `clock()`,
+`show(promptId, view)`, `hide(promptId)` and `bind(action, callback) -> unbind`, where the callback receives
+true on press and false on release. Optional `hold(promptId, phase)` reports `started`, `completed` and
+`cancelled` for progress feedback. Call `update()` from the frame step or a slower cadence the game chooses.
+
+A game can back the host with its input contexts, with custom UI, or with engine prompts.
+`promptFor`, `textFor` and `character` below are the game's.
+This ProximityPrompt-backed host is an engine illustration and is not run by the snippet check:
+
+```luau
+local ProximityPromptService = game:GetService("ProximityPromptService")
+
+local host = {
+	actor = function()
+		local root = character.PrimaryPart
+		if root == nil then
+			return nil
+		end
+		local at, look = root.Position, root.CFrame.LookVector
+		return { position = { x = at.X, y = at.Y, z = at.Z }, look = { x = look.X, y = look.Y, z = look.Z } }
+	end,
+	clock = os.clock,
+	show = function(promptId, view)
+		local prompt = promptFor(promptId)
+		prompt.ActionText = textFor(view.label)
+		prompt.HoldDuration = 0
+		prompt.Enabled = true
+	end,
+	hide = function(promptId)
+		promptFor(promptId).Enabled = false
+	end,
+	bind = function(_action, callback)
+		local pressed = ProximityPromptService.PromptTriggered:Connect(function()
+			callback(true)
+		end)
+		local released = ProximityPromptService.PromptTriggerEnded:Connect(function()
+			callback(false)
+		end)
+		return function()
+			pressed:Disconnect()
+			released:Disconnect()
+		end
+	end,
+}
+```
+
+Each instance starts disabled with a generous `MaxActivationDistance`, so the adapter alone decides range,
+facing and hold time and the engine shows one prompt at a time.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/roblox/world-prompts.verify.luau --name "keeps the winner inside the hysteresis margin and yields beyond it or to priority"
+```
+
+The [executable specification](../src/roblox/world-prompts.verify.luau) supplies complete configured inputs, fake host
+operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
+
+This example exercises: keeps the winner inside the hysteresis margin and yields beyond it or to priority.
+
+### Invariants
+
+At most one prompt is shown. `show` and `hide` run once per winner change, never per update. The range edge is
+inclusive. Equal candidates resolve by id whatever the registration order. A press fires at most once and never
+without a winner. A cancelled hold never fires. `dispose` hides the winner, cancels the hold, unbinds once and
+is idempotent; nothing reaches the host afterwards. The adapter never decides authority.
+
 ## route-admission
 
 Validate route policy, decide outgoing handoffs and admit destination arrivals using pure rules.
 Import [identity/routing](../src/core/identity/routing.luau) or `Identity.routing`, then call `create`.
 The game supplies realm labels, identifier validators, text limits and fallback refusal policy.
+
+Create the routing rules, give every reason id a refusal row, project the policy and decide a handoff before admitting its arrival, as in [route-admission.luau](../examples/snippets/route-admission.luau):
+
+```luau
+local routing = Identity.routing.create(config)
+for _, id in routing.REASON_IDS do
+	table.insert(refusals, { id = id, recoverable = true, retryable = true, holdsAtDoor = true, line = id })
+end
+local policy = assert(routing.projectPolicy(content))
+local decision = routing.decide(policy, request(11))
+local route = assert(decision.route)
+assert(decision.outcome == "routed" and route.destinationPlaceId == 303 and route.deadlineAtUnix == 15)
+local late = routing.decide(policy, request(16))
+assert(late.outcome == "refused" and assert(late.refusal).reason == "target_missed")
+assert(routing.accept(policy, arrival).outcome == "accepted")
+assert(routing.boundPlaceIds(policy)[1] == 303)
+```
 
 ### State shape
 
@@ -4781,6 +7113,20 @@ projection, routing, exact deadlines, session fencing, refused resolutions, arri
 ## social
 
 Coordinate parties, fellowships, warbands, formation, shared banks, allies, notes and chronicles.
+
+Configure party membership, open a party, invite and admit a second account and refuse an invite past capacity, as in [social.luau](../examples/snippets/social.luau):
+
+```luau
+local membership = Social.membership.membership(settings)
+local opened = assert(membership.open({ partyId = "party-1", realmId = "north", founderId = "player-1", at = 0 }))
+local invite =
+	{ accountId = "player-2", invitedBy = "player-1", targetRealmId = "north", targetGrouped = false, at = 1 }
+local invited = assert(membership.invite(opened.state, invite))
+local joined = assert(membership.accept(invited.state, { accountId = "player-2", accepterGrouped = false, at = 2 }))
+assert(#joined.state.members == 2 and joined.state.leaderId == "player-1")
+local full, fullReason = membership.invite(joined.state, outsider)
+assert(full == nil and fullReason == "party_full")
+```
 
 ### State shape
 
@@ -4881,6 +7227,26 @@ effects add into a total, the total passes the level-tier caps into effective st
 effective stats. One configuration then feeds the server's damage rules and the client's character sheet, so the
 two never disagree.
 
+Build the rules once from your stat names, slot rule and coefficients, then read a worn character's sheet, a derived value and mitigated damage, as in [stats.luau](../examples/snippets/stats.luau):
+
+```luau
+local sheets = Stats.sheet.rules({
+	keys = { "armor", "might", "vigor" },
+	slotAccepts = function(slot: string, category: string): boolean
+		return slots[slot] == category
+	end,
+	tier = { levels = 10, soft = { might = 20 }, overSoft = 0.5 },
+	health = { base = 50, perLevel = 10, stat = "vigor" },
+	armor = { stat = "armor", constant = 100 },
+	values = { attack = { terms = { { stat = "might" } } } },
+})
+local sheet = sheets.forSubject({ level = 3, equipment = { head = "cap", hand = "blade" } }, resolve)
+assert(sheet.total.might == 26 and sheet.effective.might == 23)
+assert(sheet.maxHealth == 72 and sheet.mitigation == 0.5)
+assert(sheets.value("attack", sheet.effective) == 23)
+assert(sheets.mitigate(40, sheet.effective.armor) == 20)
+```
+
 ### State shape
 
 `SheetConfig` lists the stat `keys` and a `slotAccepts(slot, category)` rule for which item categories count in which
@@ -4979,6 +7345,21 @@ Takeover requires exceeding the threshold. Ties use actor identity. Taunts excee
 
 Settle mutually confirmed, revisioned offers and retain recovery receipts.
 
+Configure the exchange limits, record one side's offer and settle only after both players lock and confirm the same revision, as in [trade.luau](../examples/snippets/trade.luau):
+
+```luau
+local exchange = Trade.exchange.exchange(limits)
+local opened = assert(exchange.empty("trade-1", 11, 20))
+local parcel = { coin = 5, items = { { itemId = "copper_ore", count = 2 } } }
+local state = assert(exchange.step(opened, 11, { kind = "offer", revision = 0, offer = parcel }))
+for _, kind in { "lock", "confirm" } do
+	state = assert(exchange.step(state, 11, { kind = kind, revision = 1 }))
+	state = assert(exchange.step(state, 20, { kind = kind, revision = 1 }))
+end
+local settled = assert(exchange.settled(state))
+assert(settled.phase == "settled" and settled.offers[11].items[1].count == 2)
+```
+
 ### State shape
 
 `State` holds offers, revision, locks, confirmations and settlement phase. Receipt records/wire maps/pointers retain exact grant identity.
@@ -5018,6 +7399,21 @@ Offer edits clear both parties' locks and confirmations. Stale revisions refuse.
 ## vendors
 
 Buy and sell against configured vendors, finite stock and owner-scoped buyback.
+
+Configure vendor arithmetic and admission, buy from finite stock, then sell an item back and reclaim it through the seller's own buyback receipt, as in [vendors.luau](../examples/snippets/vendors.luau):
+
+```luau
+local vendor = Vendors.exchange.vendor(config)
+assert(vendor.validateVendor(shop))
+local stocked, bought, purchase = vendor.buyStock(Vendors.exchange.empty(), purse, shop, "herb", 2, nil)
+assert(purchase.ok and purchase.price == 8 and bought.gold == 12 and stocked.stock["vendor-a"].herb == 1)
+local _, _, exhausted = vendor.buyStock(stocked, bought, shop, "herb", 2, nil)
+assert(exhausted.reason == "out_of_stock")
+local held, sold, sale = vendor.sellBack(stocked, bought, shop, "player-1", "herb", 2, 100)
+assert(sale.ok and sold.gold == 16 and held.buyback["player-1"][1].id == 1)
+local returned, restored, buyback = vendor.buyBack(held, sold, "player-1", 1, 2, nil, 105)
+assert(buyback.ok and restored.gold == 12 and #returned.buyback["player-1"] == 0)
+```
 
 ### State shape
 
@@ -5094,6 +7490,7 @@ The area table links each configured rule family and native adapter. Read only t
 | professions | [Contract](#professions) |
 | progression | [Contract](#progression) |
 | quest | [Contract](#quest) |
+| roblox-animator | [Contract](#roblox-animator) |
 | roblox-bank | [Contract](#roblox-bank) |
 | roblox-camera | [Contract](#roblox-camera) |
 | roblox-character-admission | [Contract](#roblox-character-admission) |
@@ -5120,6 +7517,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-inventory | [Contract](#roblox-inventory) |
 | roblox-leased-record-session | [Contract](#roblox-leased-record-session) |
 | roblox-mail | [Contract](#roblox-mail) |
+| roblox-map | [Contract](#roblox-map) |
 | roblox-market-profile-wallet | [Contract](#roblox-market-profile-wallet) |
 | roblox-market-settlement | [Contract](#roblox-market-settlement) |
 | roblox-market | [Contract](#roblox-market) |
@@ -5148,6 +7546,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-thumbstick | [Contract](#roblox-thumbstick) |
 | roblox-trade | [Contract](#roblox-trade) |
 | roblox-travel-placement | [Contract](#roblox-travel-placement) |
+| roblox-world-prompts | [Contract](#roblox-world-prompts) |
 | route-admission | [Contract](#route-admission) |
 | social | [Contract](#social) |
 | stats | [Contract](#stats) |

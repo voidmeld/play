@@ -159,7 +159,7 @@ return function(suite: Verify.Harness)
 
 		it("keeps running rather than interrupting when a checked sample is not finite", function()
 			local started = assert(session.begin("gather", "node-a", 2, sample(10)))
-			local current = samplemath.nan
+			local current = sample(math.nan)
 			current.x, current.health = math.nan, math.nan
 			local status, reason = session.check(started, current)
 			expect(status):toBe("continue")

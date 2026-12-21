@@ -27,7 +27,7 @@ return function(suite: Verify.Harness)
 				Updates.new(math.huge)
 			end):toThrow()
 			expect(function()
-				Updates.newmath.nan
+				Updates.new(math.nan)
 			end):toThrow()
 		end)
 
@@ -105,7 +105,10 @@ return function(suite: Verify.Harness)
 				update.transition({ lastSampleAtSeconds = 10, lastPanAtSeconds = 10, markerRevision = 1.5 }, incoming)
 			):toBeNil()
 			expect(
-				update.transition({ lastSampleAtSeconds = math.nan, lastPanAtSeconds = 10, markerRevision = 3 }, incoming)
+				update.transition(
+					{ lastSampleAtSeconds = math.nan, lastPanAtSeconds = 10, markerRevision = 3 },
+					incoming
+				)
 			):toBeNil()
 			expect(
 				update.transition(

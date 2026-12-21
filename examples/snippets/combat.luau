@@ -1,0 +1,92 @@
+--!strict
+
+local Combat = require("@play/src/core/combat")
+local Result = require("@play/src/kernel/result")
+local Value = require("@play/src/kernel/value")
+
+type Payload = { read impact: number }
+local function copyPayload(raw: unknown): (Payload?, string?)
+	local fields = Value.record(raw, { impact = true }, true)
+	local impact = if fields == nil then nil else Value.whole(fields.impact, 0, 1000)
+	if impact == nil then
+		return nil, "impact_invalid"
+	end
+	return { impact = impact }, nil
+end
+local attacker = { id = "actor-a", characterId = "body-a", epoch = 1 }
+local defender = { id = "actor-b", characterId = "body-b", epoch = 1 }
+local plan = {
+	source = attacker,
+	target = defender,
+	equipmentToken = "held-a",
+	sequence = 1,
+	startedTick = 10,
+	anticipationSec = 0.25,
+	contactSec = 0.1,
+	recoverySec = 0.2,
+	rangeStuds = 4,
+	payload = { impact = 20 },
+}
+local source = { identity = attacker, alive = true, blocked = false, equipmentToken = "held-a" }
+local function observed(distance: number)
+	return {
+		source = source,
+		target = { identity = defender, alive = true },
+		distanceStuds = distance,
+		spatial = { clear = true, distanceStuds = distance },
+		spatialExempt = false,
+		allowed = true,
+	}
+end
+local rolls: { [string]: number } = { ["crit:swing-1"] = 0.01 }
+local tuning: Combat.HitsConfig = {
+	miss = { base = 0.05, perLevelAbove = 0.01, perSkillBelowCap = 0.001, max = 0.6 },
+	skill = { perLevel = 5, upFloor = 0.05, favoredGap = 5 },
+	crit = { chance = 0.05, multipliers = { physical = 2 } },
+	blockFraction = 0.5,
+	flatMiss = 0.1,
+	roll = function(stream: Combat.HitsStream, key: string): number
+		return rolls[stream .. ":" .. key] or 0.99
+	end,
+}
+
+local contact = Combat.contact.configure<<Payload>>({ copyPayload = copyPayload, epsilon = 1e-6, idLimit = 64 })
+local hits = Combat.hits.rules(tuning)
+local swing = Result.unwrap(contact.admit(plan))
+local windup = contact.advance(swing, { tick = 11, dt = 0.25, source = source })
+assert(windup.status == "contact" and windup.next ~= nil and windup.next.reserved)
+local landed = contact.resolve(windup.next, observed(3))
+assert(landed.status == "contact" and landed.next ~= nil and landed.next.contacted)
+local miss = hits.missChance(10, 12, 48, hits.skillCap(10))
+local struck = hits.strike({
+	damage = swing.plan.payload.impact,
+	kind = "physical",
+	miss = miss,
+	keys = { miss = "swing-1", crit = "swing-1" },
+})
+assert(struck.outcome == "crit" and struck.damage == 40)
+local taken = hits.defend({ damage = struck.damage, block = 1, keys = { avoid = "swing-1", block = "swing-1" } })
+assert(taken.outcome == "block" and taken.damage == 20)
+
+assert(math.abs(miss - 0.072) < 1e-9 and plan.payload.impact == 20 and table.isfrozen(swing.plan))
+assert(contact.resolve(landed.next, observed(3)).reason == "contact_not_reserved")
+local recovering = contact.advance(landed.next, { tick = 12, dt = 0.1, source = source })
+assert(recovering.status == "waiting")
+assert(contact.advance(recovering.next, { tick = 13, dt = 0.2, source = source }).status == "complete")
+local far = contact.resolve(windup.next, observed(5))
+assert(far.status == "missed" and far.reason == "spatial_or_policy_refused")
+local disarmed = { identity = attacker, alive = true, blocked = false, equipmentToken = "held-b" }
+local dropped = contact.advance(swing, { tick = 11, dt = 0.25, source = disarmed })
+assert(dropped.status == "cancelled" and dropped.reason == "source_invalidated")
+assert(Result.reason(contact.admit({ source = attacker })) == "plan_invalid")
+rolls["miss:swing-2"] = 0.01
+local whiff =
+	hits.strike({ damage = 20, kind = "physical", miss = miss, keys = { miss = "swing-2", crit = "swing-2" } })
+assert(whiff.outcome == "miss" and whiff.damage == 0)
+rolls["avoid:swing-3"] = 0.15
+local parried = hits.defend({ damage = 20, dodge = 0.1, parry = 0.1, keys = { avoid = "swing-3", block = "swing-3" } })
+assert(parried.outcome == "parry" and parried.damage == 0)
+assert(hits.skill(1, 10, true) == 45 and hits.skill(999, 10, false) == 50)
+rolls["skill:train-1"] = 0.01
+assert(hits.train(48, 50, "train-1") == 49 and hits.train(50, 50, "train-1") == nil)
+assert(not hits.flatMiss("swing-1"))

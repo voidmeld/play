@@ -1,0 +1,385 @@
+--!strict
+
+local Achievements = require("./achievements")
+local Bdd = require("@verify/src/bdd")
+local Verify = require("@verify/src/core")
+
+local function config(): Achievements.Config
+	return {
+		catalog = {
+			miner = { criteria = { { key = "ore_mined", threshold = 3 } }, points = 5 },
+			smith = {
+				criteria = { { key = "ore_mined", threshold = 2 }, { key = "bars_forged", threshold = 2 } },
+				points = 10,
+			},
+			master = {
+				criteria = { { key = "bars_forged", threshold = 4 } },
+				points = 20,
+				requires = { "miner", "smith" },
+			},
+			secret = { criteria = { { key = "doors_found", threshold = 1 } }, points = 7, hidden = true },
+			crown = { criteria = {}, requires = { "master" } },
+		},
+		maxAchievements = 8,
+		maxCounter = 100,
+		maxReceipts = 3,
+	}
+end
+
+local function with(change: (Achievements.Config) -> ()): () -> ()
+	return function()
+		local changed = config()
+		change(changed)
+		Achievements.rules(changed)
+	end
+end
+
+local function must(outcome: Achievements.Outcome?): Achievements.Outcome
+	assert(outcome ~= nil, "expected an outcome")
+	return outcome
+end
+
+local function row(projection: Achievements.Projection, id: string): Achievements.Row
+	for _, entry in projection.rows do
+		if entry.id == id then
+			return entry
+		end
+	end
+	error("row " .. id .. " is absent")
+end
+
+return function(suite: Verify.Harness)
+	local test = Bdd.create(suite)
+	local describe, it, expect = test.describe, test.it, test.expect
+
+	describe("progression achievements", function()
+		it("unlocks exactly when a counter reaches its threshold", function()
+			local law = Achievements.rules(config())
+			local two = must(law.record(law.empty(), "ore_mined", 2, "r1"))
+			expect(two.unlocked):toEqual({})
+			expect(two.applied):toBe(2)
+			expect(two.replayed):toBe(false)
+			expect(two.record.counters.ore_mined):toBe(2)
+			local three = must(law.record(two.record, "ore_mined", 1, "r2"))
+			expect(three.unlocked):toEqual({ "miner" })
+			expect(three.record.unlocked):toEqual({ miner = "r2" })
+			local four = must(law.record(three.record, "ore_mined", 1, "r3"))
+			expect(four.unlocked):toEqual({})
+			expect(four.record.unlocked):toEqual({ miner = "r2" })
+			expect(law.points(four.record)):toBe(5)
+			expect(table.isfrozen(four) and table.isfrozen(four.record.counters)):toBe(true)
+		end)
+
+		it("needs every criterion of an achievement", function()
+			local law = Achievements.rules(config())
+			local ore = must(law.record(law.empty(), "ore_mined", 2, "r1"))
+			local one = must(law.record(ore.record, "bars_forged", 1, "r2"))
+			expect(one.unlocked):toEqual({})
+			local both = must(law.record(one.record, "bars_forged", 1, "r3"))
+			expect(both.unlocked):toEqual({ "smith" })
+			expect(both.record.unlocked):toEqual({ smith = "r3" })
+		end)
+
+		it("holds an achievement until its prerequisites unlock and then cascades in catalog order", function()
+			local law = Achievements.rules(config())
+			local bars = must(law.record(law.empty(), "bars_forged", 9, "r1"))
+			expect(bars.unlocked):toEqual({})
+			local projected = law.project(bars.record)
+			expect(row(projected, "master").available):toBe(false)
+			expect(row(projected, "master").criteria[1].met):toBe(true)
+			local ore = must(law.record(bars.record, "ore_mined", 3, "r2"))
+			expect(ore.unlocked):toEqual({ "crown", "master", "miner", "smith" })
+			expect(ore.record.unlocked):toEqual({ crown = "r2", master = "r2", miner = "r2", smith = "r2" })
+			expect(law.points(ore.record)):toBe(35)
+
+			local listed = config()
+			listed.order = { "smith", "miner", "secret", "master", "crown" }
+			local ordered = Achievements.rules(listed)
+			local again = must(ordered.record(bars.record, "ore_mined", 3, "r2"))
+			expect(again.unlocked):toEqual({ "smith", "miner", "master", "crown" })
+			local ids: { string } = {}
+			for _, entry in ordered.project(again.record).rows do
+				table.insert(ids, entry.id or "masked")
+			end
+			expect(ids):toEqual({ "smith", "miner", "masked", "master", "crown" })
+		end)
+
+		it("counts a replayed receipt once and unlocks once", function()
+			local law = Achievements.rules(config())
+			local first = must(law.record(law.empty(), "ore_mined", 3, "r1"))
+			expect(first.unlocked):toEqual({ "miner" })
+			local replay = must(law.record(first.record, "ore_mined", 3, "r1"))
+			expect(replay.replayed):toBe(true)
+			expect(replay.applied):toBe(0)
+			expect(replay.unlocked):toEqual({})
+			expect(replay.record):toEqual(first.record)
+			local other = must(law.record(first.record, "bars_forged", 5, "r1"))
+			expect(other.replayed):toBe(true)
+			expect(other.record.counters.bars_forged):toBeNil()
+		end)
+
+		it("forgets the oldest receipt once the window is full", function()
+			local law = Achievements.rules(config())
+			local record = law.empty()
+			for index = 1, 3 do
+				record = must(law.record(record, "doors_found", 1, "r" .. index)).record
+			end
+			expect(record.receipts):toEqual({ "r1", "r2", "r3" })
+			expect(must(law.record(record, "doors_found", 1, "r1")).replayed):toBe(true)
+			record = must(law.record(record, "doors_found", 1, "r4")).record
+			expect(record.receipts):toEqual({ "r2", "r3", "r4" })
+			expect(record.counters.doors_found):toBe(4)
+			expect(must(law.record(record, "doors_found", 1, "r2")).replayed):toBe(true)
+			local evicted = must(law.record(record, "doors_found", 1, "r1"))
+			expect(evicted.replayed):toBe(false)
+			expect(evicted.record.counters.doors_found):toBe(5)
+			expect(evicted.record.receipts):toEqual({ "r3", "r4", "r1" })
+		end)
+
+		it("saturates a counter at the configured maximum", function()
+			local law = Achievements.rules(config())
+			local near = must(law.record(law.empty(), "doors_found", 98, "r1"))
+			local full = must(law.record(near.record, "doors_found", 5, "r2"))
+			expect(full.applied):toBe(2)
+			expect(full.record.counters.doors_found):toBe(100)
+			local over = must(law.record(full.record, "doors_found", 9007199254740991, "r3"))
+			expect(over.applied):toBe(0)
+			expect(over.record.counters.doors_found):toBe(100)
+			expect(must(law.set(law.empty(), "doors_found", 5000, "r4")).record.counters.doors_found):toBe(100)
+		end)
+
+		it("sets an absolute stat that only ever rises", function()
+			local law = Achievements.rules(config())
+			local raised = must(law.set(law.empty(), "ore_mined", 3, "s1"))
+			expect(raised.applied):toBe(3)
+			expect(raised.unlocked):toEqual({ "miner" })
+			expect(raised.record.unlocked):toEqual({ miner = "s1" })
+			expect(raised.record.receipts):toEqual({})
+			local lower = must(law.set(raised.record, "ore_mined", 1, "s2"))
+			expect(lower.applied):toBe(0)
+			expect(lower.unlocked):toEqual({})
+			expect(lower.record):toEqual(raised.record)
+			local same = must(law.set(raised.record, "ore_mined", 3, "s1"))
+			expect(same.record):toEqual(raised.record)
+			local zero = must(law.set(law.empty(), "ore_mined", 0, "s3"))
+			expect(zero.record):toEqual(law.empty())
+		end)
+
+		it("refuses an unknown key, a bad amount, a bad value and a bad receipt", function()
+			local law = Achievements.rules(config())
+			local function refusal(outcome: Achievements.Outcome?, reason: string?): string?
+				expect(outcome):toBeNil()
+				return reason
+			end
+			expect(refusal(law.record(law.empty(), "absent", 1, "r1"))):toBe("key_unknown")
+			expect(refusal(law.set(law.empty(), "absent", 1, "r1"))):toBe("key_unknown")
+			expect(refusal(law.record(law.empty(), "ore_mined", 0, "r1"))):toBe("amount_invalid")
+			expect(refusal(law.record(law.empty(), "ore_mined", -1, "r1"))):toBe("amount_invalid")
+			expect(refusal(law.record(law.empty(), "ore_mined", 1.5, "r1"))):toBe("amount_invalid")
+			expect(refusal(law.record(law.empty(), "ore_mined", math.nan, "r1"))):toBe("amount_invalid")
+			expect(refusal(law.record(law.empty(), "ore_mined", math.huge, "r1"))):toBe("amount_invalid")
+			expect(refusal(law.set(law.empty(), "ore_mined", -1, "r1"))):toBe("value_invalid")
+			expect(refusal(law.set(law.empty(), "ore_mined", 0.5, "r1"))):toBe("value_invalid")
+			expect(refusal(law.record(law.empty(), "ore_mined", 1, ""))):toBe("receipt_invalid")
+			expect(refusal(law.record(law.empty(), "ore_mined", 1, string.rep("r", 129)))):toBe("receipt_invalid")
+			expect(refusal(law.set(law.empty(), "ore_mined", 1, ""))):toBe("receipt_invalid")
+		end)
+
+		it("ignores an unknown key when configured to", function()
+			local lenient = config()
+			lenient.ignoreUnknown = true
+			local law = Achievements.rules(lenient)
+			local held = must(law.record(law.empty(), "ore_mined", 1, "r1"))
+			local ignored = must(law.record(held.record, "absent", 4, "r2"))
+			expect(ignored.applied):toBe(0)
+			expect(ignored.replayed):toBe(false)
+			expect(ignored.unlocked):toEqual({})
+			expect(ignored.record):toEqual(held.record)
+			expect(must(law.set(held.record, "absent", 4, "r3")).record):toEqual(held.record)
+		end)
+
+		it("projects progress, points and masks hidden achievements until they unlock", function()
+			local law = Achievements.rules(config())
+			local record = must(law.record(law.empty(), "ore_mined", 3, "r1")).record
+			local projected = law.project(record)
+			expect(#projected.rows):toBe(5)
+			expect(projected.total):toBe(5)
+			expect(projected.unlocked):toBe(1)
+			expect(projected.points):toBe(5)
+			expect(projected.possible):toBe(35)
+			expect(projected.rows[2]):toEqual({
+				id = "master",
+				masked = false,
+				hidden = false,
+				unlocked = false,
+				available = false,
+				points = 20,
+				criteria = { { key = "bars_forged", value = 0, threshold = 4, met = false } },
+			})
+			expect(projected.rows[3]):toEqual({
+				id = "miner",
+				masked = false,
+				hidden = false,
+				unlocked = true,
+				available = true,
+				receiptId = "r1",
+				points = 5,
+				criteria = { { key = "ore_mined", value = 3, threshold = 3, met = true } },
+			})
+			expect(projected.rows[4]):toEqual({
+				masked = true,
+				hidden = true,
+				unlocked = false,
+				available = false,
+				points = 0,
+				criteria = {},
+			})
+			expect(row(projected, "smith").criteria):toEqual({
+				{ key = "ore_mined", value = 3, threshold = 2, met = true },
+				{ key = "bars_forged", value = 0, threshold = 2, met = false },
+			})
+
+			local found = must(law.record(record, "doors_found", 1, "r2"))
+			expect(found.unlocked):toEqual({ "secret" })
+			local revealed = law.project(found.record)
+			expect(revealed.rows[4]):toEqual({
+				id = "secret",
+				masked = false,
+				hidden = true,
+				unlocked = true,
+				available = true,
+				receiptId = "r2",
+				points = 7,
+				criteria = { { key = "doors_found", value = 1, threshold = 1, met = true } },
+			})
+			expect(revealed.points):toBe(12)
+			expect(revealed.possible):toBe(42)
+			expect(table.isfrozen(revealed) and table.isfrozen(revealed.rows[4].criteria)):toBe(true)
+		end)
+
+		it("copies stored data defensively and refuses malformed records", function()
+			local law = Achievements.rules(config())
+			local stored = {
+				counters = { ore_mined = 3, retired_key = 9, doors_found = 5000, bars_forged = 0 },
+				unlocked = { miner = "r1", retired = "r0" },
+				receipts = { "r0", "r1", "r2", "r3", "r4" },
+			}
+			local record, reason = law.copy(stored)
+			assert(record ~= nil, reason)
+			expect(record):toEqual({
+				counters = { ore_mined = 3, doors_found = 100 },
+				unlocked = { miner = "r1" },
+				receipts = { "r2", "r3", "r4" },
+			})
+			expect(table.isfrozen(record) and table.isfrozen(record.receipts)):toBe(true)
+			stored.counters.ore_mined = 50
+			expect(record.counters.ore_mined):toBe(3)
+			expect(law.copy({ counters = {}, unlocked = {}, receipts = {} })):toEqual(law.empty())
+
+			local function refusal(raw: unknown): string?
+				local copied, why = law.copy(raw)
+				expect(copied):toBeNil()
+				return why
+			end
+			expect(refusal(nil)):toBe("record_invalid")
+			expect(refusal(7)):toBe("record_invalid")
+			expect(refusal({ counters = {}, unlocked = {} })):toBe("record_invalid")
+			expect(refusal({ counters = {}, unlocked = {}, receipts = {}, extra = true })):toBe("record_invalid")
+			expect(refusal(setmetatable({ counters = {}, unlocked = {}, receipts = {} }, {}))):toBe("record_invalid")
+			expect(refusal({ counters = setmetatable({}, {}), unlocked = {}, receipts = {} })):toBe("record_invalid")
+			expect(refusal({ counters = 1, unlocked = {}, receipts = {} })):toBe("record_invalid")
+			expect(refusal({ counters = {}, unlocked = "x", receipts = {} })):toBe("record_invalid")
+			expect(refusal({ counters = { ore_mined = -1 }, unlocked = {}, receipts = {} })):toBe("counter_invalid")
+			expect(refusal({ counters = { ore_mined = 1.5 }, unlocked = {}, receipts = {} })):toBe("counter_invalid")
+			expect(refusal({ counters = { ore_mined = "3" }, unlocked = {}, receipts = {} })):toBe("counter_invalid")
+			expect(refusal({ counters = { [1] = 3 }, unlocked = {}, receipts = {} })):toBe("counter_invalid")
+			expect(refusal({ counters = {}, unlocked = { miner = true }, receipts = {} })):toBe("unlocked_invalid")
+			expect(refusal({ counters = {}, unlocked = { miner = "" }, receipts = {} })):toBe("unlocked_invalid")
+			expect(refusal({ counters = {}, unlocked = { ["bad id"] = "r1" }, receipts = {} })):toBe("unlocked_invalid")
+			expect(refusal({ counters = {}, unlocked = {}, receipts = { a = "r1" } })):toBe("receipts_invalid")
+			expect(refusal({ counters = {}, unlocked = {}, receipts = { "r1", "r1" } })):toBe("receipts_invalid")
+			expect(refusal({ counters = {}, unlocked = {}, receipts = { 4 } })):toBe("receipts_invalid")
+			expect(refusal({ counters = {}, unlocked = {}, receipts = table.create(4097, "r") })):toBe(
+				"receipts_invalid"
+			)
+		end)
+
+		it("rejects invalid configuration", function()
+			expect(with(function(_changed) end)).never:toThrow()
+			expect(with(function(changed)
+				changed.catalog.master.requires = { "absent" }
+			end)):toThrowMatching("unknown prerequisite")
+			expect(with(function(changed)
+				changed.catalog.miner.requires = { "crown" }
+			end)):toThrowMatching("prerequisite cycle")
+			expect(with(function(changed)
+				changed.catalog.miner.requires = { "miner" }
+			end)):toThrowMatching("prerequisite cycle")
+			expect(with(function(changed)
+				changed.catalog.master.requires = { "miner", "miner" }
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.maxAchievements = 4
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.maxCounter = 0
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.maxReceipts = 0
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.maxReceipts = 4097
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.catalog["bad id"] = { criteria = { { key = "ore_mined", threshold = 1 } } }
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.catalog.miner.criteria = {}
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.catalog.miner.criteria = { { key = "ore_mined", threshold = 0 } }
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.catalog.miner.criteria = { { key = "ore_mined", threshold = 101 } }
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.catalog.miner.criteria = { { key = "bad key", threshold = 1 } }
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.catalog.miner.criteria =
+					{ { key = "ore_mined", threshold = 1 }, { key = "ore_mined", threshold = 2 } }
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.catalog.miner.points = -1
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.order = { "miner", "smith" }
+			end)):toThrow()
+			expect(with(function(changed)
+				changed.order = { "miner", "miner", "smith", "master", "crown" }
+			end)):toThrow()
+		end)
+
+		it("never mutates a config or a record it is given", function()
+			local base = config()
+			local law = Achievements.rules(base)
+			base.catalog.miner.criteria[1].threshold = 99
+			base.catalog.master.requires = {}
+			local plain: Achievements.Record = { counters = { ore_mined = 2 }, unlocked = {}, receipts = { "r0" } }
+			local outcome = must(law.record(plain, "ore_mined", 1, "r1"))
+			expect(outcome.unlocked):toEqual({ "miner" })
+			expect(plain):toEqual({ counters = { ore_mined = 2 }, unlocked = {}, receipts = { "r0" } })
+			local replay = must(law.record(outcome.record, "ore_mined", 1, "r1"))
+			expect(replay.record ~= outcome.record):toBe(true)
+			must(law.set(plain, "bars_forged", 9, "s1"))
+			law.project(plain)
+			expect(plain):toEqual({ counters = { ore_mined = 2 }, unlocked = {}, receipts = { "r0" } })
+			expect(must(law.set(outcome.record, "bars_forged", 9, "s1")).unlocked):toEqual({
+				"crown",
+				"master",
+				"smith",
+			})
+			expect(table.isfrozen(law) and table.isfrozen(Achievements) and table.isfrozen(law.empty())):toBe(true)
+		end)
+	end)
+end

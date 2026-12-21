@@ -1,0 +1,26 @@
+--!strict
+
+local Cast = require("@play/src/core/cast")
+
+local rules = Cast.queue.rules({ windowSec = 0.4, minRetrySec = 0.05, maxRequeues = 4 })
+local windows = Cast.queue.windows(10, 1.5, 0, 0)
+local remaining = Cast.queue.remaining(windows, 11.25)
+assert(remaining == 0.25 and not Cast.queue.ready(windows, 11.25))
+local idle = Cast.queue.empty<<string>>()
+local queued, entry = rules.enqueue(idle, "ability-a", 0, "on_gcd", remaining, 11.25)
+assert(entry ~= nil and entry.dueAt == 11.5 and entry.requeues == 1)
+local early, nothing = Cast.queue.take(queued, entry.token, 11.4)
+assert(early == queued and nothing == nil)
+local drained, due = Cast.queue.take(queued, entry.token, 11.5)
+assert(due ~= nil and due.payload == "ability-a" and drained.queued == nil)
+
+assert(idle.queued == nil and Cast.queue.ready(windows, 11.5))
+local late, refused = rules.enqueue(idle, "ability-a", 0, "on_gcd", 0.41, 11)
+assert(late == idle and refused == nil)
+assert(select(2, rules.enqueue(idle, "ability-a", 4, "on_gcd", 0.2, 11)) == nil)
+assert(rules.shouldQueue("on_gcd", 0.4) and not rules.shouldQueue("on_cooldown", 0.2))
+assert(rules.delayFor(0.01) == 0.05 and rules.minimumCadenceSec(1.5) == 1.1)
+local cancelled = Cast.queue.cancel(queued, entry.token)
+assert(cancelled.queued == nil and cancelled.nextToken == queued.nextToken)
+assert(select(2, Cast.queue.take(cancelled, entry.token, 12)) == nil)
+assert(Cast.queue.cancel(queued, entry.token + 1) == queued)

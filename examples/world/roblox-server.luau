@@ -4,8 +4,9 @@ local Admission = require("../../src/roblox/character-admission")
 local Atomic = require("../../src/roblox/persistence/store")
 local Content = require("./content")
 local DataStore = require("../../src/roblox/data-store")
-local Events = require("../../src/roblox/remote-events")
+local Payload = require("../../src/core/net/payload")
 local Protocol = require("./protocol")
+local RemoteAdmission = require("../../src/roblox/remote-admission")
 local Routing = require("../../src/core/identity/routing")
 local Server = require("./server")
 local State = require("./state")
@@ -24,6 +25,7 @@ export type NativePorts = {
 	owner: index<Server.Ports, "owner">,
 	clock: () -> number,
 	schedule: (number, () -> ()) -> () -> (),
+	spawn: (() -> ()) -> (),
 	newId: () -> string,
 	report: (string) -> (),
 	filter: (number, string, number) -> string?,
@@ -256,38 +258,49 @@ local function start(native: NativePorts)
 	if admission.phase ~= "character_admission_started" then
 		error(admission.reason or "admission configuration refused")
 	end
-	type Handler = (Subject, unknown) -> ()
-	local handler: Handler? = nil
-	local transport = Events.transport({
-		register = function(_name: string, callback: Handler, _options: boolean?)
-			handler = callback
-			return function()
-				handler = nil
-			end
+	local remoteReasons: { [string]: string } = {
+		channel_limited = "rate_limited",
+		lane_limited = "rate_limited",
+		invocation_busy = "busy",
+		payload_invalid = "request_invalid",
+	}
+	local remote = RemoteAdmission.new({
+		clock = native.elapsed or native.clock,
+		keyFor = function(player: Subject): string
+			return tostring(player.UserId)
 		end,
-		served = function(_name: string)
-			return if handler ~= nil then 1 else 0
+		budget = function(_name: string)
+			return { capacity = 32, refillPerSec = 16 }
 		end,
+		payload = { bounds = { maxArguments = 1, maxEntries = 128, maxDepth = 6, maxString = 128, maxKey = 32 } },
+		maxChannels = 1,
+		maxHandlers = 1,
+		maxKeys = 256,
+		maxText = 32,
+		refusalWindow = 1,
+		spawn = native.spawn,
 		connect = function(_event: string, callback: (Subject, ...unknown) -> ())
 			return native.remote.connectRequest(callback)
 		end,
-		receive = function(_name: string, player: Subject, ...: unknown)
-			local callback = handler
-			if callback ~= nil then
-				callback(player, if select("#", ...) == 1 then (...) else nil)
-			end
-		end,
-		own = function(cleanup)
+		own = function(cleanup: () -> ())
 			native.owner.own(cleanup)
 		end,
+		notify = function(name: string, player: Subject, reason: string)
+			native.report(name .. ":" .. reason)
+			deliver(player.UserId, { ok = false, reason = remoteReasons[reason] or "request_refused" })
+		end,
 	})
-	local release = transport.serve("world", "world", function(player: Subject, raw: unknown)
+	native.owner.own(native.players.connectRemoving(function(player: Subject): boolean
+		remote.forget(tostring(player.UserId))
+		return true
+	end))
+	local release = remote.serve("world", "world", function(player: Subject, args: Payload.Arguments)
 		if not admission.isAdmitted(player) then
 			deliver(player.UserId, { ok = false, reason = "not_admitted" })
 			return
 		end
-		deliver(player.UserId, world.request(player.UserId, raw))
-	end, nil)
+		deliver(player.UserId, world.request(player.UserId, if args.n == 1 then args[1] else nil))
+	end, { lane = { capacity = 16, refillPerSec = 8 } })
 	local function shutdown(): boolean
 		release()
 		local cleaned = admission.dispose()
