@@ -1,0 +1,482 @@
+--!strict
+
+local Bdd = require("@verify/src/bdd")
+local NoteHost = require("./social-notes")
+local Notes = require("../core/social/notes")
+local Records = require("./social-records")
+local Verify = require("@verify/src/core")
+
+type Options = { withoutInbox: boolean?, withoutCatalog: boolean?, withoutFilter: boolean?, bare: boolean? }
+
+type Control = {
+	clock: number,
+	sequence: number,
+	inboxReads: number,
+	deliveries: number,
+	marks: number,
+	inboxFails: boolean,
+	deliverFails: boolean,
+	markFails: boolean,
+	hidden: boolean,
+	contactRefusal: string?,
+	filterRefusal: string?,
+}
+
+local function configure(sendIntervalSec: number): NoteHost.API
+	return NoteHost.configure({
+		phrases = function(value: unknown): { Notes.Phrase }?
+			local phrases: { Notes.Phrase } = {}
+			if type(value) ~= "table" then
+				return nil
+			end
+			for id, text in value do
+				if type(id) == "string" and type(text) == "string" then
+					table.insert(phrases, { id = id, text = text })
+				end
+			end
+			table.sort(phrases, function(left: Notes.Phrase, right: Notes.Phrase): boolean
+				return left.id < right.id
+			end)
+			return phrases
+		end,
+		live = function(notes: { Notes.Note }, nowSec: number): { Notes.Note }
+			local kept: { Notes.Note } = {}
+			for _, note in notes do
+				if nowSec - note.sentAtSec < 50 then
+					table.insert(kept, note)
+				end
+			end
+			return kept
+		end,
+		presetLabel = "Set phrases",
+		sendIntervalSec = sendIntervalSec,
+	})
+end
+
+local function rig(options: Options?)
+	local settings: Options = options or {}
+	local control: Control = {
+		clock = 100,
+		sequence = 0,
+		inboxReads = 0,
+		deliveries = 0,
+		marks = 0,
+		inboxFails = false,
+		deliverFails = false,
+		markFails = false,
+		hidden = false,
+		contactRefusal = nil,
+		filterRefusal = nil,
+	}
+	local stored: { [number]: { Notes.Note } } = {}
+	local phrases: { [string]: string } = { greeting = "Hello", thanks = "Thank you" }
+	local names: { [number]: string } = { [1] = "One", [2] = "Two", [3] = "Three", [4] = "Four" }
+	local members: { { read userId: number, read displayName: string } } = {
+		{ userId = 1, displayName = "One" },
+		{ userId = 2, displayName = "Two" },
+	}
+	local candidates: { NoteHost.Candidate } = {
+		{ userId = 2, displayName = "Two again", source = "recent" },
+		{ userId = 3, displayName = "Three", source = "nearby" },
+		{ userId = 1, displayName = "One", source = "recent" },
+		{ userId = 3, displayName = "Three again", source = "recent" },
+	}
+	local calls: { string } = {}
+	local notified: { number } = {}
+	local function snapshot(userId: number): { Notes.Note }
+		local copy: { Notes.Note } = {}
+		for _, note in stored[userId] or {} do
+			table.insert(copy, table.clone(note))
+		end
+		return table.freeze(copy)
+	end
+	local inbox: Records.Inbox = {
+		inbox = function(userId: number): Records.InboxResult
+			control.inboxReads += 1
+			if control.inboxFails then
+				return { ok = false, notes = nil, reason = "store_unavailable" }
+			end
+			return { ok = true, notes = snapshot(userId), reason = nil }
+		end,
+		deliver = function(
+			fromUserId: number,
+			fromName: string,
+			toUserId: number,
+			phraseId: string
+		): Records.InboxResult
+			if control.deliverFails then
+				return { ok = false, notes = nil, reason = "inbox_full" }
+			end
+			control.deliveries += 1
+			control.sequence += 1
+			local notes = stored[toUserId] or {}
+			stored[toUserId] = notes
+			table.insert(notes, {
+				id = `note-{control.sequence}`,
+				fromUserId = fromUserId,
+				fromName = fromName,
+				phraseId = phraseId,
+				sentAtSec = control.clock,
+				read = false,
+			})
+			return { ok = true, notes = snapshot(toUserId), reason = nil }
+		end,
+		markRead = function(userId: number, noteId: string): Records.InboxResult
+			control.marks += 1
+			if control.markFails then
+				return { ok = false, notes = nil, reason = "store_unavailable" }
+			end
+			for _, note in stored[userId] or {} do
+				if note.id == noteId then
+					note.read = true
+					return { ok = true, notes = snapshot(userId), reason = nil }
+				end
+			end
+			return { ok = false, notes = nil, reason = "note_unknown" }
+		end,
+	}
+	local function clock(): number
+		return control.clock
+	end
+	local deps: NoteHost.Dependencies = if settings.bare
+		then {
+			phraseNotes = inbox,
+			phraseCatalog = function(): unknown
+				return phrases
+			end,
+			clock = clock,
+			filterPreset = function(_userId: number, _text: string): string?
+				return nil
+			end,
+		}
+		else {
+			phraseNotes = if settings.withoutInbox then nil else inbox,
+			phraseCatalog = if settings.withoutCatalog
+				then nil
+				else function(): unknown
+					return phrases
+				end,
+			clock = clock,
+			notePermitted = function(actorUserId: number, targetUserId: number): string?
+				table.insert(calls, `permit {actorUserId} {targetUserId}`)
+				return control.contactRefusal
+			end,
+			filterPreset = if settings.withoutFilter
+				then nil
+				else function(userId: number, text: string): string?
+					table.insert(calls, `filter {userId} {text}`)
+					return control.filterRefusal
+				end,
+			notifyNote = function(userId: number)
+				table.insert(notified, userId)
+			end,
+			canReadNotes = function(_userId: number): boolean
+				return not control.hidden
+			end,
+		}
+	local service = configure(3).create(deps, function(userId: number): NoteHost.FellowshipView | false
+		return if userId == 4 then false else { members = members }
+	end, function(_userId: number): { NoteHost.Candidate }
+		return candidates
+	end, function(userId: number): string?
+		return names[userId]
+	end)
+	return {
+		service = service,
+		control = control,
+		stored = stored,
+		phrases = phrases,
+		names = names,
+		members = members,
+		candidates = candidates,
+		calls = calls,
+		notified = notified,
+	}
+end
+
+return function(suite: Verify.Harness)
+	local test = Bdd.create(suite)
+	local describe, it, expect = test.describe, test.it, test.expect
+	describe("note host configuration", function()
+		it("refuses a negative or unbounded send interval and accepts zero", function()
+			for _, interval in { -1, math.huge } do
+				expect(function()
+					configure(interval)
+				end):toThrowMatching("invalid note interval")
+			end
+			expect(table.isfrozen(configure(0))):toBe(true)
+		end)
+	end)
+	describe("note host recipients", function()
+		it("lists guild members first, then new candidates, each once and never the sender", function()
+			local scene = rig()
+			local rows = scene.service.recipients(1)
+			expect(rows):toEqual({
+				{ userId = 2, displayName = "Two", source = "guild" },
+				{ userId = 3, displayName = "Three", source = "nearby" },
+			})
+			expect(table.isfrozen(rows[1])):toBe(true)
+			expect(scene.service.recipients(2)[1]):toEqual({ userId = 1, displayName = "One", source = "guild" })
+		end)
+		it("falls back to candidates alone without a fellowship and leaves its sources unchanged", function()
+			local scene = rig()
+			table.freeze(scene.members)
+			table.freeze(scene.candidates)
+			expect(scene.service.recipients(4)):toEqual({
+				{ userId = 2, displayName = "Two again", source = "recent" },
+				{ userId = 3, displayName = "Three", source = "nearby" },
+				{ userId = 1, displayName = "One", source = "recent" },
+			})
+			expect(#scene.candidates):toBe(4)
+		end)
+	end)
+	describe("note host sending", function()
+		it("delivers a permitted, filtered phrase under the sender name and notifies the recipient", function()
+			local scene = rig()
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = true, reason = nil })
+			expect(scene.calls):toEqual({ "permit 1 2", "filter 1 Hello" })
+			expect(scene.notified):toEqual({ 2 })
+			expect(scene.stored[2]):toEqual({
+				{
+					id = "note-1",
+					fromUserId = 1,
+					fromName = "One",
+					phraseId = "greeting",
+					sentAtSec = 100,
+					read = false,
+				},
+			})
+		end)
+		it("is unavailable without an inbox for every operation", function()
+			local scene = rig({ withoutInbox = true })
+			local refusal = { ok = false, reason = "notes_unavailable" }
+			expect(scene.service.send(1, 2, "greeting")):toEqual(refusal)
+			expect(scene.service.refresh(1)):toEqual(refusal)
+			expect(scene.service.markRead(1, "note-1")):toEqual(refusal)
+			expect(scene.service.projection(1)):toEqual({
+				available = false,
+				hidden = false,
+				loaded = false,
+				notes = {},
+				phrases = {},
+			})
+			scene.service.noticed(1)
+			scene.service.forget(1)
+			expect(scene.calls):toEqual({})
+		end)
+		it("knows no phrases without a catalog", function()
+			local scene = rig({ withoutCatalog = true })
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = false, reason = "phrase_unknown" })
+			expect(scene.service.projection(1).phrases):toEqual({})
+		end)
+		it("allows the next send exactly at the interval and refuses one just inside it", function()
+			local scene = rig()
+			assert(scene.service.send(1, 2, "greeting").ok)
+			scene.control.clock = 102.5
+			expect(scene.service.send(1, 2, "thanks")):toEqual({ ok = false, reason = "note_cooldown" })
+			scene.control.clock = 103
+			expect(scene.service.send(1, 2, "thanks").ok):toBe(true)
+			expect(scene.control.deliveries):toBe(2)
+		end)
+		it("meters each sender separately and a cooldown refusal does not extend the wait", function()
+			local scene = rig()
+			assert(scene.service.send(1, 2, "greeting").ok)
+			expect(scene.service.send(2, 1, "greeting").ok):toBe(true)
+			scene.control.clock = 102
+			expect(scene.service.send(1, 2, "greeting").reason):toBe("note_cooldown")
+			scene.control.clock = 103
+			expect(scene.service.send(1, 2, "greeting").ok):toBe(true)
+		end)
+		it("does not start the cooldown for an unknown phrase", function()
+			local scene = rig()
+			expect(scene.service.send(1, 2, "missing").reason):toBe("phrase_unknown")
+			expect(scene.service.send(1, 2, "greeting").ok):toBe(true)
+		end)
+		it("starts the cooldown for attempts refused after the rate check", function()
+			local scene = rig()
+			expect(scene.service.send(1, 9, "greeting").reason):toBe("recipient_unknown")
+			expect(scene.service.send(1, 2, "greeting").reason):toBe("note_cooldown")
+			scene.control.clock += 3
+			scene.control.contactRefusal = "contact_denied"
+			expect(scene.service.send(1, 2, "greeting").reason):toBe("contact_denied")
+			scene.control.contactRefusal = nil
+			expect(scene.service.send(1, 2, "greeting").reason):toBe("note_cooldown")
+			expect(scene.control.deliveries):toBe(0)
+		end)
+		it("clears a sender's cooldown when the sender is forgotten", function()
+			local scene = rig()
+			assert(scene.service.send(1, 2, "greeting").ok)
+			scene.service.forget(1)
+			expect(scene.service.send(1, 2, "greeting").ok):toBe(true)
+		end)
+		it("refuses the sender themself and anyone outside the recipient list", function()
+			local scene = rig()
+			expect(scene.service.send(1, 1, "greeting").reason):toBe("recipient_unknown")
+			scene.control.clock += 3
+			expect(scene.service.send(1, 4, "greeting").reason):toBe("recipient_unknown")
+			expect(scene.calls):toEqual({})
+		end)
+		it("is unavailable when the sender has no name or no filter is bound", function()
+			local scene = rig()
+			scene.names[1] = nil
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = false, reason = "notes_unavailable" })
+			expect(scene.calls):toEqual({})
+			local unfiltered = rig({ withoutFilter = true })
+			expect(unfiltered.service.send(1, 2, "greeting")):toEqual({ ok = false, reason = "notes_unavailable" })
+			expect(unfiltered.calls):toEqual({ "permit 1 2" })
+			expect(unfiltered.control.deliveries):toBe(0)
+		end)
+		it("checks contact permission before filtering and stores nothing on either refusal", function()
+			local scene = rig()
+			scene.control.contactRefusal = "contact_denied"
+			scene.control.filterRefusal = "filter_refused"
+			expect(scene.service.send(1, 2, "greeting").reason):toBe("contact_denied")
+			expect(scene.calls):toEqual({ "permit 1 2" })
+			scene.control.clock += 3
+			scene.control.contactRefusal = nil
+			expect(scene.service.send(1, 2, "thanks").reason):toBe("filter_refused")
+			expect(scene.calls):toEqual({ "permit 1 2", "permit 1 2", "filter 1 Thank you" })
+			expect(scene.control.deliveries):toBe(0)
+			expect(scene.notified):toEqual({})
+		end)
+		it("reports a failed delivery without notifying or refreshing", function()
+			local scene = rig()
+			assert(scene.service.refresh(2).ok)
+			scene.control.deliverFails = true
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = false, reason = "inbox_full" })
+			expect(scene.notified):toEqual({})
+			expect(scene.control.inboxReads):toBe(1)
+		end)
+		it("refreshes a recipient's inbox after delivery only when it is already loaded", function()
+			local scene = rig()
+			assert(scene.service.send(1, 2, "greeting").ok)
+			expect(scene.control.inboxReads):toBe(0)
+			expect(scene.service.projection(2).loaded):toBe(false)
+			assert(scene.service.refresh(2).ok)
+			scene.control.clock += 3
+			assert(scene.service.send(1, 2, "thanks").ok)
+			expect(scene.control.inboxReads):toBe(2)
+			expect(#scene.service.projection(2).notes):toBe(2)
+		end)
+		it("sends with only the required operations bound", function()
+			local scene = rig({ bare = true })
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = true, reason = nil })
+			assert(scene.service.refresh(2).ok)
+			expect(scene.service.projection(2).hidden):toBe(false)
+			expect(#scene.service.projection(2).notes):toBe(1)
+		end)
+	end)
+	describe("note host inbox", function()
+		it("projects loaded notes with phrase text, label and catalog, frozen", function()
+			local scene = rig()
+			assert(scene.service.send(1, 2, "greeting").ok)
+			assert(scene.service.refresh(2).ok)
+			local projected = scene.service.projection(2)
+			expect(projected):toEqual({
+				available = true,
+				hidden = false,
+				loaded = true,
+				notes = { { id = "note-1", fromName = "One", text = "Hello", read = false } },
+				phrases = { { id = "greeting", text = "Hello" }, { id = "thanks", text = "Thank you" } },
+				label = "Set phrases",
+			})
+			expect(table.isfrozen(projected)):toBe(true)
+			expect(table.isfrozen(projected.notes)):toBe(true)
+			expect(table.isfrozen(projected.notes[1])):toBe(true)
+		end)
+		it("shows an unloaded inbox as empty until it is refreshed", function()
+			local scene = rig()
+			assert(scene.service.send(1, 2, "greeting").ok)
+			local projected = scene.service.projection(2)
+			expect(projected.loaded):toBe(false)
+			expect(projected.notes):toEqual({})
+			expect(projected.label):toBe("Set phrases")
+		end)
+		it("hides notes from a reader who may not read them while still offering phrases", function()
+			local scene = rig()
+			assert(scene.service.send(1, 2, "greeting").ok)
+			assert(scene.service.refresh(2).ok)
+			scene.control.hidden = true
+			local projected = scene.service.projection(2)
+			expect(projected.hidden):toBe(true)
+			expect(projected.loaded):toBe(false)
+			expect(projected.notes):toEqual({})
+			expect(#projected.phrases):toBe(2)
+			expect(projected.label):toBeNil()
+		end)
+		it("omits notes whose phrase left the catalog and drops notes the liveness rule expires", function()
+			local scene = rig()
+			assert(scene.service.send(1, 2, "greeting").ok)
+			scene.control.clock += 10
+			assert(scene.service.send(1, 2, "thanks").ok)
+			assert(scene.service.refresh(2).ok)
+			scene.phrases.greeting = nil
+			expect(scene.service.projection(2).notes):toEqual({
+				{ id = "note-2", fromName = "One", text = "Thank you", read = false },
+			})
+			scene.phrases.greeting = "Hello"
+			scene.control.clock = 150
+			expect(#scene.service.projection(2).notes):toBe(1)
+			scene.control.clock = 160
+			expect(scene.service.projection(2).notes):toEqual({})
+			expect(scene.service.projection(2).loaded):toBe(true)
+		end)
+		it("keeps the last loaded inbox when a refresh fails", function()
+			local scene = rig()
+			assert(scene.service.send(1, 2, "greeting").ok)
+			assert(scene.service.refresh(2).ok)
+			scene.control.inboxFails = true
+			expect(scene.service.refresh(2)):toEqual({ ok = false, reason = "store_unavailable" })
+			expect(#scene.service.projection(2).notes):toBe(1)
+			expect(scene.service.refresh(3)):toEqual({ ok = false, reason = "store_unavailable" })
+			expect(scene.service.projection(3).loaded):toBe(false)
+		end)
+		it("refreshes on notice only for a loaded inbox and stops after it is forgotten", function()
+			local scene = rig()
+			scene.service.noticed(2)
+			expect(scene.control.inboxReads):toBe(0)
+			assert(scene.service.refresh(2).ok)
+			scene.service.noticed(2)
+			expect(scene.control.inboxReads):toBe(2)
+			scene.service.forget(2)
+			scene.service.noticed(2)
+			expect(scene.control.inboxReads):toBe(2)
+			expect(scene.service.projection(2).loaded):toBe(false)
+		end)
+		it("marks a loaded note read once and answers repeats without another write", function()
+			local scene = rig()
+			assert(scene.service.send(1, 2, "greeting").ok)
+			assert(scene.service.refresh(2).ok)
+			expect(scene.service.markRead(2, "note-1")):toEqual({ ok = true, reason = nil })
+			expect(scene.service.projection(2).notes[1].read):toBe(true)
+			expect(scene.service.markRead(2, "note-1")):toEqual({ ok = true, reason = nil })
+			expect(scene.control.marks):toBe(1)
+		end)
+		it("refuses a note missing from the loaded inbox without asking the store", function()
+			local scene = rig()
+			assert(scene.service.refresh(2).ok)
+			expect(scene.service.markRead(2, "note-9")):toEqual({ ok = false, reason = "note_unknown" })
+			expect(scene.control.marks):toBe(0)
+		end)
+		it("asks the store when the inbox is not loaded and adopts its answer", function()
+			local scene = rig()
+			assert(scene.service.send(1, 2, "greeting").ok)
+			expect(scene.service.markRead(2, "note-9")):toEqual({ ok = false, reason = "note_unknown" })
+			expect(scene.service.projection(2).loaded):toBe(false)
+			expect(scene.service.markRead(2, "note-1").ok):toBe(true)
+			expect(scene.control.marks):toBe(2)
+			expect(scene.service.projection(2).loaded):toBe(true)
+			expect(scene.service.projection(2).notes[1].read):toBe(true)
+		end)
+		it("keeps a note unread when the store fails to mark it", function()
+			local scene = rig()
+			assert(scene.service.send(1, 2, "greeting").ok)
+			assert(scene.service.refresh(2).ok)
+			scene.control.markFails = true
+			expect(scene.service.markRead(2, "note-1")):toEqual({ ok = false, reason = "store_unavailable" })
+			expect(scene.service.projection(2).notes[1].read):toBe(false)
+			scene.control.markFails = false
+			expect(scene.service.markRead(2, "note-1").ok):toBe(true)
+		end)
+	end)
+end

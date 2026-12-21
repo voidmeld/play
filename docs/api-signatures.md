@@ -1192,6 +1192,10 @@ function Channels.window<T>(lines: { T }, now: number, duration: number, timeOf:
 local Channels = require("./chat/channels")
 ```
 
+```luau
+local Phrases = require("./chat/phrases")
+```
+
 ### `core.chat.ChannelsMember`
 
 ```luau
@@ -1222,17 +1226,130 @@ export type ChannelsBucket = Channels.Bucket
 export type ChannelsBudget = Channels.Budget
 ```
 
+### `core.chat.PhrasesPhrase`
+
+```luau
+export type PhrasesPhrase = Phrases.Phrase
+```
+
+### `core.chat.PhrasesConfig`
+
+```luau
+export type PhrasesConfig = Phrases.Config
+```
+
+### `core.chat.PhrasesAdmitted`
+
+```luau
+export type PhrasesAdmitted = Phrases.Admitted
+```
+
+### `core.chat.PhrasesRefusal`
+
+```luau
+export type PhrasesRefusal = Phrases.Refusal
+```
+
+### `core.chat.PhrasesAPI`
+
+```luau
+export type PhrasesAPI = Phrases.API
+```
+
 ### `core.chat.API`
 
 ```luau
 export type API = {
 	read channels: typeof(Channels),
+	read phrases: typeof(Phrases),
 }
 ```
 
 ### `core.chat.channels`
 
 Exported value; see its declaration in [source](../src/core/chat/init.luau).
+
+### `core.chat.phrases`
+
+Exported value; see its declaration in [source](../src/core/chat/init.luau).
+
+## `core.chat.phrases`
+
+[Source](../src/core/chat/phrases.luau)
+
+```luau
+local Channels = require("./channels")
+```
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.chat.phrases.Phrase`
+
+```luau
+export type Phrase = { id: string, text: string, category: string?, channels: { string }? }
+```
+
+### `core.chat.phrases.Config`
+
+```luau
+export type Config = { phrases: { Phrase }, maximumPhrases: number, maximumLength: number }
+```
+
+### `core.chat.phrases.Admitted`
+
+```luau
+export type Admitted = { id: string, channel: string, text: string, category: string? }
+```
+
+### `core.chat.phrases.Refusal`
+
+```luau
+export type Refusal = "phrase_unknown" | "channel_not_allowed" | "rate_limited"
+```
+
+### `core.chat.phrases.API`
+
+```luau
+export type API = {
+	read catalog: (channel: string?) -> { Phrase },
+	read admit: (
+		bucket: Channels.Bucket?,
+		budget: Channels.Budget,
+		now: number,
+		phraseId: string,
+		channel: string,
+		cost: number?
+	) -> (Admitted?, Refusal?, Channels.Bucket?),
+}
+```
+
+### `core.chat.phrases.catalog`
+
+```luau
+function Phrases.catalog(config: Config, channel: string?): { Phrase }
+```
+
+### `core.chat.phrases.rules`
+
+```luau
+function Phrases.rules(config: Config): API
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+catalog = function catalog(channel: string?): { Phrase }
+admit = function admit(
+		bucket: Channels.Bucket?,
+		budget: Channels.Budget,
+		now: number,
+		phraseId: string,
+		channel: string,
+		cost: number?
+	): (Admitted?, Refusal?, Channels.Bucket?)
+```
 
 ## `core.combat.contact`
 
@@ -8087,6 +8204,10 @@ local Leaderboard = require("./match/leaderboard")
 ```
 
 ```luau
+local Lobby = require("./match/lobby")
+```
+
+```luau
 local Pairing = require("./match/pairing")
 ```
 
@@ -8318,6 +8439,54 @@ export type LeaderboardIndex = Leaderboard.Index
 export type LeaderboardProjection<S> = Leaderboard.Projection<S>
 ```
 
+### `core.match.LobbyConfig`
+
+```luau
+export type LobbyConfig = Lobby.Config
+```
+
+### `core.match.LobbyCheck`
+
+```luau
+export type LobbyCheck = Lobby.Check
+```
+
+### `core.match.LobbyLaunch`
+
+```luau
+export type LobbyLaunch = Lobby.Launch
+```
+
+### `core.match.LobbyState`
+
+```luau
+export type LobbyState = Lobby.State
+```
+
+### `core.match.LobbyOutcome`
+
+```luau
+export type LobbyOutcome = Lobby.Outcome
+```
+
+### `core.match.LobbyStep`
+
+```luau
+export type LobbyStep = Lobby.Step
+```
+
+### `core.match.LobbyRefusal`
+
+```luau
+export type LobbyRefusal = Lobby.Refusal
+```
+
+### `core.match.LobbyAPI`
+
+```luau
+export type LobbyAPI = Lobby.API
+```
+
 ### `core.match.API`
 
 ```luau
@@ -8325,6 +8494,7 @@ export type API = {
 	read inbox: typeof(Inbox),
 	read invitations: typeof(Invitations),
 	read leaderboard: typeof(Leaderboard),
+	read lobby: typeof(Lobby),
 	read pairing: typeof(Pairing),
 	read rating: typeof(Rating),
 	read search: typeof(Search),
@@ -8341,6 +8511,10 @@ Exported value; see its declaration in [source](../src/core/match/init.luau).
 Exported value; see its declaration in [source](../src/core/match/init.luau).
 
 ### `core.match.leaderboard`
+
+Exported value; see its declaration in [source](../src/core/match/init.luau).
+
+### `core.match.lobby`
 
 Exported value; see its declaration in [source](../src/core/match/init.luau).
 
@@ -8759,6 +8933,131 @@ append = function append(index: Index, at: number, user: number, value: number, 
 prefix = function prefix(index: Index, complete: boolean): { Entry }
 ```
 
+## `core.match.lobby`
+
+[Source](../src/core/match/lobby.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.match.lobby.Config`
+
+```luau
+export type Config = {
+	capacity: number,
+	minimum: number,
+	checkSeconds: number,
+	maximumIdLength: number,
+	teams: number?,
+}
+```
+
+### `core.match.lobby.Check`
+
+```luau
+export type Check = { id: string, deadline: number, accepted: { [string]: boolean } }
+```
+
+### `core.match.lobby.Launch`
+
+```luau
+export type Launch = { read checkId: string, read at: number, read roster: { string }, read teams: { { string } }? }
+```
+
+### `core.match.lobby.State`
+
+```luau
+export type State = {
+	members: { string },
+	ready: { [string]: boolean },
+	host: string?,
+	check: Check?,
+	launched: Launch?,
+	revision: number,
+}
+```
+
+### `core.match.lobby.Outcome`
+
+```luau
+export type Outcome =
+	{ status: "idle" }
+	| { status: "waiting", checkId: string, deadline: number, pending: { string } }
+	| { status: "launched", launch: Launch }
+	| { status: "declined", checkId: string, memberId: string }
+	| { status: "expired", checkId: string, idle: { string } }
+```
+
+### `core.match.lobby.Step`
+
+```luau
+export type Step = { state: State, outcome: Outcome }
+```
+
+### `core.match.lobby.Refusal`
+
+```luau
+export type Refusal =
+	"member_invalid"
+	| "already_member"
+	| "lobby_full"
+	| "not_member"
+	| "not_host"
+	| "below_minimum"
+	| "check_open"
+	| "check_invalid"
+	| "check_reused"
+	| "check_stale"
+	| "check_expired"
+```
+
+### `core.match.lobby.API`
+
+```luau
+export type API = {
+	read empty: () -> State,
+	read join: (state: State, memberId: string) -> (State?, Refusal?),
+	read leave: (state: State, memberId: string) -> (State?, Refusal?),
+	read setReady: (state: State, memberId: string, ready: boolean) -> (State?, Refusal?),
+	read begin: (state: State, memberId: string, checkId: string, now: number) -> (State?, Refusal?),
+	read respond: (
+		state: State,
+		memberId: string,
+		checkId: string,
+		accept: boolean,
+		now: number
+	) -> (Step?, Refusal?),
+	read settle: (state: State, now: number) -> Step,
+	read copy: (raw: unknown) -> State?,
+}
+```
+
+### `core.match.lobby.rules`
+
+```luau
+function Lobby.rules(config: Config): API
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+empty = function empty(): State
+join = function join(state: State, memberId: string): (State?, Refusal?)
+leave = function leave(state: State, memberId: string): (State?, Refusal?)
+setReady = function setReady(state: State, memberId: string, ready: boolean): (State?, Refusal?)
+begin = function begin(state: State, memberId: string, checkId: string, now: number): (State?, Refusal?)
+respond = function respond(
+		state: State,
+		memberId: string,
+		checkId: string,
+		accept: boolean,
+		now: number
+	): (Step?, Refusal?)
+settle = function settle(state: State, now: number): Step
+copy = function copy(raw: unknown): State?
+```
+
 ## `core.match.pairing`
 
 [Source](../src/core/match/pairing.luau)
@@ -9112,6 +9411,10 @@ local Action = require("./motion/action")
 local Locomotion = require("./motion/locomotion")
 ```
 
+```luau
+local Pose = require("./motion/pose")
+```
+
 ### `core.motion.ActionTiming`
 
 ```luau
@@ -9148,12 +9451,31 @@ export type LocomotionConfig = Locomotion.Config
 export type LocomotionSettle = Locomotion.Settle
 ```
 
+### `core.motion.PoseConfig`
+
+```luau
+export type PoseConfig = Pose.Config
+```
+
+### `core.motion.PoseSample`
+
+```luau
+export type PoseSample = Pose.Sample
+```
+
+### `core.motion.PoseCodec`
+
+```luau
+export type PoseCodec = Pose.Codec
+```
+
 ### `core.motion.API`
 
 ```luau
 export type API = {
 	read action: typeof(Action),
 	read locomotion: typeof(Locomotion),
+	read pose: typeof(Pose),
 }
 ```
 
@@ -9162,6 +9484,10 @@ export type API = {
 Exported value; see its declaration in [source](../src/core/motion/init.luau).
 
 ### `core.motion.locomotion`
+
+Exported value; see its declaration in [source](../src/core/motion/init.luau).
+
+### `core.motion.pose`
 
 Exported value; see its declaration in [source](../src/core/motion/init.luau).
 
@@ -9224,6 +9550,68 @@ function settle(config: Config, state: Settle, candidate: string, now: number): 
 
 ```luau
 function step(config: Config, state: Settle, speed: number, now: number): string
+```
+
+## `core.motion.pose`
+
+[Source](../src/core/motion/pose.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.motion.pose.Config`
+
+```luau
+export type Config = { gaits: { string }, actions: { string }, elapsedStep: number, yawBytes: number? }
+```
+
+### `core.motion.pose.Sample`
+
+```luau
+export type Sample = { gait: string, action: string?, elapsed: number, yaw: number, seq: number }
+```
+
+### `core.motion.pose.Codec`
+
+```luau
+export type Codec = {
+	read size: number,
+	read encode: (sample: Sample) -> (string?, string?),
+	read decode: (value: unknown) -> (Sample?, string?),
+	read changed: (previous: Sample?, sample: Sample) -> boolean,
+}
+```
+
+### `core.motion.pose.SEQUENCE_MODULUS`
+
+Exported value; see its declaration in [source](../src/core/motion/pose.luau).
+
+### `core.motion.pose.codec`
+
+```luau
+function codec(config: Config): Codec
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+size = size
+encode = function encode(sample: Sample): (string?, string?)
+decode = function decode(value: unknown): (Sample?, string?)
+changed = function changed(previous: Sample?, sample: Sample): boolean
+```
+
+### `core.motion.pose.following`
+
+```luau
+function following(seq: number): number
+```
+
+### `core.motion.pose.newer`
+
+```luau
+function newer(previous: number?, seq: number): boolean
 ```
 
 ## `core.net`
@@ -14008,6 +14396,10 @@ local Lifecycle = require("./quest/lifecycle")
 ```
 
 ```luau
+local Lockout = require("./quest/lockout")
+```
+
+```luau
 local Markers = require("./quest/markers")
 ```
 
@@ -14153,6 +14545,90 @@ export type LifecycleProblem = Lifecycle.Problem
 
 ```luau
 export type LifecycleConfig = Lifecycle.Config
+```
+
+### `core.quest.LockoutCalendar`
+
+```luau
+export type LockoutCalendar = Lockout.Calendar
+```
+
+### `core.quest.LockoutSchedule`
+
+```luau
+export type LockoutSchedule = Lockout.Schedule
+```
+
+### `core.quest.LockoutActivity`
+
+```luau
+export type LockoutActivity = Lockout.Activity
+```
+
+### `core.quest.LockoutConfig`
+
+```luau
+export type LockoutConfig = Lockout.Config
+```
+
+### `core.quest.LockoutEntry`
+
+```luau
+export type LockoutEntry = Lockout.Entry
+```
+
+### `core.quest.LockoutRecord`
+
+```luau
+export type LockoutRecord = Lockout.Record
+```
+
+### `core.quest.LockoutScope`
+
+```luau
+export type LockoutScope = Lockout.Scope
+```
+
+### `core.quest.LockoutWindow`
+
+```luau
+export type LockoutWindow = Lockout.Window
+```
+
+### `core.quest.LockoutStatus`
+
+```luau
+export type LockoutStatus = Lockout.Status
+```
+
+### `core.quest.LockoutSubject`
+
+```luau
+export type LockoutSubject = Lockout.Subject
+```
+
+### `core.quest.LockoutRequest`
+
+```luau
+export type LockoutRequest = Lockout.Request
+```
+
+### `core.quest.LockoutAdmitted`
+
+```luau
+export type LockoutAdmitted = Lockout.Admitted
+```
+
+### `core.quest.LockoutRefused`
+
+```luau
+export type LockoutRefused = Lockout.Refused
+```
+
+### `core.quest.LockoutAdmission`
+
+```luau
+export type LockoutAdmission = Lockout.Admission
 ```
 
 ### `core.quest.MarkersQuestStatus`
@@ -14488,6 +14964,7 @@ export type API = {
 	read index: typeof(Index),
 	read journal: typeof(Journal),
 	read lifecycle: typeof(Lifecycle),
+	read lockout: typeof(Lockout),
 	read markers: typeof(Markers),
 	read objectives: typeof(Objectives),
 	read progress: typeof(Progress),
@@ -14512,6 +14989,10 @@ Exported value; see its declaration in [source](../src/core/quest/init.luau).
 Exported value; see its declaration in [source](../src/core/quest/init.luau).
 
 ### `core.quest.lifecycle`
+
+Exported value; see its declaration in [source](../src/core/quest/init.luau).
+
+### `core.quest.lockout`
 
 Exported value; see its declaration in [source](../src/core/quest/init.luau).
 
@@ -14696,6 +15177,179 @@ projectObjective = function projectObjective(value: unknown): Objective?
 validateObjective = function validateObjective(value: unknown): { Problem }
 bindingForObjective = function bindingForObjective(questId: string, value: unknown): Binding?
 catalog = catalog
+```
+
+## `core.quest.lockout`
+
+[Source](../src/core/quest/lockout.luau)
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.quest.lockout.Calendar`
+
+```luau
+export type Calendar = (now: number) -> (number, number)
+```
+
+### `core.quest.lockout.Schedule`
+
+```luau
+export type Schedule = { length: number?, offset: number?, calendar: Calendar? }
+```
+
+### `core.quest.lockout.Activity`
+
+```luau
+export type Activity = { schedule: Schedule?, scheduleId: string?, limit: number, partyLimit: number? }
+```
+
+### `core.quest.lockout.Config`
+
+```luau
+export type Config = {
+	activities: { [string]: Activity },
+	schedules: { [string]: Schedule }?,
+	maxEntries: number,
+	maxRuns: number,
+}
+```
+
+### `core.quest.lockout.Entry`
+
+```luau
+export type Entry = { periodStart: number, runIds: { string } }
+```
+
+### `core.quest.lockout.Record`
+
+```luau
+export type Record = { entries: { [string]: Entry } }
+```
+
+### `core.quest.lockout.Scope`
+
+```luau
+export type Scope = "character" | "party"
+```
+
+### `core.quest.lockout.Window`
+
+```luau
+export type Window = { periodStart: number, resetsAt: number }
+```
+
+### `core.quest.lockout.Status`
+
+```luau
+export type Status = {
+	used: number,
+	limit: number,
+	remaining: number,
+	periodStart: number,
+	resetsAt: number,
+	saved: boolean,
+}
+```
+
+### `core.quest.lockout.Subject`
+
+```luau
+export type Subject = { id: string, record: Record }
+```
+
+### `core.quest.lockout.Request`
+
+```luau
+export type Request = {
+	activityId: string,
+	runId: string,
+	now: number,
+	roster: { string },
+	members: { [string]: Record },
+	party: Subject?,
+}
+```
+
+### `core.quest.lockout.Admitted`
+
+```luau
+export type Admitted = {
+	ok: true,
+	periodStart: number,
+	resetsAt: number,
+	spends: { string },
+	partySpends: boolean,
+}
+```
+
+### `core.quest.lockout.Refused`
+
+```luau
+export type Refused = { ok: false, reason: string, subjectId: string?, resetsAt: number? }
+```
+
+### `core.quest.lockout.Admission`
+
+```luau
+export type Admission = Admitted | Refused
+```
+
+### `core.quest.lockout.empty`
+
+```luau
+function Lockout.empty(): Record
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+entries = {}
+```
+
+### `core.quest.lockout.rules`
+
+```luau
+function Lockout.rules(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+empty = Lockout.empty
+copy = function copy(raw: unknown): (Record?, string?)
+prune = function prune(record: Record, now: number): Record
+window = function windowOf(activityId: string, now: number): (Window?, string?)
+status = function status(
+		record: Record,
+		activityId: string,
+		now: number,
+		runId: string?,
+		scope: Scope?
+	): (Status?, string?)
+admit = function admit(request: Request): Admission
+commit = function commit(
+		record: Record,
+		activityId: string,
+		runId: string,
+		now: number,
+		scope: Scope?
+	): (Record?, string?)
+release = function release(record: Record, activityId: string, runId: string, now: number): (Record?, string?)
+```
+
+### `core.quest.lockout.window`
+
+```luau
+function Lockout.window(schedule: Schedule, now: number): (Window?, string?)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+periodStart = periodStart
+resetsAt = resetsAt
 ```
 
 ## `core.quest.markers`
@@ -19428,6 +20082,79 @@ function Value.record(value: unknown, fields: { [string]: boolean }, required: b
 
 ```luau
 function Value.whole(value: unknown, low: number, high: number): number?
+```
+
+## `roblox.animator`
+
+[Source](../src/roblox/animator.luau)
+
+### `roblox.animator.Phase`
+
+```luau
+export type Phase = "anticipation" | "hold" | "contact" | "recovery" | "done"
+```
+
+### `roblox.animator.Host`
+
+```luau
+export type Host<C, T> = {
+	load: (C) -> T?,
+	play: (T, number) -> (),
+	stop: (T, number) -> (),
+	setSpeed: (T, number) -> (),
+	setTime: (T, number) -> (),
+	length: (T) -> number,
+	destroy: (T) -> (),
+}
+```
+
+### `roblox.animator.Config`
+
+```luau
+export type Config<C, T> = {
+	host: Host<C, T>,
+	gaits: { [string]: C },
+	actions: { [string]: C },
+	fade: number?,
+	actionFade: number?,
+	report: ((reason: string, name: string) -> ())?,
+}
+```
+
+### `roblox.animator.Animator`
+
+```luau
+export type Animator = {
+	read locomotion: (gait: string) -> boolean,
+	read action: (actionId: string, phase: Phase, position: number, speed: number?) -> boolean,
+	read stopAll: () -> (),
+	read dispose: () -> (),
+	read loaded: () -> number,
+}
+```
+
+### `roblox.animator.DEFAULT_ACTION_FADE`
+
+Exported value; see its declaration in [source](../src/roblox/animator.luau).
+
+### `roblox.animator.DEFAULT_FADE`
+
+Exported value; see its declaration in [source](../src/roblox/animator.luau).
+
+### `roblox.animator.create`
+
+```luau
+function Animator.create<C, T>(config: Config<C, T>): Animator
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+locomotion = function locomotion(name: string): boolean
+action = function action(id: string, phase: Phase, position: number, speed: number?): boolean
+stopAll = function stopAll()
+dispose = function dispose()
+loaded = function loaded(): number
 ```
 
 ## `roblox.bank`

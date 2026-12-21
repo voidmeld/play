@@ -5,6 +5,7 @@ local Counter = require("./quest/counter")
 local Index = require("./quest/index")
 local Journal = require("./quest/journal")
 local Lifecycle = require("./quest/lifecycle")
+local Lockout = require("./quest/lockout")
 local Markers = require("./quest/markers")
 local Objectives = require("./quest/objectives")
 local Progress = require("./quest/progress")
@@ -32,6 +33,20 @@ export type LifecycleEvent = Lifecycle.Event
 export type LifecycleQuest = Lifecycle.Quest
 export type LifecycleProblem = Lifecycle.Problem
 export type LifecycleConfig = Lifecycle.Config
+export type LockoutCalendar = Lockout.Calendar
+export type LockoutSchedule = Lockout.Schedule
+export type LockoutActivity = Lockout.Activity
+export type LockoutConfig = Lockout.Config
+export type LockoutEntry = Lockout.Entry
+export type LockoutRecord = Lockout.Record
+export type LockoutScope = Lockout.Scope
+export type LockoutWindow = Lockout.Window
+export type LockoutStatus = Lockout.Status
+export type LockoutSubject = Lockout.Subject
+export type LockoutRequest = Lockout.Request
+export type LockoutAdmitted = Lockout.Admitted
+export type LockoutRefused = Lockout.Refused
+export type LockoutAdmission = Lockout.Admission
 export type MarkersQuestStatus = Markers.QuestStatus
 export type MarkersMarkerState = Markers.MarkerState
 export type MarkersQuestEntry = Markers.QuestEntry
@@ -94,6 +109,7 @@ export type API = {
 	read index: typeof(Index),
 	read journal: typeof(Journal),
 	read lifecycle: typeof(Lifecycle),
+	read lockout: typeof(Lockout),
 	read markers: typeof(Markers),
 	read objectives: typeof(Objectives),
 	read progress: typeof(Progress),
@@ -106,6 +122,7 @@ local api: API = {
 	index = Index,
 	journal = Journal,
 	lifecycle = Lifecycle,
+	lockout = Lockout,
 	markers = Markers,
 	objectives = Objectives,
 	progress = Progress,
