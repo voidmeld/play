@@ -1,5 +1,6 @@
 --!strict
 
+local ComposeMount = require("@facet/compose_mount")
 local Lute = require("@verify/src/lute")
 local Native = require("@compose/src/roblox")
 local Network = require("./network")
@@ -8,6 +9,18 @@ local Roblox = require("@verify/src/roblox")
 local Scene = require("./scene")
 local UI = require("./ui")
 local Value = require("../../src/kernel/value")
+local fs = require("@std/fs")
+
+local function preload(sources: { [string]: string }, directory: string)
+	for _, entry in fs.listDirectory(directory) do
+		local child = directory .. "/" .. entry.name
+		if entry.type == "dir" then
+			preload(sources, child)
+		elseif string.sub(entry.name, -5) == ".luau" then
+			sources[child] = fs.readFileToString(child)
+		end
+	end
+end
 
 local function new(saved: { [string]: unknown }?, startTime: number?)
 	local network = Network.create({
@@ -17,6 +30,19 @@ local function new(saved: { [string]: unknown }?, startTime: number?)
 		end,
 	})
 	local scene = Scene.new(saved, startTime, network)
+	local facetRoot = Packages.directory("facet")
+	local composeRoot = Packages.directory("compose")
+	local sources: { [string]: string } = {}
+	preload(sources, facetRoot)
+	preload(sources, composeRoot)
+	local packageFiles = {
+		exists = function(path: string): boolean
+			return sources[path] ~= nil
+		end,
+		readFile = function(path: string): string
+			return assert(sources[path], "package_source_missing:" .. path)
+		end,
+	}
 	local function createClient(userId: number)
 		local client = scene.connect(userId)
 		local roots: { Roblox.Instance } = {}
@@ -57,8 +83,11 @@ local function new(saved: { [string]: unknown }?, startTime: number?)
 			assert(type(member) == "number", "geometry_number_required")
 			return member
 		end
-		local loader = Lute.loader.new({ globals = place.globals })
-		local facet = loader.require(Packages.directory("facet"))
+		local loader = Lute.loader.new({
+			globals = place.globals,
+			files = ComposeMount.files(facetRoot, composeRoot, packageFiles),
+		})
+		local facet = loader.require(facetRoot)
 		local types = assert(Value.raw(engine.datatypes))
 		types.typeof = Roblox.typeName
 		local ui = UI.mount(facet, runtime, types, playerGui, client)
