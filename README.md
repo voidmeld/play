@@ -30,24 +30,25 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | Family | Systems | Entry |
 | --- | --- | --- |
 | Characters | Account and character leases, creation, naming, zone admission that seeds profiles from committed characters, deletion with a restorable tombstone ledger, retirement, rosters, a roster lobby that admits, creates, deletes and departs characters with a one-call persistence assembly, roster selection and catalog retirement, routing between places | [`identity`](docs/api.md#identity), [`character`](docs/api.md#character), [`character-creation`](docs/api.md#roblox-character-creation), [`character-profile-admission`](docs/api.md#roblox-character-profile-admission), [`character-deletion`](docs/api.md#roblox-character-deletion), [`roster-lobby`](docs/api.md#roblox-roster-lobby), [`roster-lobby-assembly`](docs/api.md#roblox-roster-lobby-assembly) |
-| Progression | Levels and XP, talents and ranks with typed role lookup, action bar, consumables, reputation, seasons, recovery, bind and hearth, settlement of pending grants, fingerprinted transaction receipts | [`progression`](docs/api.md#progression) |
-| Quests | Journal, objectives, counters, claims, markers, lifecycle and runs | [`quest`](docs/api.md#quest) |
+| Progression | Levels and XP, talents and ranks with typed role lookup, action bar, consumables, reputation, seasons, recovery, bind and hearth, achievements, settlement of pending grants, fingerprinted transaction receipts | [`progression`](docs/api.md#progression) |
+| Quests | Journal, objectives, counters, claims, markers, lifecycle, runs, entry lockouts with reset periods and periodic rotations | [`quest`](docs/api.md#quest) |
 | Items | Stacks, equipment slots, carried cargo | [`inventory`](docs/api.md#inventory) |
 | Loot | Roll tables and loot decisions | [`loot`](docs/api.md#loot) |
-| Matches | Saved turn-based matches: request receipts, revision and seat checks, clock skew and per-kind turn deadlines | [`match`](docs/api.md#match) |
+| Matches | Saved turn-based matches: request receipts, revision and seat checks, clock skew and per-kind turn deadlines; a casual lobby with a ready check | [`match`](docs/api.md#match) |
 | Economy | Player trade with receipts, mail with attachments, order book market with wallets and conservation, vendors, work orders, bank vaults with a banker panel | [`trade`](docs/api.md#trade), [`mail`](docs/api.md#mail), [`market`](docs/api.md#market), [`vendors`](docs/api.md#vendors), [`orders`](docs/api.md#orders), [`bank`](docs/api.md#bank) |
 | Professions | Skills, gathering, harvest, fishing, crafting sessions, recipes | [`professions`](docs/api.md#professions), [`craft`](docs/api.md#craft) |
 | Combat | Threat tables and contribution, cast queues, contact resolution, hit resolution (miss curve, crits, dodge, parry, block, weapon skill) with keyed rolls, timed effects, crowd control with diminishing returns | [`threat`](docs/api.md#threat), [`cast`](docs/api.md#cast), [`combat`](docs/api.md#combat), [`effects`](docs/api.md#effects), [`control`](docs/api.md#control) |
 | Actors | Hostile leash and pursuit timeouts, evade home, level-scaled aggro radius, alert windows, pack support, respawn timers and returning-player grace | [`actors`](docs/api.md#actors) |
 | Instances | Party runs through group instances with admission, wipes, rejoin windows, leader succession, seat replacement, restore and retirement, over the run core and reserved-server claims | [`party-run`](docs/api.md#roblox-party-run), [`quest`](docs/api.md#quest) |
 | Social | Groups, parties, proximity-based XP and contribution sharing, fellowships, warbands, formations, membership, guild bank, guild home, guild ledger, allies, notes, chronicle | [`social`](docs/api.md#social) |
-| Communication | Chat channels, scheduled world events with watches | [`chat`](docs/api.md#chat), [`events`](docs/api.md#events) |
+| Communication | Chat channels, preset quick phrases, scheduled world events with watches | [`chat`](docs/api.md#chat), [`events`](docs/api.md#events) |
 | Death | Release timing, respawn choice, ally revive windows, experience debt with echo recovery, authored recovery places and forward posts | [`death`](docs/api.md#death) |
 | Stats | Configured stat keys, gear contribution with slot rules, base and effect layers, level-tier soft and hard caps, maximum health, armor mitigation, derived values and gated defensive chances | [`stats`](docs/api.md#stats) |
 | Dialogue | NPC conversations with pages and rewards, per-actor sessions with speaker reach, host offers for services and quests, one-send client choices | [`dialogue`](docs/api.md#dialogue) |
-| World | Map geometry, coordinates, exploration, viewports and map updates | [`map`](docs/api.md#map) |
-| Networking | Rate limits, bounded payload graphs, aggregate remote admission with handler lanes and deduplicated refusal notices | [`net`](docs/api.md#net), [`remote-admission`](docs/api.md#roblox-remote-admission) |
-| Persistence | Profile sessions, session locks, record stores, store hosts, generic typed event logs, durable profile transactions with conditional rollback | [`persistence`](docs/api.md#persistence), [`event-log`](docs/api.md#kernel-event-log), [`profile-transaction`](docs/api.md#roblox-profile-transaction) |
+| World | Map geometry, coordinates, exploration, viewports and map updates, a map adapter with waypoints, world prompts | [`map`](docs/api.md#map), [`map` adapter](docs/api.md#roblox-map), [`world-prompts`](docs/api.md#roblox-world-prompts) |
+| Motion | Gait choice without flicker, action timing, an animator adapter and compact pose sync | [`motion`](docs/api.md#motion), [`animator`](docs/api.md#roblox-animator) |
+| Networking | Rate limits, bounded payload graphs, a typed message registry, aggregate remote admission with handler lanes and deduplicated refusal notices | [`net`](docs/api.md#net), [`remote-admission`](docs/api.md#roblox-remote-admission) |
+| Persistence | A packaged profile store with locked load, ordered migrations, committed readback, renewal and drain; writes across a record and its index keys with repair; profile sessions, session locks, record stores, store hosts, generic typed event logs, durable profile transactions with conditional rollback | [`profile-store`](docs/api.md#roblox-profile-store), [`persistence`](docs/api.md#persistence), [`event-log`](docs/api.md#kernel-event-log), [`profile-transaction`](docs/api.md#roblox-profile-transaction) |
 
 Every family lives at `src/core/<family>` and exports an `API` type with its components.
 
@@ -59,7 +60,7 @@ The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine over 
 | Network | `remote-events`, `remote-admission`, `messaging`, `movement-intake`, `movement-sender` |
 | Characters | `character-admission`, `character-profile-admission`, `character-creation`, `character-deletion`, `roster-lobby`, `roster-lobby-assembly`, `travel-placement` |
 | Input and camera | `input-profile`, `input-bindings`, `input-contexts`, `thumbstick`, `target-selection`, [`camera`](src/roblox/camera.luau), `conversation-camera` |
-| Presentation | `nameplates`, `screen-labels`, `contact-markers`, `cue-playback`, `cue-mixer`, [`hit-pause`](src/roblox/hit-pause.luau), `equipment-rig`, `equipment-queue`, `npc-motion` |
+| Presentation | `animator`, `map`, `world-prompts`, `nameplates`, `screen-labels`, `contact-markers`, `cue-playback`, `cue-mixer`, [`hit-pause`](src/roblox/hit-pause.luau), `equipment-rig`, `equipment-queue`, `npc-motion` |
 | Economy | `inventory`, `consumables`, `professions`, `trade`, `mail`, `market`, `market-settlement`, `market-profile-wallet`, `bank`, `guild-bank` |
 | Social | `chat`, `party`, `party-run`, `social-host`, `social-panel`, `social-party`, `social-fellowship`, `social-warband`, `social-formation`, `social-notes`, `social-whispers`, `social-records` |
 
@@ -99,6 +100,7 @@ refusals of each call.
 | `src/core/<family>` | Configured rules and engine-independent coordinators. Each entry exports an `API` type and component aliases. |
 | `src/roblox/<adapter>` | Typed Roblox adapters over supplied operations. |
 | `examples/world` | The MMORPG example: a runnable server and three simulated clients with an optional Compose and Facet UI. |
+| `examples/<name>` | One runnable walkthrough per genre or task, listed in the [example index](docs/spine.md#example-index); `examples/snippets` backs the API fragments. |
 | `tools/fixtures` | Deterministic fixtures for verification. Exclude this surface from shipped runtime trees. |
 
 Verification uses Verify's simulated Instances, signals and virtual scheduler.

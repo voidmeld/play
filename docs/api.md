@@ -26,6 +26,18 @@ The sections here explain how to use those declarations.
 | Choose a character's gait and time an action clip | [Motion](#motion) |
 | Derive stats, health, mitigation and combat chances from level and gear | [Stats](#stats) |
 | Divide rewards among nearby party members | [Party reward sharing](#party-reward-sharing) |
+| Train professions, gather, fish and craft | [Professions](#professions) and its [adapter](#roblox-professions) |
+| Form parties, fellowships, warbands and guilds | [Social](#social) |
+| Load, lock, migrate, commit and drain saved profiles | [Profile store](#roblox-profile-store) and [persistence](#persistence) |
+| Write a record and its index keys together and repair a partial write | [Writes across keys](#writes-across-keys) |
+| Admit, bound and rate-limit remote requests with one declaration per message | [Net](#net), [message registry](#message-registry) and [remote admission](#roblox-remote-admission) |
+| Run an instanced party run with entry limits that reset | [Party run](#roblox-party-run) and [lockouts](#lockouts-and-reset-periods) |
+| Rotate periodic quests and unlock achievements | [Quest rotations](#periodic-quest-rotations) and [achievements](#achievements) |
+| Gather players in a casual lobby with a ready check | [Casual lobby](#casual-lobby) |
+| Send preset chat phrases | [Quick phrases](#quick-phrases) |
+| Bind input, camera, prompts and name plates on a client | [Input contexts](#roblox-input-contexts), [camera](#roblox-camera), [world prompts](#roblox-world-prompts) and [name plates](#roblox-nameplates) |
+| Play gaits and actions and show them to other clients | [Animator](#roblox-animator) and [pose sync](#pose-sync) |
+| Draw a map and track a waypoint | [Map](#map) and its [adapter](#roblox-map) |
 | Select another area | [Area index](#area-index) |
 
 ## Shared setup
@@ -179,6 +191,12 @@ then calls the domain decoder. `required = true` requires every declared field; 
 the domain decoder decides which fields are optional. Migrations and domain decoders
 remain policy supplied by the consumer. Missing migration means current-format data only.
 Migration/decoder exceptions propagate; these are trusted configuration callbacks.
+
+`migrations(config)` builds an ordered upgrade from `version`, `steps` and an optional `normalize` hook and `oldest` version.
+`steps[n]` turns a version `n` record into version `n + 1`; configuration asserts one step for every version from `oldest` to `version - 1`.
+The returned function copies the stored record and reads its `schemaVersion`. It calls `normalize(version, row)` at every version it passes, including the current one, and runs each step in order.
+It returns a kernel result with `value`, `from` and `to`. It refuses `record_invalid`, `schema_unsupported` for a version outside `oldest..version`, `migration_refused` and `normalize_refused`, with the step's reason as `detail`.
+The stored input is never mutated. Use it alone, as `versioned`'s `migrate` after unwrapping, or as the `schema.migrate` of the [profile store](#roblox-profile-store).
 
 `copyData` returns the shared Result envelope. It copies nil, booleans, strings, finite
 numbers and acyclic plain tables with string or finite numeric keys. Shared references
@@ -2116,7 +2134,7 @@ Types are exported from [src/core/motion/pose.luau](../src/core/motion/pose.luau
 
 #### Required host operations
 
-Supply the same ordered gait names and action ids on every client and the server, the character's gait, action, elapsed time and facing yaw each time it sends, and the transport. The game decides the send rate, who receives a pose, and whether the server relays or rewrites it; admit the value through the game's remote admission and rate limit before decoding. With one sequence byte, a receiver that misses more than 127 sent poses in a row treats the next ones as stale until the sequence comes round, so a sender that pauses for long should resend at a steady low rate.
+Supply the same ordered gait names and action ids on every client and the server. Supply the character's gait, action, elapsed time and facing yaw each time it sends, and the transport. The game decides the send rate, who receives a pose, and whether the server relays or rewrites it. Admit the value through the game's remote admission and rate limit before decoding. With one sequence byte, a receiver that misses more than 127 sent poses in a row treats the next ones as stale until the sequence comes round. A sender that pauses for long should resend at a steady low rate.
 
 #### Runnable example
 
@@ -2371,7 +2389,29 @@ Malformed definitions refuse. Progress follows declared steps. Claims replay wit
 
 ## persistence
 
-Provide session exclusion, profile save lifetime, ordered stores and bounded shutdown.
+Provide session exclusion, profile save lifetime, ordered stores, bounded shutdown and writes that span a record and its index keys.
+The [persistence example](examples/persistence.md) runs the family end to end. This fragment is from [persistence.luau](../examples/snippets/persistence.luau):
+
+```luau
+local writes = Persistence.indexed_write.configure({
+	store = store,
+	intentKey = function(recordKey: string): string
+		return "intent:" .. recordKey
+	end,
+	maxIndexes = 4,
+	maxIdBytes = 64,
+})
+local outcome = writes.commit({
+	id = "rename-1",
+	owner = "player-1",
+	recordKey = "card:player-1",
+	found = false,
+	expected = nil,
+	desired = { name = "ash", revision = 1 },
+	set = { { key = "name:ash", value = "player-1" } },
+})
+assert(outcome.ok and not outcome.replayed)
+```
 
 ### State shape
 
@@ -2388,6 +2428,7 @@ Types and configuration are exported from [src/core/persistence/init.luau](../sr
 | [profile-session](../src/core/persistence/profile-session.luau) | `begin`, `close`, `create`, `dirty`, `due`, `finish`, `open`, `openAcquired` | `FlightKind`, `State`, `Outcome`, `Config` |
 | [session-lock](../src/core/persistence/session-lock.luau) | `copy`, `isLocked`, `release`, `tryAcquire` | `LockState`, `AcquireResult` |
 | [record-store](../src/core/persistence/record-store.luau) | `configure`, `read`, `update` | `Accepted<R>`, `Refused`, `Outcome<R>`, `View`, `Config<R>`, `API<R>`, `Store`, `StoreOutcome` |
+| [indexed-write](../src/core/persistence/indexed-write.luau) | `configure` | `Store`, `Entry`, `Transaction`, `Fence`, `Committed`, `Refused`, `Outcome`, `Repair`, `Holder`, `Config`, `API` |
 | [store-host](../src/core/persistence/store-host.luau) | `create`, `drain`, `memory`, `real` | `Outcome`, `DrainOutcome`, `Operation`, `Observation`, `Observer`, `BudgetKind`, `QueuedWrite`, `Circuit`, `RawStore`, `RealDependencies`, `MemoryStore`, `TestOptions`, `Store`, `Config` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
@@ -2429,6 +2470,42 @@ revision ceiling. Run it with `lute run tools/gate.luau --file src/roblox/leased
 The [world recovery scenario](../examples/world/recovery.verify.luau) restores two same-hour
 checkpoints into isolated stores and checks value and receipt replay. It uses explicit detached
 snapshots; native backup history and production restore policy remain with the host.
+
+### Writes across keys
+
+`indexed_write.configure(config)` writes one record and up to `maxIndexes` secondary index keys as one transaction over a kernel store port.
+Build the port with [`persistence/store.new`](#roblox-profile-store) over a budgeted store host, so every step inherits its budget, retry and circuit.
+It returns `commit(transaction, fence?)`, `repair(recordKey, fence?)`, `lookup(indexKey)` and `pending(recordKey)`.
+
+A `Transaction` names an `id`, the `owner` of its index entries, the `recordKey`, whether the record was `found`, the `expected` record, the `desired` record, index entries to `set` and index keys to `clear`.
+Records and index values are plain storable data. Give the record a revision so an expected value never recurs.
+
+`commit` works in this order:
+
+1. It writes the transaction as an intent under `intentKey(recordKey)`. One record has one pending intent.
+2. It reserves each `set` key for the owner. A key held by another owner refuses with `index_taken`.
+3. It replaces the record only while it still equals `expected`.
+4. It frees each `clear` key, settles the reserved keys and closes the intent with the outcome.
+5. It reads the record back and returns it as `record`.
+
+| Result | Meaning |
+| --- | --- |
+| `ok = true` | The record and every index key are committed. `replayed` reports a repeat of the same `id`; `repaired` reports that an earlier stranded transaction was finished first. |
+| `ok = false`, `pending = false` | Nothing of this transaction remains. `index_taken` and `expected_mismatch` undo every reservation; `key` names the conflict. `transaction_invalid`, `indexes_exceeded` and `transaction_conflict` write nothing. |
+| `ok = false`, `pending = true` | A write failed or its reply was lost, or `fence` returned false. The intent stays. Call `commit` with the same transaction or `repair(recordKey)`. |
+
+`repair` reads the intent and finishes it: forward when the record still equals `expected` or already equals `desired`, back otherwise.
+It reports `repaired`, the `outcome` (`committed` or `rolled_back`) and `pending` when a store step failed again.
+A `commit` for a record with another transaction pending repairs that one first.
+`lookup` returns the committed `owner` and `value` of an index key, or nil. A reserved value stays hidden until its record commits.
+`pending` returns the id of the stranded transaction, if any.
+
+Pass `fence` to stop before the next write once the caller's authority ends, for example `session_lock.isLocked` on the subject's lock.
+Two processes that hold no common lock can both repair one intent; hold the subject's lock or lease while committing.
+The closed intent remembers the latest transaction per record. A repeat of an older `id` is treated as a new transaction and refuses with `expected_mismatch` once the record has moved on.
+
+Run `lute run tools/gate.luau --file src/core/persistence/indexed-write.verify.luau`.
+The [executable specification](../src/core/persistence/indexed-write.verify.luau) fails each of the eight writes of a rename in turn, once dropped and once with a lost reply, then replays or repairs and compares the store with a clean run.
 
 ## professions
 
@@ -4960,16 +5037,16 @@ Types and configuration are exported from [src/roblox/map.luau](../src/roblox/ma
 | --- | --- | --- |
 | [map](../src/roblox/map.luau) | `arrived`, `clear`, `create`, `dispose`, `get`, `mounted`, `sample`, `set`, `tracked`, `updateState`, `waypoint` | `ScreenPoint`, `MarkerRow`, `WaypointView`, `Host`, `Sample`, `Config`, `WorldPoint`, `Waypoint` |
 
-`create({ compose, host })` takes the `compose` of a configured [map renderer](api.md#map). `sample(input)`
-composes with the adapter's own update state and returns `true`, or `false, "sample_refused"` when the renderer
-rejects the input and `false, "disposed"` after disposal; a refusal changes nothing. A composed sample sends
-`setVisible` when the surface's enabled state changes and, when the update policy produced a viewport, diffs it
-against what is mounted: `setPan`, `setPlayer` and `setWaypoint` only when their values change, `mountMarker`
-for a new marker, one `moveMarker` for a marker whose projection changed, one `unmountMarker` for a marker that
-left the viewport. `mounted()` counts markers holding a handle. `updateState()` returns a copy of the policy state.
+`create({ compose, host })` takes the `compose` of a configured [map renderer](#map). `sample(input)`
+composes with the adapter's own update state and returns `true`. It returns `false, "sample_refused"` when the
+renderer rejects the input and `false, "disposed"` after disposal; a refusal changes nothing. A composed sample
+sends `setVisible` when the surface's enabled state changes. When the update policy produced a viewport, the
+adapter diffs it against what is mounted. It sends `setPan`, `setPlayer` and `setWaypoint` only when their values
+change. It sends `mountMarker` for a new marker, one `moveMarker` for a marker whose projection changed and one
+`unmountMarker` for a marker that left the viewport. `mounted()` counts markers holding a handle. `updateState()` returns a copy of the policy state.
 
 `waypoint({ radius, normalize })` tracks one world waypoint. `set(zoneId, point)` replaces it and refuses
-`zone_invalid` or `position_invalid`; `clear()` reports whether one was set; `get()` returns it;
+`zone_invalid` or `position_invalid`. `clear()` reports whether one was set and `get()` returns it.
 `tracked(zoneId)` returns the renderer's `trackedWaypoint` for that zone through `normalize`, or nil in another
 zone; `arrived(zoneId, point)` is true within `radius` of it in the same zone, edge inclusive.
 
@@ -4997,7 +5074,7 @@ Supply `mountMarker(row) -> handle?`, `moveMarker(handle, row)`, `unmountMarker(
 `setPlayer(point)`, `setWaypoint(view?)` and `setVisible(boolean)`. Coordinates are normalized to the map
 window; the host scales them to its frames. A handle is whatever the host mounts. Returning nil from
 `mountMarker` reports a failed mount. The waypoint helper takes `normalize(zoneId, worldPoint)`, usually the
-[map coordinates](api.md#map) projection over the zone's bounds.
+[map coordinates](#map) projection over the zone's bounds.
 
 ### Runnable example
 
@@ -5618,6 +5695,94 @@ This example exercises: admits configured skills and releases recipes without ch
 ### Invariants
 
 Durable consumption precedes success. Interrupted sessions cannot grant. Replayed node claims do not pay twice.
+
+## roblox-profile-store
+
+Load, migrate, lock, commit, renew and drain player profiles through one assembly.
+Import [roblox/profile-store](../src/roblox/profile-store.luau). It wires the session lock, [profile sessions](#roblox-profile-sessions), [profile transactions](#roblox-profile-transaction) and [codec migrations](#kernel-codec) over one kernel store port.
+This fragment is from [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau):
+
+```luau
+local profiles = ProfileStore.create({
+	store = store,
+	owner = owner(),
+	sessionId = "server-a",
+	keyFor = function(subjectId: string): string
+		return "profile:" .. subjectId
+	end,
+	clock = os.clock,
+	schedule = schedule,
+	leaseSeconds = 30,
+	renewalSeconds = 10,
+	retrySeconds = 2,
+	drainSeconds = 20,
+```
+
+The same [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau) loads, commits and drains:
+
+```luau
+local loaded = Result.unwrap(profiles.load("player-1"))
+local paid = profiles.commit("player-1", function(profile: Profile): (Profile?, string?)
+	profile.coins += 25
+	return profile, nil
+end)
+assert(loaded.created and paid.outcome == "committed")
+assert(profiles.drain()["player-1"].ok)
+```
+
+### State shape
+
+Each key stores an envelope: `lock` (the session lock), `revision` (a whole number that rises by one on every write) and `data` (the game's record with its `schemaVersion`).
+The adapter keeps one live profile per loaded subject. `Loaded<P>` carries a detached `profile`, `created`, `migratedFrom` and `revision`.
+
+Types and configuration are exported from [src/roblox/profile-store.luau](../src/roblox/profile-store.luau).
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [profile-store](../src/roblox/profile-store.luau) | `create` | `Schema<P>`, `Config<P>`, `Loaded<P>`, `Outcome`, `Commit`, `API` |
+
+`create(config)` returns these operations:
+
+| Operation | Result |
+| --- | --- |
+| `load(subjectId)` | A kernel result with `Loaded<P>`. One atomic write takes the lock, migrates the stored record to the current schema and saves it; the profile comes from the committed readback. Refuses `session_held`, `already_loaded`, `subject_invalid`, `record_invalid`, `schema_unsupported`, `migration_refused`, `normalize_refused`, the decoder's reason, `disposed` or a store reason. A refused load writes nothing. |
+| `read(subjectId)` | A detached copy of the live profile, or nil. |
+| `commit(subjectId, change)` | The [profile transaction](#roblox-profile-transaction) result: `committed` after the save and a matching readback, `rejected` when `change` refuses, otherwise `rolled_back` or `ambiguous`. |
+| `save(subjectId)` | Writes the live profile and renews the lock now. |
+| `release(subjectId)` | Writes the live profile, frees the lock and forgets the subject. |
+| `drain()` | Releases every loaded subject within `drainSeconds` and returns an outcome per subject. |
+| `isLoaded(subjectId)`, `revision(subjectId)` | Whether the subject is loaded and its last committed revision. |
+| `dispose()` | Cancels renewals and forgets every subject without writing. |
+
+Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
+
+### Required host operations
+
+Supply `store`, a kernel store port: `persistence/store.new(backend)` over a [store host](#persistence) gives budgets, retries and a circuit.
+Supply an `owner` for scheduled work, a `clock`, `schedule`, and for a parallel drain `spawn` and `wait`.
+Supply a `sessionId` unique to this server process, `keyFor`, `leaseSeconds`, `renewalSeconds` inside the lease, `retrySeconds` and `drainSeconds`.
+`schema.migrate` is a `Codec.migrations` function, `schema.decode` admits the current record, `schema.encode` writes it with the current `schemaVersion`, and `schema.create` builds a new profile.
+The game owns the profile shape, the migration steps, key names and when to load, release and drain.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/roblox/profile-store.verify.luau --name "migrates a stored profile through ordered steps and saves the current schema"
+```
+
+The [executable specification](../src/roblox/profile-store.verify.luau) supplies complete configured inputs, fake host
+operations where needed and expected results. The [persistence example](examples/persistence.md) runs two servers over one store.
+
+### Invariants
+
+A profile is live on one session at a time: a second session gets `session_held` until release or lease expiry.
+Every write checks the lock inside the atomic callback and refuses `lock_lost` after a takeover.
+A profile that cannot be read, migrated or decoded is never overwritten.
+A commit reports `committed` only after the stored record matches the change.
 
 ## roblox-profile-sessions
 
@@ -6913,9 +7078,9 @@ Choose which nearby interactable an actor can use right now and bind the input t
 
 ### State shape
 
-A `Prompt` is one registered interactable: `id`, a `position` getter returning plain `Point` numbers (or nil while
-it has no place), an inclusive `range`, an optional `facing` cone in radians, `priority` (default 0), an optional
-`enabled` predicate, optional `holdSeconds`, a `label` key and `onTrigger`. `Actor` is a position and a look
+A `Prompt` is one registered interactable. It has an `id`, a `position` getter returning plain `Point` numbers
+(or nil while it has no place), an inclusive `range` and an optional `facing` cone in radians. It also has a
+`priority` (default 0), an optional `enabled` predicate, optional `holdSeconds`, a `label` key and `onTrigger`. `Actor` is a position and a look
 direction. `View` is what the host presents for the winner: `id`, `label`, the bound `action` and `holdSeconds`.
 The adapter holds the registered prompts, one winner, one optional hold and the pressed flag.
 
@@ -7528,6 +7693,7 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-npc-motion | [Contract](#roblox-npc-motion) |
 | roblox-party | [Contract](#roblox-party) |
 | roblox-professions | [Contract](#roblox-professions) |
+| roblox-profile-store | [Contract](#roblox-profile-store) |
 | roblox-profile-sessions | [Contract](#roblox-profile-sessions) |
 | roblox-profile-transfer | [Contract](#roblox-profile-transfer) |
 | roblox-quest-durability | [Contract](#roblox-quest-durability) |

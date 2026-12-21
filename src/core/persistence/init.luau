@@ -1,5 +1,6 @@
 --!strict
 
+local IndexedWrite = require("./persistence/indexed-write")
 local ProfileSession = require("./persistence/profile-session")
 local RecordStore = require("./persistence/record-store")
 local SessionLock = require("./persistence/session-lock")
@@ -34,11 +35,24 @@ export type RecordStoreAPI<R> = RecordStore.API<R>
 export type RecordStoreStore = RecordStore.Store
 export type RecordStoreStoreOutcome = RecordStore.StoreOutcome
 
+export type IndexedWriteStore = IndexedWrite.Store
+export type IndexedWriteEntry = IndexedWrite.Entry
+export type IndexedWriteTransaction = IndexedWrite.Transaction
+export type IndexedWriteFence = IndexedWrite.Fence
+export type IndexedWriteCommitted = IndexedWrite.Committed
+export type IndexedWriteRefused = IndexedWrite.Refused
+export type IndexedWriteOutcome = IndexedWrite.Outcome
+export type IndexedWriteRepair = IndexedWrite.Repair
+export type IndexedWriteHolder = IndexedWrite.Holder
+export type IndexedWriteConfig = IndexedWrite.Config
+export type IndexedWriteAPI = IndexedWrite.API
+
 export type API = {
 	read profile_session: typeof(ProfileSession),
 	read session_lock: typeof(SessionLock),
 	read store_host: typeof(StoreHost),
 	read record_store: typeof(RecordStore),
+	read indexed_write: typeof(IndexedWrite),
 }
 
 local api: API = {
@@ -46,6 +60,7 @@ local api: API = {
 	session_lock = SessionLock,
 	store_host = StoreHost,
 	record_store = RecordStore,
+	indexed_write = IndexedWrite,
 }
 
 return table.freeze(api)

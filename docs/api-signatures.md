@@ -10233,9 +10233,133 @@ function WorkOrderCore.step(
 ): Result?
 ```
 
+## `core.persistence.indexed-write`
+
+[Source](../src/core/persistence/indexed-write.luau)
+
+```luau
+local Atomic = require("../../kernel/store")
+```
+
+```luau
+local Codec = require("../../kernel/codec")
+```
+
+```luau
+local Result = require("../../kernel/result")
+```
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.persistence.indexed-write.Store`
+
+```luau
+export type Store = Atomic.Port
+```
+
+### `core.persistence.indexed-write.Entry`
+
+```luau
+export type Entry = { read key: string, read value: unknown }
+```
+
+### `core.persistence.indexed-write.Transaction`
+
+```luau
+export type Transaction = {
+	read id: string,
+	read owner: string,
+	read recordKey: string,
+	read found: boolean,
+	read expected: unknown,
+	read desired: unknown,
+	read set: { Entry }?,
+	read clear: { string }?,
+}
+```
+
+### `core.persistence.indexed-write.Fence`
+
+```luau
+export type Fence = () -> boolean
+```
+
+### `core.persistence.indexed-write.Committed`
+
+```luau
+export type Committed = { ok: true, record: unknown, replayed: boolean, repaired: boolean }
+```
+
+### `core.persistence.indexed-write.Refused`
+
+```luau
+export type Refused = { ok: false, reason: string, pending: boolean, key: string? }
+```
+
+### `core.persistence.indexed-write.Outcome`
+
+```luau
+export type Outcome = Committed | Refused
+```
+
+### `core.persistence.indexed-write.Repair`
+
+```luau
+export type Repair = { ok: boolean, repaired: boolean, outcome: string?, reason: string?, pending: boolean }
+```
+
+### `core.persistence.indexed-write.Holder`
+
+```luau
+export type Holder = { read owner: string, read value: unknown }
+```
+
+### `core.persistence.indexed-write.Config`
+
+```luau
+export type Config = {
+	read store: Store,
+	read intentKey: (recordKey: string) -> string,
+	read maxIndexes: number,
+	read maxIdBytes: number,
+}
+```
+
+### `core.persistence.indexed-write.API`
+
+```luau
+export type API = {
+	read commit: (transaction: Transaction, fence: Fence?) -> Outcome,
+	read repair: (recordKey: string, fence: Fence?) -> Repair,
+	read lookup: (indexKey: string) -> Result.Result<Holder?>,
+	read pending: (recordKey: string) -> Result.Result<string?>,
+}
+```
+
+### `core.persistence.indexed-write.configure`
+
+```luau
+function configure(config: Config): API
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+commit = function commit(transaction: Transaction, fence: Fence?): Outcome
+repair = function repair(recordKey: string, fence: Fence?): Repair
+lookup = function lookup(indexKey: string): Result.Result<Holder?>
+pending = function pending(recordKey: string): Result.Result<string?>
+```
+
 ## `core.persistence`
 
 [Source](../src/core/persistence/init.luau)
+
+```luau
+local IndexedWrite = require("./persistence/indexed-write")
+```
 
 ```luau
 local ProfileSession = require("./persistence/profile-session")
@@ -10421,6 +10545,72 @@ export type RecordStoreStore = RecordStore.Store
 export type RecordStoreStoreOutcome = RecordStore.StoreOutcome
 ```
 
+### `core.persistence.IndexedWriteStore`
+
+```luau
+export type IndexedWriteStore = IndexedWrite.Store
+```
+
+### `core.persistence.IndexedWriteEntry`
+
+```luau
+export type IndexedWriteEntry = IndexedWrite.Entry
+```
+
+### `core.persistence.IndexedWriteTransaction`
+
+```luau
+export type IndexedWriteTransaction = IndexedWrite.Transaction
+```
+
+### `core.persistence.IndexedWriteFence`
+
+```luau
+export type IndexedWriteFence = IndexedWrite.Fence
+```
+
+### `core.persistence.IndexedWriteCommitted`
+
+```luau
+export type IndexedWriteCommitted = IndexedWrite.Committed
+```
+
+### `core.persistence.IndexedWriteRefused`
+
+```luau
+export type IndexedWriteRefused = IndexedWrite.Refused
+```
+
+### `core.persistence.IndexedWriteOutcome`
+
+```luau
+export type IndexedWriteOutcome = IndexedWrite.Outcome
+```
+
+### `core.persistence.IndexedWriteRepair`
+
+```luau
+export type IndexedWriteRepair = IndexedWrite.Repair
+```
+
+### `core.persistence.IndexedWriteHolder`
+
+```luau
+export type IndexedWriteHolder = IndexedWrite.Holder
+```
+
+### `core.persistence.IndexedWriteConfig`
+
+```luau
+export type IndexedWriteConfig = IndexedWrite.Config
+```
+
+### `core.persistence.IndexedWriteAPI`
+
+```luau
+export type IndexedWriteAPI = IndexedWrite.API
+```
+
 ### `core.persistence.API`
 
 ```luau
@@ -10429,8 +10619,13 @@ export type API = {
 	read session_lock: typeof(SessionLock),
 	read store_host: typeof(StoreHost),
 	read record_store: typeof(RecordStore),
+	read indexed_write: typeof(IndexedWrite),
 }
 ```
+
+### `core.persistence.indexed_write`
+
+Exported value; see its declaration in [source](../src/core/persistence/init.luau).
 
 ### `core.persistence.profile_session`
 
@@ -20113,6 +20308,29 @@ export type Versioned<T> = {
 export type RequireField = <V>(V?, string) -> V
 ```
 
+### `kernel.codec.Step`
+
+```luau
+export type Step = (Value.Raw) -> (unknown, string?)
+```
+
+### `kernel.codec.Migrations`
+
+```luau
+export type Migrations = {
+	read version: number,
+	read steps: { [number]: Step },
+	read normalize: ((number, Value.Raw) -> (unknown, string?))?,
+	read oldest: number?,
+}
+```
+
+### `kernel.codec.Migrated`
+
+```luau
+export type Migrated = { read value: Value.Raw, read from: number, read to: number }
+```
+
 ### `kernel.codec.Limits`
 
 ```luau
@@ -20131,6 +20349,7 @@ export type Limits = {
 export type API = {
 	read project: typeof(project),
 	read versioned: typeof(versioned),
+	read migrations: typeof(migrations),
 	read copyData: typeof(copyData),
 	read equalData: typeof(equalData),
 	read storable: typeof(storable),
@@ -20147,6 +20366,12 @@ function copyData(value: unknown): Result.Result<unknown>
 
 ```luau
 function equalData(left: unknown, right: unknown): boolean
+```
+
+### `kernel.codec.migrations`
+
+```luau
+function migrations(config: Migrations): (unknown) -> Result.Result<Migrated>
 ```
 
 ### `kernel.codec.project`
@@ -25755,6 +25980,116 @@ unload = function unload(context: C): Outcome
 drain = function drain(): { [string]: Outcome }
 isAdmitted = function isAdmitted(context: C): boolean
 ownedTaskCount = function ownedTaskCount(context: C): number
+dispose = function dispose()
+```
+
+## `roblox.profile-store`
+
+[Source](../src/roblox/profile-store.luau)
+
+```luau
+local Atomic = require("../kernel/store")
+```
+
+```luau
+local Codec = require("../kernel/codec")
+```
+
+```luau
+local Result = require("../kernel/result")
+```
+
+```luau
+local SessionLock = require("../core/persistence/session-lock")
+```
+
+```luau
+local Sessions = require("./profile-sessions")
+```
+
+```luau
+local Transaction = require("./profile-transaction")
+```
+
+```luau
+local Value = require("../kernel/value")
+```
+
+### `roblox.profile-store.Schema`
+
+```luau
+export type Schema<P> = {
+	read migrate: (unknown) -> Result.Result<Codec.Migrated>,
+	read decode: (Value.Raw) -> (P?, string?),
+	read encode: (P) -> unknown,
+	read create: (subjectId: string) -> P,
+}
+```
+
+### `roblox.profile-store.Config`
+
+```luau
+export type Config<P> = {
+	read store: Atomic.Port,
+	read owner: Sessions.Owner,
+	read schema: Schema<P>,
+	read sessionId: string,
+	read keyFor: (subjectId: string) -> string,
+	read clock: () -> number,
+	read schedule: (number, () -> ()) -> () -> (),
+	read spawn: ((() -> ()) -> () -> ())?,
+	read wait: (() -> ())?,
+	read report: ((kind: "write" | "drain" | "held", key: string, reason: string?) -> ())?,
+	read leaseSeconds: number,
+	read renewalSeconds: number,
+	read retrySeconds: number,
+	read drainSeconds: number,
+	read jitter: (() -> number)?,
+	read jitterFraction: number?,
+}
+```
+
+### `roblox.profile-store.Loaded`
+
+```luau
+export type Loaded<P> = { read profile: P, read created: boolean, read migratedFrom: number?, read revision: number }
+```
+
+### `roblox.profile-store.Outcome`
+
+```luau
+export type Outcome = Sessions.Outcome
+```
+
+### `roblox.profile-store.Commit`
+
+```luau
+export type Commit = Transaction.Result
+```
+
+### `roblox.profile-store.API`
+
+```luau
+export type API = { read create: typeof(create) }
+```
+
+### `roblox.profile-store.create`
+
+```luau
+function create<P>(config: Config<P>)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+load = function load(subjectId: string): Result.Result<Loaded<P>>
+read = function read(subjectId: string): P?
+commit = function commit(subjectId: string, change: (P) -> (P?, string?)): Commit
+save = function save(subjectId: string): Outcome
+release = function release(subjectId: string): Outcome
+drain = function drain(): { [string]: Outcome }
+isLoaded = function isLoaded(subjectId: string): boolean
+revision = function revisionOf(subjectId: string): number?
 dispose = function dispose()
 ```
 

@@ -31,7 +31,7 @@ lute run tools/run-examples.luau
 
 Each area in [the API](api.md) links an executable Verify example and its focused command.
 
-The `snippets` producer runs every file under `examples/snippets` and checks that each documented
+The `snippets` producer, [check-snippets](../tools/check-snippets.luau), runs every file under `examples/snippets` and checks that each documented
 fragment is a contiguous part of the file it names:
 
 ```sh

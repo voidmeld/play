@@ -123,5 +123,83 @@ return function(suite: Verify.Harness)
 			local invalid = setmetatable({ amount = 7 }, {})
 			expect(Codec.equalData(invalid, invalid)):toBe(false)
 		end)
+
+		it("runs ordered migration steps with a normalization hook at every version", function()
+			local seen: { number } = {}
+			local migrate = Codec.migrations({
+				version = 3,
+				steps = {
+					[1] = function(row)
+						row.coins = row.gold
+						row.gold = nil
+						return row, nil
+					end,
+					[2] = function(row)
+						row.bag = {}
+						return row, nil
+					end,
+				},
+				normalize = function(version, row)
+					table.insert(seen, version)
+					if version >= 2 and type(row.coins) ~= "number" then
+						row.coins = 0
+					end
+					return row, nil
+				end,
+			})
+			local stored = { schemaVersion = 1, gold = 7 }
+			local upgraded = migrate(stored)
+			assert(upgraded.ok)
+			expect(upgraded.value.from):toBe(1)
+			expect(upgraded.value.to):toBe(3)
+			expect(upgraded.value.value):toEqual({ schemaVersion = 3, coins = 7, bag = {} })
+			expect(seen):toEqual({ 1, 2, 3 })
+			expect(stored):toEqual({ schemaVersion = 1, gold = 7 })
+			local current = migrate({ schemaVersion = 3, bag = {} })
+			assert(current.ok)
+			expect(current.value.from):toBe(3)
+			expect(current.value.value.coins):toBe(0)
+		end)
+
+		it("refuses unsupported versions, malformed records and refused steps", function()
+			local migrate = Codec.migrations({
+				version = 3,
+				oldest = 2,
+				steps = {
+					[2] = function(row)
+						if row.broken == true then
+							return nil, "broken_row"
+						end
+						return row, nil
+					end,
+				},
+			})
+			local newer = migrate({ schemaVersion = 4 })
+			expect(newer.ok):toBe(false)
+			expect(Result.reason(newer)):toBe("schema_unsupported")
+			expect(Result.reason(migrate({ schemaVersion = 1 }))):toBe("schema_unsupported")
+			expect(Result.reason(migrate("text"))):toBe("record_invalid")
+			expect(Result.reason(migrate({ schemaVersion = 2.5 }))):toBe("record_invalid")
+			local refused = migrate({ schemaVersion = 2, broken = true })
+			expect(Result.reason(refused)):toBe("migration_refused")
+			assert(not refused.ok)
+			expect(refused.detail):toBe("broken_row")
+			expect(function()
+				Codec.migrations({ version = 3, steps = {} })
+			end):toThrow("missing migration step from version 1")
+			expect(function()
+				Codec.migrations({
+					version = 2,
+					steps = {
+						[1] = function(row)
+							return row, nil
+						end,
+						[2] = function(row)
+							return row, nil
+						end,
+					},
+				})
+			end):toThrow("migration step outside the supported versions")
+		end)
 	end)
 end

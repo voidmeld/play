@@ -5,6 +5,50 @@ release may change a public contract.
 
 ## Unreleased
 
+- Add `core.persistence.indexed_write`: write one record and up to a configured number of secondary index keys as one transaction over a kernel store port. `commit` records an intent, reserves the index keys, replaces the record only while it matches the expected value, frees cleared keys and reads the record back. A failed or lost write leaves the intent pending; the same `commit` or `repair` finishes it forward or back, a repeat of the latest transaction reports `replayed`, another owner's key refuses with `index_taken` and undoes every reservation, and an optional fence stops before the next write.
+
+- Add `roblox.profile-store`: one assembly for saved profiles. `create` wires the session lock, profile sessions and profile transactions over one store port and returns `load`, `read`, `commit`, `save`, `release`, `drain` and `dispose`. `load` takes the lock, migrates and saves in one atomic write and returns the committed readback; a profile that cannot be read, migrated or decoded is never overwritten.
+
+- Add `kernel.codec.migrations`: ordered upgrade steps from each stored `schemaVersion` to the next with a normalization hook at every version, returning the upgraded record with its source and target versions or a refusal with the step's reason.
+
+- Add `core.chat.phrases` for preset quick phrases: the game supplies a bounded list with optional categories and allowed channels, and `admit` returns the listed phrase for a requested id and channel or refuses with `phrase_unknown`, `channel_not_allowed` or `rate_limited`. Phrases spend the same sender bucket as free text through `channels.consume`. `catalog` lists the phrases in the supplied order for a client menu.
+
+- Add `core.match.lobby` for an unrated gathering place before a match: members join up to a capacity in join order, the host passes to the next member when they leave, and a host-opened ready check with a deadline launches a frozen roster once everyone accepts, with balanced deterministic teams when configured. A decline names the decliner, an expiry names the members who did not answer and clears their ready flags, a check id launches at most once, and `copy` decodes stored state. The game supplies the limits, the clock and what a launch starts.
+
+- Add `core.motion.pose`: a compact pose-sync codec for showing other players' characters. `codec` takes the game's ordered gait names and action ids and packs gait, action, quantized action time, quantized facing yaw and a wrapping sequence number into a fixed five- or six-byte string. `decode` refuses any malformed, truncated, oversize or out-of-range value with a reason and never raises, `newer` drops stale and repeated poses across the sequence wrap, and `changed` lets a sender skip poses that quantize the same.
+
+- Add `core.net.messages`: declare named messages once with a decoder, bounds, direction and cost; both ends encode and decode through the same registry, refuse unknown or misdirected messages with distinct reasons, and compare a fingerprint at connect.
+
+- Add `core.progression.achievements` for counter-based achievements: `rules` takes a catalog of criteria with thresholds, optional points, prerequisites and a `hidden` flag. `record` adds to a counter once per receipt ID within a bounded receipt window and returns the achievements that event unlocked in catalog order; `set` raises an absolute stat and never lowers it. Counters stop at a configured maximum, unknown keys are refused or ignored by a flag, `project` returns UI rows with progress per criterion and masks hidden achievements until they unlock, `points` totals unlocked points, and `copy` admits stored records. An unknown prerequisite or a prerequisite cycle raises at configuration.
+
+- Add `core.quest.lockout` for entry limits on instanced runs that reset on a schedule: `rules` takes activities with a limit of distinct runs per period, an optional party limit, and a fixed period or a calendar function. `admit` checks a roster in order and refuses with the reason, the first locked subject and the reset time; a subject that already holds the run re-enters without spending. `commit` and `release` return new records and are safe to replay, `copy` admits stored records, and `prune` drops elapsed periods.
+
+- Add `core.quest.rotation` for daily, weekly or calendar quest rotations: `rules` takes a seed, a lockout schedule and pools with a count to offer per period. `offers` returns the period window and a selection that is the same on every server and does not repeat a pool's picks in the next period when the pool holds at least twice the count; the default hash is integer-exact and a `pick` hook replaces it. `roll`, `accept`, `complete` and `claim` return new per-period records, refuse quests that are not on offer, repeats and early or double claims with a reason, apply an optional completion cap, and report unclaimed completions when a period ends. `copy` admits stored records.
+
+- Add `roblox.animator`: play `core.motion` gaits and one-shot actions through an animator with clips the game supplies. A gait change cross-fades once, an action clip follows the phase, position and speed from `motion.action`, tracks load lazily and are cached per clip, a missing clip or failed load is reported once and never retried, and `dispose` releases every track exactly once. Host operations supply load, play, stop, speed, time, length and destroy, so the adapter holds no clip catalog, rig or asset id and runs headless.
+
+- Add `roblox.map`: diff each composed map sample against mounted markers, pan, player and waypoint so hosts receive only the changes, with a world-waypoint helper that reports arrival.
+
+- Add `roblox.world-prompts`: pick one usable nearby interactable by range, facing, priority and distance with hysteresis, drive show/hide and press or hold input through host operations, and re-validate range on the server with `reach`.
+
+- Add `core.motion.locomotion.advance`, the pure form of `settle`: it returns a new state with the gait shown and leaves the supplied state unchanged.
+
+- Fix `core.net.rate-limit`: a clock that runs backwards, or is not finite, no longer moves the refill time, so replaying an earlier time cannot refill a spent bucket.
+
+- Add examples for saved players, an instanced dungeon run, a casual lobby and client presentation. The world example admits requests through `remote-admission` and its host gains a `spawn` port. Every example is `examples/<name>/run.luau`; `tools/examples` and the loose movement specification moved there.
+
+- Add a runnable fragment to every area of the API reference. Each is a contiguous part of a file under `examples/snippets`, and the new `snippets` Gate producer runs every file and compares every fragment.
+
+- Move the generated signatures from `docs/api.md` to `docs/api-signatures.md`, open the API reference with its introduction and task table, and add task rows for professions, social, persistence, net, party runs and client presentation.
+
+- Document Roblox distribution: the Rojo mapping of `kernel`, `core` and `roblox`, leaving out `src/checks`, and one require form for each context. The package now ships `examples`.
+
+- Add sibling specifications for `core.persistence.record-store`, six `core.map` components, eight `core.professions` components, four `core.identity` components, `kernel.result` and six Roblox adapters.
+
+- Split this changelog into one section per released version.
+
+- Pin the development dependencies to Verify `v0.20.0`, Compose `v0.9.0` and Facet `v0.22.23`. The world example maps Facet's `vendor/compose` to the installed Compose with Facet's `compose_mount`.
+
 ## 0.41.2
 
 - Support `context.options.allow` path and glob exemptions in `src/checks/lint-rules/play_boundaries.luau` so consumers can declare host-adapter files in `lint.config.luau`.
