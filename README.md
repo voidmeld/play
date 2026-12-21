@@ -51,36 +51,43 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 
 Every family lives at `src/core/<family>` and exports an `API` type with its components.
 
-The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine. It covers DataStore
-sessions and profile transfer, remote events, character admission, character creation with its account repository, character deletion and restore, the roster lobby, travel placement,
-movement intake and sending, equipment rigs, input profiles and bindings, thumbstick.
-It also covers target selection, [camera framing for multiple subjects](src/roblox/camera.luau) and melee encounters, [hit pause and flash](src/roblox/hit-pause.luau), screen labels, cue playback, chat, party and social hosts, party runs through group instances. It also binds trade with its
-remote mount and viewer panel, mail with its inbox store and viewer panel,
-market settlement with its order book store, the personal bank with its viewer panel, and the guild bank with its store. See [host operations](docs/api.md#host-operations).
+The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine over supplied operations:
+
+| Area | Adapters |
+| --- | --- |
+| Storage | `data-store`, `persistence/store`, `profile-store`, `profile-sessions`, `profile-transaction`, `profile-transfer`, `leased-record-session`, `quest-durability` |
+| Network | `remote-events`, `remote-admission`, `messaging`, `movement-intake`, `movement-sender` |
+| Characters | `character-admission`, `character-profile-admission`, `character-creation`, `character-deletion`, `roster-lobby`, `roster-lobby-assembly`, `travel-placement` |
+| Input and camera | `input-profile`, `input-bindings`, `input-contexts`, `thumbstick`, `target-selection`, [`camera`](src/roblox/camera.luau), `conversation-camera` |
+| Presentation | `nameplates`, `screen-labels`, `contact-markers`, `cue-playback`, `cue-mixer`, [`hit-pause`](src/roblox/hit-pause.luau), `equipment-rig`, `equipment-queue`, `npc-motion` |
+| Economy | `inventory`, `consumables`, `professions`, `trade`, `mail`, `market`, `market-settlement`, `market-profile-wallet`, `bank`, `guild-bank` |
+| Social | `chat`, `party`, `party-run`, `social-host`, `social-panel`, `social-party`, `social-fellowship`, `social-warband`, `social-formation`, `social-notes`, `social-whispers`, `social-records` |
+
+Each adapter has a section named `roblox-<adapter>` in the [API reference](docs/api.md#area-index). See [host operations](docs/api.md#host-operations).
 
 The kernel at `src/kernel` holds the primitives everything else shares: value admission,
 codecs, result envelopes, leases and atomic stores.
 
 ## Example
 
-A threat table that decides which actor an enemy attacks:
+A threat table that decides which actor an enemy attacks, from [threat.luau](examples/snippets/threat.luau):
 
 ```luau
 local Threat = require("@play/src/core/threat")
-
 local rules = Threat.table.rules({ meleeTakeover = 1.1, rangedTakeover = 1.3, tauntLead = 1 })
 local state = Threat.table.empty()
 
 local nextState, firstTarget = rules.add(state, "actor-a", 10, true)
 state = nextState
 assert(firstTarget)
-
 state = rules.taunt(state, "actor-b")
 assert(state.targetActorId == "actor-b")
 ```
 
-Rules take state and return new state. Nothing is mutated, nothing touches the engine, and
-an impossible request comes back as a refusal rather than a crash. The
+Rules take state and return new state. Nothing touches the engine, and an impossible request
+comes back as a refusal rather than a crash. Borrowed state is never mutated. A per-frame
+tracker that updates a caller-owned record in place says so in its section: `motion.locomotion`
+`settle` and `step` do, and `advance` is their pure form. The
 [API reference](docs/api.md) shows the same pattern for every family, with the returns and
 refusals of each call.
 
@@ -121,8 +128,10 @@ copy in `.config.luau` with `play = "./.lpm/play@<commit>"`, then
 `require("@play/src/core/threat")`. The package ships `src` and `tools/fixtures` without
 specifications. `tools/fixtures/engine.luau` requires `@verify/src/roblox`, so a consumer that
 uses it also installs [Verify](https://github.com/voidmeld/verify) under the `verify` alias.
-[Adoption](docs/adoption.md) walks through choosing a boundary. After a pin change, run the
-specifications of the consumers you changed.
+
+A Roblox place maps the vendored `src` with Rojo and requires it by instance path.
+[Adoption](docs/adoption.md#distribute-to-roblox) gives the mapping, the require form for each
+context and the boundary to choose. After a pin change, run the specifications of the consumers you changed.
 The consumer skill installs at `.lpm/play@<commit>/.agents/skills/play/SKILL.md`.
 
 ## Documentation
@@ -132,7 +141,8 @@ The consumer skill installs at `.lpm/play@<commit>/.agents/skills/play/SKILL.md`
 | Run the server and client UI demo | [MMORPG example](docs/examples/mmorpg.md) |
 | Run the first fixture | [Quickstart](docs/quickstart.md) |
 | Assemble a game from an example | [Genre examples](docs/spine.md) |
-| Find public calls, returns and failures | [API reference](docs/api.md) |
+| Find public calls, returns and failures | [API reference](docs/api.md) and its generated [signatures](docs/api-signatures.md) |
+| Map Play into a Roblox place and require it | [Distribution](docs/adoption.md#distribute-to-roblox) |
 | Bind storage, clocks and native resources | [Host operations](docs/api.md#host-operations) |
 | Choose a reusable boundary and pin a consumer | [Adoption](docs/adoption.md) |
 | Understand library boundaries | [Architecture](docs/architecture.md) |

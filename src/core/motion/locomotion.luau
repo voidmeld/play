@@ -52,4 +52,11 @@ local function step(config: Config, state: Settle, speed: number, now: number): 
 	return settle(config, state, classify(config, speed), now)
 end
 
-return table.freeze({ new = new, classify = classify, settle = settle, step = step })
+local function advance(config: Config, state: Settle, candidate: string, now: number): (Settle, string)
+	local nextState: Settle =
+		{ state = state.state, since = state.since, last = state.last, tally = table.clone(state.tally) }
+	local chosen = settle(config, nextState, candidate, now)
+	return nextState, chosen
+end
+
+return table.freeze({ new = new, classify = classify, settle = settle, step = step, advance = advance })

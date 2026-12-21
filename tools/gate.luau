@@ -94,6 +94,7 @@ local producers: { Gate.ProducerDraft } = {
 	script("public-surface", "tools/check-public-surface.luau"),
 	script("api-reference", "tools/generate-api.luau"),
 	script("examples", "tools/run-examples.luau"),
+	script("snippets", "tools/check-snippets.luau"),
 	{
 		id = "specs",
 		kind = "tests",

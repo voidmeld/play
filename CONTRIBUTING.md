@@ -32,7 +32,8 @@ the demo and persistence scenarios are in the Gate manifest.
 - Write tools in Lute Luau. Add no comments except compiler directives and required license notices.
 - Change a contract with its consumers. Preserve ownership, refusal meanings and stored schemas.
 - Inspect runtime, dynamic, CLI and test consumers before removing a public surface.
-- Keep one current contract in `docs/api.md`. Its generated appendix supplies declarations only.
+- Keep one current contract in `docs/api.md`. The generated `docs/api-signatures.md` supplies declarations only.
+- Back each `luau` fragment in `docs/api.md` with a file under `examples/snippets`; `lute run tools/check-snippets.luau` runs them.
 - Follow the [host operation rules](docs/api.md#host-operations) for committed readbacks and receipts after uncertain writes.
 
 ## Check your change
@@ -40,6 +41,7 @@ the demo and persistence scenarios are in the Gate manifest.
 - During edits, use `lute run tools/gate.luau --file src/core/threat/table.verify.luau` or `--tier fast`.
 - Use Verify cases. After changing the specification list, run `lute run tools/check-test-manifest.luau --write`.
 - After changing declarations, run `lute run tools/generate-api.luau --write`. Review the hand-written contract too.
+- Put each example at `examples/<name>/run.luau`; the `examples` producer runs every one. List it in the [example index](docs/spine.md).
 - Commit the candidate. Run `lute run tools/gate.luau` on the clean HEAD, including the fresh-clone check.
 - Do not change verified bytes before integration. Reuse evidence while its inputs remain unchanged.
 - Read [validation](docs/validation.md) only for setup, selectors or failure diagnosis.

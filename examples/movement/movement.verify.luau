@@ -1,11 +1,11 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
-local Caravan = require("./caravan/run")
-local Guard = require("./guard-patrol/run")
-local Herd = require("./wildlife-herd/run")
-local Resident = require("./resident-route/run")
-local Return = require("./dungeon-patrol/run")
+local Caravan = require("../caravan/run")
+local Guard = require("../guard-patrol/run")
+local Herd = require("../wildlife-herd/run")
+local Resident = require("../resident-route/run")
+local Return = require("../dungeon-patrol/run")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)

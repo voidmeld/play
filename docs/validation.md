@@ -23,8 +23,7 @@ The `game-canon` producer checks runtime modules, specifications and fake hosts 
 world, faction, class and group identities. It also checks `examples/world`, including its scenario.
 Use neutral fixture identifiers; keep adopter content in the adopter.
 
-The `examples` producer runs the standalone threat, input-binding, thumbstick, character-lease
-and three-client world demo commands:
+The `examples` producer runs the quickstart and every `examples/<name>/run.luau`:
 
 ```sh
 lute run tools/run-examples.luau
@@ -32,9 +31,16 @@ lute run tools/run-examples.luau
 
 Each area in [the API](api.md) links an executable Verify example and its focused command.
 
+The `snippets` producer runs every file under `examples/snippets` and checks that each documented
+fragment is a contiguous part of the file it names:
+
+```sh
+lute run tools/check-snippets.luau
+```
+
 The hand-written [API reference](api.md) owns usage, returns and failures.
-Its signature appendix comes from parsed declarations and public operations.
-After changing an exported type, function signature or returned operation, refresh only the appendix:
+The [signature appendix](api-signatures.md) comes from parsed declarations and public operations.
+After changing an exported type, function signature or returned operation, refresh that page:
 
 ```sh
 lute run tools/generate-api.luau --write

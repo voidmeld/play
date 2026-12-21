@@ -8,6 +8,7 @@ return {
 			"/src/**",
 			"/tools/fixtures/**",
 			"/docs/**",
+			"/examples/**",
 			"/.agents/skills/play/**",
 			"/README.md",
 			"/CHANGELOG.md",

@@ -24,7 +24,8 @@ return {
 ```
 
 Run `lute pkg install --vendor`, commit `pkg.lock.luau`, ignore `.lpm/`, and alias the copy in
-`.config.luau`: `play = "./.lpm/play@<commit>"`. This skill installs at
+`.config.luau`: `play = "./.lpm/play@<commit>"`. For a Roblox place, follow
+[distribution](../../../docs/adoption.md#distribute-to-roblox) for the Rojo mapping and the require form. This skill installs at
 `.lpm/play@<commit>/.agents/skills/play/SKILL.md`.
 
 ## Public surface
@@ -42,11 +43,13 @@ operations of each area. Start from its task table; read only the area you use.
 
 ## Example
 
+From [threat.luau](../../../examples/snippets/threat.luau):
+
 ```luau
 local Threat = require("@play/src/core/threat")
-
 local rules = Threat.table.rules({ meleeTakeover = 1.1, rangedTakeover = 1.3, tauntLead = 1 })
 local state = Threat.table.empty()
+
 local nextState, firstTarget = rules.add(state, "actor-a", 10, true)
 state = nextState
 assert(firstTarget)

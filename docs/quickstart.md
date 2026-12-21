@@ -21,7 +21,7 @@ The fixture selects a target, applies a takeover and checks a taunt.
 It also checks pruning with a supplied clock. It needs no engine or external service.
 The expected output is `Threat: takeover, taunt and host pruning passed at t=1`.
 
-The public core entry exposes its components. This fragment uses the same rules without the fixture host:
+The public core entry exposes its components. This fragment, from [takeover.luau](../examples/snippets/takeover.luau), uses the same rules without the fixture host:
 
 ```luau
 local Threat = require("@play/src/core/threat")
@@ -43,8 +43,8 @@ lute run tools/gate.luau --file src/core/threat/table.verify.luau
 
 ## Bind a consumer
 
-For a party example, run `lute run tools/examples/party-rewards.luau`. Two members share nine XP.
-The [complete example](../tools/examples/party-rewards.luau) also gives one member a contribution unit
+For a party example, run `lute run examples/party-rewards/run.luau`. Two members share nine XP.
+The [complete example](../examples/party-rewards/run.luau) also gives one member a contribution unit
 with a repeatable receipt ID. See [party sharing](api.md#party-reward-sharing)
 for the event fields and refusal behavior.
 
@@ -53,10 +53,10 @@ Keep `tools/fixtures` in verification only.
 Read [adoption](adoption.md) for dependency setup and [the API](api.md#host-operations) for host duties.
 Use the task table in the API to select the next contract.
 
-For a camera aimed at the midpoint of two subjects, express their centers along its right, up and forward axes. Back the eye away from that midpoint by the returned distance. Each radius encloses the subject in world units.
+For a camera aimed at the midpoint of two subjects, express their centers along its right, up and forward axes. Back the eye away from that midpoint by the returned distance. Each radius encloses the subject in world units. The fragment is from [camera.luau](../examples/snippets/camera.luau).
 
 ```luau
-local Camera = require("../src/roblox/camera")
+local Camera = require("@play/src/roblox/camera")
 local distance = Camera.fitDistance({
 	{ right = -4, up = 0, forward = -1, radius = 2 },
 	{ right = 4, up = 0, forward = 1, radius = 3 },

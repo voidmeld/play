@@ -163,8 +163,8 @@ local function render(packages: { Surface.Package }): string
 	local out = {
 		"## Signature appendix",
 		"",
-		"Declarations below are generated. Edit the contracts above by hand.",
-		"Refresh only this appendix with `lute run tools/generate-api.luau --write`.",
+		"Declarations below are generated. Edit the contracts in the [API reference](api.md) by hand.",
+		"Refresh this page with `lute run tools/generate-api.luau --write`.",
 		"The gate checks exact declarations and factory return operations against source.",
 		"",
 		"<details>",

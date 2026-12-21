@@ -1,26 +1,24 @@
 --!strict
 
+local fs = require("@std/fs")
 local process = require("@std/process")
 
-for _, path in
-	{
-		"tools/quickstart.luau",
-		"tools/examples/input-bindings.luau",
-		"tools/examples/thumbstick.luau",
-		"tools/examples/character-leases.luau",
-		"tools/examples/party-rewards.luau",
-		"examples/resident-route/run.luau",
-		"examples/dungeon-patrol/run.luau",
-		"examples/wildlife-herd/run.luau",
-		"examples/caravan/run.luau",
-		"examples/guard-patrol/run.luau",
-		"examples/skirmish/run.luau",
-		"examples/rts/run.luau",
-		"examples/turns/run.luau",
-		"examples/world/run.luau",
-	}
-do
+local paths: { string } = { "tools/quickstart.luau" }
+local names: { string } = {}
+for _, entry in fs.listDirectory("examples") do
+	if entry.type == "dir" and fs.exists("examples/" .. entry.name .. "/run.luau") then
+		table.insert(names, entry.name)
+	end
+end
+table.sort(names)
+for _, name in names do
+	table.insert(paths, "examples/" .. name .. "/run.luau")
+end
+assert(#paths > 1, "no example defines examples/<name>/run.luau")
+
+for _, path in paths do
 	local result = process.run({ "lute", "run", path })
-	assert(result.ok, result.stdout .. result.stderr)
+	assert(result.ok, path .. " failed; run lute run " .. path .. "\n" .. result.stdout .. result.stderr)
 	print(result.stdout)
 end
+print("examples: " .. tostring(#paths) .. " ran")

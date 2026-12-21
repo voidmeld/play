@@ -22,8 +22,12 @@ for _, entry in fs.listDirectory("src/core") do
 end
 local current = fs.readFileToString(path)
 local boundary = string.find(current, "## Signature appendix\n", 1, true)
-assert(boundary ~= nil, "API reference requires a hand-written guide and a signature appendix")
+assert(boundary ~= nil, path .. " requires its header and a signature appendix")
 local expected = string.sub(current, 1, assert(boundary) - 1) .. Reference.render(Config.publicSurface.packages)
+assert(
+	string.find(fs.readFileToString(Config.reference), "## Signature appendix\n", 1, true) == nil,
+	Config.reference .. " must link to the generated signatures in " .. path .. " instead of holding them"
+)
 if process.args[2] == "--write" then
 	fs.writeStringToFile(path, expected)
 else

@@ -74,6 +74,7 @@ local config: {
 	comments: () -> Comments.Config,
 	manifest: () -> Manifest.Config,
 	publicSurface: Surface.Config,
+	reference: string,
 	cleanClone: Clone.Config,
 	noAny: Repository.Selection,
 	specStyle: Repository.Selection,
@@ -131,7 +132,8 @@ local config: {
 		},
 		comments = comments,
 		manifest = manifest,
-		publicSurface = { docs = "docs/api.md", packages = packages, includeTypes = true },
+		publicSurface = { docs = "docs/api-signatures.md", packages = packages, includeTypes = true },
+		reference = "docs/api.md",
 		cleanClone = {
 			prefix = "play-clean-clone",
 			command = { "lute", "run", "tools/gate.luau", "--tier", "fast" },
