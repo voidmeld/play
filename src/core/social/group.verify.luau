@@ -716,6 +716,68 @@ return function(suite: Verify.Harness)
 		expect(Module.group(cfg).admit(standard(NOW - 1), request(), NOW, accepting()).reason):toBe("relations_stale")
 	end)
 
+	it("judges an invited user by their own relations alone, in the order of a full admission", function()
+		local function own(change: (relations: Module.Relations) -> ()): Module.Relations
+			local relations: Module.Relations = {
+				readAtSec = 10,
+				memberUserId = 2,
+				moderationEligible = true,
+				blockedUserIds = {},
+				moderationDeniedUserIds = {},
+				optedOutUserIds = {},
+			}
+			change(relations)
+			return relations
+		end
+		local allowed = Module.subjectAllows(own(function() end), 2, { 1, 4 })
+		expect(allowed):toEqual({ ok = true })
+		expect(table.isfrozen(allowed)):toBe(true)
+		expect(Module.subjectAllows(
+			own(function(relations)
+				relations.blockedUserIds = { 7 }
+				relations.moderationDeniedUserIds = { 8 }
+				relations.optedOutUserIds = { 9 }
+			end),
+			2,
+			{ 1, 4 }
+		)):toEqual({ ok = true })
+		expect(Module.subjectAllows(own(function() end), 3, { 1 })):toEqual({
+			ok = false,
+			reason = "relations_conflict",
+		})
+		expect(Module.subjectAllows(
+			own(function(relations)
+				relations.moderationEligible = false
+			end),
+			2,
+			{}
+		)):toEqual({ ok = false, reason = "moderation_denied" })
+		expect(Module.subjectAllows(
+			own(function(relations)
+				relations.moderationEligible = false
+				relations.blockedUserIds = { 4 }
+				relations.optedOutUserIds = { 1 }
+			end),
+			2,
+			{ 1, 4 }
+		)):toEqual({ ok = false, reason = "blocked" })
+		expect(Module.subjectAllows(
+			own(function(relations)
+				relations.moderationDeniedUserIds = { 4 }
+				relations.optedOutUserIds = { 1 }
+			end),
+			2,
+			{ 1, 4 }
+		)):toEqual({ ok = false, reason = "moderation_denied" })
+		expect(Module.subjectAllows(
+			own(function(relations)
+				relations.optedOutUserIds = { 1 }
+			end),
+			2,
+			{ 1, 4 }
+		)):toEqual({ ok = false, reason = "privacy_denied" })
+	end)
+
 	it("returns a frozen group rule set without freezing its configuration", function()
 		expect(table.isfrozen(Core)):toBe(true)
 		expect(table.isfrozen(settings)):toBe(false)

@@ -322,11 +322,15 @@ local function configure(config: Config): API
 					named = named or founder.userId
 				end
 			end
+			local own = formationRelations(candidateUserId, memberIds, nowSec)
 			if consenting and named == nil then
-				return { ok = true, reason = nil }
+				if own == nil then
+					return { ok = true, reason = nil }
+				end
+				return GroupCoreTypes.subjectAllows(own, candidateUserId, memberIds)
 			end
-			return GroupCore.admit(
-				{ members = memberRelations, subject = formationRelations(candidateUserId, memberIds, nowSec) },
+			local decision = GroupCore.admit(
+				{ members = memberRelations, subject = own },
 				{
 					groupId = formationId,
 					inviterUserId = if consenting and named ~= nil then named else inviterUserId,
@@ -355,6 +359,10 @@ local function configure(config: Config): API
 					end,
 				}
 			)
+			if decision.ok and consenting and own ~= nil then
+				return GroupCoreTypes.subjectAllows(own, candidateUserId, memberIds)
+			end
+			return decision
 		end
 
 		local function formationInvite(actorUserId: number, targetUserId: number): FormationResponse

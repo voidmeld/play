@@ -167,13 +167,17 @@ local function configure(config: Config): API
 					end
 				end
 			end
+			local own = relationsFor(candidateUserId, memberIds, nowSec)
 			if accepting and named == nil then
-				return { ok = true, reason = nil }
+				if own == nil then
+					return { ok = true, reason = nil }
+				end
+				return GroupCoreTypes.subjectAllows(own, candidateUserId, memberIds)
 			end
-			return GroupCore.admit(
+			local decision = GroupCore.admit(
 				{
 					members = memberRelations,
-					subject = relationsFor(candidateUserId, memberIds, nowSec),
+					subject = own,
 				},
 				{
 					groupId = state.fellowshipId,
@@ -204,6 +208,10 @@ local function configure(config: Config): API
 					end,
 				}
 			)
+			if decision.ok and accepting and own ~= nil then
+				return GroupCoreTypes.subjectAllows(own, candidateUserId, memberIds)
+			end
+			return decision
 		end
 
 		local function fellowshipInvite(actorUserId: number, targetUserId: number): FellowshipResponse

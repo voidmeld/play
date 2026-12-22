@@ -73,6 +73,7 @@ local function rig(rejectFormation: boolean?)
 		return moved[id] or if id == 3 then "realm_b" else "realm_a"
 	end
 	local unread: { [number]: boolean } = {}
+	local ineligible: { [number]: boolean } = {}
 	local function relationsFor(id: number, _others: { number }, at: number): Groups.Relations?
 		if unread[id] then
 			return nil
@@ -80,7 +81,7 @@ local function rig(rejectFormation: boolean?)
 		return {
 			readAtSec = at,
 			memberUserId = id,
-			moderationEligible = true,
+			moderationEligible = not ineligible[id],
 			blockedUserIds = blocked[id] or {},
 			moderationDeniedUserIds = {},
 			optedOutUserIds = {},
@@ -188,6 +189,7 @@ local function rig(rejectFormation: boolean?)
 		inviters = inviters,
 		moved = moved,
 		unread = unread,
+		ineligible = ineligible,
 		nameless = nameless,
 		afterNextWrite = function(run: () -> ())
 			afterWrite = run
@@ -341,6 +343,55 @@ return function(suite: Verify.Harness)
 			expect(scene.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
 			expect(scene.inviters):toEqual({ 4, 1 })
 		end)
+		it(
+			"refuses an accept by a user moderation denies or who blocked a member when no member can be read",
+			function()
+				local scene = rig()
+				assert(scene.guilds.createFellowship(1, "group_a").ok)
+				local invited = scene.guilds.fellowshipInvite(1, 2)
+				assert(invited.ok and invited.state ~= nil)
+				scene.unread[1] = true
+				scene.ineligible[2] = true
+				local writes = scene.counters.writes
+				local denied = scene.guilds.answerFellowshipInvite(2, true)
+				expect(denied):toEqual({
+					ok = false,
+					state = invited.state,
+					replayed = false,
+					reason = "moderation_denied",
+				})
+				expect(scene.counters.writes):toBe(writes)
+				expect(scene.guilds.bankMembership(2, true)):toBeNil()
+				expect(scene.guilds.pendingFellowshipInvite(2) ~= false):toBe(true)
+				scene.ineligible[2] = nil
+				scene.blocked[2] = { 1 }
+				local blocked = scene.guilds.answerFellowshipInvite(2, true)
+				expect(blocked.ok):toBe(false)
+				expect(blocked.reason):toBe("blocked")
+				expect(scene.guilds.pendingFellowshipInvite(2) ~= false):toBe(true)
+				scene.blocked[2] = { 9 }
+				expect(scene.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+
+				local partly = rig()
+				assert(partly.guilds.createFellowship(1, "group_a").ok)
+				assert(partly.guilds.fellowshipInvite(1, 4).ok)
+				assert(partly.guilds.answerFellowshipInvite(4, true).ok)
+				assert(partly.guilds.fellowshipInvite(1, 2).ok)
+				partly.unread[4] = true
+				partly.blocked[2] = { 4 }
+				expect(partly.guilds.answerFellowshipInvite(2, true).reason):toBe("blocked")
+				partly.blocked[2] = nil
+				expect(partly.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+
+				local silent = rig()
+				assert(silent.guilds.createFellowship(1, "group_a").ok)
+				assert(silent.guilds.fellowshipInvite(1, 2).ok)
+				silent.unread[1] = true
+				silent.unread[2] = true
+				silent.ineligible[2] = true
+				expect(silent.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+			end
+		)
 		it("asks the members it can read when the inviter cannot be read at accept", function()
 			local scene = rig()
 			assert(scene.guilds.createFellowship(1, "group_a").ok)

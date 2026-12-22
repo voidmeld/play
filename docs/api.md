@@ -7692,7 +7692,10 @@ The accept asks only what can have changed for the pair. It does not ask again f
 An invitation therefore still stands after its inviter lost rank, left the fellowship or went offline, as in earlier releases.
 `relationsFor` may return nil for a member it cannot read, such as one who is offline. The policy then covers the members it can read.
 It names the member who invited as the inviter, or the first member it can read when it cannot read that one.
-When it can read no member, it asks nothing and the accept proceeds. When it can read a member but not the accepting user, it refuses with `relations_missing`.
+The accepting user's own relations are always asked and are checked against every member, readable or not.
+The accept refuses with `moderation_denied` when moderation denies that user, and with `blocked`, `moderation_denied` or `privacy_denied` when their own lists name a member.
+When it can read no member, only that check runs. When it can read neither a member nor the accepting user, nothing forbids the accept and it proceeds.
+When it can read a member but not the accepting user, it refuses with `relations_missing`.
 A refused accept writes nothing and keeps the invitation, as `name_unavailable` and `already_member` do; the user can accept again until it expires, or decline.
 A decline asks no policy. An accept that the fellowship rules refuse anyway, such as one from another realm, keeps its own reason.
 
@@ -7810,7 +7813,10 @@ So a block, a moderation denial or a privacy opt-out made after the invitation r
 The consent asks only what can have changed for the pair. It does not ask again for the proposer's realm or presence: the stored invitation already proves them.
 `relationsFor` may return nil for a founder it cannot read, such as one who is offline. The policy then covers the founders it can read.
 It names the proposer as the inviter, or the first founder it can read when it cannot read the proposer.
-When it can read no founder, it asks nothing and the consent proceeds. When it can read a founder but not the consenting user, it refuses with `relations_missing`.
+The consenting user's own relations are always asked and are checked against every founder, readable or not.
+The consent refuses with `moderation_denied` when moderation denies that user, and with `blocked`, `moderation_denied` or `privacy_denied` when their own lists name a founder.
+When it can read no founder, only that check runs. When it can read neither a founder nor the consenting user, nothing forbids the consent and it proceeds.
+When it can read a founder but not the consenting user, it refuses with `relations_missing`.
 A refused consent records nothing: the invitation stays listed and the fee stays held, as after `name_unavailable`.
 The user can consent again, or decline, which cancels the charter and refunds the fee.
 A consent that the formation rules refuse anyway keeps their reason: `realm_mismatch` for a user who moved realm and `already_consented` for a founder.
@@ -9007,7 +9013,7 @@ Each component exports its own `State`: membership/invites/transfers, formation 
 | [chronicle](../src/core/social/chronicle.luau) | `chronicle`; `chronicle` returns `emptyState`, `projectChronicle`, `projectState`, `transition` | `ActiveStatus`, `TerminalStatus`, `Definition`, `ActiveVow`, `Deed`, `State`, `Applied`, `Rejected`, `Result`, `AccessPolicy`, `ContributionAuthority`, `Event`, `Config` |
 | [fellowship](../src/core/social/fellowship.luau) | `fellowship`; `fellowship` returns `create`, `createFromFormation`, `projectState`, `transition`, `validCreed` | `Member`, `Invite`, `Creed`, `CreedDraft`, `FormationRequest`, `Event`, `EventDraft`, `Audit`, `State`, `FoundRequest`, `Result`, `Config` |
 | [formation](../src/core/social/formation.luau) | `formation`; `formation` returns `projectState`, `start`, `transition` | `Founder`, `State`, `EventDraft`, `Event`, `StartRequest`, `Result`, `Config` |
-| [group](../src/core/social/group.luau) | `group`; `group` returns `admit`, `emptyState`, `projectRelations`, `projectState`, `transition`, `visibleRoster` | `Relations`, `Admission`, `Ticket`, `State`, `Result`, `Decision`, `Request`, `Authority`, `MemberEvent`, `ReconcileEvent`, `Event`, `Config` |
+| [group](../src/core/social/group.luau) | `group`, `subjectAllows`; `group` returns `admit`, `emptyState`, `projectRelations`, `projectState`, `transition`, `visibleRoster` | `Relations`, `Admission`, `Ticket`, `State`, `Result`, `Decision`, `Request`, `Authority`, `MemberEvent`, `ReconcileEvent`, `Event`, `Config` |
 | [guildbank](../src/core/social/guildbank.luau) | `guildbank`; `guildbank` returns `apply`, `emptyState`, `knowsOperation`, `projectState`, `receiptsFor` | `Receipt`, `Operation`, `Entry`, `Withdrawal`, `Command`, `State`, `Result`, `Config` |
 | [guildhome](../src/core/social/guildhome.luau) | `guildhome`; `guildhome` returns `slotFor`, `slots` | `Slot`, `Config` |
 | [guildledger](../src/core/social/guildledger.luau) | `guildledger`; `guildledger` returns `acked`, `beginDeposit`, `canWithdraw`, `claim`, `claimed`, `emptyLedger`, `projectLedger`, `refund`, `settle` | `Pending`, `Ledger`, `Limits`, `Receipt`, `ProfileInput`, `Config` |
@@ -9021,6 +9027,7 @@ Each component exports its own `State`: membership/invites/transfers, formation 
 ### Required host operations
 
 Supply realm/capacity/privacy/rank/admission policy, bounds, clocks and pure projectors. Use injected durable records and host settlement for multi-record effects.
+`group.subjectAllows(own, candidateUserId, memberUserIds)` judges an invited user by their own relations alone. It refuses `relations_conflict` when the relations belong to another user, `blocked`, `moderation_denied` or `privacy_denied` when they name a member, and `moderation_denied` when moderation denies the user.
 Social records store invitation, charter and note deadlines. Their `now` must be wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 ### Runnable example

@@ -181,6 +181,8 @@ release may change a public contract.
 
 - Add sibling specifications for `core.persistence.record-store`, six `core.map` components, eight `core.professions` components, four `core.identity` components, `kernel.result` and six Roblox adapters.
 
+- Add `core.social.group.subjectAllows(own, candidateUserId, memberUserIds)`: judge an invited user by their own relations alone. The fellowship and formation adapters use it at accept and consent, for members whose relations cannot be read.
+
 - Split this changelog into one section per released version.
 
 - Pin the development dependencies to Verify `v0.20.0`, Compose `v0.9.0` and Facet `v0.22.23`. The world example maps Facet's `vendor/compose` to the installed Compose with Facet's `compose_mount`.
@@ -349,7 +351,7 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - `roblox.social-fellowship` `answerFellowshipInvite`: an accept asked no policy. It now asks the admission policy again, with current relations for the accepting user and every member `relationsFor` can read. A block, a moderation denial or a privacy opt-out made after the invitation refuses with the policy's reason and keeps the invitation. Show the reason, and let the user accept again or decline.
 
-- `roblox.social-fellowship`: when `relationsFor` answers for a member and returns nil for the accepting user, the accept refuses with `relations_missing`. Make `relationsFor` answer for every connected user. When it can read no member, nothing is asked and the accept proceeds.
+- `roblox.social-fellowship`: when `relationsFor` answers for a member and returns nil for the accepting user, the accept refuses with `relations_missing`. Make `relationsFor` answer for every connected user. The accepting user's own relations are checked against every member, readable or not. The accept proceeds unasked only when neither a member nor that user can be read.
 
 - `roblox.social-formation`: `invite` at or after expiry returned `ok = true` with a cancelled charter and left the fee held. It now refuses with `formation_expired`, records nothing and refunds in the same call. Map the new reason to text.
 
@@ -371,7 +373,7 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - `roblox.social-formation`: `settle` on a completed charter committed the fee and cleared the pointer even when the fellowship record could not be read or created. It now returns that refusal and keeps the pointer and the hold. A host that calls `settle` on a timer should treat `ok = false` as a reason to try again.
 
-- `roblox.social-formation`: a consent asked no policy. It now asks the admission policy again, with current relations for the consenting user and every founder `relationsFor` can read. A refusal returns the policy's reason or `relations_missing`, records nothing and keeps the invitation and the fee hold.
+- `roblox.social-formation`: a consent asked no policy. It now asks the admission policy again, with current relations for the consenting user and every founder `relationsFor` can read. A refusal returns the policy's reason or `relations_missing`, records nothing and keeps the invitation and the fee hold. The consenting user's own relations are checked against every founder, readable or not.
 
 - `roblox.social-warband`: `act(userId, "accept", ...)` never asked `inviteAllowed`. It now calls it with the leader of the inviting party and the accepting user before it claims a membership. False refuses with `warband_invite_invalid`, claims nothing and keeps the invitation. Answer true for an inviting leader the game can no longer see.
 

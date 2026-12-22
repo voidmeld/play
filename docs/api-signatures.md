@@ -13358,6 +13358,12 @@ transition = function GroupCore.transition(
 	): Result
 ```
 
+### `core.social.group.subjectAllows`
+
+```luau
+function System.subjectAllows(own: Relations, candidateUserId: number, memberUserIds: { number }): Decision
+```
+
 ## `core.social.guildbank`
 
 [Source](../src/core/social/guildbank.luau)

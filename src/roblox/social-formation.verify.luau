@@ -106,6 +106,7 @@ local function rig(options: Options?)
 	local refunded: { [string]: boolean } = {}
 	local blocked: { [number]: { number } } = {}
 	local unread: { [number]: boolean } = {}
+	local ineligible: { [number]: boolean } = {}
 	local realms: { [number]: string } =
 		{ [1] = "realm_a", [2] = "realm_a", [3] = "realm_b", [4] = "realm_a", [5] = "realm_a", [7] = "realm_a" }
 	local names: { [number]: string } =
@@ -168,7 +169,7 @@ local function rig(options: Options?)
 				return {
 					readAtSec = at,
 					memberUserId = userId,
-					moderationEligible = true,
+					moderationEligible = not ineligible[userId],
 					blockedUserIds = blocked[userId] or {},
 					moderationDeniedUserIds = {},
 					optedOutUserIds = {},
@@ -198,6 +199,7 @@ local function rig(options: Options?)
 		balances = balances,
 		blocked = blocked,
 		unread = unread,
+		ineligible = ineligible,
 		realms = realms,
 		names = names,
 		ledger = ledger,
@@ -622,6 +624,45 @@ return function(suite: Verify.Harness)
 			scene.unread[2] = nil
 			expect(scene.formations.answer(2, "consent").ok):toBe(true)
 		end)
+		it(
+			"refuses consent by a user moderation denies or who blocked a founder when no founder can be read",
+			function()
+				local scene = rig()
+				assert(scene.formations.start(1, "group_a").ok)
+				assert(scene.formations.invite(1, 2).ok)
+				scene.unread[1] = true
+				scene.ineligible[2] = true
+				expect(scene.formations.answer(2, "consent")):toEqual(refusal("moderation_denied"))
+				expect(charter(scene.records, "event-1").invited):toEqual({ 2 })
+				expect(charter(scene.records, "event-1").founders):toEqual({ { userId = 1, name = "One" } })
+				expect(scene.formations.complete(1).ok):toBe(false)
+				scene.ineligible[2] = nil
+				scene.blocked[2] = { 1 }
+				expect(scene.formations.answer(2, "consent")):toEqual(refusal("blocked"))
+				expect(charter(scene.records, "event-1").invited):toEqual({ 2 })
+				scene.blocked[2] = { 9 }
+				expect(scene.formations.answer(2, "consent").ok):toBe(true)
+
+				local partly = rig({ founders = 3 })
+				assert(partly.formations.start(1, "group_a").ok)
+				assert(partly.formations.invite(1, 2).ok)
+				assert(partly.formations.invite(1, 4).ok)
+				assert(partly.formations.answer(2, "consent").ok)
+				partly.unread[2] = true
+				partly.blocked[4] = { 2 }
+				expect(partly.formations.answer(4, "consent")):toEqual(refusal("blocked"))
+				partly.blocked[4] = nil
+				expect(partly.formations.answer(4, "consent").ok):toBe(true)
+
+				local silent = rig()
+				assert(silent.formations.start(1, "group_a").ok)
+				assert(silent.formations.invite(1, 2).ok)
+				silent.unread[1] = true
+				silent.unread[2] = true
+				silent.ineligible[2] = true
+				expect(silent.formations.answer(2, "consent").ok):toBe(true)
+			end
+		)
 		it("keeps the formation rules' reason for a consent already recorded, blocked or not", function()
 			local scene = rig()
 			assert(scene.formations.start(1, "group_a").ok)
