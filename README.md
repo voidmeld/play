@@ -101,7 +101,7 @@ refusals of each call.
 | `src/core/<family>` | Configured rules and engine-independent coordinators. Each entry exports an `API` type and component aliases. |
 | `src/roblox/<adapter>` | Typed Roblox adapters over supplied operations. |
 | `examples/world` | The MMORPG example: a runnable server and three simulated clients with an optional Compose and Facet UI. |
-| `examples/<name>` | One runnable walkthrough per genre or task, listed in the [example index](docs/spine.md#example-index); `examples/snippets` backs the API fragments. |
+| `examples/<name>` | One runnable walkthrough per genre or task, listed in the [example index](examples/README.md); `examples/snippets` backs the API fragments. |
 | `tools/fixtures` | Deterministic fixtures for verification. Exclude this surface from shipped runtime trees. |
 
 Verification uses Verify's simulated Instances, signals and virtual scheduler.
@@ -164,7 +164,7 @@ The consumer skill installs at `.lpm/play@<commit>/.agents/skills/play/SKILL.md`
 | --- | --- |
 | Run the server and client UI demo | [MMORPG example](docs/examples/mmorpg.md) |
 | Run the first fixture | [Quickstart](docs/quickstart.md) |
-| Assemble a game from an example | [Genre examples](docs/spine.md) |
+| Choose families and assemble a game | [Build a game with Play](docs/spine.md) |
 | Find public calls, returns and failures | [API reference](docs/api.md) and its generated [signatures](docs/api-signatures.md) |
 | Map Play into a Roblox place and require it | [Distribution](docs/adoption.md#distribute-to-roblox) |
 | Bind storage, clocks and native resources | [Host operations](docs/api.md#host-operations) |

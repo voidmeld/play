@@ -3,6 +3,15 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.42.1
+
+Documents only. No module changed, so an adopter of 0.42.0 has nothing to do.
+
+- [Build a game with Play](docs/spine.md) lists the families by need again, and now says what belongs in Play and what stays in the game. 0.42.0 had removed that table.
+- [Architecture](docs/architecture.md) has its target design again: the kernel, the shape of a system, the domains, the coverage table for an MMORPG, the completeness bar and the order of migration. The coverage table now counts the leaderboards, pairing and ratings of `match`.
+- The API reference has an [area index](docs/api.md#area-index) again.
+- The example index moved from `docs/spine.md` to [`examples/README.md`](examples/README.md).
+
 ## 0.42.0
 
 What an adopter of 0.41.2 needs first. The [migration notes](#migration-notes) give every case and what to do.

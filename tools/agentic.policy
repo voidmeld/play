@@ -10,6 +10,7 @@ doc docs/api.md
 doc docs/architecture.md
 doc docs/quickstart.md
 doc docs/spine.md
+doc examples/README.md
 doc docs/examples/mmorpg.md
 doc docs/examples/rts.md
 doc docs/examples/turns.md
@@ -22,6 +23,7 @@ target docs/api.md
 target docs/architecture.md
 target docs/quickstart.md
 target docs/spine.md
+target examples/README.md
 target docs/examples/mmorpg.md
 target docs/examples/rts.md
 target docs/examples/turns.md
