@@ -199,6 +199,23 @@ return function(suite: Verify.Harness)
 				end,
 			}
 			expect(Result.reason(Store.transactor(divergent)("record", write))):toBe("readback_mismatch")
+			local calls = 0
+			local diverging: Store.Writer = {
+				update = function(_key: string, transform: Store.Transform): Result.Result<unknown>
+					calls += 1
+					local intended = transform(nil)
+					expect(intended):toEqual({ revision = 1, payload = "saved" })
+					return Result.ok({ revision = 1, payload = "other" })
+				end,
+			}
+			expect(Result.reason(Store.transactor(diverging)("record", write))):toBe("readback_mismatch")
+			expect(calls):toBe(1)
+			local silent: Store.Writer = {
+				update = function(_key: string, _transform: Store.Transform): Result.Result<unknown>
+					return Result.ok({ revision = 1, payload = "saved" })
+				end,
+			}
+			expect(Result.reason(Store.transactor(silent)("record", write))):toBe("readback_mismatch")
 			local writeOnly = Native.new({
 				updateOutcome = function(_key: string, transform: Store.Transform): Backend.Outcome
 					return { ok = true, value = transform(nil) }

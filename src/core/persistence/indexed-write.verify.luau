@@ -370,7 +370,7 @@ return function(suite: Verify.Harness)
 				local base = clean.updates()
 				assert(cleanWrites.commit(rename("tx-2", 1, "ash", "birch")).ok)
 				local points = clean.updates() - base
-				expect(points):toBe(8)
+				expect(points):toBe(9)
 				local modes: { Port.Fault } = { "dropped", "lost" }
 				for _, mode in modes do
 					for point = 1, points do
@@ -503,7 +503,7 @@ return function(suite: Verify.Harness)
 			expect(scene.updates()):toBe(0)
 			held = true
 
-			for point = 1, 5 do
+			for point = 1, 6 do
 				local inside = Port.new()
 				local seen = 0
 				local holding = true
@@ -522,7 +522,7 @@ return function(suite: Verify.Harness)
 				expect(stopped.reason):toBe("fence_lost")
 				expect(stopped.pending):toBe(true)
 				expect(inside.writes()):toBe(point - 1)
-				expect(inside.values["record:actor-a"] == nil):toBe(point <= 4)
+				expect(inside.values["record:actor-a"] == nil):toBe(point <= 5)
 				holding = true
 				local resumed = configure(inside.port).commit(rename("tx-1", 0, nil, "ash"), function(): boolean
 					return holding
@@ -572,7 +572,7 @@ return function(suite: Verify.Harness)
 					expect(field(scene.values["record:actor-a"], "name")):toBe(target)
 					checked += 1
 				end
-				expect(checked):toBe(9)
+				expect(checked):toBe(10)
 			end
 		end)
 
@@ -775,7 +775,7 @@ return function(suite: Verify.Harness)
 			assert(gone.ok)
 			expect(gone.record):toBe(nil)
 			local points = clean.updates() - base
-			expect(points):toBe(5)
+			expect(points):toBe(6)
 			expect(clean.values["record:actor-a"]):toEqual({ kind = "play.deleted", version = 1, id = "tx-2", seq = 2 })
 			expect(IndexedWrite.deleted(clean.values["record:actor-a"])):toBe(true)
 			expect(IndexedWrite.deleted({ name = "ash" })):toBe(false)
@@ -853,14 +853,33 @@ return function(suite: Verify.Harness)
 				desired = { v = 1 },
 				clear = { "save:1" },
 			}
-			local stuck = writes.commit(clearing)
-			assert(not stuck.ok)
-			expect(stuck.reason):toBe("index_invalid")
-			expect(stuck.key):toBe("save:1")
-			expect(stuck.pending):toBe(true)
+			local before = scene.writes()
+			local cleared = writes.commit(clearing)
+			assert(cleared.ok)
 			expect(scene.values["save:1"]):toEqual(save)
-			scene.seed("save:1", nil)
-			assert(writes.commit(clearing).ok)
+			expect(scene.writes()):toBe(before + 4)
+			expect(Result.unwrap(writes.pending("record:actor-a"))):toBeNil()
+			expect(scene.values["record:actor-a"]):toEqual({ v = 1 })
+
+			local later = Port.new()
+			local ahead = configure(later.port, true)
+			local unknown = { kind = "play.index", version = 2, owner = "actor-a", value = "x", extra = true }
+			later.seed("save:2", unknown)
+			local held = ahead.commit({
+				id = "tx-2",
+				owner = "actor-a",
+				recordKey = "record:actor-a",
+				found = false,
+				expected = nil,
+				desired = { v = 1 },
+				clear = { "save:2" },
+			})
+			assert(not held.ok)
+			expect(held.reason):toBe("index_unsupported")
+			expect(held.key):toBe("save:2")
+			expect(held.pending):toBe(true)
+			expect(later.values["save:2"]):toEqual(unknown)
+			expect(later.values["record:actor-a"]):toEqual({ v = 1 })
 
 			local newer = Port.new()
 			local next = configure(newer.port, true)
@@ -903,7 +922,7 @@ return function(suite: Verify.Harness)
 			local scene = Port.new()
 			local writes = configure(scene.port, true)
 			assert(writes.commit(rename("tx-1", 0, nil, "ash")).ok)
-			scene.failUpdate(5, "dropped")
+			scene.failUpdate(6, "dropped")
 			assert(not writes.commit(rename("tx-2", 1, "ash", "birch")).ok)
 			scene.heal()
 			local changed = writes.commit(rename("tx-2", 1, "ash", "cedar"))
@@ -1139,7 +1158,7 @@ return function(suite: Verify.Harness)
 			assert(wide.commit(longIndex).ok)
 		end)
 
-		it("erases a deleted record, its freed keys and its intent only when nothing is held", function()
+		it("erases a deleted record and its freed keys only when nothing is held, and keeps the sequence", function()
 			local scene = Port.new()
 			local function build(remove: IndexedWrite.Remove?): IndexedWrite.API
 				return IndexedWrite.configure({
@@ -1187,14 +1206,291 @@ return function(suite: Verify.Harness)
 			end)
 			expect(Result.reason(stopped)):toBe("fence_lost")
 			expect(scene.removals()):toBe(0)
-			local erased = Result.unwrap(writes.erase("record:actor-a", { "name:ash", "name:never" }))
-			expect(erased):toEqual({ "name:ash", "record:actor-a", "intent:record:actor-a" })
+			local erased = Result.unwrap(writes.erase("record:actor-a", { "name:never" }))
+			expect(erased):toEqual({ "record:actor-a" })
 			expect(scene.values["record:actor-a"]):toBe(nil)
-			expect(scene.values["name:ash"]):toBe(nil)
-			expect(scene.values["intent:record:actor-a"]):toBe(nil)
+			expect(field(scene.values["name:ash"], "seq")):toBe(2)
+			expect(scene.values["intent:record:actor-a"]):toEqual({
+				kind = "play.intent",
+				version = 1,
+				state = "closed",
+				seq = 2,
+				recent = {},
+			})
 			expect(field(scene.values["recent:actor-a"], "owner")):toBe("actor-a")
-			expect(Result.unwrap(writes.erase("record:actor-a", { "name:ash" }))):toEqual({})
-			assert(writes.commit(renameFor("actor-b", "tx-3", 0, nil, "ash")).ok)
+			local settled = scene.writes()
+			expect(Result.unwrap(writes.erase("record:actor-a", { "name:never" }))):toEqual({})
+			expect(scene.writes()):toBe(settled)
+
+			assert(writes.commit(rename("tx-3", 0, nil, "ash")).ok)
+			expect(field(scene.values["intent:record:actor-a"], "seq")):toBe(3)
+			expect(Result.unwrap(writes.lookup("name:ash"))):toEqual({ owner = "actor-a", value = "actor-a" })
+			expect(field(scene.values["recent:actor-a"], "value")):toBe("ash")
+			expect(field(scene.values["recent:actor-a"], "seq")):toBe(3)
+			assert(writes.commit(rename("tx-4", 1, "ash", "birch")).ok)
+			expect(Result.unwrap(writes.lookup("name:ash"))):toBeNil()
+			expect(violations(scene, { "actor-a" })):toEqual({})
+			assert(writes.commit(renameFor("actor-b", "tx-5", 0, nil, "ash")).ok)
+
+			assert(writes.commit({
+				id = "tx-6",
+				owner = "actor-a",
+				recordKey = "record:actor-a",
+				found = true,
+				expected = { name = "birch", revision = 2 },
+				desired = nil,
+				clear = { "name:birch", "recent:actor-a" },
+			}).ok)
+			local rival = writes.erase("record:actor-a", { "name:birch", "recent:actor-a", "name:ash" })
+			assert(not rival.ok)
+			expect(rival.reason):toBe("index_held")
+			expect(rival.detail):toBe("name:ash")
+			local all = Result.unwrap(writes.erase("record:actor-a", { "name:birch", "recent:actor-a" }))
+			expect(all):toEqual({ "name:birch", "recent:actor-a", "record:actor-a" })
+			expect(field(scene.values["name:ash"], "owner")):toBe("actor-b")
+			expect(field(scene.values["intent:record:actor-a"], "seq")):toBe(5)
+		end)
+
+		it("rolls back a transaction that leaves its record unchanged when a rival holds a key", function()
+			local scene = Port.new()
+			local writes = configure(scene.port, true)
+			assert(writes.commit(renameFor("actor-b", "tx-1", 0, nil, "ash")).ok)
+			scene.seed("record:actor-a", { name = "ash", revision = 4 })
+			local record = { name = "ash", revision = 4 }
+			local function backfill(id: string, name: string): Draft
+				return {
+					id = id,
+					owner = "actor-a",
+					recordKey = "record:actor-a",
+					found = true,
+					expected = record,
+					desired = record,
+					set = { { key = "recent:actor-a", value = name }, { key = "name:" .. name, value = "actor-a" } },
+				}
+			end
+			local before = scene.writes()
+			local refused = writes.commit(backfill("tx-2", "ash"))
+			assert(not refused.ok)
+			expect(refused.reason):toBe("index_taken")
+			expect(refused.key):toBe("name:ash")
+			expect(refused.pending):toBe(false)
+			expect(scene.writes()):toBe(before + 4)
+			expect(Result.unwrap(writes.pending("record:actor-a"))):toBeNil()
+			expect(scene.values["recent:actor-a"]):toEqual({ kind = "play.index", version = 1 })
+			expect(scene.values["record:actor-a"]):toEqual(record)
+			expect(Result.unwrap(writes.lookup("name:ash"))):toEqual({ owner = "actor-b", value = "actor-b" })
+			local repaired = writes.repair("record:actor-a")
+			expect(repaired.ok):toBe(true)
+			expect(repaired.repaired):toBe(false)
+			local again = writes.commit(backfill("tx-2", "ash"))
+			assert(not again.ok)
+			expect(again.reason):toBe("index_taken")
+			expect(again.pending):toBe(false)
+
+			local moved = writes.commit({
+				id = "tx-3",
+				owner = "actor-a",
+				recordKey = "record:actor-a",
+				found = true,
+				expected = record,
+				desired = { name = "birch", revision = 5 },
+				set = { { key = "name:birch", value = "actor-a" }, { key = "recent:actor-a", value = "birch" } },
+			})
+			assert(moved.ok)
+			expect(violations(scene, { "actor-a", "actor-b" })):toEqual({})
+
+			local kept = { name = "birch", revision = 5 }
+			local extra: Draft = {
+				id = "tx-4",
+				owner = "actor-a",
+				recordKey = "record:actor-a",
+				found = true,
+				expected = kept,
+				desired = kept,
+				set = { { key = "badge:actor-a", value = "gold" } },
+				clear = { "recent:actor-a" },
+			}
+			local points = 0
+			for _, mode in { "dropped", "lost" } do
+				for offset = 1, 12 do
+					local trial = Port.new()
+					trial.seed("record:actor-a", kept)
+					trial.seed("recent:actor-a", scene.values["recent:actor-a"])
+					trial.seed("intent:record:actor-a", scene.values["intent:record:actor-a"])
+					local unfenced = configure(trial.port, true)
+					trial.failUpdate(offset, if mode == "lost" then "lost" else "dropped")
+					local first = unfenced.commit(extra)
+					trial.heal()
+					if first.ok then
+						break
+					end
+					points += 1
+					expect(first.pending):toBe(true)
+					local mended = unfenced.repair("record:actor-a")
+					expect(mended.ok):toBe(true)
+					expect(Result.unwrap(unfenced.pending("record:actor-a"))):toBeNil()
+					if Result.unwrap(unfenced.lookup("badge:actor-a")) == nil then
+						expect(mended.outcome):toBeNil()
+						expect(field(trial.values["badge:actor-a"], "reserve")):toBeNil()
+						assert(unfenced.commit({
+							id = "tx-5",
+							owner = "actor-a",
+							recordKey = "record:actor-a",
+							found = true,
+							expected = kept,
+							desired = kept,
+							set = { { key = "badge:actor-a", value = "gold" } },
+							clear = { "recent:actor-a" },
+						}).ok)
+					end
+					expect(trial.values["record:actor-a"]):toEqual(kept)
+					expect(Result.unwrap(unfenced.lookup("badge:actor-a"))):toEqual({
+						owner = "actor-a",
+						value = "gold",
+					})
+					expect(field(trial.values["badge:actor-a"], "reserve")):toBeNil()
+					expect(field(trial.values["recent:actor-a"], "owner")):toBeNil()
+				end
+			end
+			expect(points):toBe(12)
+		end)
+
+		it("leaves every record writable and no reservation after random commits, crashes and repairs", function()
+			local owners = { "actor-a", "actor-b", "actor-c" }
+			local names = { "ash", "birch", "cedar" }
+			local committed, refused, stranded, unchanged, mended = 0, 0, 0, 0, 0
+			for seed = 1, 60 do
+				local state = seed * 7919
+				local function random(limit: number): number
+					state = (state * 1103515245 + 12345) % 2147483648
+					return math.floor(state / 65536) % limit + 1
+				end
+				local scene = Port.new()
+				local writes = configure(scene.port, true, 2)
+				local serial = 0
+				local function draft(owner: string): Draft
+					serial += 1
+					local key = "record:" .. owner
+					local current = scene.values[key]
+					local name = field(current, "name")
+					local revision = field(current, "revision")
+					local live = type(name) == "string" and type(revision) == "number"
+					local kind = random(6)
+					local target = names[random(#names)]
+					local base: Draft = {
+						id = "tx-" .. serial,
+						owner = owner,
+						recordKey = key,
+						found = live,
+						expected = if live then current else nil,
+						desired = { name = target, revision = if type(revision) == "number" then revision + 1 else 1 },
+						set = { { key = "name:" .. target, value = owner } },
+						clear = if live and name ~= target then { "name:" .. tostring(name) } else nil,
+					}
+					if not live then
+						return base
+					end
+					if kind == 1 then
+						unchanged += 1
+						base.desired = current
+						base.set = {
+							{ key = "name:" .. tostring(name), value = owner },
+							{ key = "badge:" .. target, value = owner },
+						}
+						base.clear = nil
+					elseif kind == 2 then
+						unchanged += 1
+						base.desired = current
+						base.set = { { key = "badge:" .. target, value = owner } }
+						base.clear = { "badge:" .. names[random(#names)] .. ":" .. owner }
+					elseif kind == 3 then
+						base.desired = nil
+						base.set = nil
+						base.clear = { "name:" .. tostring(name) }
+					elseif kind == 4 then
+						base.expected = { name = name, revision = 0 }
+					end
+					return base
+				end
+				for _ = 1, 40 do
+					local owner = owners[random(#owners)]
+					local action = random(10)
+					if action == 1 then
+						local repaired = writes.repair("record:" .. owner)
+						if repaired.repaired then
+							mended += 1
+						end
+					else
+						if action <= 5 then
+							scene.failUpdate(random(9), if random(2) == 1 then "dropped" else "lost")
+						end
+						local outcome = writes.commit(draft(owner))
+						scene.heal()
+						if outcome.ok then
+							committed += 1
+						elseif outcome.pending then
+							stranded += 1
+						else
+							refused += 1
+						end
+					end
+				end
+				scene.heal()
+				for _, owner in owners do
+					local key = "record:" .. owner
+					local repaired = writes.repair(key)
+					expect(repaired.ok):toBe(true)
+					expect(repaired.pending):toBe(false)
+					expect(Result.unwrap(writes.pending(key))):toBeNil()
+				end
+				for key, value in scene.values do
+					if field(value, "reserve") ~= nil then
+						error(string.format("seed %d: %s keeps a reservation", seed, key))
+					end
+					local holder = field(value, "owner")
+					if string.sub(key, 1, 5) == "name:" and type(holder) == "string" then
+						if field(scene.values["record:" .. holder], "name") ~= string.sub(key, 6) then
+							error(
+								string.format(
+									"seed %d: %s is held by %s whose record has another name",
+									seed,
+									key,
+									holder
+								)
+							)
+						end
+					end
+				end
+				for _, owner in owners do
+					local key = "record:" .. owner
+					local current = scene.values[key]
+					local name = field(current, "name")
+					if type(name) == "string" then
+						expect(field(scene.values["name:" .. name], "owner")):toBe(owner)
+					end
+					local revision = field(current, "revision")
+					local live = type(name) == "string" and type(revision) == "number"
+					local again = writes.commit({
+						id = "final-" .. owner,
+						owner = owner,
+						recordKey = key,
+						found = live,
+						expected = if live then current else nil,
+						desired = {
+							name = if live then name else "none",
+							revision = if type(revision) == "number" then revision + 1 else 1,
+						},
+					})
+					if not again.ok then
+						error(string.format("seed %d: %s cannot be written: %s", seed, key, again.reason))
+					end
+				end
+			end
+			expect(committed > 400):toBe(true)
+			expect(refused > 100):toBe(true)
+			expect(stranded > 100):toBe(true)
+			expect(unchanged > 100):toBe(true)
+			expect(mended > 10):toBe(true)
 		end)
 
 		it("refuses malformed transactions and unreadable stores without writing", function()

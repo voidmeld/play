@@ -135,7 +135,6 @@ local modules: { [string]: unknown } = {
 	["core/persistence/indexed-write"] = require("../core/persistence/indexed-write"),
 	["core/persistence/profile-layout"] = require("../core/persistence/profile-layout"),
 	["core/persistence/profile-session"] = require("../core/persistence/profile-session"),
-	["core/persistence/projected-write"] = require("../core/persistence/projected-write"),
 	["core/persistence/record-store"] = require("../core/persistence/record-store"),
 	["core/persistence/session-lock"] = require("../core/persistence/session-lock"),
 	["core/persistence/store-host"] = require("../core/persistence/store-host"),

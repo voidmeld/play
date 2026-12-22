@@ -59,7 +59,6 @@ export type Config = {
 	read unfenced: boolean?,
 	read applied: ((record: unknown, id: string) -> boolean)?,
 	read remove: Remove?,
-	read removeIntent: Remove?,
 }
 export type API = {
 	read commit: (transaction: Transaction, fence: Fence?) -> Outcome,
@@ -82,6 +81,7 @@ type Intent = {
 	set: { Entry },
 	clear: { string },
 	seq: number,
+	ready: boolean,
 }
 type Closed = { id: string, digest: string, outcome: string, reason: string?, key: string? }
 type IntentRow = { seq: number, recent: { Closed }, pending: Intent? }
@@ -105,6 +105,7 @@ local MAX_SEQ = 9007199254740991
 local WORD = 4294967296
 local HALF = 65536
 local STORE_KEY_BYTES = 50
+local UNTOUCHED = "untouched"
 local DEFAULT_LIMITS: Codec.Limits = {
 	maxEntries = 100000,
 	maxDepth = 32,
@@ -129,6 +130,7 @@ local INTENT_FIELDS: { [string]: boolean } = {
 	delete = true,
 	set = true,
 	clear = true,
+	ready = true,
 }
 local CLOSED_FIELDS: { [string]: boolean } = { id = true, digest = true, outcome = true, reason = true, key = true }
 local ENTRY_FIELDS: { [string]: boolean } = { key = true, value = true }
@@ -395,6 +397,7 @@ local function configure(config: Config): API
 			set = set,
 			clear = clear,
 			seq = 0,
+			ready = false,
 		},
 			nil,
 			nil
@@ -471,6 +474,7 @@ local function configure(config: Config): API
 			or type(delete) ~= "boolean"
 			or found ~= (row.expected ~= nil)
 			or delete ~= (row.desired == nil)
+			or (row.ready ~= nil and row.ready ~= true)
 		then
 			return nil, "intent_invalid"
 		end
@@ -505,6 +509,7 @@ local function configure(config: Config): API
 				set = set,
 				clear = clear,
 				seq = seq,
+				ready = row.ready == true,
 			},
 		},
 			nil
@@ -547,6 +552,7 @@ local function configure(config: Config): API
 			delete = intent.delete,
 			set = set,
 			clear = table.clone(intent.clear),
+			ready = if intent.ready then true else nil,
 		}
 	end
 
@@ -629,6 +635,7 @@ local function configure(config: Config): API
 		end
 		local intended: unknown, refusal: string?, blocker: string? = nil, nil, nil
 		local fenced, unchanged = false, false
+		local produced: unknown = nil
 		local called, result = pcall(target.update, key, function(current: unknown): unknown
 			intended, refusal, blocker, fenced, unchanged = nil, nil, nil, false, false
 			if fence ~= nil and not fence() then
@@ -636,6 +643,15 @@ local function configure(config: Config): API
 				return nil
 			end
 			intended, refusal, blocker = change(current)
+			if refusal == UNTOUCHED then
+				refusal = nil
+				if produced ~= nil and Codec.equalData(current, produced) then
+					intended = current
+					return intended
+				end
+				intended, unchanged = nil, true
+				return nil
+			end
 			if refusal ~= nil then
 				intended = nil
 				return nil
@@ -647,6 +663,7 @@ local function configure(config: Config): API
 				end
 				intended = current
 			end
+			produced = intended
 			return intended
 		end)
 		if fenced then
@@ -717,7 +734,7 @@ local function configure(config: Config): API
 			local row = decodeIndex(current)
 			local held = if row ~= nil then row.reserve else nil
 			if row == nil or held == nil or held.intent ~= intent.id then
-				return nil, nil, nil
+				return nil, UNTOUCHED, nil
 			end
 			row.reserve = nil
 			return encodeIndex(row), nil, nil
@@ -753,10 +770,10 @@ local function configure(config: Config): API
 		return write(key, fence, function(current: unknown): (unknown, string?, string?)
 			local row, invalid = decodeIndex(current)
 			if row == nil then
-				return nil, invalid or "index_invalid", nil
+				return nil, if invalid == "index_unsupported" then invalid else UNTOUCHED, nil
 			end
 			if row.owner ~= intent.owner or stale(row, intent) then
-				return nil, nil, nil
+				return nil, UNTOUCHED, nil
 			end
 			row.owner, row.value = nil, nil
 			row.record, row.seq = intent.recordKey, intent.seq
@@ -860,6 +877,42 @@ local function configure(config: Config): API
 		return closed
 	end
 
+	local function ready(intent: Intent, fence: Fence?): Final?
+		local settled = false
+		local step = writeTo(
+			intents,
+			config.intentKey(intent.recordKey),
+			fence,
+			function(current: unknown): (unknown, string?, string?)
+				settled = false
+				local row, invalid = decodeIntent(current)
+				if row == nil then
+					return nil, invalid or "intent_invalid", nil
+				end
+				local pending = row.pending
+				if pending == nil or pending.id ~= intent.id or pending.digest ~= intent.digest then
+					settled = true
+					return nil, nil, nil
+				end
+				if pending.ready then
+					return nil, nil, nil
+				end
+				pending.ready = true
+				return encodePending(pending, row.seq, row.recent), nil, nil
+			end
+		)
+		if settled then
+			return rollback(intent, "intent_superseded", intent.recordKey, nil, fence)
+		end
+		if not step.ok then
+			if step.definite then
+				return { status = "refused", reason = step.reason, key = step.key, superseded = false }
+			end
+			return failed(step)
+		end
+		return nil
+	end
+
 	local function finish(intent: Intent, fence: Fence?): Final
 		local record = store.read(intent.recordKey)
 		if not record.ok then
@@ -869,20 +922,29 @@ local function configure(config: Config): API
 		if unreadable ~= nil then
 			return rollback(intent, unreadable, intent.recordKey, nil, fence)
 		end
-		local applied = inDesiredState(record.value, intent)
-		if not applied and not inExpectedState(record.value, intent) then
+		local unchanged = intent.found and not intent.delete and Codec.equalData(intent.expected, intent.desired)
+		local written = inDesiredState(record.value, intent)
+		local decided = intent.ready and unchanged
+		if not decided and not written and not inExpectedState(record.value, intent) then
 			return rollback(intent, "expected_mismatch", intent.recordKey, nil, fence)
 		end
 		for _, entry in intent.set do
 			local step = reserve(intent, entry, fence)
 			if not step.ok then
-				if step.definite and not applied then
+				if step.definite and (not intent.ready or step.reason == "intent_superseded") then
 					return rollback(intent, step.reason or "index_taken", step.key, step.blocker, fence)
 				end
 				return failed(step)
 			end
 		end
-		if not applied then
+		if not intent.ready then
+			local stopped = ready(intent, fence)
+			if stopped ~= nil then
+				return stopped
+			end
+			intent.ready = true
+		end
+		if not unchanged and not written then
 			local wrote = write(intent.recordKey, fence, function(current: unknown): (unknown, string?, string?)
 				if inDesiredState(current, intent) then
 					return nil, nil, nil
@@ -980,6 +1042,7 @@ local function configure(config: Config): API
 		local position = 0
 		local stored = false
 		local late = false
+		local prepared = false
 		if proves ~= nil then
 			local seen = store.read(intent.recordKey)
 			late = seen.ok and proved(seen.value, intent.id)
@@ -991,7 +1054,7 @@ local function configure(config: Config): API
 				config.intentKey(intent.recordKey),
 				fence,
 				function(current: unknown): (unknown, string?, string?)
-					mode, replay, position, seq, stored = "opened", nil, 0, 0, false
+					mode, replay, position, seq, stored, prepared = "opened", nil, 0, 0, false, false
 					local row, invalid = decodeIntent(current)
 					if row == nil then
 						return nil, invalid or "intent_invalid", nil
@@ -1005,7 +1068,7 @@ local function configure(config: Config): API
 							stored = true
 							return nil, "transaction_conflict", nil
 						end
-						mode, seq = "resumed", row.seq
+						mode, seq, prepared = "resumed", row.seq, pending.ready
 						return nil, nil, nil
 					end
 					for index, closed in row.recent do
@@ -1030,6 +1093,7 @@ local function configure(config: Config): API
 			)
 			if opened.ok then
 				intent.seq = seq
+				intent.ready = prepared
 				break
 			end
 			if opened.reason ~= "intent_pending" or attempt == 2 then
@@ -1142,8 +1206,7 @@ local function configure(config: Config): API
 	local function erase(recordKey: string, indexKeys: { string }, supplied: Fence?): Result.Result<{ string }>
 		local fence = fenceOf(supplied)
 		local remove = config.remove
-		local removeIntent = config.removeIntent or (if config.intents == nil then remove else nil)
-		if remove == nil or removeIntent == nil then
+		if remove == nil then
 			return Result.fail("remove_unavailable")
 		end
 		local intentKey = config.intentKey(recordKey)
@@ -1187,11 +1250,11 @@ local function configure(config: Config): API
 			end
 		end
 		local removed: { string } = {}
-		local function drop(run: Remove, key: string): Result.Failure?
+		local function drop(key: string): Result.Failure?
 			if fence ~= nil and not fence() then
 				return Result.fail("fence_lost", key)
 			end
-			local called, result = pcall(run, key)
+			local called, result = pcall(remove, key)
 			if not called or type(result) ~= "table" or result.ok ~= true then
 				return Result.fail("store_failed", key)
 			end
@@ -1199,21 +1262,33 @@ local function configure(config: Config): API
 			return nil
 		end
 		for _, key in present do
-			local failure = drop(remove, key)
+			local failure = drop(key)
 			if failure ~= nil then
 				return failure
 			end
 		end
 		if record.value ~= nil then
-			local failure = drop(remove, recordKey)
+			local failure = drop(recordKey)
 			if failure ~= nil then
 				return failure
 			end
 		end
-		if marker.value ~= nil then
-			local failure = drop(removeIntent, intentKey)
-			if failure ~= nil then
-				return failure
+		if #row.recent > 0 then
+			local emptied = writeTo(intents, intentKey, fence, function(current: unknown): (unknown, string?, string?)
+				local kept, unreadable = decodeIntent(current)
+				if kept == nil then
+					return nil, unreadable or "intent_invalid", nil
+				end
+				if kept.pending ~= nil then
+					return nil, "intent_pending", nil
+				end
+				if kept.seq < 1 then
+					return nil, UNTOUCHED, nil
+				end
+				return encodeClosed(kept.seq, {}), nil, nil
+			end)
+			if not emptied.ok then
+				return Result.fail(emptied.reason or "store_failed", intentKey)
 			end
 		end
 		return Result.ok(removed)

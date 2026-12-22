@@ -115,13 +115,72 @@ local function seal(layout: Layout, stored: Stored): (unknown, string?)
 	return raw, nil
 end
 
+local REFUSALS: { [string]: boolean } = {
+	record_foreign = true,
+	record_invalid = true,
+	envelope_unsupported = true,
+	layout_failed = true,
+	layout_invalid = true,
+	layout_required = true,
+}
+table.freeze(REFUSALS)
+
+local function stored(layout: Layout?, raw: unknown): (Stored?, string?)
+	if layout == nil then
+		local loose = if Value.hasMetatable(raw) then nil else Value.raw(raw)
+		if loose ~= nil and loose.kind == KIND then
+			return nil, "layout_required"
+		end
+		return { lock = { sessionId = nil, lockExpiry = 0 }, revision = nil, data = raw, ext = nil }, nil
+	end
+	if raw == nil then
+		return { lock = { sessionId = nil, lockExpiry = 0 }, revision = nil, data = nil, ext = nil }, nil
+	end
+	local opened, reason = open(layout, raw)
+	if opened ~= nil then
+		return opened, nil
+	end
+	return nil, if reason ~= nil and REFUSALS[reason] == true then reason else "record_invalid"
+end
+
+local function fresh(layout: Layout?, data: unknown): (unknown, string?)
+	if layout == nil then
+		return data, nil
+	end
+	local sealed, reason =
+		seal(layout, { lock = { sessionId = nil, lockExpiry = 0 }, revision = 1, data = data, ext = nil })
+	if sealed ~= nil then
+		return sealed, nil
+	end
+	return nil, if reason == "layout_failed" then reason else "layout_invalid"
+end
+
+local function held(record: Stored, now: number): boolean
+	return record.lock.sessionId ~= nil and record.lock.lockExpiry > now
+end
+
 export type API = {
 	read KIND: string,
 	read FORMAT: number,
+	read REFUSALS: { [string]: boolean },
 	read envelope: Layout,
 	read inspect: typeof(inspect),
 	read open: typeof(open),
 	read seal: typeof(seal),
+	read stored: typeof(stored),
+	read fresh: typeof(fresh),
+	read held: typeof(held),
 }
-local api: API = { KIND = KIND, FORMAT = FORMAT, envelope = envelope, inspect = inspect, open = open, seal = seal }
+local api: API = {
+	KIND = KIND,
+	FORMAT = FORMAT,
+	REFUSALS = REFUSALS,
+	envelope = envelope,
+	inspect = inspect,
+	open = open,
+	seal = seal,
+	stored = stored,
+	fresh = fresh,
+	held = held,
+}
 return table.freeze(api)

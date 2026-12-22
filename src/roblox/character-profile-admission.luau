@@ -104,14 +104,6 @@ local REQUEST = { userId = true, characterId = true, sessionId = true, acquisiti
 local LEASE = { characterId = true, sessionId = true, acquisitionId = true, revision = true }
 local ABSENT_REASON = "not_found"
 local COLLISION_REASON = "already_exists"
-local LAYOUT_REFUSALS: { [string]: boolean } = {
-	record_foreign = true,
-	record_invalid = true,
-	envelope_unsupported = true,
-	layout_failed = true,
-	layout_invalid = true,
-}
-table.freeze(LAYOUT_REFUSALS)
 
 local function exact(raw: unknown, fields: { [string]: boolean }): Raw?
 	if type(raw) ~= "table" or getmetatable(raw) ~= nil then
@@ -147,36 +139,7 @@ end
 
 local function layoutRefusal(result: Raw?, fallback: string): string
 	local reason = if result ~= nil and result.ok ~= true then result.reason else nil
-	return if type(reason) == "string" and LAYOUT_REFUSALS[reason] == true then reason else fallback
-end
-
-local function openStored(layout: ProfileLayout.Layout?, raw: unknown): (ProfileLayout.Stored?, string?)
-	if layout == nil or raw == nil then
-		return { lock = { sessionId = nil, lockExpiry = 0 }, revision = nil, data = raw, ext = nil }, nil
-	end
-	local stored, reason = ProfileLayout.open(layout, raw)
-	if stored ~= nil then
-		return stored, nil
-	end
-	return nil, if reason ~= nil and LAYOUT_REFUSALS[reason] == true then reason else "record_invalid"
-end
-
-local function sealCreated(layout: ProfileLayout.Layout?, profile: unknown): (unknown, string?)
-	if layout == nil then
-		return profile, nil
-	end
-	local sealed, reason = ProfileLayout.seal(
-		layout,
-		{ lock = { sessionId = nil, lockExpiry = 0 }, revision = 1, data = profile, ext = nil }
-	)
-	if sealed ~= nil then
-		return sealed, nil
-	end
-	return nil, if reason == "layout_failed" then reason else "layout_invalid"
-end
-
-local function sessionHeld(stored: ProfileLayout.Stored, now: number): boolean
-	return stored.lock.sessionId ~= nil and stored.lock.lockExpiry > now
+	return if type(reason) == "string" and ProfileLayout.REFUSALS[reason] == true then reason else fallback
 end
 
 local function validRequest(raw: unknown): Request?
@@ -561,10 +524,10 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 				local profileRead = if profileKey ~= nil then Value.raw(store.read(profileKey)) else nil
 				local stored: ProfileLayout.Stored? = nil
 				if profileRead ~= nil and profileRead.ok == true then
-					stored = openStored(layout, profileRead.value)
+					stored = ProfileLayout.stored(layout, profileRead.value)
 				end
 				local unreadable = profileKey == nil or stored == nil
-				local held = stored ~= nil and sessionHeld(stored, now)
+				local held = stored ~= nil and ProfileLayout.held(stored, now)
 				local data = if stored ~= nil then stored.data else nil
 				return leases.acquire(
 					store,
@@ -658,11 +621,11 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 				if read.value == nil then
 					return { ok = false, reason = ABSENT_REASON }
 				end
-				local stored, refusal = openStored(layout, read.value)
+				local stored, refusal = ProfileLayout.stored(layout, read.value)
 				return if stored == nil then { ok = false, reason = refusal } else { ok = true, value = stored.data }
 			end,
 			createProfile = function(context: Context, profile: F)
-				local sealed, unsealed = sealCreated(layout, profile)
+				local sealed, unsealed = ProfileLayout.fresh(layout, profile)
 				if unsealed ~= nil then
 					return { ok = false, reason = unsealed }
 				end
@@ -678,7 +641,7 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 				if not created then
 					return { ok = false, reason = COLLISION_REASON }
 				end
-				local stored, refusal = openStored(layout, fields.value)
+				local stored, refusal = ProfileLayout.stored(layout, fields.value)
 				return if stored == nil then { ok = false, reason = refusal } else { ok = true, value = stored.data }
 			end,
 			clock = clock,

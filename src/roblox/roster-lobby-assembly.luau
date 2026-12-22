@@ -97,46 +97,8 @@ export type Assembly<E, S, F> = {
 	read loadAccount: (number) -> Loaded<Account.Account<E>>,
 }
 
-local LAYOUT_REFUSALS: { [string]: boolean } = {
-	record_foreign = true,
-	record_invalid = true,
-	envelope_unsupported = true,
-	layout_failed = true,
-	layout_invalid = true,
-}
-table.freeze(LAYOUT_REFUSALS)
-
 local function failed<T>(reason: string?): Loaded<T>
 	return { ok = false, value = nil, reason = reason }
-end
-
-local function openStored(layout: ProfileLayout.Layout?, raw: unknown): (ProfileLayout.Stored?, string?)
-	if layout == nil or raw == nil then
-		return { lock = { sessionId = nil, lockExpiry = 0 }, revision = nil, data = raw, ext = nil }, nil
-	end
-	local stored, reason = ProfileLayout.open(layout, raw)
-	if stored ~= nil then
-		return stored, nil
-	end
-	return nil, if reason ~= nil and LAYOUT_REFUSALS[reason] == true then reason else "record_invalid"
-end
-
-local function sealCreated(layout: ProfileLayout.Layout?, profile: unknown): (unknown, string?)
-	if layout == nil then
-		return profile, nil
-	end
-	local sealed, reason = ProfileLayout.seal(
-		layout,
-		{ lock = { sessionId = nil, lockExpiry = 0 }, revision = 1, data = profile, ext = nil }
-	)
-	if sealed ~= nil then
-		return sealed, nil
-	end
-	return nil, if reason == "layout_failed" then reason else "layout_invalid"
-end
-
-local function sessionHeld(stored: ProfileLayout.Stored, now: number): boolean
-	return stored.lock.sessionId ~= nil and stored.lock.lockExpiry > now
 end
 
 local function prefixed(value: string, prefix: string): boolean
@@ -310,11 +272,11 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 		local saved = records.read(profileKey)
 		local stored: ProfileLayout.Stored? = nil
 		if saved.ok then
-			stored = openStored(layout, saved.value)
+			stored = ProfileLayout.stored(layout, saved.value)
 		end
 		if
 			stored == nil
-			or (layout ~= nil and sessionHeld(stored, clock()))
+			or (layout ~= nil and ProfileLayout.held(stored, clock()))
 			or not profiles.arrived(stored.data, userId, characterId, arrival.acquisitionId)
 		then
 			return false
@@ -334,8 +296,8 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 			local read = records.read(profileKey)
 			if read.ok then
 				local now = clock()
-				local stored = openStored(layout, read.value)
-				holderLive = stored == nil or sessionHeld(stored, now) or profiles.live(stored.data, now) == true
+				local stored = ProfileLayout.stored(layout, read.value)
+				holderLive = stored == nil or ProfileLayout.held(stored, now) or profiles.live(stored.data, now) == true
 			end
 		end
 		local function acquire(): LeaseStore.Outcome
@@ -398,11 +360,11 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 			if read.value == nil then
 				return failed("not_found")
 			end
-			local stored, refusal = openStored(layout, read.value)
+			local stored, refusal = ProfileLayout.stored(layout, read.value)
 			return if stored == nil then failed(refusal) else { ok = true, value = stored.data }
 		end,
 		createProfile = function(context: ProfileAdmission.Context, profile: F): Loaded<unknown>
-			local sealed, unsealed = sealCreated(layout, profile)
+			local sealed, unsealed = ProfileLayout.fresh(layout, profile)
 			if unsealed ~= nil then
 				return failed(unsealed)
 			end
@@ -417,7 +379,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 			if not created then
 				return failed("already_exists")
 			end
-			local stored, refusal = openStored(layout, written.value)
+			local stored, refusal = ProfileLayout.stored(layout, written.value)
 			return if stored == nil then failed(refusal) else { ok = true, value = stored.data }
 		end,
 		clock = clock,

@@ -49,7 +49,13 @@ export type Loaded<P> = {
 	read revision: number,
 }
 export type Outcome = Sessions.Outcome
-export type Commit = Transaction.Result
+export type Commit = {
+	read ok: boolean,
+	read outcome: Transaction.Outcome,
+	read restoration: Transaction.Restoration,
+	read reason: string?,
+	read saveReason: string?,
+}
 
 type Context = { read subjectId: string, read epoch: number }
 type Entry<P> = { context: Context, profile: P, revision: number, expiresAt: number, uncertain: unknown }
@@ -227,8 +233,15 @@ local function create<P>(config: Config<P>)
 		local ran = false
 		local base: number? = nil
 		local wrote = 0
+		local sealedBefore: unknown = nil
+		local baseBefore: number? = nil
+		local wroteBefore, expiresBefore = 0, 0
 		local result = transact(key, function(current: unknown, now: number): (unknown, string?)
 			refused, base, ran, wrote = nil, nil, true, 0
+			if sealedBefore ~= nil and Codec.equalData(current, sealedBefore) then
+				base, wrote, expiresAt = baseBefore, wroteBefore, expiresBefore
+				return current, nil
+			end
 			local stored, bad = Layout.open(layout, current)
 			if stored == nil then
 				refused = unreadable(bad)
@@ -276,6 +289,7 @@ local function create<P>(config: Config<P>)
 				return nil, refused
 			end
 			wrote = revision
+			sealedBefore, baseBefore, wroteBefore, expiresBefore = sealed, base, wrote, expiresAt
 			return sealed, nil
 		end)
 		local decided = refused
@@ -404,7 +418,11 @@ local function create<P>(config: Config<P>)
 	local transactions = Transaction.new(transactionDependencies)
 
 	local function abandon(subjectId: string)
+		local sealedBefore: unknown = nil
 		pcall(transact, config.keyFor(subjectId), function(current: unknown, _now: number): (unknown, string?)
+			if sealedBefore ~= nil and Codec.equalData(current, sealedBefore) then
+				return current, nil
+			end
 			local stored = Layout.open(layout, current)
 			if stored == nil or stored.lock.sessionId ~= sessionId then
 				return nil, "lock_lost"
@@ -416,6 +434,7 @@ local function create<P>(config: Config<P>)
 			local free: SessionLock.LockState = { sessionId = nil, lockExpiry = 0 }
 			local sealed, broken =
 				Layout.seal(layout, { lock = free, revision = revision, data = stored.data, ext = stored.ext })
+			sealedBefore = sealed
 			return sealed, broken
 		end)
 	end
@@ -439,8 +458,15 @@ local function create<P>(config: Config<P>)
 		local migratedFrom: number? = nil
 		local refused: string? = nil
 		local detail: string? = nil
+		local sealedBefore: unknown = nil
+		local createdBefore, importedBefore = false, false
+		local migratedBefore: number? = nil
 		local ran, result = pcall(transact, key, function(current: unknown, now: number): (unknown, string?)
 			created, imported, migratedFrom, refused, detail = false, false, nil, nil, nil
+			if sealedBefore ~= nil and Codec.equalData(current, sealedBefore) then
+				created, imported, migratedFrom = createdBefore, importedBefore, migratedBefore
+				return current, nil
+			end
 			local function refuse(reason: string, why: string?): (unknown, string?)
 				refused, detail = reason, why
 				return nil, reason
@@ -504,6 +530,7 @@ local function create<P>(config: Config<P>)
 			if sealed == nil then
 				return refuse(broken or "layout_invalid", nil)
 			end
+			sealedBefore, createdBefore, importedBefore, migratedBefore = sealed, created, imported, migratedFrom
 			return sealed, nil
 		end)
 		loading[subjectId] = nil
@@ -585,10 +612,17 @@ local function create<P>(config: Config<P>)
 
 	local function commit(subjectId: string, change: (P) -> (P?, string?)): Commit
 		local entry = entries[subjectId]
-		if entry == nil then
-			return { outcome = "rejected", restoration = "not_applied", reason = "not_admitted" }
-		end
-		return transactions.commit(entry.context, change)
+		local result: Transaction.Result = if entry == nil
+			then { outcome = "rejected", restoration = "not_applied", reason = "not_admitted" }
+			else transactions.commit(entry.context, change)
+		local answer: Commit = {
+			ok = result.outcome == "committed",
+			outcome = result.outcome,
+			restoration = result.restoration,
+			reason = result.reason,
+			saveReason = result.saveReason,
+		}
+		return table.freeze(answer)
 	end
 
 	local function save(subjectId: string): Outcome
@@ -609,7 +643,12 @@ local function create<P>(config: Config<P>)
 
 	local function drain(): { [string]: Outcome }
 		draining = true
-		return sessions.drain()
+		local deadline = clock() + config.drainSeconds
+		local outcomes = sessions.drain()
+		while next(loading) ~= nil and clock() < deadline do
+			config.wait()
+		end
+		return outcomes
 	end
 
 	local function isLoaded(subjectId: string): boolean

@@ -332,7 +332,8 @@ local function configure<Z>(config: Config<Z>): API
 						then LEASE_RETRY_SECONDS
 						else math.min(entry.renewBackoff * 2, LEASE_RENEW_SECONDS)
 					entry.renewBackoff = backoff
-					delay = backoff
+					local remaining = entry.lease.expiresAt - deps.clock() - LEASE_RETRY_SECONDS
+					delay = math.max(LEASE_RETRY_SECONDS, math.min(backoff, remaining))
 				end
 			end
 			if deps.scheduleLeaseRenewal ~= nil then
@@ -507,6 +508,10 @@ local function configure<Z>(config: Config<Z>): API
 				return { ok = false, reason = entry.reason or "writes_stopped" }
 			end
 			if entry.flushing then
+				entry.flushScheduled = false
+				if entry.dirty ~= nil then
+					retryFlush(characterId, entry, nil)
+				end
 				return { ok = false, reason = "save_in_progress" }
 			end
 			local quests = entry.dirty
@@ -528,7 +533,11 @@ local function configure<Z>(config: Config<Z>): API
 						return { ok = false, reason = entry.reason or "lease_lost" }
 					end
 				end
-				if entries[characterId] ~= entry or entry.flushing then
+				if entries[characterId] ~= entry then
+					return { ok = false, reason = "save_in_progress" }
+				end
+				if entry.flushing then
+					retryFlush(characterId, entry, quests)
 					return { ok = false, reason = "save_in_progress" }
 				end
 				quests = entry.dirty or quests
