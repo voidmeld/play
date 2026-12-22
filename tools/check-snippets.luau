@@ -11,12 +11,12 @@ local STALE = 3600
 local ROOTS = { "README.md", ".agents/skills/play/SKILL.md" }
 local TREE = "docs"
 local GENERATED: { [string]: boolean } = { ["docs/api-signatures.md"] = true }
+local GATE = "tools/gate.luau"
+local LANGUAGES = { "luau", "sh", "console", "json", "text" }
 local UNRUN: { [string]: string } = {
 	["animator-track-host"] = "docs/api.md",
 	["consumer-manifest"] = "README.md",
-	["datastore-bootstrap"] = "docs/api.md",
 	["hit-pause-host"] = "docs/api.md",
-	["skill-manifest"] = ".agents/skills/play/SKILL.md",
 	["world-prompts-proximity-host"] = "docs/api.md",
 }
 
@@ -41,14 +41,19 @@ local report = Snippets.check({
 	snippets = "snippets",
 	unrun = UNRUN,
 	nonce = ("%d-%d"):format(process.pid(), os.time()),
+	languages = LANGUAGES,
+	gate = GATE,
+	root = "",
 }, Snippets.host(EXAMPLES, SCRATCH, STALE))
 
 Finish(
-	("check-snippets (%d documents, %d files run, %d fragments run, %d fragments not run)"):format(
+	("check-snippets (%d documents, %d files run, %d fragments run through %d marked statements, %d fragments not run, %d gate commands resolved)"):format(
 		#documents,
 		report.ran,
 		report.proven,
-		report.unrun
+		report.marks,
+		report.unrun,
+		report.commands
 	),
 	report.findings
 )

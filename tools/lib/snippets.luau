@@ -20,21 +20,34 @@ export type Config = {
 	read snippets: string,
 	read unrun: { [string]: string },
 	read nonce: string,
+	read languages: { string },
+	read gate: string,
+	read root: string,
 }
 export type Report = {
 	read findings: { string },
 	read ran: number,
 	read proven: number,
+	read marks: number,
 	read unrun: number,
+	read commands: number,
 }
-export type Mark = { read where: string, read path: string, read line: number, read after: number, read token: string }
+export type Point = { read line: number, read column: number, read shown: number, read tail: boolean }
+export type Mark = { read line: number, read column: number, read token: string }
 
-type Fence = { read line: number, read introduction: string, read body: { string } }
+type Fence = { read line: number, read language: string, read introduction: string, read body: { string } }
 type Statement = { tag: string, beginLine: number, beginColumn: number, endLine: number, endColumn: number }
+type Fragment = { read where: string, read path: string, read points: { Point }, read tokens: { string } }
+type Plan = { read marks: { [string]: { Mark } }, read fragments: { [string]: { Fragment } } }
+type Command = { read files: { string }, read name: string? }
 
 local RERUN = "; fix it, then run lute run tools/check-snippets.luau"
 local UNRUN = "not run"
+local CODE = "luau"
+local SHELL: { [string]: boolean } = { sh = true, console = true }
+local CASE = "it"
 local LAST: { [string]: boolean } = { ["return"] = true, ["break"] = true, ["continue"] = true }
+local TOKEN = "snippet-fragment:"
 local TIMEOUT = 300
 local MIRROR = "snippet-check-"
 
@@ -59,7 +72,7 @@ local function opener(line: string): (string?, string?)
 	return marker, info
 end
 
-local function outline(document: string, text: string): ({ Fence }, { string })
+local function outline(document: string, text: string, languages: { string }): ({ Fence }, { string })
 	local fences: { Fence } = {}
 	local findings: { string } = {}
 	local open: string? = nil
@@ -72,14 +85,17 @@ local function outline(document: string, text: string): ({ Fence }, { string })
 		if open == nil then
 			if marker ~= nil and info ~= nil then
 				open, language, start, body = marker, info, number, {}
-				local word = string.lower(string.match(info, "^%S*") or "")
-				if string.sub(word, 1, 3) == "lua" and info ~= "luau" then
+				if table.find(languages, info) == nil then
+					local word = string.lower(string.match(info, "^%S*") or "")
 					table.insert(
 						findings,
-						("%s:%d: a `%s` fence is not checked; open it with ```luau and nothing else%s"):format(
+						("%s:%d: %s is not checked; open it with %s and nothing else%s"):format(
 							document,
 							number,
-							info,
+							if info == "" then "a fence with no language" else "a `" .. info .. "` fence",
+							if string.sub(word, 1, 3) == "lua"
+								then "```" .. CODE
+								else "one of " .. table.concat(languages, ", "),
 							RERUN
 						)
 					)
@@ -93,9 +109,7 @@ local function outline(document: string, text: string): ({ Fence }, { string })
 			and string.sub(marker, 1, 1) == string.sub(open, 1, 1)
 			and #marker >= #open
 		then
-			if language == "luau" then
-				table.insert(fences, { line = start, introduction = introduction, body = body })
-			end
+			table.insert(fences, { line = start, language = language, introduction = introduction, body = body })
 			open, introduction = nil, ""
 		else
 			table.insert(body, line)
@@ -213,71 +227,188 @@ local function statements(source: string): ({ Statement }?, string?)
 end
 
 local function instrument(source: string, marks: { Mark }): string
-	local pending: { [number]: { string } } = {}
+	local pending: { [number]: { Mark } } = {}
 	for _, mark in marks do
-		local held = pending[mark.after] or {}
-		table.insert(held, 'print("' .. mark.token .. '");')
-		pending[mark.after] = held
+		local held = pending[mark.line] or {}
+		table.insert(held, mark)
+		pending[mark.line] = held
 	end
-	local out: { string } = table.clone(pending[0] or {})
+	local out: { string } = {}
 	for number, line in split(source) do
+		local held = pending[number]
+		if held ~= nil then
+			table.sort(held, function(left: Mark, right: Mark): boolean
+				if left.column ~= right.column then
+					return left.column > right.column
+				end
+				return left.token > right.token
+			end)
+			for _, mark in held do
+				line = string.sub(line, 1, mark.column - 1)
+					.. ' print("'
+					.. mark.token
+					.. '"); '
+					.. string.sub(line, mark.column)
+			end
+		end
 		table.insert(out, line)
-		table.move(pending[number] or {}, 1, #(pending[number] or {}), #out + 1, out)
 	end
 	return table.concat(out, "\n") .. "\n"
 end
 
-local function place(source: string, last: number): (number?, string?)
+local function holds(outer: Statement, inner: Statement): boolean
+	local begins = outer.beginLine < inner.beginLine
+		or (outer.beginLine == inner.beginLine and outer.beginColumn <= inner.beginColumn)
+	local ends = inner.endLine < outer.endLine
+		or (inner.endLine == outer.endLine and inner.endColumn <= outer.endColumn)
+	return outer ~= inner and begins and ends
+end
+
+local function point(statement: Statement, shown: number, tail: boolean): Point
+	if LAST[statement.tag] then
+		return { line = statement.beginLine, column = statement.beginColumn, shown = shown, tail = tail }
+	end
+	return { line = statement.endLine, column = statement.endColumn, shown = shown, tail = tail }
+end
+
+local function plan(source: string, first: number, last: number): ({ Point }?, string?)
 	local found, failure = statements(source)
 	if found == nil then
 		return nil, "the file does not parse: " .. (failure or "")
 	end
-	local line: number? = nil
+	local whole: { Statement } = {}
 	for _, statement in found do
-		if statement.endLine == last then
-			line = last
+		if statement.beginLine >= first and statement.endLine <= last then
+			table.insert(whole, statement)
 		end
 	end
-	if line == nil then
-		for _, statement in found do
-			if statement.beginLine <= last and last < statement.endLine then
-				line = statement.endLine
+	local points: { Point } = {}
+	local closed = false
+	for _, statement in found do
+		if statement.endLine < first or statement.endLine > last then
+			continue
+		end
+		closed = closed or statement.endLine == last
+		local nested = false
+		for _, shown in whole do
+			if holds(shown, statement) then
+				nested = true
+				break
 			end
 		end
-	end
-	if line == nil then
-		return nil, "no statement holds line " .. tostring(last)
-	end
-	local target: Statement? = nil
-	for _, statement in found do
-		if statement.endLine == line and (target == nil or statement.endColumn > target.endColumn) then
-			target = statement
+		if not nested then
+			table.insert(points, point(statement, statement.endLine, false))
 		end
 	end
-	local after = line
-	if target ~= nil and LAST[target.tag] then
-		local opening = split(source)[target.beginLine] or ""
-		if string.match(string.sub(opening, 1, target.beginColumn - 1), "%S") ~= nil then
-			return nil, "the `" .. target.tag .. "` that ends line " .. tostring(line) .. " shares its line"
+	if not closed then
+		local tail: Statement? = nil
+		for _, statement in found do
+			if statement.beginLine <= last and last < statement.endLine then
+				tail = statement
+			end
 		end
-		after = target.beginLine - 1
+		if tail == nil then
+			return nil, "no statement holds line " .. tostring(last)
+		end
+		table.insert(points, point(tail, last, true))
 	end
-	local probe = instrument(source, { { where = "", path = "", line = last, after = after, token = "probe" } })
-	if not pcall(parser.parseBlock, probe) then
-		return nil, "a statement does not fit after line " .. tostring(after)
+	return points, nil
+end
+
+local function words(line: string): { string }
+	local out: { string } = {}
+	local current: string? = nil
+	local quote: string? = nil
+	local index = 1
+	while index <= #line do
+		local char = string.sub(line, index, index)
+		local following = string.sub(line, index + 1, index + 1)
+		if quote == nil and (char == '"' or char == "'") then
+			quote, current = char, current or ""
+		elseif quote == nil and string.match(char, "%s") ~= nil then
+			if current ~= nil then
+				table.insert(out, current)
+			end
+			current = nil
+		elseif char == quote then
+			quote = nil
+		elseif
+			char == "\\"
+			and following ~= ""
+			and (quote == nil or (quote == '"' and string.find('"\\$`', following, 1, true) ~= nil))
+		then
+			current = (current or "") .. following
+			index += 1
+		else
+			current = (current or "") .. char
+		end
+		index += 1
 	end
-	return after, nil
+	if current ~= nil then
+		table.insert(out, current)
+	end
+	return out
+end
+
+local function command(line: string, gate: string): Command?
+	local list = words(line)
+	for index = 1, #list - 2 do
+		if list[index] == "lute" and list[index + 1] == "run" and list[index + 2] == gate then
+			local files: { string } = {}
+			local name: string? = nil
+			local at = index + 3
+			while at < #list do
+				if list[at] == "--file" then
+					table.insert(files, list[at + 1])
+					at += 1
+				elseif list[at] == "--name" then
+					name = list[at + 1]
+					at += 1
+				end
+				at += 1
+			end
+			return { files = files, name = name }
+		end
+	end
+	return nil
+end
+
+local function titles(source: string): { string }?
+	local parsed, root = pcall(parser.parseBlock, source)
+	if not parsed then
+		return nil
+	end
+	local found: { string } = {}
+	local walk = visitor.create()
+	walk.visitExprCall = function(call: syntax.CstExprCall): boolean
+		local callee = call.func
+		local name: string? = nil
+		if callee.tag == "local" then
+			name = callee.token.text
+		elseif callee.tag == "global" then
+			name = callee.name.text
+		end
+		local title = call.arguments[1]
+		if name == CASE and title ~= nil and title.tag == "string" then
+			table.insert(found, (string.gsub(title.value.text, "\\(.)", "%1")))
+		end
+		return name ~= CASE
+	end
+	visitor.visitBlock(root, walk)
+	return found
 end
 
 local function check(config: Config, host: Host): Report
 	local findings: { string } = {}
 	local sources: { [string]: string } = {}
 	local missing: { [string]: boolean } = {}
-	local plans: { [string]: { [string]: { Mark } } } = {}
+	local cases: { [string]: { string } } = {}
+	local plans: { [string]: Plan } = {}
 	local shown: { [string]: boolean } = {}
 	local uses: { [string]: { string } } = {}
 	local serial = 0
 	local unrun = 0
+	local commands = 0
 
 	local function read(path: string): string?
 		local cached = sources[path]
@@ -298,7 +429,7 @@ local function check(config: Config, host: Host): Report
 		table.insert(findings, where .. ": " .. message .. RERUN)
 	end
 
-	local function linked(where: string, path: string, body: { string }, last: number)
+	local function linked(where: string, path: string, body: { string }, bottom: number)
 		local directory, file = string.match(string.sub(path, #config.examples + 2), "^([^/]+)/([^/]+)$")
 		if directory == nil or file == nil then
 			report(where, path .. " is not " .. config.examples .. "/<name>/<file>.luau")
@@ -324,24 +455,83 @@ local function check(config: Config, host: Host): Report
 			return
 		end
 		shown[path] = true
-		local line = first + last - 1
-		local after, failure = place(source, line)
-		if after == nil then
-			report(where, "no marker fits after line " .. tostring(line) .. " of " .. path .. ": " .. (failure or ""))
+		local last = first + bottom - 1
+		local points, failure = plan(source, first, last)
+		if points == nil then
+			report(where, ("no marker fits lines %d to %d of %s: %s"):format(first, last, path, failure or ""))
 			return
 		end
-		serial += 1
-		local files = plans[directory] or {}
-		local marks = files[file] or {}
-		table.insert(marks, {
-			where = where,
-			path = path,
-			line = line,
-			after = after,
-			token = "snippet-fragment:" .. config.nonce .. ":" .. tostring(serial),
-		})
-		files[file] = marks
-		plans[directory] = files
+		local held: Plan = plans[directory] or { marks = {}, fragments = {} }
+		plans[directory] = held
+		local marks = held.marks[file] or {}
+		held.marks[file] = marks
+		local fragments = held.fragments[file] or {}
+		held.fragments[file] = fragments
+		local tokens: { string } = {}
+		for _, place in points do
+			serial += 1
+			local token = TOKEN .. config.nonce .. ":" .. tostring(serial) .. ":"
+			table.insert(tokens, token)
+			table.insert(marks, { line = place.line, column = place.column, token = token })
+		end
+		table.insert(fragments, { where = where, path = path, points = points, tokens = tokens })
+	end
+
+	local function titled(file: string): ({ string }?, string?)
+		local known = cases[file]
+		if known ~= nil then
+			return known, nil
+		end
+		local source = read(config.root .. file)
+		if source == nil then
+			return nil, "does not exist"
+		end
+		local found = titles(source)
+		if found == nil then
+			return nil, "does not parse"
+		end
+		cases[file] = found
+		return found, nil
+	end
+
+	local function shell(document: string, fence: Fence)
+		for index, line in fence.body do
+			local asked = command(line, config.gate)
+			if asked == nil or (#asked.files == 0 and asked.name == nil) then
+				continue
+			end
+			commands += 1
+			local where = document .. ":" .. tostring(fence.line + index)
+			local name = asked.name
+			if #asked.files == 0 then
+				report(where, "this command selects cases with --name and no --file; name the specification file too")
+				continue
+			end
+			local readable, matched = true, false
+			for _, file in asked.files do
+				if name == nil and read(config.root .. file) ~= nil then
+					continue
+				end
+				local found, failure = titled(file)
+				if found == nil then
+					readable = false
+					report(where, "this command names " .. file .. ", which " .. (failure or ""))
+					continue
+				end
+				for _, title in found do
+					matched = matched or (name ~= nil and string.find(title, name, 1, true) ~= nil)
+				end
+			end
+			if readable and name ~= nil and not matched then
+				report(
+					where,
+					("no case of %s has a title that contains %q; --name selects cases by their own title, not by a group"):format(
+						table.concat(asked.files, ", "),
+						name
+					)
+				)
+			end
+		end
 	end
 
 	for _, document in config.documents do
@@ -350,23 +540,29 @@ local function check(config: Config, host: Host): Report
 			report(document, "this document does not exist")
 			continue
 		end
-		local fences, problems = outline(document, text)
+		local fences, problems = outline(document, text, config.languages)
 		table.move(problems, 1, #problems, #findings + 1, findings)
 		for _, fence in fences do
+			if SHELL[fence.language] then
+				shell(document, fence)
+			end
+			if fence.language ~= CODE then
+				continue
+			end
 			local where = document .. ":" .. tostring(fence.line)
-			local last = 0
+			local bottom = 0
 			for index, line in fence.body do
 				if string.match(line, "%S") ~= nil then
-					last = index
+					bottom = index
 				end
 			end
-			if last == 0 then
+			if bottom == 0 then
 				report(where, "this luau fence is empty")
 				continue
 			end
 			local kind, subject = classify(document, fence.introduction, config.examples)
 			if kind == "linked" then
-				linked(where, subject, fence.body, last)
+				linked(where, subject, fence.body, bottom)
 			elseif kind == "unrun" then
 				unrun += 1
 				local held = uses[subject] or {}
@@ -414,15 +610,18 @@ local function check(config: Config, host: Host): Report
 		end
 	end
 	table.sort(directories)
-	local ran, proven = 0, 0
+	local ran, proven, marked = 0, 0, 0
 	for _, directory in directories do
 		local root = config.examples .. "/" .. directory
-		local files = plans[directory] or {}
+		local held: Plan = plans[directory] or { marks = {}, fragments = {} }
 		local changed: { [string]: string } = {}
-		local every: { Mark } = {}
-		for file, marks in files do
+		local every: { Fragment } = {}
+		for file, marks in held.marks do
 			changed[file] = instrument(read(root .. "/" .. file) or "", marks)
-			table.move(marks, 1, #marks, #every + 1, every)
+			marked += #marks
+		end
+		for _, fragments in held.fragments do
+			table.move(fragments, 1, #fragments, #every + 1, every)
 		end
 		local entries: { string } = if directory == config.snippets then host.list(root) else { "run.luau" }
 		table.sort(entries)
@@ -430,7 +629,9 @@ local function check(config: Config, host: Host): Report
 		local finished, failure: unknown = pcall(function()
 			for _, entry in entries do
 				local path = root .. "/" .. entry
-				local expected: { Mark } = if directory == config.snippets then files[entry] or {} else every
+				local expected: { Fragment } = if directory == config.snippets
+					then held.fragments[entry] or {}
+					else every
 				if directory == config.snippets and not shown[path] then
 					report(path, "no document shows this snippet; link it before a luau fragment or delete it")
 				end
@@ -448,21 +649,31 @@ local function check(config: Config, host: Host): Report
 					end
 					continue
 				end
-				for _, mark in expected do
-					if string.find(result.output, mark.token, 1, true) ~= nil then
-						proven += 1
-					else
-						report(
-							mark.where,
-							"this fragment did not run: lute run "
-								.. path
-								.. " never reached the end of line "
-								.. tostring(mark.line)
-								.. " of "
-								.. mark.path
-								.. "; show lines that run, outside a dead branch, code after a return or a function that is never called"
-						)
+				for _, fragment in expected do
+					local unreached: { string } = {}
+					for index, place in fragment.points do
+						if string.find(result.output, fragment.tokens[index], 1, true) == nil then
+							table.insert(
+								unreached,
+								(if place.tail then "the statement that holds line " else "line ")
+									.. tostring(place.shown)
+							)
+						end
 					end
+					if #unreached == 0 then
+						proven += 1
+						continue
+					end
+					report(
+						fragment.where,
+						"this fragment did not run: lute run "
+							.. path
+							.. " never reached the end of "
+							.. table.concat(unreached, ", ")
+							.. " of "
+							.. fragment.path
+							.. "; show lines that run, outside a dead branch, code after a return or a function that is never called"
+					)
 				end
 			end
 		end)
@@ -471,7 +682,14 @@ local function check(config: Config, host: Host): Report
 			error(failure, 0)
 		end
 	end
-	return { findings = findings, ran = ran, proven = proven, unrun = unrun }
+	return {
+		findings = findings,
+		ran = ran,
+		proven = proven,
+		marks = marked,
+		unrun = unrun,
+		commands = commands,
+	}
 end
 
 local function copy(from: string, to: string, changed: { [string]: string })
@@ -558,5 +776,5 @@ return table.freeze({
 	check = check,
 	host = host,
 	instrument = instrument,
-	place = place,
+	plan = plan,
 })

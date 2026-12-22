@@ -42,29 +42,43 @@ It reads `README.md`, the consumer skill and every Markdown file under `docs`, e
 lute run tools/check-snippets.luau
 ```
 
+Every fence opens with `luau`, `sh`, `console`, `json` or `text` and nothing else.
+A fence with no language, a `lua` fence, another spelling and any other language fail.
+Add a language to `LANGUAGES` in the tool before a document uses it.
+
 Every `luau` fence is one of two kinds. The non-blank line before the fence says which:
 
 | Kind | The line before the fence | What the check proves |
 | --- | --- | --- |
-| Linked fragment | Links one file under `examples`: a snippet, or a file of an example that has a `run.luau` | The fence holds whole, contiguous lines of that file, and those lines ran |
+| Linked fragment | Links one file under `examples`: a snippet, or a file of an example that has a `run.luau` | The fence holds whole, contiguous lines of that file. Each statement that ends in those lines completed at least once when the check ran the file, within the limits listed below. |
 | Fragment that is not run | Says `not run` and names the fragment in backticks after the word fragment | The name is on the allow-list for that document and is used once, and the fence parses as Luau |
 
-- Open the fence with `luau` and nothing else. A `lua` fence, another spelling and an empty fence fail.
+- An empty `luau` fence fails.
 - Use a fragment that is not run only for code that cannot run under Lute, such as an engine script or a manifest template.
 - Write its line like this: "The engine fragment `engine-host` is not run by the snippet check:".
 - A name is lower-case words joined by hyphens. Add it with its document to `UNRUN` in the tool.
   A listed name that no document uses fails, and so does a name that two fences use.
-- To prove a linked fragment, the check copies its example folder under `.lute`, adds a marker after the fragment and runs the copy.
+- To prove a linked fragment, the check copies its example folder under `.lute`, adds markers to the copy and runs it.
   A snippet runs by itself. Any other example file runs through the `run.luau` beside it. The check removes the copy.
-- The marker follows the statement that holds the fragment's last line.
-  When that statement is a `return`, `break` or `continue`, the marker goes directly before it.
+- Each marker prints its own text. One follows every statement that ends in the shown lines, on the same line, and the run must print them all.
+- A statement inside a statement that the fence shows whole takes no marker.
+  So a shown `if`, loop or function declaration is proven to complete; its branches and its body are not proven to run.
+- A `return`, `break` or `continue` takes its marker directly before it, so the check proves that the run reached it.
+- When the last shown line ends no statement, the innermost statement that holds that line takes a marker after its end.
 - A fragment in a branch that never runs, after a `return` or in a function that nothing calls fails.
 - Every file under `examples/snippets` must run, and at least one fragment must show it.
+
+In `sh` and `console` fences, the check reads each `lute run tools/gate.luau` command that has `--file` or `--name`.
+Each `--file` must name a file that exists, and `--name` needs a `--file`.
+A case of a named file must hold the `--name` text in its own title, as the gate matches it. A group name does not count.
+The check reads the titles from the `it` calls of the file. It does not run the command.
 
 ### Generated signatures
 
 The hand-written [API reference](api.md) owns usage, returns and failures.
 The [signature appendix](api-signatures.md) comes from parsed declarations and public operations.
+It lists a type that another module declares on one line, as the alias and the declaration it names.
+It leaves private imports out and prints the declaration of every exported value.
 After changing an exported type, function signature or returned operation, refresh that page:
 
 ```sh

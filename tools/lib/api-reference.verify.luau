@@ -27,6 +27,47 @@ end
 return table.freeze({ create = build, named = named })
 ]]
 
+local family = [[
+local Allies = require("./social/allies")
+local Kernel = require("../kernel/value")
+local syntax = require("@std/syntax")
+export type AlliesEntry = Allies.Entry
+export type AlliesView<T> = Allies.View<T>
+export type Raw = Kernel.Raw
+export type Node = syntax.CstStat
+export type Mixed = Allies.Entry & { read extra: number }
+export type Own = { read value: number }
+local LIMIT = 4
+local function count(value: number): number
+    return value
+end
+local api = { allies = Allies, limit = LIMIT, count = count, label = "family" }
+return table.freeze(api)
+]]
+
+local passed = [[
+local Internal = require("../internal/shape")
+export type Raw = Internal.Raw
+return Internal
+]]
+
+local shape = [[
+local Shape = { LIMIT = 4, kept = true }
+function Shape.whole(value: unknown): number?
+    return nil
+end
+local function text(value: unknown): string?
+    return nil
+end
+Shape.text = text
+Shape.LIMIT = 8
+return table.freeze(Shape)
+]]
+
+local function has(docs: string, text: string): boolean
+	return string.find(docs, text, 1, true) ~= nil
+end
+
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
@@ -57,6 +98,86 @@ return function(suite: Verify.Harness)
 				{ "create" }
 			)
 			expect(changed == before):toBe(false)
+		end)
+		it("lists a type that another module declares on one line and keeps a block for every other type", function()
+			local docs = Reference.renderSource(family, "core.social", "src/core/social/init.luau", {})
+			expect(has(docs, "- `core.social.AlliesEntry` = `core.social.allies.Entry`\n")):toBe(true)
+			expect(has(docs, "- `core.social.AlliesView` = `core.social.allies.View<T>`\n")):toBe(true)
+			expect(has(docs, "- `core.social.Raw` = `kernel.value.Raw`\n")):toBe(true)
+			expect(has(docs, "- `core.social.Node` = `@std/syntax.CstStat`\n")):toBe(true)
+			expect(has(docs, "### `core.social.AlliesEntry`")):toBe(false)
+			expect(has(docs, "export type AlliesEntry")):toBe(false)
+			expect(
+				has(
+					docs,
+					"### `core.social.Mixed`\n\n```luau\nexport type Mixed = Allies.Entry & { read extra: number }\n```"
+				)
+			):toBe(true)
+			expect(has(docs, "### `core.social.Own`\n\n```luau\nexport type Own = { read value: number }\n```")):toBe(
+				true
+			)
+			local listAt = assert((string.find(docs, "- `core.social.AlliesEntry`", 1, true)))
+			local blockAt = assert((string.find(docs, "### `core.social.Mixed`", 1, true)))
+			expect(listAt < blockAt):toBe(true)
+			local plain = Reference.renderSource(source, "fixture", "fixture.luau", {})
+			expect(has(plain, "declared in another module")):toBe(false)
+		end)
+		it("leaves private imports out", function()
+			local docs = Reference.renderSource(family, "core.social", "src/core/social/init.luau", {})
+			expect(has(docs, "local Allies")):toBe(false)
+			expect(has(docs, "local Kernel")):toBe(false)
+			expect(has(docs, "require(")):toBe(false)
+		end)
+		it("prints the declaration of an exported value that is not a function", function()
+			local docs = Reference.renderSource(
+				family,
+				"core.social",
+				"src/core/social/init.luau",
+				{ "allies", "limit", "count", "label" }
+			)
+			expect(has(docs, '### `core.social.allies`\n\n```luau\nallies = require("./social/allies")\n```')):toBe(
+				true
+			)
+			expect(has(docs, "### `core.social.limit`\n\n```luau\nlimit = 4\n```")):toBe(true)
+			expect(has(docs, '### `core.social.label`\n\n```luau\nlabel = "family"\n```')):toBe(true)
+			expect(has(docs, "### `core.social.count`\n\n```luau\nfunction count(value: number): number\n```")):toBe(
+				true
+			)
+			expect(has(docs, "see its declaration")):toBe(false)
+		end)
+		it("reads members assigned after the table and a module that returns another module", function()
+			local own =
+				Reference.renderSource(shape, "fixture", "src/fixture.luau", { "whole", "text", "LIMIT", "kept" })
+			expect(has(own, "function Shape.whole(value: unknown): number?")):toBe(true)
+			expect(has(own, "### `fixture.text`\n\n```luau\nfunction text(value: unknown): string?\n```")):toBe(true)
+			expect(has(own, "### `fixture.LIMIT`\n\n```luau\nLIMIT = 8\n```")):toBe(true)
+			expect(has(own, "### `fixture.kept`\n\n```luau\nkept = true\n```")):toBe(true)
+			for _, file in { "src/core/internal/shape.luau", "src/core/internal/shape/init.luau" } do
+				local docs = Reference.renderSource(
+					passed,
+					"core.social.shape",
+					"src/core/social/shape.luau",
+					{ "whole", "text", "LIMIT" },
+					function(path: string): string?
+						return if path == file then shape else nil
+					end
+				)
+				expect(has(docs, "- `core.social.shape.Raw` = `core.internal.shape.Raw`\n")):toBe(true)
+				expect(has(docs, "function Shape.whole(value: unknown): number?")):toBe(true)
+				expect(has(docs, "function text(value: unknown): string?")):toBe(true)
+				expect(has(docs, "LIMIT = 8")):toBe(true)
+			end
+		end)
+		it("refuses an export whose declaration it cannot read", function()
+			local ran, failure = pcall(Reference.renderSource, passed, "fixture", "src/fixture.luau", { "whole" }, nil)
+			expect(ran):toBe(false)
+			expect(
+				has(tostring(failure), "src/fixture.luau exports whole in a form the signature generator cannot read")
+			):toBe(true)
+			local built, why =
+				pcall(Reference.renderSource, "return make()\n", "fixture", "fixture.luau", { "hidden" }, nil)
+			expect(built):toBe(false)
+			expect(has(tostring(why), "fixture.luau exports hidden")):toBe(true)
 		end)
 	end)
 end
