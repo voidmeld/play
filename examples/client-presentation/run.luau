@@ -217,51 +217,6 @@ assert(
 )
 assert(calls[#calls] == "stop clip-swing" and animator.locomotion("run"))
 
-local codec = Motion.pose.codec({ gaits = { "idle", "walk", "run" }, actions = { "swing" }, elapsedStep = 0.02 })
-local sent: Motion.PoseSample = { gait = shown[#shown], elapsed = 0, yaw = math.rad(90), seq = 255 }
-local packet = assert(codec.encode(sent))
-assert(#packet == codec.size and codec.size == 5)
-local received = assert(codec.decode(packet))
-assert(received.gait == "run" and received.action == nil and received.seq == 255)
-assert(math.abs(received.yaw - math.rad(90)) <= math.pi / 256)
-assert(Motion.pose.newer(nil, received.seq))
-local turned: Motion.PoseSample =
-	{ gait = "run", elapsed = 0, yaw = math.rad(120), seq = Motion.pose.following(sent.seq) }
-assert(not codec.changed(sent, { gait = "run", elapsed = 0, yaw = math.rad(90), seq = turned.seq }))
-assert(codec.changed(sent, turned))
-local following = assert(codec.decode(assert(codec.encode(turned))))
-assert(following.seq == 0 and Motion.pose.newer(received.seq, following.seq))
-assert(not Motion.pose.newer(following.seq, received.seq))
-local refused, reason = codec.decode(string.sub(packet, 1, 4))
-assert(refused == nil and reason == "pose_wrong_length")
-
-local remote = Animator.create({
-	host = {
-		load = function(clip: string): string?
-			return clip
-		end,
-		play = function(track: string, _fade: number)
-			table.insert(calls, "remote play " .. track)
-		end,
-		stop = function(_track: string, _fade: number) end,
-		setSpeed = function(_track: string, _speed: number) end,
-		setTime = function(_track: string, _seconds: number) end,
-		length = function(_track: string): number
-			return 1
-		end,
-		playing = function(_track: string): boolean
-			return true
-		end,
-		destroy = function(_track: string) end,
-		clock = os.clock,
-	},
-	gaits = { idle = "clip-idle", walk = "clip-walk", run = "clip-run" },
-	actions = { swing = "clip-swing" },
-})
-assert(remote.locomotion(following.gait) and calls[#calls] == "remote play clip-run")
-remote.dispose()
 animator.dispose()
 assert(animator.loaded() == 0 and not animator.locomotion("idle"))
-print(
-	"Client presentation: input contexts, bindings, camera fit, name plates, gait and held action animation and pose sync passed"
-)
+print("Client presentation: input contexts, bindings, camera fit, name plates, gait and held action animation passed")

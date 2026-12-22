@@ -90,7 +90,6 @@ local host = Persistence.store_host.create({
 	warning = function() end,
 })
 local values: { [string]: unknown } = {}
-local loseReplyIn = 0
 local backend = host.memory({
 	name = "profiles",
 	get = function(key: string): unknown
@@ -106,17 +105,7 @@ local backend = host.memory({
 		end
 		return value
 	end,
-}, {
-	fault = function(): string?
-		if loseReplyIn > 0 then
-			loseReplyIn -= 1
-			if loseReplyIn == 0 then
-				return "store_failure"
-			end
-		end
-		return nil
-	end,
-}, function()
+}, {}, function()
 	return nil
 end)
 local store = PortStore.new(backend)
@@ -213,85 +202,7 @@ local envelope = assert(Value.raw(values["profile:player-1"]))
 local lock = assert(Value.raw(envelope.lock))
 assert(lock.sessionId == "server-a" and lock.lockExpiry == 40)
 
-local names = Persistence.indexed_write.configure({
-	store = store,
-	intentKey = function(recordKey: string): string
-		return "intent:" .. recordKey
-	end,
-	maxIndexes = 4,
-	maxIdBytes = 64,
-	maxHistory = 8,
-})
-local function holdsFirst(): boolean
-	return serverA.holdsLock("player-1")
-end
-local function rename(id: string, revision: number, from: string?, to: string): Persistence.IndexedWriteTransaction
-	return {
-		id = id,
-		owner = "player-1",
-		recordKey = "card:player-1",
-		found = from ~= nil,
-		expected = if from ~= nil then { name = from, revision = revision } else nil,
-		desired = { name = to, revision = revision + 1 },
-		set = { { key = "name:" .. to, value = "player-1" } },
-		clear = if from ~= nil then { "name:" .. from } else nil,
-	}
-end
-assert(names.commit(rename("rename-1", 0, nil, "ash"), holdsFirst).ok)
-
-loseReplyIn = 3
-local stranded = names.commit(rename("rename-2", 1, "ash", "birch"), holdsFirst)
-assert(not stranded.ok and stranded.pending)
-assert(Result.unwrap(names.pending("card:player-1")) == "rename-2")
-local visible = assert(Result.unwrap(names.lookup("name:ash")))
-assert(visible.owner == "player-1")
-assert(Result.unwrap(names.lookup("name:birch")) == nil)
-
-local mended = names.repair("card:player-1", holdsFirst)
-assert(mended.ok and mended.repaired and mended.outcome == "committed")
-assert(Result.unwrap(names.lookup("name:ash")) == nil)
-assert(assert(Result.unwrap(names.lookup("name:birch"))).value == "player-1")
-local replay = names.commit(rename("rename-2", 1, "ash", "birch"), holdsFirst)
-assert(replay.ok and replay.replayed)
-
 assert(Result.unwrap(serverA.load("player-2")).created)
-local function holdsSecond(): boolean
-	return serverA.holdsLock("player-2")
-end
-local function claim(id: string): Persistence.IndexedWriteTransaction
-	return {
-		id = id,
-		owner = "player-2",
-		recordKey = "card:player-2",
-		found = false,
-		expected = nil,
-		desired = { name = "birch", revision = 1 },
-		set = { { key = "name:birch", value = "player-2" } },
-	}
-end
-local taken = names.commit(claim("claim-1"), holdsSecond)
-assert(not taken.ok and taken.reason == "index_taken" and not taken.pending)
-assert(Result.unwrap(names.record("card:player-2")) == nil)
-
-local removed = names.commit({
-	id = "remove-1",
-	owner = "player-1",
-	recordKey = "card:player-1",
-	found = true,
-	expected = { name = "birch", revision = 2 },
-	desired = nil,
-	clear = { "name:birch" },
-}, holdsFirst)
-assert(removed.ok and removed.record == nil)
-assert(Persistence.indexed_write.deleted(values["card:player-1"]))
-assert(Result.unwrap(names.record("card:player-1")) == nil)
-assert(names.commit(claim("claim-2"), holdsSecond).ok)
-assert(assert(Result.unwrap(names.lookup("name:birch"))).owner == "player-2")
-
-local lapsed = names.commit(rename("rename-3", 0, nil, "cedar"), function(): boolean
-	return false
-end)
-assert(not lapsed.ok and lapsed.reason == "fence_lost")
 
 local drained = serverA.drain()
 assert(drained["player-1"].ok and drained["player-2"].ok)
@@ -319,6 +230,4 @@ assert(serverB.drain()["player-3"].ok)
 serverA.dispose()
 serverB.dispose()
 
-print(
-	"Persistence: locked load, commits, renewal, a fenced and repaired rename, a delete, drain, import and migration passed"
-)
+print("Persistence: locked load, commits, renewal, drain, import and migration passed")

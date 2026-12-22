@@ -18,8 +18,6 @@ export type Scene = {
 	read drop: (matches: ((key: string) -> boolean)?) -> (),
 	read heal: () -> (),
 	read seed: (key: string, value: unknown) -> (),
-	read remove: (key: string) -> Result.Result<unknown>,
-	read removals: () -> number,
 }
 
 local function stored(value: unknown): unknown
@@ -58,7 +56,7 @@ end
 
 local function new(): Scene
 	local values: { [string]: unknown } = {}
-	local updates, writes, failAt, removals = 0, 0, 0, 0
+	local updates, writes, failAt = 0, 0, 0
 	local mode: Fault? = nil
 	local unreadable: ((key: string) -> boolean)? = nil
 	local misreported: ((key: string) -> boolean)? = nil
@@ -136,18 +134,6 @@ local function new(): Scene
 		end,
 		seed = function(key: string, value: unknown)
 			values[key] = stored(value)
-		end,
-		remove = function(key: string): Result.Result<unknown>
-			if dropped ~= nil and dropped(key) then
-				return Result.fail("store_failure")
-			end
-			local previous = values[key]
-			values[key] = nil
-			removals += 1
-			return Result.ok(previous)
-		end,
-		removals = function(): number
-			return removals
 		end,
 	})
 end

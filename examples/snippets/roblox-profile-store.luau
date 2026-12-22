@@ -78,7 +78,6 @@ local paid = profiles.commit("player-1", function(profile: Profile): (Profile?, 
 	return profile, nil
 end)
 assert(loaded.created and paid.ok and paid.outcome == "committed")
-assert(profiles.holdsLock("player-1"))
 assert(profiles.drain()["player-1"].ok)
 
 local envelope = assert(Value.raw(values["profile:player-1"]))

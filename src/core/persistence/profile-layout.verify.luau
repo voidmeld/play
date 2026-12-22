@@ -69,8 +69,6 @@ return function(suite: Verify.Harness)
 			expect(Layout.open(Layout.envelope, sealed)):toEqual(sample())
 			expect(Layout.inspect(sealed)):toEqual({ kind = "play.profile", version = 1 })
 			expect(Layout.inspect({ coins = 5 })):toBeNil()
-			expect(Layout.KIND):toBe("play.profile")
-			expect(Layout.FORMAT):toBe(1)
 		end)
 
 		it("refuses values that are not an envelope, a newer envelope and a malformed one", function()

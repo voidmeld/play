@@ -1,6 +1,6 @@
 # Client presentation example
 
-A client shows what the simulation decided: it reads input, frames the camera, labels characters, animates them and shows other players' characters.
+A client shows what the simulation decided: it reads input, frames the camera, labels characters and animates them.
 This example walks one pass of that loop with the Play adapters that carry it, with fake hosts, no engine and no content of its own.
 Run it with `lute run examples/client-presentation/run.luau`; the source is [examples/client-presentation/run.luau](../../examples/client-presentation/run.luau).
 
@@ -15,10 +15,9 @@ Run it with `lute run examples/client-presentation/run.luau`; the source is [exa
 | Pick a gait from speed | [`motion` locomotion](../api.md#motion) | A brief burst of speed does not flicker the gait |
 | Play the gait through an animator | [`roblox-animator`](../api.md#roblox-animator) | Each change stops one track and plays one track, and unchanged frames make no call |
 | Hold an action until its outcome arrives | [`motion` action](../api.md#motion) and [`roblox-animator`](../api.md#roblox-animator) | The clip stops at its contact mark while the outcome is unknown and plays contact and recovery once it is confirmed |
-| Send the pose to a remote observer | [`motion` pose sync](../api.md#motion) | Five bytes carry gait, action, facing and a sequence number; a truncated value is refused, and a stale one is dropped |
 
 ## What the game supplies
 
-The game owns its input assets, key names, camera angles, plate tones and sizes, gaits, clips and the transport that carries a pose.
+The game owns its input assets, key names, camera angles, plate tones and sizes, gaits and clips.
 Play applies the families above through the host operations the game binds; here those are plain tables.
-Screen projection of a character's position, the plates' appearance and the remote character's position stay in the game.
+Screen projection of a character's position and the plates' appearance stay in the game.

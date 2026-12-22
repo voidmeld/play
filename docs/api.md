@@ -29,14 +29,12 @@ The sections here explain how to use those declarations.
 | Train professions, gather, fish and craft | [Professions](#professions) and its [adapter](#roblox-professions) |
 | Form parties, fellowships, warbands and guilds | [Social](#social) |
 | Load, lock, migrate, commit and drain saved profiles | [Profile store](#roblox-profile-store) and [persistence](#persistence) |
-| Write a record and its index keys together and repair a partial write | [Writes across keys](#writes-across-keys) |
 | Admit, bound and rate-limit remote requests with one declaration per message | [Net](#net), [message registry](#message-registry) and [remote admission](#roblox-remote-admission) |
-| Run an instanced party run with entry limits that reset | [Party run](#roblox-party-run) and [lockouts](#lockouts-and-reset-periods) |
-| Rotate periodic quests and unlock achievements | [Quest rotations](#periodic-quest-rotations) and [achievements](#achievements) |
-| Gather players in a casual lobby with a ready check | [Casual lobby](#casual-lobby) |
+| Run an instanced party run | [Party run](#roblox-party-run) |
+| Unlock achievements | [Achievements](#achievements) |
 | Send preset chat phrases | [Quick phrases](#quick-phrases) |
 | Bind input, camera, prompts and name plates on a client | [Input contexts](#roblox-input-contexts), [camera](#roblox-camera), [world prompts](#roblox-world-prompts) and [name plates](#roblox-nameplates) |
-| Play gaits and actions and show them to other clients | [Animator](#roblox-animator) and [pose sync](#pose-sync) |
+| Play gaits and actions | [Animator](#roblox-animator) |
 | Draw a map and track a waypoint | [Map](#map) and its [adapter](#roblox-map) |
 
 ## Shared setup
@@ -90,7 +88,7 @@ The specification named in each other area exercises that area's refusal and rec
 | Term | Meaning |
 | --- | --- |
 | admit | To check an untrusted value, request or actor against the declared rules and accept it. Whatever is not admitted is refused and changes nothing. |
-| fence | A check that work still belongs to its current owner: a token, a generation or a function that reports a held lock. Work whose fence is stale is refused. |
+| fence | A check that work still belongs to its current owner: a token or a generation. Work whose fence is stale is refused. |
 | readback | The value a store returns after a write. Only a readback equal to the intended value proves that the write was committed. |
 | projection | A typed, detached value derived from another: a decoded record, a public view of private state, a row derived from a record or the state rebuilt from an event log. A projector builds one. |
 | custody | Responsibility for something of value. Its holder keeps an item, a lock or a membership until it is delivered, released or recovered. |
@@ -114,7 +112,7 @@ Headless fixtures prove their configured hosts; they prove no native rendering, 
 ### Shared time
 
 A value that is stored and later compared by another server, or by this server after a restart, needs wall time comparable across servers and restarts.
-That covers lease and lock expiries, lockout and rotation periods, deadlines and receipt times. Use whole UTC seconds such as `os.time()`.
+That covers lease and lock expiries, deadlines and receipt times. Use whole UTC seconds such as `os.time()`.
 A per-process clock such as `os.clock()` measures elapsed time inside one server only. Passing it where shared time is needed lets one server take a lock another still holds, or hold a dead lock for hours.
 Every section that stores a time links here.
 
@@ -2013,7 +2011,6 @@ A store returns success and the actual committed row, or nil for absence. An upd
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [turns](../src/core/match/turns.luau) | `rules`, `seat`; the rules return `deadline`, `new`, `admit`, `commit`, `expire` | `Config`, `Record`, `Receipt`, `Request`, `Refusal`, `Admission` |
-| [lobby](../src/core/match/lobby.luau) | `rules`; the rules return the operations listed under [casual lobby](#casual-lobby) | `Config`, `Check`, `Launch`, `State`, `Outcome`, `Step`, `Refusal`, `API` |
 | [inbox](../src/core/match/inbox.luau) | `rules`; the rules return `reserve`, `project`, `ordered` | `Config`, `Inbox`, `Refusal` |
 | [invitations](../src/core/match/invitations.luau) | `new`, `sameTerms`, `public`. The service supports `send`, `rematch`, `list`, `sent`, `respond`, `cancel`, `allow`, `block` and `contact` | `Config<M,L,G>`, `API<M,L,G>`, `Status`, `Cursor`, `Terms<M,L>`, `Invitation<M,L>`, `Entry<M,L>`, `Reference<M,L>`, `Mailbox<M,L>`, `Outbox<M,L>`, `Store<T>`, `Source<M,L>`, `Reply<M,L,G>` |
 | [leaderboard](../src/core/match/leaderboard.luau) | `rules`, `empty`, `index`, `pinned`, `batch`. The rules supply period arithmetic, posting, projection, incremental ranking and paging. | `Config`, `Ledger`, `Contribution`, `Entry`, `Row`, `Page`, `Index`, `Store`, `Projection<S>`, `Turn`, `Batch` |
@@ -2060,7 +2057,7 @@ A failed read or write, or a value `open` refuses, returns nil and `PERSISTENCE`
 It refuses with `read_failed`, `store_failure` or `callback_cancelled`.
 
 The stores from `fromKernel`, `pairing` and `invitations` are plain frozen tables, as the components' `Store` types require.
-`inbox`, `turns`, `lobby`, `search` and `rating` are pure rules and take no store.
+`inbox`, `turns`, `search` and `rating` are pure rules and take no store.
 
 Bridge a kernel port, write through it, read a cancelled transform as unchanged and turn the store back into a kernel port, as in [match-port.luau](../examples/snippets/match-port.luau):
 
@@ -2097,73 +2094,6 @@ lute run tools/gate.luau --file src/core/match/turns.verify.luau --name "replays
 A request id applies at most once; a retry with the same actor and fingerprint reports applied, and any other reuse refuses. A commit advances the revision by one and never moves time backwards. Only an overdue match with a seat to move expires, and the game decides its outcome.
 
 An inbox counts open matches and unprojected pending entries against its limits, and evicts only the oldest finished match that is neither pending nor pinned. A projection never replaces a newer row, and clears a pending entry only for its own token.
-
-### Casual lobby
-
-A lobby gathers players before an unrated match. Members join up to a capacity and mark themselves ready. The host opens a ready check with a deadline. The check launches a frozen roster once every member accepts, or ends by naming who declined or who did not answer.
-
-`State` holds the member ids in join order, a ready flag per member, the host, the open `Check` if any, the `Launch` that has not been cleared, a check `sequence` and a revision. `Check` holds its id, its deadline and the set of members who accepted. The lobby assigns check ids: the first check is 1 and each later check is one higher. `sequence` is the id of the last check opened, or 0 before the first. `State` also holds `beganAt`, the `now` of the last accepted `begin`; it is absent before the first check. `Launch` holds the check id, the launch time, the roster in join order and the teams when configured. Every state, step, outcome and launch the rules return is frozen, with its lists. The exported types mark those fields `read`.
-
-`rules(config)` takes `capacity`, `minimum`, `checkSeconds`, `maximumIdLength` and optional `teams` and `checkGapSeconds`. `minimum` is at most `capacity`, and `teams` is at most `minimum`. Member ids are non-empty strings up to `maximumIdLength`. Use one time unit for `checkSeconds`, `checkGapSeconds` and every `now`.
-`checkGapSeconds` is the least time from one accepted `begin` to the next, whoever is host and however the earlier check ended. It is finite and at least 0. It defaults to 0, which sets no gap: a lobby without the field opens checks exactly as before.
-Set it to bound how often one lobby can open a check.
-
-| Component | Operations | Exported types |
-| --- | --- | --- |
-| [lobby](../src/core/match/lobby.luau) | `rules`; the rules return `empty`, `join`, `leave`, `setReady`, `begin`, `respond`, `settle`, `clearLaunch`, `copy` | `Config`, `State`, `Check`, `Launch`, `Outcome`, `Step`, `Refusal`, `API` |
-
-- `join(state, memberId)` appends a member who is not ready. It refuses with `MEMBER_INVALID`, `ALREADY_MEMBER`, `CHECK_OPEN` or `FULL`.
-- `leave(state, memberId)` removes a member, passes the host to the next member in join order and cancels an open check. It leaves the other ready flags and an uncleared launch as they were. It refuses with `NOT_MEMBER`.
-- `setReady(state, memberId, ready)` sets one flag. An unchanged flag returns the same state. Clearing the flag during an open check withdraws that member's accept, so the check waits for them again. Setting the flag does not accept a check. It refuses with `NOT_MEMBER`.
-- `begin(state, memberId, now)` opens a check that closes at `now + checkSeconds` and gives it the next check id. Read the id from `check.id` on the returned state. The host counts as accepted and ready. It records `now` as `beganAt`. It refuses with `NOT_MEMBER`, `NOT_HOST`, `CHECK_OPEN`, `LAUNCH_PENDING`, `BELOW_MINIMUM` or `CHECK_COOLDOWN`, in that order. `CHECK_COOLDOWN` means `checkGapSeconds` is above 0 and `now` is earlier than `beganAt + checkGapSeconds`; a `begin` exactly at that time opens the check.
-- `respond(state, memberId, checkId, accept, now)` returns a `Step` with the next state and an `Outcome`. An accept marks the member ready, and the last accept launches. A decline cancels the check, clears the decliner's ready flag and reports `declined` with their id. Until the launch is cleared, an answer from a roster member that names the launched check returns the same launch. It refuses with `NOT_MEMBER`, `CHECK_STALE` or `CHECK_EXPIRED`.
-- `settle(state, now)` never refuses. It reports `idle`, `waiting` with the deadline and the members still pending, `launched` with the launch, or `expired` with the members who did not answer. An expiry closes the check and clears those members' ready flags. It reports `launched` on every call until `clearLaunch` removes that launch.
-- `clearLaunch(state, checkId)` acknowledges a launch. It removes the launch with that check id and leaves the members and their ready flags as they were. It refuses with `CHECK_STALE` when the state holds no launch with that id, so a second call for the same id refuses.
-- `copy(raw)` decodes stored or remote state into fresh frozen tables. When a field breaks the rules above it returns nil and `STATE_INVALID`, `MEMBERS_INVALID`, `CHECK_INVALID` or `LAUNCH_INVALID`. A state that holds both an open check and a launch is `STATE_INVALID`. An open check whose id is not `sequence`, or that counts a member who is not ready as accepted, is `CHECK_INVALID`. A launch whose check id is above `sequence` is `LAUNCH_INVALID`. `copy` accepts a state stored without `beganAt` and keeps a stored one. A `beganAt` that is not a finite number, or one beside a `sequence` of 0, is `STATE_INVALID`.
-
-Refusals return `nil` and a reason. Reasons are upper-case codes, as in the rest of the match family. Invalid configuration and a non-finite `now` raise.
-
-#### Required host operations
-
-The game supplies the capacity, the minimum, the check length, the team count, member ids and the clock value. The lobby assigns check ids. The game owns what a launch means: it reads the frozen roster and teams and starts its own match. The game authenticates each member, stores the state, compares revisions when it saves, and calls `settle` on its own schedule.
-A stored check keeps its deadline. When the state is saved or shared between servers, `now` must be wall time comparable across servers and restarts; see [shared time](#shared-time).
-
-Poll like this. When `settle` or `respond` reports `launched`, start the match for that launch's check id. Then store the state that `clearLaunch` returns. Until that state is stored, every `settle` reports the same launch, so a crash between the two steps repeats the report and never loses it. Key the match by the check id, so a repeated report starts nothing new. `begin` refuses with `LAUNCH_PENDING` until the launch is cleared.
-
-#### Binding
-
-Two players gather, the host opens a check, the second accept launches two teams and the host clears the launch it polled, from [match-lobby.luau](../examples/snippets/match-lobby.luau):
-
-```luau
-local Match = require("@play/src/core/match")
-local lobbies = Match.lobby.rules({ capacity = 4, minimum = 2, checkSeconds = 20, maximumIdLength = 32, teams = 2 })
-local lobby = lobbies.empty()
-lobby = assert(lobbies.join(lobby, "player-1"))
-lobby = assert(lobbies.join(lobby, "player-2"))
-lobby = assert(lobbies.begin(lobby, "player-1", 100))
-local check = assert(lobby.check)
-lobby = assert(lobbies.respond(lobby, "player-2", check.id, true, 104)).state
-local outcome = lobbies.settle(lobby, 105).outcome
-assert(outcome.status == "launched")
-local teams = assert(outcome.launch.teams)
-assert(teams[1][1] == "player-1" and teams[2][1] == "player-2")
-lobby = assert(lobbies.clearLaunch(lobby, outcome.launch.checkId))
-assert(lobbies.settle(lobby, 106).outcome.status == "idle")
-```
-
-The [casual lobby example](examples/casual-lobby.md) runs a full session with `lute run examples/casual-lobby/run.luau`.
-
-#### Invariants
-
-No operation changes the state it is given. Every change adds one to the revision. The host is always the first member in join order. A check stays open only while every member who was present when it opened remains, and nobody joins while it is open. A member can answer strictly before the deadline; at the deadline the check expires unless everyone has accepted. A check id launches at most once: every check gets an id one higher than the last, and no id opens twice. With a `checkGapSeconds` above 0, two checks of one lobby never begin less than that far apart, and a refused `begin` changes nothing. A launch stays in the state until `clearLaunch` removes it, and no check opens before then, so a launch is never replaced unseen. Every accepted member is ready, and a check launches only when every member is accepted. Teams deal the roster in join order, one member to each team in turn, so team sizes differ by at most one and the same roster always gives the same teams.
-
-#### Focused gate
-
-```sh
-lute run tools/gate.luau --file src/core/match/lobby.verify.luau
-```
-
-The [executable specification](../src/core/match/lobby.verify.luau) covers each refusal, host succession, the launch replay, the polling pattern, check ids, a withdrawn accept, a decline, the deadline boundary, a leave during a check, team assignment, the decoder and its reasons, frozen results and purity.
 
 ## map
 
@@ -2330,88 +2260,6 @@ lute run tools/gate.luau --file src/core/motion/locomotion.verify.luau --name "h
 ### Invariants
 
 A gait changes only after the new one is seen for the settle time, except a return to rest, which is immediate. When several candidates compete, the one seen longest wins, and a tie goes to the first name in order. An action waits in `hold` until its outcome is confirmed, then plays contact and recovery for their full lengths; a refused action plays recovery only. While `phase` reports `hold`, `outcomePosition` with the same inputs stays at the contact mark with speed zero. For the same inputs, whatever `confirmed` is, the position lies in the part of the clip that `phase` names. `position` gives the same result for the same three arguments, however many follow them. A held action stays in contact after recovery. During anticipation the clip reaches its contact mark exactly as anticipation ends, and the clip position never passes its end.
-
-### Pose sync
-
-Send one small, self-contained pose so other players' clients can show a character's gait, action and facing.
-Import [core/motion/pose](../src/core/motion/pose.luau), or use `motion.pose`. It is not snapshot replication: each value stands alone, carries no position and depends on no earlier value.
-
-`codec(config)` takes the game's ordered gait names and action ids, which travel as one-byte indexes, the `elapsedStep` in seconds used to quantize an action's elapsed time, and optional `yawBytes` (1 by default, or 2). Both ends must build the codec from the same configuration. It returns a `Codec` whose `size` is the fixed length in bytes: 5, or 6 with two yaw bytes.
-
-| Byte | Field | Range |
-| --- | --- | --- |
-| 1 | Gait index | 1 to the number of gaits |
-| 2 | Action index | 0 for no action, else 1 to the number of actions |
-| 3 | Action elapsed time in steps | 0 to 255; longer times stay at 255, and it is 0 without an action |
-| 4, or 4 and 5 | Facing yaw | One turn in 256 or 65536 steps, low byte first |
-| Last | Sequence number | 0 to 255, wrapping |
-
-`encode(sample)` returns the string, or nil and a reason: `gait_unknown`, `action_unknown`, `elapsed_invalid`, `yaw_invalid` or `seq_invalid`. Yaw is in radians and wraps into one turn; `seq` is any whole number from zero and is sent modulo 256. `decode(value)` returns a frozen `Sample`, or nil and a reason: `pose_not_string`, `pose_wrong_length`, `gait_unknown`, `action_unknown` or `elapsed_without_action`. It accepts any value and never raises.
-
-`changed(previous, sample)` is true when the gait, action, quantized elapsed time or quantized yaw differ, or when there is no previous sample; the sequence number is ignored. `newer(previous, seq)` is false only when `seq` is the last number shown or one of the 7 sent before it, counted around the wrap. It is true for every other number and when there is no previous one. `STALE_WINDOW` (8) is the count of numbers treated as not newer. `following(seq)` is the next sequence number.
-
-A sender skips unchanged poses and numbers the rest, as in [motion-pose.luau](../examples/snippets/motion-pose.luau):
-
-```luau
-local codec = Pose.codec({ gaits = { "idle", "walk", "run" }, actions = { "swing" }, elapsedStep = 0.02 })
-local last: Pose.Sample? = nil
-local seq = 255
-local function send(gait: string, action: string?, elapsed: number, yaw: number): string?
-	local sample: Pose.Sample = { gait = gait, action = action, elapsed = elapsed, yaw = yaw, seq = seq }
-	if not codec.changed(last, sample) then
-		return nil
-	end
-	last, seq = sample, Pose.following(seq)
-	return (codec.encode(sample))
-end
-```
-
-A receiver treats every value as untrusted and drops stale or repeated poses, as in [motion-pose.luau](../examples/snippets/motion-pose.luau):
-
-```luau
-local shownSeq: number? = nil
-local function receive(packet: unknown): Pose.Sample?
-	local sample = codec.decode(packet)
-	if sample == nil or not Pose.newer(shownSeq, sample.seq) then
-		return nil
-	end
-	shownSeq = sample.seq
-	return sample
-end
-```
-
-#### State shape
-
-`Sample` is `{ gait, action?, elapsed, yaw, seq }` with read-only fields. `Config` is `{ gaits, actions, elapsedStep, yawBytes? }`. A `Codec` keeps its own copy of the configured names and holds no per-character state; the sender keeps its last sent sample and next sequence number, and the receiver keeps the last sequence number shown.
-
-Types are exported from [src/core/motion/pose.luau](../src/core/motion/pose.luau), and as `PoseConfig`, `PoseSample` and `PoseCodec` from [src/core/motion/init.luau](../src/core/motion/init.luau).
-
-#### Operations
-
-| Component | Operations | Exported types |
-| --- | --- | --- |
-| [pose](../src/core/motion/pose.luau) | `codec`, `newer`, `following` and the constant `STALE_WINDOW`; `codec(config)` returns `encode`, `decode`, `changed` and the number `size` | `Config`, `Sample`, `Codec` |
-
-#### Required host operations
-
-Supply the same ordered gait names and action ids on every client and the server. Supply the character's gait, action, elapsed time and facing yaw each time it sends, and the transport. The game decides the send rate, who receives a pose, and whether the server relays or rewrites it. Admit the value through the game's remote admission and rate limit before decoding. A sender that starts over, for example after a respawn, may begin from any sequence number. A receiver hears it at once unless the new number is the last one shown or one of the 7 before it. In that case it hears the sender after at most `STALE_WINDOW` (8) dropped poses. A receiver that knows a sender started over should pass nil as `previous`. A gap of any length in received poses is treated the same way. A pose that arrives 8 or more sent poses late is shown as new until the next pose replaces it. A sender that pauses for long should resend at a steady low rate.
-
-#### Runnable example
-
-```sh
-lute run tools/gate.luau --file src/core/motion/pose.verify.luau --name "refuses malformed, truncated, oversize and out-of-range input without raising"
-```
-
-#### Invariants
-
-- Every encoded pose has the codec's fixed size and decodes to the same gait, action and sequence number.
-- Decoded elapsed time is within half an `elapsedStep` of the sent value up to 255 steps, and decoded yaw is within half a yaw step.
-- `decode` returns a sample or a reason for every input and never raises.
-- Every accepted string re-encodes to itself, so equal strings mean equal poses.
-- `encode`, `decode` and `changed` leave their inputs untouched, and the same configuration and sample always give the same string.
-- A configuration with no gait, more than 255 gaits or actions, a repeated or empty name, a step that is not positive, or a yaw width other than 1 or 2 is rejected when the codec is built.
-- A sender that starts over from any sequence number is heard after at most `STALE_WINDOW` dropped poses.
-- A decoded `Sample` is frozen.
 
 ## market
 
@@ -2670,43 +2518,30 @@ Malformed definitions refuse. Progress follows declared steps. Claims replay wit
 
 ## persistence
 
-Provide session exclusion, profile save lifetime, ordered stores, bounded shutdown and writes that claim index keys with a record.
+Provide session exclusion, profile save lifetime, a versioned profile envelope, ordered stores and bounded shutdown.
 The [persistence example](examples/persistence.md) runs the family end to end.
 
-[persistence.luau](../examples/snippets/persistence.luau) begins with its requires:
+[persistence.luau](../examples/snippets/persistence.luau) begins with its require:
 
 ```luau
 local Persistence = require("@play/src/core/persistence")
-local Result = require("@play/src/kernel/result")
 ```
 
-Configure an indexed write over a kernel store port, as in [persistence.luau](../examples/snippets/persistence.luau):
+Seal a new profile, open it and take its session lock, as in [persistence.luau](../examples/snippets/persistence.luau):
 
 ```luau
-local writes = Persistence.indexed_write.configure({
-	store = store,
-	intentKey = function(recordKey: string): string
-		return "intent:" .. recordKey
-	end,
-	maxIndexes = 4,
-	maxIdBytes = 64,
-	maxHistory = 8,
-})
-```
+local layouts, locks = Persistence.profile_layout, Persistence.session_lock
+local layout = layouts.envelope
+local created = assert(layouts.fresh(layout, { schemaVersion = 1, coins = 0 }))
+local record = assert(layouts.stored(layout, created))
+assert(not layouts.held(record, now))
 
-Commit one record with the name it claims, fenced by the caller's lock, from the same [persistence.luau](../examples/snippets/persistence.luau):
-
-```luau
-local outcome = writes.commit({
-	id = "rename-1",
-	owner = "player-1",
-	recordKey = "card:player-1",
-	found = false,
-	expected = nil,
-	desired = { name = "ash", revision = 1 },
-	set = { { key = "name:ash", value = "player-1" } },
-}, holdsLock)
-assert(outcome.ok and not outcome.replayed)
+local first = locks.tryAcquire(record.lock, "server-a", now, 60)
+record.lock = assert(first.newState)
+local saved = assert(layouts.seal(layout, record))
+local reopened = assert(layouts.stored(layout, saved))
+assert(layouts.held(reopened, now))
+assert(locks.tryAcquire(reopened.lock, "server-b", now, 60).reason == "held")
 ```
 
 ### State shape
@@ -2722,8 +2557,7 @@ A damaged lock lets the next session take over instead of holding the profile fo
 | [profile-session](../src/core/persistence/profile-session.luau) | `begin`, `close`, `create`, `dirty`, `due`, `finish`, `open`, `openAcquired` | `FlightKind`, `State`, `Outcome`, `Config` |
 | [session-lock](../src/core/persistence/session-lock.luau) | `copy`, `isLocked`, `release`, `tryAcquire` | `LockState`, `AcquireResult` |
 | [record-store](../src/core/persistence/record-store.luau) | `configure`, `read`, `update` | `Accepted<R>`, `Refused`, `Outcome<R>`, `View`, `Config<R>`, `API<R>`, `Store`, `StoreOutcome` |
-| [indexed-write](../src/core/persistence/indexed-write.luau) | `configure`, `deleted`, `inspect`; `configure` returns `commit`, `repair`, `lookup`, `pending`, `record`, `erase` | `Store`, `Entry`, `Transaction`, `Fence`, `Committed`, `Refused`, `Outcome`, `Repair`, `Holder`, `Remove`, `Inspection`, `Config`, `API` |
-| [profile-layout](../src/core/persistence/profile-layout.luau) | `KIND`, `FORMAT`, `REFUSALS`, `envelope`, `inspect`, `open`, `seal`, `stored`, `fresh`, `held` | `Stored`, `Layout`, `Inspection`, `API` |
+| [profile-layout](../src/core/persistence/profile-layout.luau) | `REFUSALS`, `envelope`, `inspect`, `open`, `seal`, `stored`, `fresh`, `held` | `Stored`, `Layout`, `Inspection`, `API` |
 | [store-host](../src/core/persistence/store-host.luau) | `create`, `drain`, `memory`, `real` | `Outcome`, `DrainOutcome`, `Operation`, `Observation`, `Observer`, `BudgetKind`, `QueuedWrite`, `Circuit`, `RawKeyInfo`, `RawTransform`, `RawStore`, `RealDependencies`, `MemoryStore`, `TestOptions`, `Store`, `Config` |
 
 [Character profile admission](#roblox-character-profile-admission) and the [lobby assembly](#roblox-roster-lobby-assembly) read and create profiles through `profile_layout.stored`, `fresh` and `held`.
@@ -2744,10 +2578,6 @@ projection and pure revision replacement. Its `read` distinguishes absence from 
 checks the exact captured record inside every atomic callback and verifies the committed readback.
 Configure the revision ceiling. Record layouts, migrations, payload validation and partition namespaces
 remain in the adopter. Codec functions must reject invalid records and never mutate input or perform effects.
-
-`indexed_write.configure` takes kernel store ports.
-Build them with [`persistence/store.new`](#roblox-persistence-store) over a budgeted store host, so every step inherits its budget, retry and circuit.
-Each port's `update` must be atomic for its key and return the stored value.
 
 ### Store host dependencies
 
@@ -2831,153 +2661,10 @@ The [world recovery scenario](../examples/world/recovery.verify.luau) restores t
 checkpoints into isolated stores and checks value and receipt replay. It uses explicit detached
 snapshots; native backup history and production restore policy remain with the host.
 
-An indexed write never replaces a record that differs from `expected`, and never overwrites an index or intent value that is not its own format.
-
 A store host update never drops a key's UserIds or metadata. A cancelled transform writes nothing and changes no tags.
 The [store host specification](../src/core/persistence/store-host.verify.luau) records the values the update callback returns to a fake data store.
 It checks kept tags, replaced UserIds, a new key, a key info without readers, a cancelled transform and a plain `set`.
 Run it with `lute run tools/gate.luau --file src/core/persistence/store-host.verify.luau`.
-
-### Choose a write tool
-
-| Need | Tool | Why |
-| --- | --- | --- |
-| One player's own data, loaded on one server at a time | [`ProfileStore`](#roblox-profile-store) | A session lock, migrations, committed readback, renewal and drain |
-| A record that claims keys nobody else may hold, such as a unique name | [`indexed_write`](#writes-across-keys) | Exclusive claims with an intent, rollback and repair |
-
-Play has no tool for one record that several servers write at the same time.
-Both tools assume one writer per record at a time: the session that holds the profile's lock, or the caller that holds the fence of an indexed write.
-`indexed_write` compares a whole record, so it cannot cover a key that `ProfileStore` renews.
-
-### Writes across keys
-
-`indexed_write.configure(config)` writes one record and up to `maxIndexes` index keys as one transaction over a kernel store port.
-Build the port with [`persistence/store.new`](#roblox-persistence-store) over a store host, so every step inherits its budget and retry.
-An index key is an exclusive claim: one key, one owner, one value.
-
-`Config` fields:
-
-| Field | Meaning |
-| --- | --- |
-| `store` | The port that holds records and index keys. |
-| `intents` | Optional second port for intent keys. Default `store`. Use it when a record key leaves no room for a prefix. |
-| `intentKey(recordKey)` | The key of the record's intent. One record has one intent key. |
-| `maxIndexes` | The most `set` plus `clear` keys in one transaction, 0 to 4096. |
-| `maxIdBytes` | The longest transaction `id` and `owner`, 1 to 1024. |
-| `maxKeyBytes` | The longest record, intent or index key. Default 50, the engine's data store limit. |
-| `maxHistory` | How many closed transactions each record remembers, 1 to 256. |
-| `limits` | Optional `Codec.Limits` for record and index values. The default bounds total bytes, not nested key length. |
-| `unfenced` | `true` allows calls without a fence. See the condition below. |
-| `applied(record, id)` | Optional proof that the stored record already contains transaction `id`. |
-| `remove(key)` | Optional removal of one key of `store`, used only by `erase`. It answers a kernel result. |
-
-`store`, `intentKey`, `maxIndexes`, `maxIdBytes` and `maxHistory` are required. A limit outside its range raises.
-
-A `Transaction` names an `id`, the `owner` of its index entries, the `recordKey`, whether the record was `found`, the `expected` record, the `desired` record, index entries to `set` and index keys to `clear`.
-Records and index values are plain storable data: string keys or dense arrays. A table with sparse numeric keys is refused, because a store would return it changed.
-Give the record a revision so that it never returns to an earlier value. The compare is by content.
-`found = true` needs an `expected` record, and `found = false` needs `expected = nil`.
-`desired = nil` with `found = true` deletes the record.
-
-`commit(transaction, fence)` works in this order:
-
-1. It writes the transaction as an intent under `intentKey(recordKey)`.
-2. It reads the record. A record that is neither `expected` nor already the result ends the transaction with `expected_mismatch`.
-3. It reserves each `set` key for the owner. A reserved value stays hidden from `lookup`.
-4. It writes `ready = true` into the intent. The intent now records that every `set` key is reserved.
-5. It replaces the record only while the record still equals `expected`. This write is the commit point.
-6. It frees each `clear` key that the owner holds, settles the reserved keys and closes the intent with the outcome.
-
-A transaction whose `desired` equals `expected` changes index keys only. Its record is not written at all, and step 4 is its commit point.
-Every write checks its own readback. The returned `record` is a copy of `desired`, the value this transaction committed.
-When `indexed_write` is the record's only writer, a commit that is not `superseded` needs no further read.
-
-| Result | Meaning |
-| --- | --- |
-| `ok = true` | The record and every index key are committed. `replayed` reports a repeat of an `id`. `repaired` reports that another stranded transaction was finished first. `superseded` reports that a later transaction has closed since. |
-| `ok = false`, `pending = false` | This call left no intent of its own pending. After a rollback, every reservation the transaction made is undone. |
-| `ok = false`, `pending = true` | The intent is, or may be, stored. Call `commit` with the same transaction, or `repair(recordKey)`. |
-
-Refusals with `pending = false`:
-
-| Reason | Meaning |
-| --- | --- |
-| `transaction_invalid`, `indexes_exceeded` | The transaction was not admitted. `detail` names the part: `id`, `key_length`, `found`, `kind`, `set`, `clear`, or `desired:` and `expected:` with the storable reason. |
-| `index_taken` | Another owner holds or is claiming `key`. Every reservation of this transaction was undone. |
-| `index_reserved` | Another transaction of the same owner has reserved `key`. `blocker` is that transaction's record key. Repair it, then try again with a new `id`. |
-| `expected_mismatch` | The record was not applied by this call, or has been overwritten since. It does not prove that nothing was ever saved under this `id`. |
-| `transaction_conflict` | The `id` is known with other content. `pending` is true when that other content is still stranded; repair the record. |
-| `intent_pending` | Another transaction of this record is stranded and could not be repaired; `detail` says why. |
-| `intent_superseded` | A later transaction of this record overtook this one. Its intent has left the history, or a later transaction already wrote one of its keys. |
-| `outcome_conflict` | Two unfenced processes finished one transaction differently. |
-| `sequence_exhausted` | The record's transaction counter reached its ceiling. |
-| `index_invalid`, `index_unsupported`, `intent_invalid`, `intent_unsupported`, `record_invalid`, `record_unsupported` | A key holds a value that is not this format, or a newer version of it. The value is never overwritten. |
-
-Before the intent is `ready`, a record or `set` key that refuses rolls the transaction back.
-Every reservation it made is undone, the intent is closed with the reason, and the answer has `pending = false`.
-`index_taken` and `index_reserved` in this table arise there, as do `index_invalid` and `index_unsupported` on a `set` key.
-The same holds for a transaction whose `desired` equals `expected`; its record was never written.
-If a step of the rollback fails, the answer is that step's reason with `pending = true`, and `repair` decides again.
-
-Refusals with `pending = true` are `store_failed`, `readback_mismatch`, `fence_lost` and a read failure's own reason.
-Once the intent is `ready`, they also include `index_taken`, `index_reserved`, `index_invalid`, `index_unsupported` and `index_unsettled` with the `key`.
-On a `set` key these mean that the key no longer holds this transaction's reservation or its settled entry.
-`indexed_write` never removes another transaction's reservation.
-A write outside `indexed_write` causes this, and so does another record of the same owner that sets or clears the same key.
-The transaction stays pending, and that key must be put right before `repair` can finish it.
-
-A `clear` key is freed only while it holds an index entry of this owner.
-A key that holds nothing, another owner's entry or a value that is not an index entry of this format is left untouched, and the transaction still commits.
-A key that holds a newer version of the format answers `index_unsupported` and keeps the transaction pending.
-A rollback and a clear write nothing to a key that holds nothing of the transaction.
-
-Replays are answered from the intent's history. The record is read first only when `applied` is configured.
-A repeat of a committed `id` returns `ok = true, replayed = true` with the record that transaction wrote.
-A repeat of a rolled-back `id` returns the recorded refusal; use a new `id` to try again.
-An `id` that has left the history is a new transaction, and usually refuses `expected_mismatch`.
-With `applied`, a record that proves the `id` answers `ok = true, replayed = true, superseded = true` for the life of the record.
-
-`repair(recordKey, fence)` finishes a stranded transaction, forward or back.
-Before the intent is `ready`, it goes forward while the record equals `expected` or `desired`, or proves the `id` through `applied`.
-It then reserves the `set` keys again, and goes back when the record or one of those keys refuses.
-Once the intent is `ready`, it goes forward when the record equals `desired` or `expected`, or proves the `id` through `applied`.
-It also goes forward when the transaction leaves the record unchanged. Otherwise it goes back with `expected_mismatch`.
-At either stage it goes back with `record_invalid` or `record_unsupported` when the record key holds a deletion marker it cannot read.
-Going back undoes every reservation of the transaction and closes the intent with the refusal.
-It reports `repaired`, the `outcome` (`committed` or `rolled_back`), and `pending` when a step failed again.
-A `commit` that finds another transaction pending repairs it first.
-
-`lookup`, `pending` and `record` answer kernel results.
-`lookup(indexKey)` returns the committed `owner` and `value`, or nil.
-`pending(recordKey)` returns the id of a stranded transaction, or nil.
-`record(recordKey)` returns the stored record, or nil when it is absent or deleted.
-
-Rules for callers:
-
-- **Fence.** `commit`, `repair` and `erase` raise unless they get a fence or the configuration says `unfenced = true`. A fence is a function that returns whether the caller still holds its authority, for example one that returns `profiles.holdsLock(subjectId)`. It is read before every write and again inside the store's transform, so it must not yield.
-- **Unfenced mode.** It is supported when the record never returns to an earlier value and processes that share a record only ever finish the same pending transaction. A step that arrives after a later transaction of the same record is refused. The record must not return to an earlier value across a delete and a later creation either. An unfenced delete followed by a creation with the old content is not covered: a late step from before the delete cannot tell the new record from the old one.
-- **Outside writers.** Never write a record outside `indexed_write` while its intent is pending. Supply `applied` when other writers exist, so a stranded transaction they overtook still rolls forward.
-- **Shared keys.** Reservation applies to these claim rows only. When two records of one owner set the same key, the transaction that settles last owns it, and a stranded transaction that had not reserved the key yet takes it when repaired. Write a shared key from one record.
-- **Size and writes.** While an intent is pending it holds both `expected` and `desired`. A record must therefore fit twice, with its index entries, inside the store's size limit for one key. One transaction costs one read of the record, one write per `set` key twice, one per `clear` key, one for the record and three for the intent: open, ready and close. Count those against the store's write budget.
-
-Deleting. `desired = nil` writes `{ kind = "play.deleted", version = 1, id, seq }` at the record key and frees the `clear` keys in the same transaction.
-A later transaction with `found = false` treats that value as absent, and `indexed_write.deleted(value)` tells a reader the same.
-This is one deletion format, not the only one: a game may instead commit its own tombstone as `desired`.
-The kernel port cannot remove a key conditionally, so true removal is a separate step.
-`erase(recordKey, indexKeys, fence)` removes the deleted record and each listed index key that is free, through `Config.remove`.
-It refuses `record_present`, `index_held` or `intent_pending` before removing anything, with the key as `detail`.
-A key it cannot read or decode refuses in the same way, and a configuration without `remove` refuses `remove_unavailable`.
-It answers a kernel result whose value lists the keys it removed. A listed key that held nothing is not in that list.
-`erase` does not remove the intent key. It rewrites the stored intent to `{ kind = "play.intent", version = 1, state = "closed", seq, recent = {} }`.
-So one small key remains for each erased record, under the key that `intentKey(recordKey)` names.
-It holds the record's sequence number and no transaction id, owner, record content or index key name.
-A record created again under the same key continues the sequence from it. Play has no call that removes that key.
-A step that fails answers `store_failed`, `readback_mismatch` or `fence_lost` with the key; call `erase` again.
-Run it under the subject's fence or with writers stopped.
-
-Run `lute run tools/gate.luau --file src/core/persistence/indexed-write.verify.luau`.
-The [executable specification](../src/core/persistence/indexed-write.verify.luau) fails each write of a rename and of a delete in turn, dropped and with a lost reply, then replays or repairs and compares the store with a clean run.
-It also interleaves two processes over a yielding store at every step, with and without a fence.
 
 ### Stored formats and rolling releases
 
@@ -2987,20 +2674,14 @@ Every value Play writes on its own account carries a `kind` and a `version`. A r
 | --- | --- |
 | Profile key, default layout | `{ kind = "play.profile", version = 1, lock, revision, data, ext }`. `ext` is an optional table that this version keeps unchanged. |
 | Profile key, custom layout | The game's own bytes; see the [profile store](#roblox-profile-store). |
-| `indexed_write` record key | The game's own bytes, or `{ kind = "play.deleted", version = 1, id, seq }` after a delete. |
-| `indexed_write` intent key | `{ kind = "play.intent", version = 1, state, seq, recent, … }`. A pending intent also holds its transaction, and `ready = true` once every `set` key is reserved. |
-| `indexed_write` index key | `{ kind = "play.index", version = 1, owner, value, record, seq, reserve }`. |
 
-`indexed_write` has not been part of any release.
-An intent that an earlier build stored without `ready` is read as not ready, and `repair` finishes it by the rule for that stage.
+`profile_layout.inspect(value)` classifies a stored value for an audit or erasure tool.
+It returns the `kind` and `version` of an envelope, and nil for any other value.
 
-`indexed_write.inspect(value)` and `profile_layout.inspect(value)` classify a stored value for an audit or erasure tool.
-Each returns the `kind` and `version` of a value in its own formats, and nil for any other value.
-`indexed_write.inspect` also returns the transaction `id`, the `owner` and the `recordKey` where the value holds them, and the index `keys` an intent names.
-
+A release that can read a new version of a stored record must be live on every server before a release that writes it.
 A rolling release is safe only when Play's own metadata is absent from every key that older servers also read.
-Older code reads an envelope, an index entry or a deletion marker as corrupt, and may drop fields it does not know when it saves.
-For a key that older servers share, use a custom profile layout, which stores only the game's bytes, and add Play's formats only on keys that are new.
+Older code reads an envelope as corrupt, and may drop fields it does not know when it saves.
+For a key that older servers share, use a custom profile layout, which stores only the game's bytes, and use the default envelope only on keys that are new.
 
 ## professions
 
@@ -3488,11 +3169,9 @@ event receipt identities. Its parser copies admitted maps and applies configured
 | [index](../src/core/quest/index.luau) | `index`; `index(config)` returns `bindingsForEvent`, `byTarget`, `objectiveBindings` | `Config`, `TargetBinding` |
 | [journal](../src/core/quest/journal.luau) | `journal` configures creation, decoding, bounded copying, saved-quest conversion and identity keys | `QuestProgress`, `Record`, `Config`, `API` |
 | [lifecycle](../src/core/quest/lifecycle.luau) | `lifecycle`; `lifecycle(config)` returns `bindingForObjective`, `projectObjective`, `validateObjective` and the supplied `catalog` | `Objective`, `Binding`, `Event`, `Quest`, `Problem`, `Config` |
-| [lockout](../src/core/quest/lockout.luau) | `empty`, `rules`, `window`; the rules return the operations listed under [lockouts](#lockouts-and-reset-periods) | `Calendar`, `Schedule`, `Activity`, `Config`, `Entry`, `Record`, `Scope`, `Window`, `Status`, `Subject`, `Request`, `Admitted`, `Refused`, `Admission` |
 | [markers](../src/core/quest/markers.luau) | `markers`; `markers(config)` returns `colorForState`, `isActionable`, `shownState`, `stateForEntry`, `stateForGiver` | `QuestStatus`, `MarkerState`, `QuestEntry`, `Config` |
 | [objectives](../src/core/quest/objectives.luau) | `absorbDefeats`, `catalog`, `nextRoom`, `projectedRoom`, `resumeRooms`; `catalog(config)` returns `binding`, `bindings`, `bindingsFor`, `contract`, `eventOf`, `events`, `kinds`, `known`, `matches`, `targetsOf`, `validate` | `Targets`, `KindSpec`, `Objective`, `Quest`, `Event`, `Binding`, `Problem`, `EventContract`, `Aliases`, `Config`, `Catalog`, `RoomProgress`, `Placement`, `RoomStep`, `RunProjection` |
 | [progress](../src/core/quest/progress.luau) | `progress` configures admission, prerequisites, exclusive paths, objective lookup, ordered counts and replay status | `QuestProgress`, `Rule`, `Branch`, `Statuses`, `ObjectiveView`, `QuestView`, `ActorView`, `ContentView`, `Config`, `API` |
-| [rotation](../src/core/quest/rotation.luau) | `empty`, `pick`, `rules`; the rules return the operations listed under [rotations](#periodic-quest-rotations) | `Calendar`, `Schedule`, `Window`, `Pick`, `Index`, `Pool`, `Config`, `Offers`, `Record`, `Roll` |
 | [run](../src/core/quest/run.luau) | `encounters`, `newTracker`, `run`, `sharedCycle`; `run(config)` returns `transition`, `projectRunState` and the table `Reason`; `encounters(config)` returns `addSpawns`, `advance`, `calledSpawns`, `enterRoom`, `observe`, `reachedCheckpoint`, `waveSpawns`; `sharedCycle(config)` returns `callDue`, `moved`, `occupiedRetreat`, `presenceActive`, `repopulation`, `respawnAt`, `rollCount` | `Package`, `RunStatus`, `Member`, `RunState`, `StartEvent`, `CompletePhaseEvent`, `MemberEvent`, `WipeEvent`, `Event`, `Recovery`, `TransitionApplied`, `TransitionRejected`, `TransitionResult`, `Core`, `Config`, `Tracker`, `WaveReading`, `WaveRoom`, `WaveConfig`, `Decision`, `Health`, `Reinforcement`, `Repopulation`, `Retreat`, `CycleConfig` |
 
 ### Required host operations
@@ -3582,299 +3261,6 @@ The `counter`, `index` and `lifecycle` module tables and their factory results a
 Quest admission requires known matching realms, current eligibility, satisfied prerequisites, a compatible
 exclusive path and no existing progress. Ordered reconciliation advances only the completed prefix and
 preserves replay identity. Conflicting or incomplete branch metadata fails closed.
-
-### Lockouts and reset periods
-
-`lockout` limits how many distinct runs of an activity a character or a party may enter in one period.
-It answers whether a roster may enter, who is locked and when entry opens again. It holds rules only.
-The game supplies activities, limits, periods, the clock and any calendar. Every operation takes `now` in seconds.
-Entries store their period, so `now` must be wall time comparable across servers and restarts; see [shared time](#shared-time).
-
-A `Schedule` is either a fixed period `{ length, offset }` or `{ calendar }`. A day is `length = 86400` and a
-week is `length = 604800`; `offset` places the reset instant. A period runs from its start up to, but not
-including, its reset. `calendar(now)` returns `(periodStart, nextReset)` for irregular periods.
-`lockout.window(schedule, now)` returns a frozen `{ periodStart, resetsAt }`. It returns `nil, "clock_invalid"` for a
-non-finite clock, and for a clock too large to place inside a fixed period. A calendar answer that is not finite or does not hold `periodStart <= now < nextReset`
-is refused with `calendar_invalid`.
-
-`lockout.rules(config)` takes `activities` keyed by ID, optional shared `schedules` keyed by ID, `maxEntries`
-and `maxRuns`. Each activity names exactly one of `schedule` or `scheduleId`, a whole `limit` of at least 1
-and an optional `partyLimit`. `maxEntries` bounds the activities stored in one record. `maxRuns` bounds the
-run IDs in one entry and every limit. IDs are at most 128 bytes. Invalid configuration raises.
-
-| Operation | Result |
-| --- | --- |
-| `empty()` | A frozen record with no entries. |
-| `copy(raw)` | `(Record?, reason?)`. Admits stored data into a new frozen record. Refuses `record_invalid`, `entry_invalid` or `entries_full`. |
-| `prune(record, now)` | A new frozen record without lapsed entries and emptied entries. A live entry is kept even when the rules no longer know its activity. A clock that is not finite lapses no entry. |
-| `window(activityId, now)` | `(Window?, reason?)` for a configured activity. |
-| `status(record, activityId, runId?, now, scope?)` | `(Status?, reason?)` with `used`, `limit`, `remaining`, `periodStart`, `resetsAt` and `saved` for `runId`. Pass `nil` as `runId` to ask about no run. |
-| `admit(request)` | `Admitted` or `Refused`. Reads records and never spends. |
-| `commit(record, activityId, runId, now, scope?)` | `(Record?, reason?)`. Counts the run once in the entry's period. |
-| `release(record, activityId, runId, now)` | `(Record?, reason?)`. Takes one run ID out of the entry, for a run that never started. |
-
-Every operation takes its arguments in one order: record, activity ID, run ID, `now`, scope.
-Every returned window, status and admission is frozen.
-
-A `Record` is `{ entries = { [activityId] = { periodStart, resetsAt, runIds } } }`. Keep one per subject: a character
-or a party. An entry keeps the period it was stamped with. `periodStart` and `resetsAt` come from the schedule at the
-first commit of that period. An entry with no run IDs counts as absent.
-`scope` is `"character"` by default and uses `limit`; `"party"` uses `partyLimit`.
-A party operation on an activity without a party limit is refused with `party_unlimited`.
-
-An entry is live from its `periodStart` until `now` reaches its `resetsAt`, whatever the schedule now says.
-Moving `offset`, changing `length` or editing a calendar never reopens or shortens a live entry.
-The first commit after an entry lapses stamps a new entry from the current schedule.
-So the first period after a schedule change can be shorter than a full period.
-
-A clock earlier than an entry's `periodStart` is refused with `period_ahead`, and nothing changes.
-`status`, `commit`, `release` and `admit` refuse it, and `prune` keeps the entry.
-This protects a newer period from a clock that stepped back and from a server that runs behind.
-`commit` and `admit` still accept a run the entry already names, because that changes nothing.
-
-A subject that holds the run ID is admitted without spending, in any period.
-This covers a run that crosses the reset. The lapsed entry still names the run.
-`admit` lists no spend for that subject, `commit` of that run returns an equal record and `status` reports
-`saved = true`. `saved` is true whenever the subject's entry names `runId`, live or lapsed.
-A lapsed entry counts nothing toward other runs: `used` is 0 and another run starts a new entry.
-The subject's first commit of another run replaces the lapsed entry. `prune` drops it, and so does a commit into a
-full record. After that the old run counts as a new run.
-`release` of a run named by a lapsed entry takes that run out and keeps the rest.
-
-`admit` takes `activityId`, `runId`, `now`, a `roster` of subject IDs in the caller's order, `members` records
-keyed by subject ID and `party = { id, record }`. `party` is required when the activity has a `partyLimit`.
-A request without it is refused with `party_missing` before any member is checked.
-`party` is ignored when the activity has no `partyLimit`.
-`admit` checks the members in roster order, then the party.
-A refusal carries `reason`, the first refused `subjectId` and `resetsAt` when the period is known.
-For `locked`, `party_locked` and `period_ahead`, `resetsAt` is the reset of the refused subject's own entry.
-For the other reasons it is the schedule's next reset.
-Reasons are `run_invalid`, `activity_unknown`, `clock_invalid`, `calendar_invalid`, `roster_invalid`,
-`party_missing`, `member_missing`, `locked`, `party_locked`, `period_ahead` and `entries_full`.
-A subject that already holds the run ID is admitted without spending.
-An admission lists `spends`, the roster IDs that still need a commit, and `partySpends`.
-Its `periodStart` and `resetsAt` are the schedule's period for `now`.
-
-`commit` refuses `locked` when the limit of a live entry is spent, and `period_ahead` when the entry is stamped
-ahead of `now`. It refuses `entries_full` when a new entry would pass `maxEntries` after lapsed entries are dropped.
-That sweep drops only lapsed and emptied entries, as `prune` does.
-It also refuses `run_invalid`, `activity_unknown`, `clock_invalid`, `calendar_invalid` and `party_unlimited`.
-`status` refuses `activity_unknown`, `party_unlimited`, `clock_invalid`, `calendar_invalid` and `period_ahead`.
-`release` refuses `activity_unknown`, `clock_invalid`, `calendar_invalid` and `period_ahead`.
-`copy` refuses an entry without a finite `periodStart` and a later finite `resetsAt` with `entry_invalid`.
-
-#### Required host operations
-
-Supply a server clock in seconds, one stable run ID per run, the roster order and each subject's stored record.
-Decode every stored record with `copy` before use. Commit each ID in `spends`, and the party record when
-`partySpends` is true, then save those records under the game's own storage authority.
-Admission and commit are separate steps. Serialize them per subject, or commit inside the atomic store transform
-and treat a commit refusal as the final answer. Release a committed entry only for a run that never started.
-A calendar must be pure and must return the same period for every instant inside it.
-Use one server clock for every operation on a record. A clock that runs ahead lapses entries early and stamps
-new ones in a later period; honest servers then answer `period_ahead` until their clocks reach that period.
-Call `prune` only when the subject can no longer be inside a run from a lapsed period.
-
-#### Invariants
-
-- No operation mutates a record it is given. Returned records are new and frozen.
-- A run ID counts at most once per subject and period. Replaying a commit or a release changes nothing.
-- A lapsed entry counts as unused and still admits the runs it names. The first commit of another run replaces it.
-- No operation erases, reopens or adds to an entry stamped ahead of `now`.
-- A schedule change never reopens or shortens a live entry.
-- `prune` and the sweep of a full record drop only lapsed and emptied entries, never a live one.
-- A refusal for a spent limit names the first locked subject in roster order and the reset instant.
-- A record never holds more than `maxEntries` entries or more than `maxRuns` run IDs in one entry.
-- A lowered limit keeps stored runs: `remaining` is never negative and entry stays refused until the reset.
-
-This fragment is from [quest-lockout.luau](../examples/snippets/quest-lockout.luau):
-
-```luau
-local Quest = require("@play/src/core/quest")
-local lockout = Quest.lockout.rules({
-	activities = { hall = { schedule = { length = 86400, offset = 3600 }, limit = 1 } },
-	maxEntries = 8,
-	maxRuns = 4,
-})
-local roster = { "actor-a" }
-local saved = { ["actor-a"] = lockout.empty() }
-local first = lockout.admit({ activityId = "hall", runId = "run-1", now = 90000, roster = roster, members = saved })
-assert(first.ok and first.spends[1] == "actor-a")
-saved["actor-a"] = assert(lockout.commit(saved["actor-a"], "hall", "run-1", 90000))
-local second = lockout.admit({ activityId = "hall", runId = "run-2", now = 90001, roster = roster, members = saved })
-assert(not second.ok and second.reason == "locked" and second.subjectId == "actor-a")
-assert(second.resetsAt == 176400)
-```
-
-The same file goes on to a run that crosses the reset and to a clock that runs behind, in [quest-lockout.luau](../examples/snippets/quest-lockout.luau):
-
-```luau
-local again = lockout.admit({ activityId = "hall", runId = "run-1", now = 90001, roster = roster, members = saved })
-assert(again.ok and #again.spends == 0)
-local status = assert(lockout.status(saved["actor-a"], "hall", "run-1", 176400))
-assert(status.used == 0 and status.remaining == 1 and status.resetsAt == 262800 and status.saved)
-local rejoin = lockout.admit({ activityId = "hall", runId = "run-1", now = 176400, roster = roster, members = saved })
-assert(rejoin.ok and #rejoin.spends == 0)
-local _, behind = lockout.commit(saved["actor-a"], "hall", "run-2", 3600)
-assert(behind == "period_ahead")
-```
-
-Run the [lockout specification](../src/core/quest/lockout.verify.luau) with:
-
-```sh
-lute run tools/gate.luau --file src/core/quest/lockout.verify.luau
-```
-
-It exercises period boundaries and offsets, calendars, oversized clocks, spending and refusals, lowered limits,
-party records and a missing party record.
-It also covers re-entry within a period and across a reset, an earlier clock, moved and shortened schedules,
-replayed commits and releases, rollover and pruning.
-Stored-data admission, the entry bound, frozen results, copied schedules and invalid configuration have cases too.
-
-### Periodic quest rotations
-
-`rotation` chooses which quests from each pool are on offer in a period, and tracks which of them a player
-accepted, completed and claimed in that period. It decides eligibility only. Objective counting stays with
-`counter` and `progress`. The game grants rewards. Every operation takes `now` in seconds.
-Records store their period number and reset, so `now` must be wall time comparable across servers and restarts; see [shared time](#shared-time).
-
-`rotation.rules(config)` takes a `seed`, a `schedule`, `pools` keyed by ID, `maxQuests`, and optional `cap`,
-`index` and `pick`. The `schedule` is a lockout `Schedule`: a fixed period `{ length, offset }` or `{ calendar }`.
-A week is `length = 604800`. A period runs from its start up to, but not including, its reset.
-Each pool is `{ quests, count }` with `count` between 1 and the number of quests. A quest belongs to one pool.
-`maxQuests` bounds the quest IDs in one record and the total offered in a period. `cap` limits completions in
-one period. A calendar schedule needs `index(periodStart)`, which returns a whole period number that rises by
-one each period. A fixed schedule numbers its periods from `offset`.
-The period number is the identity of a period: offers and records are keyed by it.
-`rules` copies the schedule and the pools, so a later edit of the configuration changes nothing.
-IDs are at most 128 bytes. Invalid configuration raises.
-
-| Operation | Result |
-| --- | --- |
-| `empty()` | A frozen record with no period. |
-| `copy(raw)` | `(Record?, reason?)`. Admits stored data into a new frozen record. Refuses `record_invalid`, `quest_invalid` or `quests_full`. |
-| `offers(now)` | `(Offers?, reason?)` with `period`, `periodStart`, `resetsAt`, `pools` of quest IDs keyed by pool ID, and `quests`, every offered ID. |
-| `roll(record, now)` | `(Roll?, reason?)` with the `record` for the current period, `rolled`, `lapsed`, `abandoned`, `period`, `periodStart` and `resetsAt`. |
-| `accept(record, questId, now)` | `(Record?, reason?)`. Adds a quest that is on offer now to `accepted`. |
-| `complete(record, questId, now)` | `(Record?, reason?)`. Moves an accepted quest to `completed`. Reads the record, not the offer. |
-| `claim(record, questId, now)` | `(Record?, reason?)`. Moves a completed quest to `claimed`. Reads the record, not the offer. |
-
-The selection is a function of the seed, the pool ID, the pool's quests and `count`, and the period number only.
-It does not depend on the order of `quests` in the configuration.
-Each pool is dealt like a deck, `count` quests a period. A lap is `ceil(size / count)` periods.
-Every lap offers every quest of the pool at least once, so every quest comes round within any two laps.
-
-A pool with at least three times its `count` is shuffled afresh each lap.
-When `count` does not divide the size, the last period of a lap fills up with quests from earlier in that lap.
-A pool with fewer than three times its `count` turns through one seeded order, `count` quests at a time, and
-wraps round.
-
-A pool with at least twice its `count` never repeats a quest in the next period.
-A pool with fewer than twice its `count` repeats exactly `2 * count - size` quests in the next period, the fewest
-possible.
-A pool of exactly twice its `count` alternates between its two halves, because nothing else avoids a repeat.
-A pool whose `count` equals its size offers all of it.
-
-`rotation.pick(seed, poolId, lap, slot)` is the default hash. It uses exact 32-bit integer arithmetic.
-`lap` is the lap number, and 0 for the one order of a pool with fewer than three times its `count`.
-A game may pass its own `pick`. It must return a whole number of at least 0 and be pure.
-The selection is fixed. The specification holds golden offer lists, because a change would alter live offers.
-
-A `Record` is `{ period, resetsAt, accepted, completed, claimed }`. `period` is the period number the lists
-belong to. `resetsAt` is that period's reset when the record was rolled. A quest ID is in at most one list.
-A record is current while the schedule gives its period number for `now`.
-`roll` on a current record returns an equal record with `rolled = false`.
-`roll` on an empty record, or on a record with an earlier period number, returns a fresh record with `rolled = true`.
-`lapsed` lists completions that were never claimed. `abandoned` lists quests that were accepted and not completed.
-`copy` refuses `record_invalid` for a record with only one of `period` and `resetsAt`, or with quests and neither.
-
-A record with a later period number than the schedule gives is ahead.
-While `now` is before the record's `resetsAt`, `roll` and every transition refuse `period_ahead` and change nothing.
-This protects a newer record from a clock that stepped back and from a server that runs behind.
-From the record's `resetsAt` on, `roll` replaces a record that is still ahead.
-That happens only after the schedule was renumbered, and it bounds the wait to the record's own period.
-Moving `offset` by less than one period shifts each period and keeps its number.
-The record stays current for the moved period, so that period's quests cannot be claimed twice.
-
-`accept`, `complete` and `claim` refuse `period_stale` when the record is empty or from an earlier period, and
-`period_ahead` when it is ahead. Call `roll` after `period_stale`.
-`accept` checks the record first and refuses `already_accepted` or `already_completed`.
-Then it refuses `not_offered` when the quest is not on offer now, and `quests_full` at the bound.
-`complete` and `claim` read the record only, never the current offer.
-A quest accepted before its pool changed can still be completed and claimed in that period.
-`complete` refuses `already_completed`, `not_accepted` and `cap_reached`.
-`claim` refuses `already_claimed` and `not_completed`.
-`offers`, `roll` and the transitions refuse `clock_invalid` or `calendar_invalid` for a bad clock or calendar.
-They refuse `period_invalid` when `index` does not return a whole number in range.
-`offers` and `accept` refuse `pick_invalid` for a bad `pick` result.
-Every returned offers table, roll and record is frozen.
-
-#### Required host operations
-
-Supply a server clock in seconds and each player's stored record. Decode a stored record with `copy`.
-Call `roll` before any transition, save the returned record, and settle `lapsed` under the game's own policy.
-Call `complete` when the game's objective counting says the quest is done. Grant the reward and save the
-claimed record under one storage authority.
-Keep the seed, the pools and the schedule the same on every server, and use one server clock.
-Changing a pool inside a period changes that period's offers for the pool.
-Quests already accepted stay completable and claimable until the reset.
-Keep period numbers rising. A schedule change that lowers them holds records ahead until their stored reset.
-
-#### Invariants
-
-- No operation mutates a configuration, a record or an offer. Returned values are new and frozen.
-- The same seed, pools, schedule and instant give the same offers on every server.
-- Every instant of a period gives the same offers. The next period starts exactly at `resetsAt`.
-- A quest is accepted, completed and claimed at most once per period, in that order.
-- A record never holds more than `maxQuests` quest IDs. Completions in a period never pass `cap`.
-- Every quest of a pool is offered at least once in any two consecutive laps of `ceil(size / count)` periods.
-- No operation erases a record that is ahead of `now` before that record's own reset.
-- Moving `offset` by less than one period never lets one period's quests be claimed twice.
-
-This fragment is from [quest-rotation.luau](../examples/snippets/quest-rotation.luau):
-
-```luau
-local Quest = require("@play/src/core/quest")
-local rotation = Quest.rotation.rules({
-	seed = "season-1",
-	schedule = { length = 604800, offset = 0 },
-	pools = { hunt = { quests = { "hunt-a", "hunt-b", "hunt-c", "hunt-d" }, count = 2 } },
-	maxQuests = 8,
-	cap = 1,
-})
-local now = 700000
-local offers = assert(rotation.offers(now))
-local saved = assert(rotation.roll(rotation.empty(), now)).record
-saved = assert(rotation.accept(saved, offers.pools.hunt[1], now))
-saved = assert(rotation.complete(saved, offers.pools.hunt[1], now))
-saved = assert(rotation.claim(saved, offers.pools.hunt[1], now))
-local _, twice = rotation.claim(saved, offers.pools.hunt[1], now)
-```
-
-The cap, the next roll and a clock that runs behind follow in [quest-rotation.luau](../examples/snippets/quest-rotation.luau):
-
-```luau
-saved = assert(rotation.accept(saved, offers.pools.hunt[2], now))
-local _, capped = rotation.complete(saved, offers.pools.hunt[2], now)
-assert(capped == "cap_reached")
-local rolled = assert(rotation.roll(saved, offers.resetsAt))
-assert(rolled.rolled and rolled.abandoned[1] == offers.pools.hunt[2] and #rolled.lapsed == 0)
-local _, behind = rotation.roll(rolled.record, now)
-assert(behind == "period_ahead" and rolled.record.period == 2)
-```
-
-Run the [rotation specification](../src/core/quest/rotation.verify.luau) with:
-
-```sh
-lute run tools/gate.luau --file src/core/quest/rotation.verify.luau
-```
-
-It exercises the default hash, golden offer lists, determinism, seed and period changes, the no-repeat rule,
-coverage of every pool, small pools and exact halves.
-It also covers the reset boundary, period numbering, calendars and custom picks, the largest period numbers,
-rolling and lapses, an earlier clock, and moved and renumbered schedules.
-Pool changes inside a period, every refusal, the cap, stored-data admission, the quest bound, invalid configuration,
-frozen results and purity have cases too.
 
 ## roblox-animator
 
@@ -4218,6 +3604,7 @@ The game retains authentication, namespaces, native object lifetime and all game
 
 Configuration supplies typed profile-fact and native profile projections, an identity comparison,
 lease-failure reporting, identity/timeline limits, lease/retry/renewal/cleanup cadence and retry reasons.
+`start` raises unless `retrySeconds` is at most `renewSeconds` and `renewSeconds + retrySeconds` is below `leaseSeconds`.
 Reclaim attempts, delays and wait operation belong to the runtime dependencies. Profile ports must
 validate the full game model; the coordinator only checks the projected user/character/version facts.
 Keep profile schemas, identity fields, attribute names, content, labels and telemetry destinations local.
@@ -6823,7 +6210,6 @@ The bootstrap passes no `owner`. The profile store then keeps its own, which can
 This backend has no retry and no request budget. Build it over `store_host.real` to add them.
 After a crash the lock lasts until `leaseSeconds` pass. A player who rejoins sooner gets `session_held`.
 `addCoins` shows a change. Treat it as saved only when `commit` answers `ok = true`.
-Pass `function() return profiles.holdsLock(subjectId) end` as the fence of an [indexed write](#writes-across-keys) for the same player.
 
 ### Runnable example
 
@@ -6832,7 +6218,7 @@ lute run tools/gate.luau --file src/roblox/persistence/store.verify.luau
 ```
 
 The [executable specification](../src/roblox/persistence/store.verify.luau) covers both operations, each fallback reason and the reason bound.
-The [persistence example](examples/persistence.md) runs the port, two profile stores and an indexed write over one memory store.
+The [persistence example](examples/persistence.md) runs the port and two profile stores over one memory store.
 
 ### Invariants
 
@@ -6900,7 +6286,7 @@ local profiles = ProfileStore.create({
 })
 ```
 
-The same [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau) loads, commits, checks the lock and drains:
+The same [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau) loads, commits and drains:
 
 ```luau
 local loaded = Result.unwrap(profiles.load("player-1"))
@@ -6909,7 +6295,6 @@ local paid = profiles.commit("player-1", function(profile: Profile): (Profile?, 
 	return profile, nil
 end)
 assert(loaded.created and paid.ok and paid.outcome == "committed")
-assert(profiles.holdsLock("player-1"))
 assert(profiles.drain()["player-1"].ok)
 ```
 
@@ -6935,7 +6320,6 @@ The adapter keeps one live profile per loaded subject. `Loaded<P>` carries a det
 | `save(subjectId)` | Writes the live profile and renews the lock now. |
 | `release(subjectId)` | Writes the live profile, frees the lock and forgets the subject. A release that fails keeps the subject loaded and is tried again every `retrySeconds`. |
 | `drain()` | Refuses later loads, releases every loaded subject within `drainSeconds` and returns an outcome per subject. A release still unanswered at the deadline reports `drain_held`. It then waits, until the same deadline, for each load in flight to finish, including the write that frees its lock. |
-| `holdsLock(subjectId)` | Whether this server's last confirmed lock on the subject has not expired. It does not yield, so it serves as a fence. |
 | `isLoaded(subjectId)`, `revision(subjectId)` | Whether the subject is loaded, and its last committed revision. |
 | `dispose()` | Cancels renewals and forgets every subject without writing. Locks then last until they expire. |
 
@@ -6956,11 +6340,13 @@ The adapter keeps one live profile per loaded subject. `Loaded<P>` carries a det
 | a store reason, `store_failed` or `load_failed` | The store failed. If the lock write landed and its reply was lost, `load` recognises its own lock by a read and succeeds; if that read fails too, retry on the same server. |
 | `load_failed` with a `detail` | Admitting the loaded profile raised, for example in a supplied `owner` or in `schedule`. `load` writes the lock free again, and `detail` carries the error. |
 
-Lock loss. A write that finds another session's lock, or its own expired lock under a changed revision, reports `lock_lost` with `lost = true`.
+Lock loss. A write that finds another session's lock reports `lock_lost` with `lost = true`.
 A stored value that has become unreadable reports `record_invalid` or `envelope_unsupported` with `lost = true` in the same way.
 The subject is dropped at once, `onLost(subjectId, reason, profile)` runs with the live in-memory profile, and `load` can be called again.
-After a store outage longer than the lease, a write takes the lock back when the stored lock is still this session's and nobody else wrote.
+After a store outage longer than the lease, a write takes the lock back when the stored lock is still this session's.
 A save or release whose reply was lost is confirmed by one read; a save that the record proves is `committed`, and the old value is not restored.
+A commit whose save failed answers `ambiguous`, not `rolled_back`, when another write of the session started before the commit ended, because that write may carry the change.
+A release that landed without its reply ends the session with `ok = true`, without `onLost`, when it is tried again. This holds after another session has loaded the profile, as long as the record still holds the released data or the old lease has not yet lapsed.
 A store may run a transform again after its own write has landed, as a store host does when it retries.
 The second run finds the value the first run wrote and keeps it.
 `load` then answers the `created`, `imported`, `migratedFrom` and `revision` of the first run, and a save, `release` or `drain` reports no `lock_lost` for it.
@@ -6973,7 +6359,6 @@ Lock expiries are whole seconds: the expiry is rounded up.
 Layouts and imports.
 `layout` is a [profile layout](../src/core/persistence/profile-layout.luau): `read(raw)` returns `{ lock, revision, data, ext }` or `nil, reason`, and `write(stored)` returns the value to store.
 A custom layout keeps an existing stored shape: it may add no top-level field, store no revision and write no lock field after release. Old and new servers can then share a record through a rolling release.
-Without a stored revision, a write takes an expired lock back whenever the stored lock is still this session's.
 Every write checks that `read(write(stored))` returns the same lock, data and extension, and refuses `layout_invalid` otherwise.
 `schema.import(subjectId, stored)` runs when the layout answers `record_foreign`, that is, for a value saved without the layout.
 It returns `{ data, lock }` or `nil, reason`. A live `lock` from the old format refuses `session_held`, exactly as a lock in the layout does.

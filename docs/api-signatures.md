@@ -6217,14 +6217,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.match.LeaderboardProjection` = `core.match.leaderboard.Projection<S>`
 - `core.match.PortStore` = `core.match.port.Store`
 - `core.match.PortAPI` = `core.match.port.API`
-- `core.match.LobbyConfig` = `core.match.lobby.Config`
-- `core.match.LobbyCheck` = `core.match.lobby.Check`
-- `core.match.LobbyLaunch` = `core.match.lobby.Launch`
-- `core.match.LobbyState` = `core.match.lobby.State`
-- `core.match.LobbyOutcome` = `core.match.lobby.Outcome`
-- `core.match.LobbyStep` = `core.match.lobby.Step`
-- `core.match.LobbyRefusal` = `core.match.lobby.Refusal`
-- `core.match.LobbyAPI` = `core.match.lobby.API`
 
 ### `core.match.API`
 
@@ -6233,7 +6225,6 @@ export type API = {
 	read inbox: typeof(Inbox),
 	read invitations: typeof(Invitations),
 	read leaderboard: typeof(Leaderboard),
-	read lobby: typeof(Lobby),
 	read pairing: typeof(Pairing),
 	read port: typeof(Port),
 	read rating: typeof(Rating),
@@ -6258,12 +6249,6 @@ invitations = require("./match/invitations")
 
 ```luau
 leaderboard = require("./match/leaderboard")
-```
-
-### `core.match.lobby`
-
-```luau
-lobby = require("./match/lobby")
 ```
 
 ### `core.match.pairing`
@@ -6693,136 +6678,6 @@ page = function page(
 writer = function writer<S>(host: Projection<S>)
 append = function append(index: Index, at: number, user: number, value: number, name: string, image: string)
 prefix = function prefix(index: Index, complete: boolean): { Entry }
-```
-
-## `core.match.lobby`
-
-[Source](../src/core/match/lobby.luau)
-
-### `core.match.lobby.Config`
-
-```luau
-export type Config = {
-	capacity: number,
-	minimum: number,
-	checkSeconds: number,
-	maximumIdLength: number,
-	teams: number?,
-	checkGapSeconds: number?,
-}
-```
-
-### `core.match.lobby.Check`
-
-```luau
-export type Check = { read id: number, read deadline: number, read accepted: { [string]: boolean } }
-```
-
-### `core.match.lobby.Launch`
-
-```luau
-export type Launch = { read checkId: number, read at: number, read roster: { string }, read teams: { { string } }? }
-```
-
-### `core.match.lobby.State`
-
-```luau
-export type State = {
-	read members: { string },
-	read ready: { [string]: boolean },
-	read host: string?,
-	read check: Check?,
-	read launched: Launch?,
-	read sequence: number,
-	read revision: number,
-	read beganAt: number?,
-}
-```
-
-### `core.match.lobby.Outcome`
-
-```luau
-export type Outcome =
-	{ read status: "idle" }
-	| { read status: "waiting", read checkId: number, read deadline: number, read pending: { string } }
-	| { read status: "launched", read launch: Launch }
-	| { read status: "declined", read checkId: number, read memberId: string }
-	| { read status: "expired", read checkId: number, read idle: { string } }
-```
-
-### `core.match.lobby.Step`
-
-```luau
-export type Step = { read state: State, read outcome: Outcome }
-```
-
-### `core.match.lobby.Refusal`
-
-```luau
-export type Refusal =
-	"MEMBER_INVALID"
-	| "ALREADY_MEMBER"
-	| "FULL"
-	| "NOT_MEMBER"
-	| "NOT_HOST"
-	| "BELOW_MINIMUM"
-	| "CHECK_OPEN"
-	| "LAUNCH_PENDING"
-	| "CHECK_COOLDOWN"
-	| "CHECK_STALE"
-	| "CHECK_EXPIRED"
-	| "STATE_INVALID"
-	| "MEMBERS_INVALID"
-	| "CHECK_INVALID"
-	| "LAUNCH_INVALID"
-```
-
-### `core.match.lobby.API`
-
-```luau
-export type API = {
-	read empty: () -> State,
-	read join: (state: State, memberId: string) -> (State?, Refusal?),
-	read leave: (state: State, memberId: string) -> (State?, Refusal?),
-	read setReady: (state: State, memberId: string, ready: boolean) -> (State?, Refusal?),
-	read begin: (state: State, memberId: string, now: number) -> (State?, Refusal?),
-	read respond: (
-		state: State,
-		memberId: string,
-		checkId: number,
-		accept: boolean,
-		now: number
-	) -> (Step?, Refusal?),
-	read settle: (state: State, now: number) -> Step,
-	read clearLaunch: (state: State, checkId: number) -> (State?, Refusal?),
-	read copy: (raw: unknown) -> (State?, Refusal?),
-}
-```
-
-### `core.match.lobby.rules`
-
-```luau
-function Lobby.rules(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-empty = function empty(): State
-join = function join(state: State, memberId: string): (State?, Refusal?)
-leave = function leave(state: State, memberId: string): (State?, Refusal?)
-setReady = function setReady(state: State, memberId: string, ready: boolean): (State?, Refusal?)
-begin = function begin(state: State, memberId: string, now: number): (State?, Refusal?)
-respond = function respond(
-		state: State,
-		memberId: string,
-		checkId: number,
-		accept: boolean,
-		now: number
-	): (Step?, Refusal?)
-settle = function settle(state: State, now: number): Step
-clearLaunch = function clearLaunch(state: State, checkId: number): (State?, Refusal?)
-copy = function copy(raw: unknown): (State?, Refusal?)
 ```
 
 ## `core.match.pairing`
@@ -7255,9 +7110,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.motion.LocomotionGait` = `core.motion.locomotion.Gait`
 - `core.motion.LocomotionConfig` = `core.motion.locomotion.Config`
 - `core.motion.LocomotionSettle` = `core.motion.locomotion.Settle`
-- `core.motion.PoseConfig` = `core.motion.pose.Config`
-- `core.motion.PoseSample` = `core.motion.pose.Sample`
-- `core.motion.PoseCodec` = `core.motion.pose.Codec`
 
 ### `core.motion.API`
 
@@ -7265,7 +7117,6 @@ Types declared in another module, as `alias` = `declaration`:
 export type API = {
 	read action: typeof(Action),
 	read locomotion: typeof(Locomotion),
-	read pose: typeof(Pose),
 }
 ```
 
@@ -7279,12 +7130,6 @@ action = require("./motion/action")
 
 ```luau
 locomotion = require("./motion/locomotion")
-```
-
-### `core.motion.pose`
-
-```luau
-pose = require("./motion/pose")
 ```
 
 ## `core.motion.locomotion`
@@ -7346,72 +7191,6 @@ function settle(config: Config, state: Settle, candidate: string, now: number): 
 
 ```luau
 function step(config: Config, state: Settle, speed: number, now: number): string
-```
-
-## `core.motion.pose`
-
-[Source](../src/core/motion/pose.luau)
-
-### `core.motion.pose.Config`
-
-```luau
-export type Config = { gaits: { string }, actions: { string }, elapsedStep: number, yawBytes: number? }
-```
-
-### `core.motion.pose.Sample`
-
-```luau
-export type Sample = {
-	read gait: string,
-	read action: string?,
-	read elapsed: number,
-	read yaw: number,
-	read seq: number,
-}
-```
-
-### `core.motion.pose.Codec`
-
-```luau
-export type Codec = {
-	read size: number,
-	read encode: (sample: Sample) -> (string?, string?),
-	read decode: (value: unknown) -> (Sample?, string?),
-	read changed: (previous: Sample?, sample: Sample) -> boolean,
-}
-```
-
-### `core.motion.pose.STALE_WINDOW`
-
-```luau
-STALE_WINDOW = 8
-```
-
-### `core.motion.pose.codec`
-
-```luau
-function codec(config: Config): Codec
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-size = size
-encode = function encode(sample: Sample): (string?, string?)
-decode = function decode(value: unknown): (Sample?, string?)
-changed = function changed(previous: Sample?, sample: Sample): boolean
-```
-
-### `core.motion.pose.following`
-
-```luau
-function following(seq: number): number
-```
-
-### `core.motion.pose.newer`
-
-```luau
-function newer(previous: number?, seq: number): boolean
 ```
 
 ## `core.net`
@@ -7887,174 +7666,6 @@ function WorkOrderCore.step(
 ): Result?
 ```
 
-## `core.persistence.indexed-write`
-
-[Source](../src/core/persistence/indexed-write.luau)
-
-Types declared in another module, as `alias` = `declaration`:
-
-- `core.persistence.indexed-write.Store` = `kernel.store.Port`
-
-### `core.persistence.indexed-write.Entry`
-
-```luau
-export type Entry = { read key: string, read value: unknown }
-```
-
-### `core.persistence.indexed-write.Transaction`
-
-```luau
-export type Transaction = {
-	read id: string,
-	read owner: string,
-	read recordKey: string,
-	read found: boolean,
-	read expected: unknown,
-	read desired: unknown,
-	read set: { Entry }?,
-	read clear: { string }?,
-}
-```
-
-### `core.persistence.indexed-write.Fence`
-
-```luau
-export type Fence = () -> boolean
-```
-
-### `core.persistence.indexed-write.Committed`
-
-```luau
-export type Committed = { ok: true, record: unknown, replayed: boolean, repaired: boolean, superseded: boolean }
-```
-
-### `core.persistence.indexed-write.Refused`
-
-```luau
-export type Refused = {
-	ok: false,
-	reason: string,
-	pending: boolean,
-	key: string?,
-	blocker: string?,
-	detail: string?,
-}
-```
-
-### `core.persistence.indexed-write.Outcome`
-
-```luau
-export type Outcome = Committed | Refused
-```
-
-### `core.persistence.indexed-write.Repair`
-
-```luau
-export type Repair = {
-	ok: boolean,
-	repaired: boolean,
-	outcome: string?,
-	reason: string?,
-	pending: boolean,
-	key: string?,
-	blocker: string?,
-}
-```
-
-### `core.persistence.indexed-write.Holder`
-
-```luau
-export type Holder = { read owner: string, read value: unknown }
-```
-
-### `core.persistence.indexed-write.Remove`
-
-```luau
-export type Remove = (key: string) -> Result.Result<unknown>
-```
-
-### `core.persistence.indexed-write.Inspection`
-
-```luau
-export type Inspection = {
-	read kind: string,
-	read version: number,
-	read id: string?,
-	read owner: string?,
-	read recordKey: string?,
-	read keys: { string },
-}
-```
-
-### `core.persistence.indexed-write.Config`
-
-```luau
-export type Config = {
-	read store: Store,
-	read intents: Store?,
-	read intentKey: (recordKey: string) -> string,
-	read maxIndexes: number,
-	read maxIdBytes: number,
-	read maxKeyBytes: number?,
-	read maxHistory: number,
-	read limits: Codec.Limits?,
-	read unfenced: boolean?,
-	read applied: ((record: unknown, id: string) -> boolean)?,
-	read remove: Remove?,
-}
-```
-
-### `core.persistence.indexed-write.API`
-
-```luau
-export type API = {
-	read commit: (transaction: Transaction, fence: Fence?) -> Outcome,
-	read repair: (recordKey: string, fence: Fence?) -> Repair,
-	read lookup: (indexKey: string) -> Result.Result<Holder?>,
-	read pending: (recordKey: string) -> Result.Result<string?>,
-	read record: (recordKey: string) -> Result.Result<unknown>,
-	read erase: (recordKey: string, indexKeys: { string }, fence: Fence?) -> Result.Result<{ string }>,
-}
-```
-
-### `core.persistence.indexed-write.configure`
-
-```luau
-function configure(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-commit = function commit(transaction: Transaction, supplied: Fence?): Outcome
-repair = function repair(recordKey: string, fence: Fence?): Repair
-lookup = function lookup(indexKey: string): Result.Result<Holder?>
-pending = function pending(recordKey: string): Result.Result<string?>
-record = function recordOf(recordKey: string): Result.Result<unknown>
-erase = function erase(recordKey: string, indexKeys: { string }, supplied: Fence?): Result.Result<{ string }>
-```
-
-### `core.persistence.indexed-write.deleted`
-
-```luau
-function deleted(value: unknown): boolean
-```
-
-### `core.persistence.indexed-write.inspect`
-
-```luau
-function inspect(value: unknown): Inspection?
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-kind = DELETED_KIND
-version = version
-id = text(row.id)
-keys = table.freeze(keys)
-```
-
 ## `core.persistence`
 
 [Source](../src/core/persistence/init.luau)
@@ -8089,19 +7700,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.persistence.RecordStoreAPI` = `core.persistence.record-store.API<R>`
 - `core.persistence.RecordStoreStore` = `core.persistence.record-store.Store`
 - `core.persistence.RecordStoreStoreOutcome` = `core.persistence.record-store.StoreOutcome`
-- `core.persistence.IndexedWriteStore` = `core.persistence.indexed-write.Store`
-- `core.persistence.IndexedWriteEntry` = `core.persistence.indexed-write.Entry`
-- `core.persistence.IndexedWriteTransaction` = `core.persistence.indexed-write.Transaction`
-- `core.persistence.IndexedWriteFence` = `core.persistence.indexed-write.Fence`
-- `core.persistence.IndexedWriteCommitted` = `core.persistence.indexed-write.Committed`
-- `core.persistence.IndexedWriteRefused` = `core.persistence.indexed-write.Refused`
-- `core.persistence.IndexedWriteOutcome` = `core.persistence.indexed-write.Outcome`
-- `core.persistence.IndexedWriteRepair` = `core.persistence.indexed-write.Repair`
-- `core.persistence.IndexedWriteHolder` = `core.persistence.indexed-write.Holder`
-- `core.persistence.IndexedWriteConfig` = `core.persistence.indexed-write.Config`
-- `core.persistence.IndexedWriteAPI` = `core.persistence.indexed-write.API`
-- `core.persistence.IndexedWriteRemove` = `core.persistence.indexed-write.Remove`
-- `core.persistence.IndexedWriteInspection` = `core.persistence.indexed-write.Inspection`
 - `core.persistence.ProfileLayoutStored` = `core.persistence.profile-layout.Stored`
 - `core.persistence.ProfileLayoutLayout` = `core.persistence.profile-layout.Layout`
 - `core.persistence.ProfileLayoutInspection` = `core.persistence.profile-layout.Inspection`
@@ -8117,15 +7715,8 @@ export type API = {
 	read session_lock: typeof(SessionLock),
 	read store_host: typeof(StoreHost),
 	read record_store: typeof(RecordStore),
-	read indexed_write: typeof(IndexedWrite),
 	read profile_layout: typeof(ProfileLayout),
 }
-```
-
-### `core.persistence.indexed_write`
-
-```luau
-indexed_write = require("./persistence/indexed-write")
 ```
 
 ### `core.persistence.profile_layout`
@@ -8192,8 +7783,6 @@ export type Inspection = { read kind: string, read version: number }
 
 ```luau
 export type API = {
-	read KIND: string,
-	read FORMAT: number,
 	read REFUSALS: { [string]: boolean },
 	read envelope: Layout,
 	read inspect: typeof(inspect),
@@ -8203,18 +7792,6 @@ export type API = {
 	read fresh: typeof(fresh),
 	read held: typeof(held),
 }
-```
-
-### `core.persistence.profile-layout.FORMAT`
-
-```luau
-FORMAT = 1
-```
-
-### `core.persistence.profile-layout.KIND`
-
-```luau
-KIND = "play.profile"
 ```
 
 ### `core.persistence.profile-layout.REFUSALS`
@@ -11547,20 +11124,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.quest.LifecycleQuest` = `core.quest.lifecycle.Quest`
 - `core.quest.LifecycleProblem` = `core.quest.lifecycle.Problem`
 - `core.quest.LifecycleConfig` = `core.quest.lifecycle.Config`
-- `core.quest.LockoutCalendar` = `core.quest.lockout.Calendar`
-- `core.quest.LockoutSchedule` = `core.quest.lockout.Schedule`
-- `core.quest.LockoutActivity` = `core.quest.lockout.Activity`
-- `core.quest.LockoutConfig` = `core.quest.lockout.Config`
-- `core.quest.LockoutEntry` = `core.quest.lockout.Entry`
-- `core.quest.LockoutRecord` = `core.quest.lockout.Record`
-- `core.quest.LockoutScope` = `core.quest.lockout.Scope`
-- `core.quest.LockoutWindow` = `core.quest.lockout.Window`
-- `core.quest.LockoutStatus` = `core.quest.lockout.Status`
-- `core.quest.LockoutSubject` = `core.quest.lockout.Subject`
-- `core.quest.LockoutRequest` = `core.quest.lockout.Request`
-- `core.quest.LockoutAdmitted` = `core.quest.lockout.Admitted`
-- `core.quest.LockoutRefused` = `core.quest.lockout.Refused`
-- `core.quest.LockoutAdmission` = `core.quest.lockout.Admission`
 - `core.quest.MarkersQuestStatus` = `core.quest.markers.QuestStatus`
 - `core.quest.MarkersMarkerState` = `core.quest.markers.MarkerState`
 - `core.quest.MarkersQuestEntry` = `core.quest.markers.QuestEntry`
@@ -11590,16 +11153,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.quest.ProgressContentView` = `core.quest.progress.ContentView<Q>`
 - `core.quest.ProgressConfig` = `core.quest.progress.Config<C, A, Q, O>`
 - `core.quest.ProgressAPI` = `core.quest.progress.API<C, A, Q, O>`
-- `core.quest.RotationCalendar` = `core.quest.rotation.Calendar`
-- `core.quest.RotationSchedule` = `core.quest.rotation.Schedule`
-- `core.quest.RotationWindow` = `core.quest.rotation.Window`
-- `core.quest.RotationPick` = `core.quest.rotation.Pick`
-- `core.quest.RotationIndex` = `core.quest.rotation.Index`
-- `core.quest.RotationPool` = `core.quest.rotation.Pool`
-- `core.quest.RotationConfig` = `core.quest.rotation.Config`
-- `core.quest.RotationOffers` = `core.quest.rotation.Offers`
-- `core.quest.RotationRecord` = `core.quest.rotation.Record`
-- `core.quest.RotationRoll` = `core.quest.rotation.Roll`
 - `core.quest.RunPackage` = `core.quest.run.Package`
 - `core.quest.RunRunStatus` = `core.quest.run.RunStatus`
 - `core.quest.RunMember` = `core.quest.run.Member`
@@ -11635,11 +11188,9 @@ export type API = {
 	read index: typeof(Index),
 	read journal: typeof(Journal),
 	read lifecycle: typeof(Lifecycle),
-	read lockout: typeof(Lockout),
 	read markers: typeof(Markers),
 	read objectives: typeof(Objectives),
 	read progress: typeof(Progress),
-	read rotation: typeof(Rotation),
 	read run: typeof(Run),
 }
 ```
@@ -11674,12 +11225,6 @@ journal = require("./quest/journal")
 lifecycle = require("./quest/lifecycle")
 ```
 
-### `core.quest.lockout`
-
-```luau
-lockout = require("./quest/lockout")
-```
-
 ### `core.quest.markers`
 
 ```luau
@@ -11696,12 +11241,6 @@ objectives = require("./quest/objectives")
 
 ```luau
 progress = require("./quest/progress")
-```
-
-### `core.quest.rotation`
-
-```luau
-rotation = require("./quest/rotation")
 ```
 
 ### `core.quest.run`
@@ -11851,168 +11390,6 @@ projectObjective = function projectObjective(value: unknown): Objective?
 validateObjective = function validateObjective(value: unknown): { Problem }
 bindingForObjective = function bindingForObjective(questId: string, value: unknown): Binding?
 catalog = catalog
-```
-
-## `core.quest.lockout`
-
-[Source](../src/core/quest/lockout.luau)
-
-### `core.quest.lockout.Calendar`
-
-```luau
-export type Calendar = (now: number) -> (number, number)
-```
-
-### `core.quest.lockout.Schedule`
-
-```luau
-export type Schedule = { length: number?, offset: number?, calendar: Calendar? }
-```
-
-### `core.quest.lockout.Activity`
-
-```luau
-export type Activity = { schedule: Schedule?, scheduleId: string?, limit: number, partyLimit: number? }
-```
-
-### `core.quest.lockout.Config`
-
-```luau
-export type Config = {
-	activities: { [string]: Activity },
-	schedules: { [string]: Schedule }?,
-	maxEntries: number,
-	maxRuns: number,
-}
-```
-
-### `core.quest.lockout.Entry`
-
-```luau
-export type Entry = { periodStart: number, resetsAt: number, runIds: { string } }
-```
-
-### `core.quest.lockout.Record`
-
-```luau
-export type Record = { entries: { [string]: Entry } }
-```
-
-### `core.quest.lockout.Scope`
-
-```luau
-export type Scope = "character" | "party"
-```
-
-### `core.quest.lockout.Window`
-
-```luau
-export type Window = { periodStart: number, resetsAt: number }
-```
-
-### `core.quest.lockout.Status`
-
-```luau
-export type Status = {
-	used: number,
-	limit: number,
-	remaining: number,
-	periodStart: number,
-	resetsAt: number,
-	saved: boolean,
-}
-```
-
-### `core.quest.lockout.Subject`
-
-```luau
-export type Subject = { id: string, record: Record }
-```
-
-### `core.quest.lockout.Request`
-
-```luau
-export type Request = {
-	activityId: string,
-	runId: string,
-	now: number,
-	roster: { string },
-	members: { [string]: Record },
-	party: Subject?,
-}
-```
-
-### `core.quest.lockout.Admitted`
-
-```luau
-export type Admitted = {
-	ok: true,
-	periodStart: number,
-	resetsAt: number,
-	spends: { string },
-	partySpends: boolean,
-}
-```
-
-### `core.quest.lockout.Refused`
-
-```luau
-export type Refused = { ok: false, reason: string, subjectId: string?, resetsAt: number? }
-```
-
-### `core.quest.lockout.Admission`
-
-```luau
-export type Admission = Admitted | Refused
-```
-
-### `core.quest.lockout.empty`
-
-```luau
-function Lockout.empty(): Record
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-entries = {}
-```
-
-### `core.quest.lockout.rules`
-
-```luau
-function Lockout.rules(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-empty = Lockout.empty
-copy = function copy(raw: unknown): (Record?, string?)
-prune = function prune(record: Record, now: number): Record
-window = function windowOf(activityId: string, now: number): (Window?, string?)
-status = function status(
-		record: Record,
-		activityId: string,
-		runId: string?,
-		now: number,
-		scope: Scope?
-	): (Status?, string?)
-admit = function admit(request: Request): Admission
-commit = function commit(
-		record: Record,
-		activityId: string,
-		runId: string,
-		now: number,
-		scope: Scope?
-	): (Record?, string?)
-release = function release(record: Record, activityId: string, runId: string, now: number): (Record?, string?)
-```
-
-### `core.quest.lockout.window`
-
-```luau
-function Lockout.window(schedule: Schedule, now: number): (Window?, string?)
 ```
 
 ## `core.quest.markers`
@@ -12426,116 +11803,6 @@ canAcceptQuest = function Quest.canAcceptQuest(content: C?, actor: A?, quest: Q?
 completedPrefix = function Quest.completedPrefix(quest: Q, progress: QuestProgress): number
 reconcileOrdered = function Quest.reconcileOrdered(content: C?, actor: A)
 claimableObjective = function Quest.claimableObjective(content: C?, quest: Q, progress: QuestProgress, objectiveId: string?): O?
-```
-
-## `core.quest.rotation`
-
-[Source](../src/core/quest/rotation.luau)
-
-Types declared in another module, as `alias` = `declaration`:
-
-- `core.quest.rotation.Calendar` = `core.quest.lockout.Calendar`
-- `core.quest.rotation.Schedule` = `core.quest.lockout.Schedule`
-- `core.quest.rotation.Window` = `core.quest.lockout.Window`
-
-### `core.quest.rotation.Pick`
-
-```luau
-export type Pick = (seed: string, poolId: string, lap: number, slot: number) -> number
-```
-
-### `core.quest.rotation.Index`
-
-```luau
-export type Index = (periodStart: number) -> number
-```
-
-### `core.quest.rotation.Pool`
-
-```luau
-export type Pool = { quests: { string }, count: number }
-```
-
-### `core.quest.rotation.Config`
-
-```luau
-export type Config = {
-	seed: string,
-	schedule: Schedule,
-	pools: { [string]: Pool },
-	maxQuests: number,
-	cap: number?,
-	index: Index?,
-	pick: Pick?,
-}
-```
-
-### `core.quest.rotation.Offers`
-
-```luau
-export type Offers = {
-	period: number,
-	periodStart: number,
-	resetsAt: number,
-	pools: { [string]: { string } },
-	quests: { string },
-}
-```
-
-### `core.quest.rotation.Record`
-
-```luau
-export type Record = {
-	period: number?,
-	resetsAt: number?,
-	accepted: { string },
-	completed: { string },
-	claimed: { string },
-}
-```
-
-### `core.quest.rotation.Roll`
-
-```luau
-export type Roll = {
-	record: Record,
-	rolled: boolean,
-	lapsed: { string },
-	abandoned: { string },
-	period: number,
-	periodStart: number,
-	resetsAt: number,
-}
-```
-
-### `core.quest.rotation.empty`
-
-```luau
-function Rotation.empty(): Record
-```
-
-### `core.quest.rotation.pick`
-
-```luau
-function Rotation.pick(seed: string, poolId: string, lap: number, slot: number): number
-```
-
-### `core.quest.rotation.rules`
-
-```luau
-function Rotation.rules(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-empty = Rotation.empty
-copy = function copy(raw: unknown): (Record?, string?)
-offers = function offers(now: number): (Offers?, string?)
-roll = function roll(record: Record, now: number): (Roll?, string?)
-accept = function accept(record: Record, questId: string, now: number): (Record?, string?)
-complete = function complete(record: Record, questId: string, now: number): (Record?, string?)
-claim = function claim(record: Record, questId: string, now: number): (Record?, string?)
 ```
 
 ## `core.quest.run`
@@ -20725,7 +19992,6 @@ save = function save(subjectId: string): Outcome
 release = function release(subjectId: string): Outcome
 drain = function drain(): { [string]: Outcome }
 isLoaded = function isLoaded(subjectId: string): boolean
-holdsLock = function holdsLock(subjectId: string): boolean
 revision = function revisionOf(subjectId: string): number?
 dispose = function dispose()
 ```

@@ -1,6 +1,5 @@
 --!strict
 
-local IndexedWrite = require("./persistence/indexed-write")
 local ProfileLayout = require("./persistence/profile-layout")
 local ProfileSession = require("./persistence/profile-session")
 local RecordStore = require("./persistence/record-store")
@@ -35,20 +34,6 @@ export type RecordStoreConfig<R> = RecordStore.Config<R>
 export type RecordStoreAPI<R> = RecordStore.API<R>
 export type RecordStoreStore = RecordStore.Store
 export type RecordStoreStoreOutcome = RecordStore.StoreOutcome
-
-export type IndexedWriteStore = IndexedWrite.Store
-export type IndexedWriteEntry = IndexedWrite.Entry
-export type IndexedWriteTransaction = IndexedWrite.Transaction
-export type IndexedWriteFence = IndexedWrite.Fence
-export type IndexedWriteCommitted = IndexedWrite.Committed
-export type IndexedWriteRefused = IndexedWrite.Refused
-export type IndexedWriteOutcome = IndexedWrite.Outcome
-export type IndexedWriteRepair = IndexedWrite.Repair
-export type IndexedWriteHolder = IndexedWrite.Holder
-export type IndexedWriteConfig = IndexedWrite.Config
-export type IndexedWriteAPI = IndexedWrite.API
-export type IndexedWriteRemove = IndexedWrite.Remove
-export type IndexedWriteInspection = IndexedWrite.Inspection
 export type ProfileLayoutStored = ProfileLayout.Stored
 export type ProfileLayoutLayout = ProfileLayout.Layout
 export type ProfileLayoutInspection = ProfileLayout.Inspection
@@ -61,7 +46,6 @@ export type API = {
 	read session_lock: typeof(SessionLock),
 	read store_host: typeof(StoreHost),
 	read record_store: typeof(RecordStore),
-	read indexed_write: typeof(IndexedWrite),
 	read profile_layout: typeof(ProfileLayout),
 }
 
@@ -70,7 +54,6 @@ local api: API = {
 	session_lock = SessionLock,
 	store_host = StoreHost,
 	record_store = RecordStore,
-	indexed_write = IndexedWrite,
 	profile_layout = ProfileLayout,
 }
 

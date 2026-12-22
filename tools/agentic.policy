@@ -13,7 +13,6 @@ doc docs/spine.md
 doc docs/examples/mmorpg.md
 doc docs/examples/rts.md
 doc docs/examples/turns.md
-doc docs/examples/casual-lobby.md
 doc docs/examples/client-presentation.md
 doc docs/examples/dungeon-run.md
 doc docs/examples/persistence.md
@@ -28,7 +27,6 @@ target docs/spine.md
 target docs/examples/mmorpg.md
 target docs/examples/rts.md
 target docs/examples/turns.md
-target docs/examples/casual-lobby.md
 target docs/examples/client-presentation.md
 target docs/examples/dungeon-run.md
 target docs/examples/persistence.md

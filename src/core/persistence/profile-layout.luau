@@ -160,8 +160,6 @@ local function held(record: Stored, now: number): boolean
 end
 
 export type API = {
-	read KIND: string,
-	read FORMAT: number,
 	read REFUSALS: { [string]: boolean },
 	read envelope: Layout,
 	read inspect: typeof(inspect),
@@ -172,8 +170,6 @@ export type API = {
 	read held: typeof(held),
 }
 local api: API = {
-	KIND = KIND,
-	FORMAT = FORMAT,
 	REFUSALS = REFUSALS,
 	envelope = envelope,
 	inspect = inspect,
