@@ -1,10 +1,12 @@
 --!strict
 
 export type Point = { x: number, y: number, z: number }
+export type Position = () -> Point?
+export type Reach = { read position: Position, read range: number }
 export type Actor = { position: Point, look: Point }
 export type Prompt = {
 	id: string,
-	position: () -> Point?,
+	position: Position,
 	range: number,
 	label: string,
 	onTrigger: (string) -> (),
@@ -39,19 +41,32 @@ local function distanceBetween(a: Point, b: Point): number
 	return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
+local function measure(actor: Point, reach: Reach, tolerance: number): (number?, Point?)
+	local range = reach.range
+	if not (finite(range) and finite(tolerance) and range >= 0 and tolerance >= 0) then
+		return nil, nil
+	end
+	local at = reach.position()
+	if at == nil then
+		return nil, nil
+	end
+	local distance = distanceBetween(actor, at)
+	if not (distance <= range + tolerance) then
+		return nil, nil
+	end
+	return distance, at
+end
+
 local Prompts = {}
 
-function Prompts.reach(actor: Point, prompt: { position: Point, range: number }, tolerance: number): boolean
-	local distance = distanceBetween(actor, prompt.position)
-	return finite(distance)
-		and finite(prompt.range)
-		and finite(tolerance)
-		and prompt.range >= 0
-		and tolerance >= 0
-		and distance <= prompt.range + tolerance
+function Prompts.reach(actor: Point, prompt: Reach, tolerance: number): boolean
+	return measure(actor, prompt, tolerance) ~= nil
 end
 
 function Prompts.facing(actor: Actor, target: Point, maxAngle: number): boolean
+	if not (maxAngle >= 0) then
+		return false
+	end
 	local dx, dy, dz = target.x - actor.position.x, target.y - actor.position.y, target.z - actor.position.z
 	local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
 	if distance <= EPSILON then
@@ -63,7 +78,7 @@ function Prompts.facing(actor: Actor, target: Point, maxAngle: number): boolean
 		return false
 	end
 	local cosine = (dx * look.x + dy * look.y + dz * look.z) / (distance * length)
-	return cosine >= math.cos(maxAngle) - EPSILON
+	return cosine >= math.cos(math.min(maxAngle, math.pi)) - EPSILON
 end
 
 function Prompts.create(config: Config)
@@ -112,22 +127,25 @@ function Prompts.create(config: Config)
 		prompt.onTrigger(prompt.id)
 	end
 
+	local function admit(actor: Actor, prompt: Prompt): (number?, string?)
+		if prompt.enabled ~= nil and not prompt.enabled() then
+			return nil, "prompt_disabled"
+		end
+		local distance, at = measure(actor.position, prompt, 0)
+		if distance == nil or at == nil then
+			return nil, "out_of_range"
+		end
+		if prompt.facing ~= nil and not Prompts.facing(actor, at, prompt.facing) then
+			return nil, "not_facing"
+		end
+		return distance, nil
+	end
+
 	local function candidates(actor: Actor): { [string]: Candidate }
 		local found: { [string]: Candidate } = {}
 		for id, prompt in prompts do
-			if prompt.enabled ~= nil and not prompt.enabled() then
-				continue
-			end
-			local position = prompt.position()
-			if position == nil then
-				continue
-			end
-			local distance = distanceBetween(actor.position, position)
-			if
-				finite(distance)
-				and distance <= prompt.range
-				and (prompt.facing == nil or Prompts.facing(actor, position, prompt.facing))
-			then
+			local distance = admit(actor, prompt)
+			if distance ~= nil then
 				found[id] = { prompt = prompt, priority = prompt.priority or 0, distance = distance }
 			end
 		end
@@ -186,6 +204,14 @@ function Prompts.create(config: Config)
 		if prompt == nil then
 			return nil, "no_winner"
 		end
+		local actor = host.actor()
+		if actor == nil then
+			return nil, "no_actor"
+		end
+		local distance, reason = admit(actor, prompt)
+		if distance == nil then
+			return nil, reason
+		end
 		pressed = true
 		local seconds = prompt.holdSeconds
 		if seconds ~= nil and seconds > 0 then
@@ -209,7 +235,7 @@ function Prompts.create(config: Config)
 		assert(type(prompt.id) == "string" and prompt.id ~= "", "prompt_id_invalid")
 		assert(prompts[prompt.id] == nil, "prompt_duplicate")
 		assert(finite(prompt.range) and prompt.range > 0, "prompt_range_invalid")
-		assert(prompt.facing == nil or (finite(prompt.facing) and prompt.facing >= 0), "prompt_facing_invalid")
+		assert(prompt.facing == nil or (prompt.facing >= 0 and prompt.facing <= math.pi), "prompt_facing_invalid")
 		assert(prompt.priority == nil or finite(prompt.priority), "prompt_priority_invalid")
 		assert(
 			prompt.holdSeconds == nil or (finite(prompt.holdSeconds) and prompt.holdSeconds >= 0),

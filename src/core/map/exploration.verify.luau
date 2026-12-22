@@ -87,6 +87,30 @@ return function(suite: Verify.Harness)
 			})
 			expect(invalid.catalog.normalize(markers())):toBeNil()
 		end)
+		it(
+			"returns its own copy of the state when nothing new is found and the caller's table only with a refusal",
+			function()
+				local before: Exploration.ExploredState = { one = { near = true, edge = true } }
+				local observed = { zoneId = "one", position = { x = 0, z = 0 } }
+				local result = System.reveal.transition(before, observed, pois())
+				expect(result.ok):toBe(true)
+				expect(result.reason):toBeNil()
+				expect(result.discoveries):toEqual({})
+				expect(result.state):toEqual(before)
+				expect(result.state ~= before):toBe(true)
+				expect(result.state.one ~= before.one):toBe(true)
+				result.state.one.added = true
+				result.state.two = { away = true }
+				expect(before):toEqual({ one = { near = true, edge = true } })
+				local found = System.reveal.transition({}, observed, pois())
+				expect(found.state):toEqual(before)
+				local unknown: Exploration.ExploredState = { one = { missing = true } }
+				local refused = System.reveal.transition(unknown, observed, pois())
+				expect(refused.ok):toBe(false)
+				expect(refused.state):toBe(unknown)
+				expect(refused.discoveries):toEqual({})
+			end
+		)
 		it("preserves the prior state and reason when observation distance overflows", function()
 			local before: Exploration.ExploredState = {}
 			local result =

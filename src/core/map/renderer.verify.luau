@@ -164,6 +164,7 @@ return function(suite: Verify.Harness)
 			expect(result.updateState):toEqual(prior)
 			expect(result.updateState == prior):toBe(false)
 			expect(probe.normalized):toBe(0)
+			expect(#probe.updated):toBe(0)
 		end)
 
 		it("refuses a disabled surface whose prior state cannot be copied", function()
@@ -190,12 +191,69 @@ return function(suite: Verify.Harness)
 			expect(#probe.updated):toBe(0)
 		end)
 
-		it("refuses when the update policy declines, even for a disabled surface", function()
+		it("refuses when the update policy declines for an enabled surface", function()
 			local enabled, probe = harness({ surface = surface(true), update = nil, catalog = true })
 			expect(enabled.compose(input())):toBeNil()
+			expect(#probe.updated):toBe(1)
 			expect(probe.normalized):toBe(0)
-			local disabled = harness({ surface = surface(false), update = nil, catalog = true })
-			expect(disabled.compose(input())):toBeNil()
+		end)
+
+		it("never asks a disabled surface for a valid sample, catalog or zone", function()
+			local disabled, probe = harness({ surface = surface(false), update = nil, catalog = false })
+			local prior = { lastSampleAtSeconds = 4, lastPanAtSeconds = 3, markerRevision = 2 }
+			local absent = input()
+			absent.sample = nil
+			local unused: { Fields } = {
+				input(),
+				absent,
+				with("sample", 1),
+				with("sample", { atSeconds = math.nan }),
+				with("markerRows", "rows"),
+				with("zoneId", 7),
+				with("imageScale", "wide"),
+			}
+			for _, fields in unused do
+				fields.previousUpdateState = prior
+				local result = assert(disabled.compose(fields))
+				expect(result.surface):toEqual(surface(false))
+				expect(result.updateState):toEqual(prior)
+				expect(result.viewportUpdate):toBeNil()
+			end
+			expect(#probe.updated):toBe(0)
+			expect(probe.normalized):toBe(0)
+			expect(#probe.resolved):toBe(#unused)
+		end)
+
+		it("holds the update state still while disabled, so the first enabled sample is due again", function()
+			local enabled = true
+			local update = Updates.new(4)
+			local core = Renderer.new({
+				normalize = function(_value: unknown): Exploration.CatalogValue<Kind>?
+					return { records = records(), byZone = {} }
+				end,
+				resolve = function(_preferred: unknown, _explicit: unknown): Renderer.Surface?
+					return surface(enabled)
+				end,
+				update = update.transition,
+			})
+			local shown = assert(core.compose(input()))
+			expect(shown.updateState):toEqual({ lastSampleAtSeconds = 1, lastPanAtSeconds = 1, markerRevision = 0 })
+			enabled = false
+			local hidden = with("previousUpdateState", shown.updateState)
+			hidden.sample = { atSeconds = 0.5, player = { u = 0.5, v = 0.5 }, markerRevision = 0 }
+			local held = assert(core.compose(hidden))
+			expect(held.viewportUpdate):toBeNil()
+			expect(held.updateState):toEqual(shown.updateState)
+			expect(held.updateState == shown.updateState):toBe(false)
+			hidden.sample = { atSeconds = 9, player = { u = 0.5, v = 0.5 }, markerRevision = 5 }
+			expect(assert(core.compose(hidden)).updateState):toEqual(shown.updateState)
+			enabled = true
+			hidden.sample = { atSeconds = 0.5, player = { u = 0.5, v = 0.5 }, markerRevision = 0 }
+			expect(core.compose(hidden)):toBeNil()
+			hidden.sample = { atSeconds = 9, player = { u = 0.5, v = 0.5 }, markerRevision = 5 }
+			local back = assert(core.compose(hidden))
+			expect(back.viewportUpdate ~= nil):toBe(true)
+			expect(back.updateState):toEqual({ lastSampleAtSeconds = 9, lastPanAtSeconds = 9, markerRevision = 5 })
 		end)
 
 		it("refuses when the catalog, the sample or the viewport cannot be produced", function()

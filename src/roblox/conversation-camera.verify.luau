@@ -38,6 +38,25 @@ local function rig()
 	return { core = core, steps = steps, springs = springs, tuning = settings }
 end
 
+local function dynamics()
+	return Camera.create({
+		MIN_ZOOM = 4,
+		MAX_ZOOM = 30,
+		CLASSIC_MIN_ZOOM = 0.5,
+		CLASSIC_MAX_ZOOM = 60,
+		SHOULDER_RIGHT = 2,
+		SHOULDER_UP = 1,
+		BASE_FOV = 70,
+		MAX_FOV_WIDEN = 8,
+		SPRINT_SPEED_RATIO = 1.4,
+		STRUCTURE_ALPHA = 0.5,
+		OBSTRUCTION_OMEGA = 12,
+		OBSTRUCTION_PADDING = 0.5,
+		SPRINT_LEAD = 0.1,
+		SPRINT_SPAN = 0.4,
+	})
+end
+
 local function lock<T>(value: T & {}): T
 	table.freeze(value)
 	return value
@@ -96,6 +115,17 @@ return function(suite: Verify.Harness)
 			state = scene.core.step(state, nil, true, false, 1, true)
 			expect(state.released):toBe(false)
 			expect(scene.steps[#scene.steps].target):toBe(0)
+		end)
+		it("takes the frozen camera dynamics directly as its spring operations", function()
+			local camera = dynamics()
+			expect(table.isfrozen(camera)):toBe(true)
+			local core = Conversation.create(camera, tuning())
+			local rest = core.new()
+			expect(rest):toEqual({ key = nil, released = false, blend = camera.newSpring(0) })
+			local eased = core.step(rest, "speaker", true, false, 0.25)
+			expect(eased.blend):toEqual(camera.springStep(camera.newSpring(0), 1, 7, 0.25))
+			expect(eased.blend.position > 0 and eased.blend.position < 1):toBe(true)
+			expect(core.step(eased, "speaker", true, true, 0.25).blend):toEqual({ position = 0, velocity = 0 })
 		end)
 		it("returns a new state and leaves the borrowed one unchanged", function()
 			local scene = rig()

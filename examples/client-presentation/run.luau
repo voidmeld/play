@@ -155,6 +155,7 @@ local locomotion: Motion.LocomotionConfig = {
 	settle = 0.15,
 }
 local calls: { string } = {}
+local scrubbed: { string } = {}
 local animator = Animator.create({
 	host = {
 		load = function(clip: string): string?
@@ -167,14 +168,22 @@ local animator = Animator.create({
 		stop = function(track: string, _fade: number)
 			table.insert(calls, "stop " .. track)
 		end,
-		setSpeed = function(_track: string, _speed: number) end,
-		setTime = function(_track: string, _seconds: number) end,
+		setSpeed = function(_track: string, speed: number)
+			table.insert(scrubbed, `speed {speed}`)
+		end,
+		setTime = function(_track: string, seconds: number)
+			table.insert(scrubbed, `time {seconds}`)
+		end,
 		length = function(_track: string): number
 			return 1
+		end,
+		playing = function(_track: string): boolean
+			return true
 		end,
 		destroy = function(track: string)
 			table.insert(calls, "destroy " .. track)
 		end,
+		clock = os.clock,
 	},
 	gaits = { idle = "clip-idle", walk = "clip-walk", run = "clip-run" },
 	actions = { swing = "clip-swing" },
@@ -191,6 +200,22 @@ assert(
 	table.concat(calls, ", ")
 		== "load clip-idle, play clip-idle, load clip-walk, stop clip-idle, play clip-walk, load clip-run, stop clip-walk, play clip-run"
 )
+
+local swing: Motion.ActionTiming = { anticipation = 0.25, contact = 0.125, recovery = 0.5 }
+local swingMarks: Motion.ActionMarks = { contact = 0.5, recovery = 0.75, ending = 1 }
+local phases: { string } = {}
+for _, frame in { { 0 }, { 0.25 }, { 0.5 }, { 0.75 }, { 0.8125, 0.0625 }, { 1, 0.25 }, { 1.375, 0.625 } } do
+	local elapsed, confirmed = frame[1], frame[2]
+	local phase = Motion.action.phase(swing, elapsed, confirmed)
+	local at, speed = Motion.action.position(swing, elapsed, swingMarks, confirmed)
+	animator.action("swing", phase, at, speed)
+	table.insert(phases, phase)
+end
+assert(table.concat(phases, " ") == "anticipation hold hold hold contact recovery done")
+assert(
+	table.concat(scrubbed, ", ") == "speed 2, time 0, speed 0, time 0.5, speed 2, time 0.625, speed 0.5, time 0.8125"
+)
+assert(calls[#calls] == "stop clip-swing" and animator.locomotion("run"))
 
 local codec = Motion.pose.codec({ gaits = { "idle", "walk", "run" }, actions = { "swing" }, elapsedStep = 0.02 })
 local sent: Motion.PoseSample = { gait = shown[#shown], elapsed = 0, yaw = math.rad(90), seq = 255 }
@@ -224,7 +249,11 @@ local remote = Animator.create({
 		length = function(_track: string): number
 			return 1
 		end,
+		playing = function(_track: string): boolean
+			return true
+		end,
 		destroy = function(_track: string) end,
+		clock = os.clock,
 	},
 	gaits = { idle = "clip-idle", walk = "clip-walk", run = "clip-run" },
 	actions = { swing = "clip-swing" },
@@ -233,4 +262,6 @@ assert(remote.locomotion(following.gait) and calls[#calls] == "remote play clip-
 remote.dispose()
 animator.dispose()
 assert(animator.loaded() == 0 and not animator.locomotion("idle"))
-print("Client presentation: input contexts, bindings, camera fit, name plates, gait animation and pose sync passed")
+print(
+	"Client presentation: input contexts, bindings, camera fit, name plates, gait and held action animation and pose sync passed"
+)

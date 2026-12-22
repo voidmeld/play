@@ -23,8 +23,8 @@ local Module = {}
 
 function Module.create(
 	Action: {
-		newSpring: (number) -> Dynamics.Spring,
-		springStep: (Dynamics.Spring, number, number, number) -> Dynamics.Spring,
+		read newSpring: (number) -> Dynamics.Spring,
+		read springStep: (Dynamics.Spring, number, number, number) -> Dynamics.Spring,
 	},
 	tuning: Tuning
 )

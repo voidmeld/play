@@ -279,7 +279,7 @@ function Exploration.new<K>(config: { read readKind: (unknown) -> K?, read revea
 			end
 		end
 		if #discoveries == 0 then
-			return { ok = true, state = previous, discoveries = {} }
+			return { ok = true, state = state, discoveries = {} }
 		end
 		if zone == nil then
 			zone = {}

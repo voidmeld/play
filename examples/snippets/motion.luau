@@ -30,3 +30,11 @@ assert(Motion.action.phase(swing, 0.1, nil, true) == "recovery")
 assert(Motion.action.phase(swing, 0.3, nil, true) == "done")
 local ending = Motion.action.position(swing, 5, marks)
 assert(ending == 1)
+
+local pending: number? = nil
+local heldAt, heldSpeed = Motion.action.position(swing, 0.5, marks, pending)
+assert(Motion.action.phase(swing, 0.5, pending) == "hold" and heldAt == 0.4 and heldSpeed == 0)
+local struckAt = Motion.action.position(swing, 0.55, marks, 0.05)
+assert(Motion.action.phase(swing, 0.55, 0.05) == "contact" and math.abs(struckAt - 0.45) < 1e-9)
+local refusedAt = Motion.action.position(swing, 0.15, marks, nil, true)
+assert(Motion.action.phase(swing, 0.15, nil, true) == "recovery" and math.abs(refusedAt - 0.75) < 1e-9)

@@ -25,12 +25,12 @@ local function phase(timing: Timing, elapsed: number, confirmed: number?, refuse
 	return if elapsed < timing.anticipation then "anticipation" else "hold"
 end
 
-local function position(timing: Timing, elapsed: number, marks: Marks): (number, number)
-	if elapsed < timing.anticipation then
-		local speed = marks.contact / math.max(timing.anticipation, EPSILON)
-		return elapsed * speed, speed
-	end
-	local after = elapsed - timing.anticipation
+local function approach(timing: Timing, elapsed: number, marks: Marks): (number, number)
+	local speed = marks.contact / math.max(timing.anticipation, EPSILON)
+	return elapsed * speed, speed
+end
+
+local function settled(timing: Timing, after: number, marks: Marks): (number, number)
 	local recovery = marks.recovery
 	if recovery == nil or recovery <= marks.contact or recovery >= marks.ending then
 		local speed = (marks.ending - marks.contact) / math.max(timing.contact + timing.recovery, EPSILON)
@@ -44,4 +44,39 @@ local function position(timing: Timing, elapsed: number, marks: Marks): (number,
 	return math.min(marks.ending, recovery + (after - timing.contact) * speed), speed
 end
 
-return table.freeze({ phase = phase, position = position })
+local function position(timing: Timing, elapsed: number, marks: Marks, ...: (number | boolean)?): (number, number)
+	if select("#", ...) == 0 then
+		if elapsed < timing.anticipation then
+			return approach(timing, elapsed, marks)
+		end
+		return settled(timing, elapsed - timing.anticipation, marks)
+	end
+	local confirmed, refused = ...
+	if type(confirmed) ~= "number" then
+		if refused == true then
+			return settled(timing, timing.contact + math.max(elapsed, 0), marks)
+		elseif elapsed < timing.anticipation then
+			return approach(timing, elapsed, marks)
+		end
+		return marks.contact, 0
+	end
+	if elapsed < timing.anticipation then
+		return approach(timing, elapsed, marks)
+	end
+	local since = if confirmed > 0 then confirmed else 0
+	return settled(timing, elapsed - math.max(timing.anticipation, elapsed - since), marks)
+end
+
+local api: {
+	read phase: (timing: Timing, elapsed: number, confirmed: number?, refused: boolean?) -> Phase,
+	read position: (
+		timing: Timing,
+		elapsed: number,
+		marks: Marks,
+		confirmed: number?,
+		refused: boolean?
+	) -> (number, number),
+} =
+	{ phase = phase, position = position }
+
+return table.freeze(api)

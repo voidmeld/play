@@ -35,3 +35,13 @@ local walled: Map.GridPathGrid = {
 }
 assert(#Map.gridPath.find(walled, { x = 1, y = 1 }, { x = 3, y = 1 }) == 0)
 assert(#Map.gridPath.find(walled, { x = 1, y = 1 }, { x = 2, y = 1 }, { snap = 1 }) == 1)
+local route = Map.polyline.simplifyPolyline(path, 0.5)
+assert(#route == 4 and route[1] ~= path[1] and route[1].x == 1)
+route[1].x = 0.5
+assert(path[1].x == 1)
+local smooth = Map.polyline.smoothPolyline(route)
+assert(#smooth == 6 and smooth[1] ~= route[1] and smooth[1].x == 0.5)
+local updates = Map.updates.new(4)
+local shown = assert(updates.transition(updates.emptyState(), { atSeconds = 0, player = marker, markerRevision = 2 }))
+local stale = assert(updates.transition(shown.state, { atSeconds = 0.1, player = marker, markerRevision = 1 }))
+assert(shown.output.markers ~= nil and stale.output.markers == nil and stale.state.markerRevision == 2)

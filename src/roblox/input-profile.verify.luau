@@ -97,6 +97,44 @@ return function(suite: Verify.Harness)
 			})
 			expect(session.reason):toBe("profile_unknown")
 		end)
+		it("reports a missing dependency before an unknown profile and a mistyped one after parity", function()
+			expect(input.start({ profile = "missing" }).reason):toBe("dependencies_invalid")
+			expect(
+				input.start({ profile = "missing", owns = {}, bind = false, thumbstick = false, dispatch = false }).reason
+			):toBe("dependencies_invalid")
+			expect(input.start({
+				profile = "travel",
+				owns = {},
+				bind = false,
+				thumbstick = false,
+				dispatch = false,
+				intent = false,
+			}).reason):toBe("dependencies_invalid")
+			local uneven = Profiles.create({
+				uneven = { id = "uneven", actions = {} },
+			}, { mounted = "mounted", refused = "refused" })
+			local refused = uneven.start({
+				profile = "uneven",
+				owns = {},
+				bind = false,
+				thumbstick = false,
+				dispatch = false,
+				intent = false,
+			})
+			expect(refused.phase):toBe("refused")
+			expect(refused.reason):toBe("device_parity_broken")
+			expect(refused.press):toBeNil()
+		end)
+		it("classifies input names by prefix and lists the three devices in order", function()
+			expect(input.DEVICES):toEqual({ "keyboard", "gamepad", "touch" })
+			expect(input.deviceOfInputName("Keyboard")):toBe("keyboard")
+			expect(input.deviceOfInputName("MouseMovement")):toBe("keyboard")
+			expect(input.deviceOfInputName("Gamepad8")):toBe("gamepad")
+			expect(input.deviceOfInputName("TouchTap")):toBe("touch")
+			expect(input.deviceOfInputName("Focus")):toBeNil()
+			expect(input.deviceOfInputName("keyboard")):toBeNil()
+			expect(input.deviceOfInputName(7)):toBeNil()
+		end)
 		it("independent consumers preserve parity and input classification", function()
 			local second = Profiles.create(profiles, { mounted = "other", refused = "other_refused" })
 			expect(second.parity(profiles.travel)):toBe(true)

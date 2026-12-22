@@ -101,7 +101,7 @@ function Labels.create(tuning: {
 		end
 		return result
 	end
-	return { placementForScreen = placementForScreen }
+	return table.freeze({ placementForScreen = placementForScreen })
 end
 
 return table.freeze(Labels)

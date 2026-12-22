@@ -34,12 +34,11 @@ local safe: Conversation.Rect = { x = 0, y = 0, width = 1280, height = 720 }
 local card: Conversation.Rect = { x = 760, y = 80, width = 480, height = 560 }
 local speaker: Conversation.Point = { x = 0, y = 3, z = 0 }
 local listener: Conversation.Point = { x = 0, y = 3, z = 6 }
-local springs = { newSpring = dynamics.newSpring, springStep = dynamics.springStep }
 local function clear(view: Conversation.View): boolean
 	return view.eye.x < 0
 end
 
-local conversation = Conversation.create(springs, tuning)
+local conversation = Conversation.create(dynamics, tuning)
 local state = conversation.new()
 local region = assert(conversation.space(safe, card))
 local views = conversation.views(speaker, listener, safe.width, safe.height, 70, region)

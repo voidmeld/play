@@ -44,6 +44,8 @@ return function(suite: Verify.Harness)
 			expect(math.abs(decoded.elapsed - 0.333) <= 0.01 + 1e-9):toBe(true)
 			expect(apart(decoded.yaw, 1.234) <= TURN / 512 + 1e-9):toBe(true)
 			expect(sample):toEqual({ gait = "run", action = "block", elapsed = 0.333, yaw = 1.234, seq = 7 })
+			expect(table.isfrozen(decoded)):toBe(true)
+			expect(table.isfrozen(sample)):toBe(false)
 		end)
 
 		it("carries a pose without an action as index zero and no elapsed time", function()
@@ -138,19 +140,44 @@ return function(suite: Verify.Harness)
 			expect(accepted):toBe(3 + 3 + 256 + 256 + 256)
 		end)
 
-		it("orders wrapping sequence numbers so stale and duplicate poses are dropped", function()
+		it("drops a repeated pose and the seven sent before it and hears every other number", function()
 			expect(Pose.SEQUENCE_MODULUS):toBe(256)
+			expect(Pose.STALE_WINDOW):toBe(8)
 			expect(Pose.newer(nil, 9)):toBe(true)
 			expect(Pose.newer(9, 10)):toBe(true)
 			expect(Pose.newer(9, 9)):toBe(false)
 			expect(Pose.newer(10, 9)):toBe(false)
+			expect(Pose.newer(20, 13)):toBe(false)
+			expect(Pose.newer(20, 12)):toBe(true)
 			expect(Pose.newer(255, 0)):toBe(true)
 			expect(Pose.newer(250, 3)):toBe(true)
-			expect(Pose.newer(3, 250)):toBe(false)
+			expect(Pose.newer(3, 252)):toBe(false)
+			expect(Pose.newer(3, 251)):toBe(true)
 			expect(Pose.newer(0, 127)):toBe(true)
-			expect(Pose.newer(0, 128)):toBe(false)
+			expect(Pose.newer(0, 128)):toBe(true)
+			expect(Pose.newer(200, 0)):toBe(true)
+			expect(Pose.newer(9, math.nan)):toBe(false)
 			expect(Pose.following(254)):toBe(255)
 			expect(Pose.following(255)):toBe(0)
+		end)
+
+		it("hears a sender that starts over from any number after at most eight dropped poses", function()
+			local worst, heardAtOnce = 0, 0
+			for last = 0, 255 do
+				for restart = 0, 255 do
+					local seq = restart
+					local dropped = 0
+					while not Pose.newer(last, seq) do
+						dropped += 1
+						seq = Pose.following(seq)
+					end
+					worst = math.max(worst, dropped)
+					heardAtOnce += if dropped == 0 then 1 else 0
+					expect(Pose.newer(seq, Pose.following(seq))):toBe(true)
+				end
+			end
+			expect(worst):toBe(Pose.STALE_WINDOW)
+			expect(heardAtOnce):toBe(256 * (256 - Pose.STALE_WINDOW))
 		end)
 
 		it("reports a change only when a quantized field other than the sequence differs", function()

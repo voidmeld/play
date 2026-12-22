@@ -3,7 +3,13 @@
 local Value = require("../../kernel/value")
 
 export type Config = { gaits: { string }, actions: { string }, elapsedStep: number, yawBytes: number? }
-export type Sample = { gait: string, action: string?, elapsed: number, yaw: number, seq: number }
+export type Sample = {
+	read gait: string,
+	read action: string?,
+	read elapsed: number,
+	read yaw: number,
+	read seq: number,
+}
 export type Codec = {
 	read size: number,
 	read encode: (sample: Sample) -> (string?, string?),
@@ -16,14 +22,14 @@ type Quantized = { gait: number, action: number, elapsed: number, yaw: number }
 local INDEX_LIMIT = 255
 local ELAPSED_LIMIT = 255
 local SEQUENCE_MODULUS = 256
+local STALE_WINDOW = 8
 local TURN = math.pi * 2
 
 local function newer(previous: number?, seq: number): boolean
 	if previous == nil then
 		return true
 	end
-	local ahead = (seq - previous) % SEQUENCE_MODULUS
-	return ahead ~= 0 and ahead < SEQUENCE_MODULUS / 2
+	return (previous - seq) % SEQUENCE_MODULUS >= STALE_WINDOW
 end
 
 local function following(seq: number): number
@@ -126,13 +132,13 @@ local function codec(config: Config): Codec
 		elseif elapsed ~= 0 then
 			return nil, "elapsed_without_action"
 		end
-		return {
+		return table.freeze({
 			gait = gaitName,
 			action = actionName,
 			elapsed = elapsed * elapsedStep,
 			yaw = yaw / yawSteps * TURN,
 			seq = seq,
-		},
+		}),
 			nil
 	end
 
@@ -156,6 +162,7 @@ end
 
 return table.freeze({
 	SEQUENCE_MODULUS = SEQUENCE_MODULUS,
+	STALE_WINDOW = STALE_WINDOW,
 	codec = codec,
 	newer = newer,
 	following = following,

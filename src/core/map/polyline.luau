@@ -11,10 +11,18 @@ local function distanceToSegment(point: PixelPoint, from: PixelPoint, to: PixelP
 	return math.sqrt((point.x - (from.x + t * dx)) ^ 2 + (point.y - (from.y + t * dy)) ^ 2)
 end
 
+local function copies(points: { PixelPoint }): { PixelPoint }
+	local result: { PixelPoint } = {}
+	for index = 1, #points do
+		result[index] = table.clone(points[index])
+	end
+	return result
+end
+
 function Polyline.simplifyPolyline(points: { PixelPoint }, tolerance: number): { PixelPoint }
 	local count = #points
 	if count <= 2 then
-		return table.clone(points)
+		return copies(points)
 	end
 	local keep: { [number]: boolean } = { [1] = true, [count] = true }
 	local stack = { { 1, count } }
@@ -37,7 +45,7 @@ function Polyline.simplifyPolyline(points: { PixelPoint }, tolerance: number): {
 	local result = {}
 	for index = 1, count do
 		if keep[index] then
-			result[#result + 1] = points[index]
+			result[#result + 1] = table.clone(points[index])
 		end
 	end
 	return result
@@ -46,9 +54,9 @@ end
 function Polyline.smoothPolyline(points: { PixelPoint }): { PixelPoint }
 	local count = #points
 	if count <= 2 then
-		return table.clone(points)
+		return copies(points)
 	end
-	local result = { points[1] }
+	local result = { table.clone(points[1]) }
 	for index = 1, count - 1 do
 		local from, to = points[index], points[index + 1]
 		if index > 1 then
@@ -58,7 +66,7 @@ function Polyline.smoothPolyline(points: { PixelPoint }): { PixelPoint }
 			result[#result + 1] = { x = from.x * 0.25 + to.x * 0.75, y = from.y * 0.25 + to.y * 0.75 }
 		end
 	end
-	result[#result + 1] = points[count]
+	result[#result + 1] = table.clone(points[count])
 	return result
 end
 

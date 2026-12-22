@@ -12,11 +12,11 @@ export type CueSource = {
 }
 
 export type Mixer = {
-	admit: (self: Mixer, cueId: string) -> boolean,
-	gate: (self: Mixer, cueId: string) -> boolean,
-	activeVoices: (self: Mixer, family: string) -> number,
-	duckGain: (self: Mixer) -> number,
-	setVoiceActive: (self: Mixer, active: boolean) -> (),
+	read admit: (self: Mixer, cueId: string) -> boolean,
+	read gate: (self: Mixer, cueId: string) -> boolean,
+	read activeVoices: (self: Mixer, family: string) -> number,
+	read duckGain: (self: Mixer) -> number,
+	read setVoiceActive: (self: Mixer, active: boolean) -> (),
 }
 
 local function prune(voices: { number }, now: number)
@@ -94,13 +94,13 @@ function SoundCueMix.new(catalog: CueSource, clock: () -> number): Mixer
 		voiceActive = active
 	end
 
-	return {
+	return table.freeze({
 		admit = admit,
 		gate = gate,
 		activeVoices = activeVoices,
 		duckGain = duckGain,
 		setVoiceActive = setVoiceActive,
-	}
+	})
 end
 
 return table.freeze(SoundCueMix)

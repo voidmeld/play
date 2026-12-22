@@ -110,6 +110,33 @@ return function(suite: Verify.Harness)
 			expect(Prompts.facing(actor, point(1, -0.1), math.pi / 2)):toBe(false)
 		end)
 
+		it("widens the facing cone up to every direction and never narrows it past a half turn", function()
+			local actor: Prompts.Actor = { position = point(0, 0), look = point(1, 0) }
+			local behind = point(-4, 0)
+			expect(Prompts.facing(actor, behind, math.pi * 0.75)):toBe(false)
+			expect(Prompts.facing(actor, behind, math.pi)):toBe(true)
+			expect(Prompts.facing(actor, behind, math.pi * 1.5)):toBe(true)
+			expect(Prompts.facing(actor, behind, math.huge)):toBe(true)
+			expect(Prompts.facing(actor, point(4, 0), -0.1)):toBe(false)
+			expect(Prompts.facing(actor, point(4, 0), math.nan)):toBe(false)
+			expect(Prompts.facing(actor, point(0, 0), -0.1)):toBe(false)
+			local faint: Prompts.Actor = { position = point(0, 0), look = point(1e-12, 0) }
+			expect(Prompts.facing(faint, point(4, 0), math.pi / 4)):toBe(false)
+			expect(Prompts.facing(faint, point(4, 0), math.pi * 2)):toBe(false)
+			local prompts, _, prompt = fixture(0)
+			for _, angle in { math.pi + 0.001, math.pi * 1.5, -0.001, math.nan, math.huge } do
+				local lever = prompt("lever", 3, 0, 10)
+				lever.facing = angle
+				expect(function()
+					prompts.register(lever)
+				end):toThrow("prompt_facing_invalid")
+			end
+			local around = prompt("around", -3, 0, 10)
+			around.facing = math.pi
+			prompts.register(around)
+			expect(prompts.update()):toBe("around")
+		end)
+
 		it("prefers priority over distance, then distance, then id order", function()
 			local prompts, _, prompt = fixture(0)
 			local far = prompt("far", 8, 0, 10)
@@ -197,6 +224,65 @@ return function(suite: Verify.Harness)
 			expect(prompts.trigger()):toBe("triggered")
 			expect(probe.fired):toEqual({ "crate", "crate" })
 			expect(probe.holds):toEqual({})
+		end)
+
+		it("rechecks the winner when the press arrives and refuses a stale one with its reason", function()
+			local prompts, probe, prompt = fixture(0)
+			local enabled, placed = true, true
+			local lever = prompt("lever", 3, 0, 5)
+			lever.facing = math.pi / 4
+			lever.holdSeconds = 2
+			lever.enabled = function(): boolean
+				return enabled
+			end
+			lever.position = function(): Prompts.Point?
+				return if placed then point(3, 0) else nil
+			end
+			prompts.register(lever)
+			expect(prompts.update()):toBe("lever")
+			local bound = assert(probe.bound)
+			probe.actor = { position = point(-2.01, 0), look = point(1, 0) }
+			expect({ prompts.trigger() }):toEqual({ nil, "out_of_range" })
+			probe.actor = { position = point(0, 0), look = point(-1, 0) }
+			expect({ prompts.trigger() }):toEqual({ nil, "not_facing" })
+			probe.actor = { position = point(0, 0), look = point(1, 0) }
+			placed = false
+			expect({ prompts.trigger() }):toEqual({ nil, "out_of_range" })
+			placed = true
+			enabled = false
+			expect({ prompts.trigger() }):toEqual({ nil, "prompt_disabled" })
+			bound(true)
+			bound(false)
+			enabled = true
+			probe.actor = nil
+			expect({ prompts.trigger() }):toEqual({ nil, "no_actor" })
+			expect({ prompts.winner(), prompts.holding() }):toEqual({ "lever" })
+			expect(probe.holds):toEqual({})
+			expect(probe.calls):toEqual({ "show:lever:use_lever:interact" })
+			probe.actor = { position = point(-2, 0), look = point(1, 0) }
+			expect(prompts.trigger()):toBe("holding")
+			probe.now = 2
+			prompts.update()
+			expect(probe.fired):toEqual({ "lever" })
+		end)
+
+		it("ignores an old unregister after its id is registered again", function()
+			local prompts, probe, prompt = fixture(0)
+			local removeOld = prompts.register(prompt("crate", 1, 0, 5))
+			removeOld()
+			local renewed = prompt("crate", 1, 0, 5)
+			renewed.label = "use_renewed"
+			local removeNew = prompts.register(renewed)
+			expect(prompts.update()):toBe("crate")
+			removeOld()
+			expect(prompts.winner()):toBe("crate")
+			expect(prompts.update()):toBe("crate")
+			expect(prompts.trigger()):toBe("triggered")
+			expect(probe.fired):toEqual({ "crate" })
+			expect(probe.calls):toEqual({ "show:crate:use_renewed:interact" })
+			removeNew()
+			expect(prompts.update()):toBeNil()
+			expect(probe.calls):toEqual({ "show:crate:use_renewed:interact", "hide:crate" })
 		end)
 
 		it("completes a hold after its seconds and cancels it on release", function()
@@ -309,16 +395,44 @@ return function(suite: Verify.Harness)
 			end):toThrow("prompts_disposed")
 		end)
 
-		it("gives the server one inclusive reach check with a tolerance", function()
-			local prompt = { position = { x = 3, y = 0, z = 4 }, range = 5 }
+		it("gives the server one inclusive reach check with a tolerance over the prompt's own position", function()
+			local function at(): Prompts.Point?
+				return { x = 3, y = 0, z = 4 }
+			end
+			local prompt: Prompts.Reach = { position = at, range = 5 }
 			local origin = { x = 0, y = 0, z = 0 }
+			local beside = { x = 3, y = 0, z = 4 }
 			expect(Prompts.reach(origin, prompt, 0)):toBe(true)
 			expect(Prompts.reach({ x = -0.5, y = 0, z = 0 }, prompt, 0)):toBe(false)
 			expect(Prompts.reach({ x = -0.5, y = 0, z = 0 }, prompt, 1)):toBe(true)
 			expect(Prompts.reach({ x = 0, y = 12, z = 0 }, prompt, 1)):toBe(false)
-			expect(Prompts.reach(origin, prompt, -1)):toBe(false)
 			expect(Prompts.reach({ x = math.nan, y = 0, z = 0 }, prompt, 1)):toBe(false)
-			expect(Prompts.reach(origin, { position = prompt.position, range = math.huge }, 0)):toBe(false)
+			expect(Prompts.reach(origin, { position = at, range = math.huge }, 0)):toBe(false)
+			expect(Prompts.reach(beside, prompt, -1)):toBe(false)
+			expect(Prompts.reach(beside, prompt, math.nan)):toBe(false)
+			expect(Prompts.reach(beside, prompt, math.huge)):toBe(false)
+			expect(Prompts.reach(beside, { position = at, range = -1 }, 5)):toBe(false)
+			expect(Prompts.reach(beside, { position = at, range = math.nan }, 5)):toBe(false)
+			expect(Prompts.reach(beside, { position = at, range = 0 }, 0)):toBe(true)
+			expect(Prompts.reach(beside, {
+				position = function(): Prompts.Point?
+					return nil
+				end,
+				range = 5,
+			}, 1)):toBe(false)
+		end)
+
+		it("admits a prompt on the client exactly where the reach check admits the same prompt", function()
+			local prompts, probe, prompt = fixture(0)
+			local crate = prompt("crate", 5, 0, 5)
+			prompts.register(crate)
+			for _, x in { -1, -0.001, 0, 2.5, 5, 9.999, 10, 10.001, 14 } do
+				local position = point(x, 0)
+				probe.actor = { position = position, look = point(1, 0) }
+				expect(prompts.update() == "crate"):toBe(Prompts.reach(position, crate, 0))
+			end
+			expect(Prompts.reach(point(10, 0), crate, 0)):toBe(true)
+			expect(Prompts.reach(point(10.001, 0), crate, 0)):toBe(false)
 		end)
 	end)
 end
