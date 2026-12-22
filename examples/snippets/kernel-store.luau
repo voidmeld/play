@@ -25,7 +25,7 @@ local port: Store.Port = {
 	update = function(key: string, transform: Store.Transform): Result.Result<unknown>
 		local nextValue = transform(Result.unwrap(Codec.copyData(values[key])))
 		if nextValue == nil then
-			return Result.fail("update_cancelled")
+			return Result.fail("callback_cancelled")
 		end
 		values[key] = nextValue
 		return Codec.copyData(nextValue)
@@ -68,3 +68,18 @@ local regressed = transact("stamp", function(_current: unknown, at: number): (un
 	return { at = at }, nil
 end)
 assert(Result.reason(regressed) == "clock_invalid")
+local tolerant = Store.transactor(port, clock, 5)
+now = 10
+assert(tolerant("stamp", function(_current: unknown, at: number): (unknown, string?)
+	return { at = at }, nil
+end).ok)
+now = 7
+local held = tolerant("stamp", function(_current: unknown, at: number): (unknown, string?)
+	return { at = at }, nil
+end)
+assert(held.ok and Codec.equalData(held.value, { at = 10 }))
+now = 4
+local stepped = tolerant("stamp", function(_current: unknown, at: number): (unknown, string?)
+	return { at = at }, nil
+end)
+assert(Result.reason(stepped) == "clock_invalid")

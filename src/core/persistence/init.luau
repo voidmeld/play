@@ -3,6 +3,7 @@
 local IndexedWrite = require("./persistence/indexed-write")
 local ProfileLayout = require("./persistence/profile-layout")
 local ProfileSession = require("./persistence/profile-session")
+local ProjectedWrite = require("./persistence/projected-write")
 local RecordStore = require("./persistence/record-store")
 local SessionLock = require("./persistence/session-lock")
 local StoreHost = require("./persistence/store-host")
@@ -53,6 +54,13 @@ export type ProfileLayoutStored = ProfileLayout.Stored
 export type ProfileLayoutLayout = ProfileLayout.Layout
 export type ProfileLayoutInspection = ProfileLayout.Inspection
 export type ProfileLayoutAPI = ProfileLayout.API
+export type ProjectedWriteStore = ProjectedWrite.Store
+export type ProjectedWriteChange<R> = ProjectedWrite.Change<R>
+export type ProjectedWriteOutcome<R> = ProjectedWrite.Outcome<R>
+export type ProjectedWriteConfig<R> = ProjectedWrite.Config<R>
+export type ProjectedWriteAPI<R> = ProjectedWrite.API<R>
+export type StoreHostRawKeyInfo = StoreHost.RawKeyInfo
+export type StoreHostRawTransform = StoreHost.RawTransform
 
 export type API = {
 	read profile_session: typeof(ProfileSession),
@@ -61,6 +69,7 @@ export type API = {
 	read record_store: typeof(RecordStore),
 	read indexed_write: typeof(IndexedWrite),
 	read profile_layout: typeof(ProfileLayout),
+	read projected_write: typeof(ProjectedWrite),
 }
 
 local api: API = {
@@ -70,6 +79,7 @@ local api: API = {
 	record_store = RecordStore,
 	indexed_write = IndexedWrite,
 	profile_layout = ProfileLayout,
+	projected_write = ProjectedWrite,
 }
 
 return table.freeze(api)

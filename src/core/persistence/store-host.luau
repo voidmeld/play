@@ -30,10 +30,15 @@ export type Circuit = {
 	isReadOnly: () -> boolean,
 	list: () -> { QueuedWrite },
 }
+export type RawKeyInfo = {
+	read GetUserIds: (RawKeyInfo) -> { number },
+	read GetMetadata: (RawKeyInfo) -> { [string]: unknown },
+}
+export type RawTransform = (unknown, RawKeyInfo?) -> (unknown, ...unknown)
 export type RawStore = {
 	GetAsync: (RawStore, string, unknown?) -> unknown,
-	SetAsync: (RawStore, string, unknown) -> (),
-	UpdateAsync: (RawStore, string, (unknown) -> unknown) -> unknown,
+	SetAsync: (RawStore, string, unknown, { number }?) -> (),
+	UpdateAsync: (RawStore, string, RawTransform) -> ...unknown,
 }
 export type RealDependencies = {
 	raw: RawStore,
@@ -46,6 +51,7 @@ export type RealDependencies = {
 	observer: (() -> Observer?)?,
 	uncachedOptions: () -> unknown,
 	validUncachedOptions: (unknown) -> boolean,
+	userIdsOf: ((key: string, value: unknown) -> { number }?)?,
 }
 export type MemoryStore = {
 	name: string,
@@ -55,18 +61,18 @@ export type MemoryStore = {
 }
 export type TestOptions = { rerun: boolean?, fault: (() -> string?)? }
 export type Store = {
-	name: string,
-	backend: "real" | "memory",
-	get: (string) -> unknown,
-	getOutcome: (string) -> Outcome,
-	getUncachedOutcome: (string) -> Outcome,
-	set: (string, unknown) -> Outcome,
-	update: (string, (unknown) -> unknown) -> unknown,
-	updateOutcome: (string, (unknown) -> unknown) -> Outcome,
-	flushQueuedWrites: () -> number,
-	hasPendingWrite: (string) -> boolean,
-	isReadOnly: () -> boolean,
-	writeBudget: (() -> number)?,
+	read name: string,
+	read backend: "real" | "memory",
+	read get: (string) -> unknown,
+	read getOutcome: (string) -> Outcome,
+	read getUncachedOutcome: (string) -> Outcome,
+	read set: (string, unknown) -> Outcome,
+	read update: (string, (unknown) -> unknown) -> unknown,
+	read updateOutcome: (string, (unknown) -> unknown) -> Outcome,
+	read flushQueuedWrites: () -> number,
+	read hasPendingWrite: (string) -> boolean,
+	read isReadOnly: () -> boolean,
+	read writeBudget: (() -> number)?,
 }
 export type Config = {
 	clock: () -> number,
@@ -248,7 +254,7 @@ function StoreHost.create(config: Config)
 				return if value.ok then success(value.value) else failure("value_invalid")
 			end)
 		end
-		return {
+		local facade: Store = {
 			name = store.name,
 			backend = "memory",
 			get = function(key: string): unknown
@@ -291,6 +297,20 @@ function StoreHost.create(config: Config)
 				return false
 			end,
 		}
+		return table.freeze(facade)
+	end
+
+	local function tagsOf(keyInfo: RawKeyInfo?): ({ number }?, { [string]: unknown }?)
+		if keyInfo == nil then
+			return nil, nil
+		end
+		local listed, userIds = pcall(function(): { number }
+			return keyInfo:GetUserIds()
+		end)
+		local described, metadata = pcall(function(): { [string]: unknown }
+			return keyInfo:GetMetadata()
+		end)
+		return if listed then userIds else nil, if described then metadata else nil
 	end
 
 	local function awaitBudget(
@@ -321,10 +341,31 @@ function StoreHost.create(config: Config)
 				return awaitBudget(requestBudget, kind, sleep)
 			end
 		local observerOf = dependencies.observer or noObserver
+		local userIdsOf = dependencies.userIdsOf
 		local queuedRuns = queuedRunsFor(state)
 		local inFlight = inFlightFor(state)
 		local function now(): number
 			return currentTime()
+		end
+
+		local function tagged(key: string, transform: (unknown) -> unknown): RawTransform
+			return function(current: unknown, keyInfo: RawKeyInfo?): (unknown, ...unknown)
+				local nextValue = transform(current)
+				if nextValue == nil then
+					return nil
+				end
+				local userIds, metadata = tagsOf(keyInfo)
+				if userIdsOf ~= nil then
+					local chosen = userIdsOf(key, nextValue)
+					if chosen ~= nil then
+						userIds = chosen
+					end
+				end
+				if userIds == nil and metadata == nil then
+					return nextValue
+				end
+				return nextValue, userIds, metadata
+			end
 		end
 
 		local function perform(
@@ -535,7 +576,7 @@ function StoreHost.create(config: Config)
 			noteSuccess()
 			return success(result)
 		end
-		return {
+		local facade: Store = {
 			name = name,
 			backend = "real",
 			get = function(key: string): unknown
@@ -569,7 +610,12 @@ function StoreHost.create(config: Config)
 				local operationResult: unknown = nil
 				local function run(): (boolean, unknown)
 					return written("Set", "set", function()
-						raw:SetAsync(key, value)
+						local userIds = if userIdsOf ~= nil then userIdsOf(key, value) else nil
+						if userIds == nil then
+							raw:SetAsync(key, value)
+						else
+							raw:SetAsync(key, value, userIds)
+						end
 					end)
 				end
 				local function finish(ok: boolean, result: unknown)
@@ -619,9 +665,7 @@ function StoreHost.create(config: Config)
 				local completed = false
 				local function run(): (boolean, unknown)
 					return written("Update", "update", function()
-						result = raw:UpdateAsync(key, function(prev: unknown)
-							return transform(prev)
-						end)
+						result = raw:UpdateAsync(key, tagged(key, transform))
 					end)
 				end
 				local allowed = canAttempt()
@@ -653,7 +697,8 @@ function StoreHost.create(config: Config)
 				local result: unknown = nil
 				local function run(): (boolean, unknown)
 					return written("Update", "update", function(): unknown
-						return raw:UpdateAsync(key, transform)
+						local value = raw:UpdateAsync(key, tagged(key, transform))
+						return value
 					end)
 				end
 				local queued, queueFailure = enqueueWrite(
@@ -697,6 +742,7 @@ function StoreHost.create(config: Config)
 				return circuit.isReadOnly()
 			end,
 		}
+		return table.freeze(facade)
 	end
 
 	return table.freeze({ memory = makeMemoryStore, real = makeRealStore, drain = drainQueuedWrites })

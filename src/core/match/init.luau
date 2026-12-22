@@ -5,6 +5,7 @@ local Invitations = require("./match/invitations")
 local Leaderboard = require("./match/leaderboard")
 local Lobby = require("./match/lobby")
 local Pairing = require("./match/pairing")
+local Port = require("./match/port")
 local Rating = require("./match/rating")
 local Search = require("./match/search")
 local Turns = require("./match/turns")
@@ -50,6 +51,9 @@ export type LeaderboardPage = Leaderboard.Page
 export type LeaderboardIndex = Leaderboard.Index
 export type LeaderboardProjection<S> = Leaderboard.Projection<S>
 
+export type PortStore = Port.Store
+export type PortAPI = Port.API
+
 export type LobbyConfig = Lobby.Config
 export type LobbyCheck = Lobby.Check
 export type LobbyLaunch = Lobby.Launch
@@ -65,6 +69,7 @@ export type API = {
 	read leaderboard: typeof(Leaderboard),
 	read lobby: typeof(Lobby),
 	read pairing: typeof(Pairing),
+	read port: typeof(Port),
 	read rating: typeof(Rating),
 	read search: typeof(Search),
 	read turns: typeof(Turns),
@@ -76,6 +81,7 @@ local api: API = {
 	leaderboard = Leaderboard,
 	lobby = Lobby,
 	pairing = Pairing,
+	port = Port,
 	rating = Rating,
 	search = Search,
 	turns = Turns,
