@@ -7,9 +7,11 @@ local CoreDeletion = require("../core/identity/deletion")
 local Creation = require("./character-creation")
 local Deletion = require("./character-deletion")
 local Lobby = require("./roster-lobby")
+local ProfileLayout = require("../core/persistence/profile-layout")
 local Result = require("../kernel/result")
 local Roster = require("../core/identity/roster")
 local Routing = require("../core/identity/routing")
+local SessionLock = require("../core/persistence/session-lock")
 local Store = require("../kernel/store")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
@@ -20,6 +22,7 @@ type Config = Assembly.Config<Accounts.Extra, Accounts.Selection, Profile>
 type Built = Assembly.Assembly<Accounts.Extra, Accounts.Selection, Profile>
 type Options = {
 	records: Store.Port?,
+	layout: ProfileLayout.Layout?,
 	retired: { [string]: boolean }?,
 	refuseRetirement: string?,
 	creation: ((Creation.AuthorityDependencies<Accounts.Extra>) -> (Creation.Authority<Accounts.Selection>?, string?))?,
@@ -91,11 +94,13 @@ local function harness(options: Options?)
 	local retired: { string } = {}
 	local refused: { string } = {}
 	local authorities = 0
+	local seen: { unknown } = {}
 	local retiredClasses = values.retired
 	local config: Config = {
 		repository = world.repository,
 		store = world.scene.store,
 		records = values.records,
+		layout = values.layout,
 		keys = {
 			lease = Accounts.leaseKey,
 			tombstone = function(userId: number): string
@@ -108,9 +113,13 @@ local function harness(options: Options?)
 		profiles = {
 			key = Accounts.profiles.key,
 			live = function(record: unknown, at: number): boolean
+				table.insert(seen, { hook = "live", record = record })
 				return Accounts.liveHolder(record, at) ~= nil
 			end,
-			arrived = arrived,
+			arrived = function(record: unknown, userId: number, characterId: string, acquisitionId: string): boolean
+				table.insert(seen, { hook = "arrived", record = record })
+				return arrived(record, userId, characterId, acquisitionId)
+			end,
 		},
 		admitter = function(ports: Assembly.AdmitterPorts<Profile>)
 			return Accounts.admission.admitter({
@@ -174,6 +183,7 @@ local function harness(options: Options?)
 		retired = retired,
 		refused = refused,
 		config = config,
+		seen = seen,
 	}
 end
 
@@ -196,6 +206,57 @@ local function edit(values: { [string]: unknown }, key: string, change: (Value.R
 	local fields = assert(Value.raw(values[key]))
 	change(fields)
 	values[key] = fields
+end
+
+local PROFILE = "profile/" .. FIRST
+
+type Shape = { layout: ProfileLayout.Layout, created: (Value.Raw) -> Value.Raw }
+
+local shapes: { Shape } = {
+	{
+		layout = ProfileLayout.envelope,
+		created = function(data: Value.Raw): Value.Raw
+			return { kind = "play.profile", version = 1, lock = { lockExpiry = 0 }, revision = 1, data = data }
+		end,
+	},
+	{
+		layout = Accounts.flatLayout,
+		created = function(data: Value.Raw): Value.Raw
+			local row = table.clone(data)
+			row.__revision = 1
+			return row
+		end,
+	},
+}
+
+local function row(): Value.Raw
+	return {
+		userId = USER,
+		characterId = FIRST,
+		name = "First Hero",
+		realmId = "red",
+		classId = "fighter",
+		level = 1,
+		version = 2,
+	}
+end
+
+local function sealed(layout: ProfileLayout.Layout, lock: SessionLock.LockState, data: unknown): unknown
+	return assert(ProfileLayout.seal(layout, { lock = lock, revision = 2, data = data, ext = nil }))
+end
+
+local function counting(port: Store.Port)
+	local updates = { count = 0 }
+	local counted: Store.Port = {
+		read = port.read,
+		update = function(key: string, transform: Store.Transform): Result.Result<Store.Readback>
+			if key == PROFILE then
+				updates.count += 1
+			end
+			return port.update(key, transform)
+		end,
+	}
+	return counted, updates
 end
 
 return function(suite: Verify.Harness)
@@ -513,5 +574,293 @@ return function(suite: Verify.Harness)
 				expect(scene.reason):toBe(case.reason)
 			end
 		end)
+
+		it("answers deletion and restoration with the authority's own result records", function()
+			local scene, built = assembled()
+			scene.world.commit(USER, FIRST, "First Hero")
+			local deleted = built.deletion.delete(USER, FIRST)
+			expect(deleted.ok):toBe(true)
+			expect(deleted.error):toBeNil()
+			expect(deleted.deletion):toEqual({ deleted = true, characterId = FIRST, name = "First Hero" })
+			local again = built.deletion.delete(USER, FIRST)
+			expect(again.ok):toBe(false)
+			expect(again.error):toBe("character_absent")
+			expect(again.deletion):toBeNil()
+			local restored = built.deletion.restore(USER, FIRST)
+			expect(restored.ok):toBe(true)
+			expect(restored.error):toBeNil()
+			expect(restored.restoration):toEqual({ restored = true, characterId = FIRST, name = "First Hero" })
+			local missing = built.deletion.restore(USER, FIRST)
+			expect(missing.ok):toBe(false)
+			expect(missing.error):toBe("tombstone_absent")
+			expect(missing.restoration):toBeNil()
+		end)
+	end)
+
+	describe("roster lobby assembly profile layout", function()
+		local function profileOf(built: Built, sessionId: string)
+			return built.admit({
+				userId = USER,
+				characterId = FIRST,
+				sessionId = sessionId,
+				acquisitionId = "admit:" .. sessionId,
+				account = assert(built.accounts.load(USER).value),
+			})
+		end
+
+		local function consulted(seen: { unknown }, hooks: { string }, expected: unknown)
+			local order: { string } = {}
+			for _, entry in seen do
+				local fields = assert(Value.raw(entry))
+				table.insert(order, tostring(fields.hook))
+				expect(fields.record):toEqual(expected)
+			end
+			expect(order):toEqual(hooks)
+			table.clear(seen)
+		end
+
+		it("seeds a profile in the layout's shape and admits it again through the layout", function()
+			for _, shape in shapes do
+				local scene, built = assembled({ layout = shape.layout })
+				scene.world.commit(USER, FIRST, "First Hero")
+				local values = scene.world.scene.values
+				local first = profileOf(built, "s1")
+				expect(first.ok):toBe(true)
+				expect(assert(first.profile).name):toBe("First Hero")
+				expect(values[PROFILE]):toEqual(shape.created(row()))
+				consulted(scene.seen, { "live" }, nil)
+				local lease = assert(first.lease)
+				expect(built.accounts.releaseLease(USER, FIRST, "s1", lease.acquisitionId, lease.revision).ok):toBe(
+					true
+				)
+				local second = profileOf(built, "s2")
+				expect(second.ok):toBe(true)
+				expect(second.profile):toEqual(first.profile)
+				expect(values[PROFILE]):toEqual(shape.created(row()))
+				consulted(scene.seen, { "live" }, row())
+			end
+		end)
+
+		it("keeps a lapsed lease while the layout's lock is live and hands the live hook only the data", function()
+			for _, shape in shapes do
+				local scene, built = assembled({ layout = shape.layout })
+				scene.world.commit(USER, FIRST, "First Hero")
+				expect(admitted(built, FIRST, "s1").ok):toBe(true)
+				table.clear(scene.seen)
+				local values = scene.world.scene.values
+				scene.clock.now += LEASE_SECONDS + 1
+				local now = scene.clock.now
+				values[PROFILE] = sealed(shape.layout, { sessionId = "store.1", lockExpiry = now + 1 }, row())
+				expect(admitted(built, FIRST, "s2").reason):toBe("lease_held")
+				expect(built.admission.leaseHeldSeconds(FIRST)):toBe(0)
+				consulted(scene.seen, {}, nil)
+				local playing = row()
+				playing.lock = { sessionId = "s1", expiresAt = now + 600 }
+				values[PROFILE] = sealed(shape.layout, { sessionId = nil, lockExpiry = 0 }, playing)
+				expect(admitted(built, FIRST, "s2").reason):toBe("lease_held")
+				consulted(scene.seen, { "live" }, playing)
+				values[PROFILE] = sealed(shape.layout, { sessionId = "store.1", lockExpiry = now }, row())
+				expect(admitted(built, FIRST, "s2").ok):toBe(true)
+				consulted(scene.seen, { "live" }, row())
+			end
+		end)
+
+		it(
+			"takes over an unexpired lease only once the arrival settled and the layout's lock is no longer live",
+			function()
+				for _, shape in shapes do
+					local scene, built = assembled({ layout = shape.layout })
+					scene.world.commit(USER, FIRST, "First Hero")
+					expect(admitted(built, FIRST, "s1").ok):toBe(true)
+					table.clear(scene.seen)
+					local values = scene.world.scene.values
+					local leaseKey = Accounts.leaseKey(FIRST)
+					local now = scene.clock.now
+					edit(values, leaseKey, function(fields: Value.Raw)
+						fields.sessionId = "zone"
+						fields.acquisitionId = "arrival:zone"
+						fields.arrival =
+							{ sessionId = "zone", acquisitionId = "arrival:zone", fence = 1, arrivedAtUnix = now }
+						fields.expiresAt = now + 1000
+					end)
+					local settled = row()
+					settled.admission = "arrival:zone"
+					values[PROFILE] = sealed(shape.layout, { sessionId = "store.zone", lockExpiry = now + 1 }, settled)
+					expect(admitted(built, FIRST, "s2").reason):toBe("lease_held")
+					expect(assert(Value.raw(values[leaseKey])).acquisitionId):toBe("arrival:zone")
+					consulted(scene.seen, {}, nil)
+					local earlier = row()
+					earlier.admission = "arrival:earlier"
+					values[PROFILE] = sealed(shape.layout, { sessionId = nil, lockExpiry = 0 }, earlier)
+					expect(admitted(built, FIRST, "s2").reason):toBe("lease_held")
+					expect(assert(Value.raw(values[leaseKey])).acquisitionId):toBe("arrival:zone")
+					consulted(scene.seen, { "live", "arrived" }, earlier)
+					values[PROFILE] = sealed(shape.layout, { sessionId = "store.zone", lockExpiry = now }, settled)
+					local taken = admitted(built, FIRST, "s2")
+					expect(taken.ok):toBe(true)
+					expect(assert(Value.raw(values[leaseKey])).acquisitionId):toBe("admit:s2")
+					consulted(scene.seen, { "live", "arrived" }, settled)
+				end
+			end
+		)
+
+		it("reads a stored lock that names no session as free for both the lapsed and the settled takeover", function()
+			local layout = ProfileLayout.envelope
+			local lapsed, first = assembled({ layout = layout })
+			lapsed.world.commit(USER, FIRST, "First Hero")
+			expect(admitted(first, FIRST, "s1").ok):toBe(true)
+			lapsed.clock.now += LEASE_SECONDS + 1
+			lapsed.world.scene.values[PROFILE] = sealed(layout, { sessionId = nil, lockExpiry = 9000000 }, row())
+			expect(admitted(first, FIRST, "s2").ok):toBe(true)
+
+			local scene, built = assembled({ layout = layout })
+			scene.world.commit(USER, FIRST, "First Hero")
+			expect(admitted(built, FIRST, "s1").ok):toBe(true)
+			local values = scene.world.scene.values
+			local now = scene.clock.now
+			edit(values, Accounts.leaseKey(FIRST), function(fields: Value.Raw)
+				fields.sessionId = "zone"
+				fields.acquisitionId = "arrival:zone"
+				fields.arrival = { sessionId = "zone", acquisitionId = "arrival:zone", fence = 1, arrivedAtUnix = now }
+				fields.expiresAt = now + 1000
+			end)
+			local settled = row()
+			settled.admission = "arrival:zone"
+			values[PROFILE] = sealed(layout, { sessionId = nil, lockExpiry = 9000000 }, settled)
+			expect(admitted(built, FIRST, "s2").ok):toBe(true)
+		end)
+
+		it("reports a value the layout cannot open with the layout's reason and never seeds over it", function()
+			local throwing: ProfileLayout.Layout = {
+				read = function(): (ProfileLayout.Stored?, string?)
+					error("layout exploded")
+				end,
+				write = ProfileLayout.envelope.write,
+			}
+			local absent: ProfileLayout.Layout = {
+				read = function(): (ProfileLayout.Stored?, string?)
+					return nil, "not_found"
+				end,
+				write = ProfileLayout.envelope.write,
+			}
+			local cases: { { layout: ProfileLayout.Layout, stored: () -> unknown, reason: string } } = {
+				{
+					layout = ProfileLayout.envelope,
+					stored = function(): unknown
+						return {
+							kind = "play.profile",
+							version = 2,
+							lock = { lockExpiry = 0 },
+							revision = 1,
+							data = row(),
+						}
+					end,
+					reason = "envelope_unsupported",
+				},
+				{ layout = ProfileLayout.envelope, stored = row, reason = "record_foreign" },
+				{
+					layout = ProfileLayout.envelope,
+					stored = function(): unknown
+						return { kind = "play.profile", version = 1, revision = 1, data = "broken" }
+					end,
+					reason = "record_invalid",
+				},
+				{ layout = Accounts.flatLayout, stored = row, reason = "record_invalid" },
+				{ layout = throwing, stored = row, reason = "layout_failed" },
+				{ layout = absent, stored = row, reason = "record_invalid" },
+			}
+			for _, case in cases do
+				local world = Accounts.new()
+				local records, updates = counting(world.scene.store)
+				local scene, built = assembled({ layout = case.layout, records = records })
+				scene.world.commit(USER, FIRST, "First Hero")
+				world.scene.values[PROFILE] = case.stored()
+				local refused = admitted(built, FIRST, "s1")
+				expect(refused.ok):toBe(false)
+				expect(refused.reason):toBe(case.reason)
+				expect(refused.releaseReason):toBeNil()
+				expect(built.admission.leaseHeldSeconds(FIRST)):toBeNil()
+				expect(world.scene.values[PROFILE]):toEqual(case.stored())
+				expect(updates.count):toBe(0)
+				expect(scene.world.scene.values[PROFILE]):toBeNil()
+			end
+		end)
+
+		it("counts a profile the layout cannot open as live and as not arrived", function()
+			local scene, built = assembled({ layout = ProfileLayout.envelope })
+			scene.world.commit(USER, FIRST, "First Hero")
+			expect(admitted(built, FIRST, "s1").ok):toBe(true)
+			table.clear(scene.seen)
+			local values = scene.world.scene.values
+			local leaseKey = Accounts.leaseKey(FIRST)
+			local now = scene.clock.now
+			edit(values, leaseKey, function(fields: Value.Raw)
+				fields.sessionId = "zone"
+				fields.acquisitionId = "arrival:zone"
+				fields.arrival = { sessionId = "zone", acquisitionId = "arrival:zone", fence = 1, arrivedAtUnix = now }
+				fields.expiresAt = now + 100
+			end)
+			local settled = row()
+			settled.admission = "arrival:zone"
+			local newer =
+				{ kind = "play.profile", version = 2, lock = { lockExpiry = 0 }, revision = 3, data = settled }
+			values[PROFILE] = newer
+			expect(admitted(built, FIRST, "s2").reason):toBe("lease_held")
+			expect(assert(Value.raw(values[leaseKey])).acquisitionId):toBe("arrival:zone")
+			scene.clock.now += 101
+			expect(admitted(built, FIRST, "s2").reason):toBe("lease_held")
+			expect(assert(Value.raw(values[leaseKey])).acquisitionId):toBe("arrival:zone")
+			consulted(scene.seen, {}, nil)
+			expect(values[PROFILE]):toBe(newer)
+			values[PROFILE] = sealed(ProfileLayout.envelope, { sessionId = nil, lockExpiry = 0 }, settled)
+			expect(admitted(built, FIRST, "s2").ok):toBe(true)
+		end)
+
+		it("writes nothing and names the layout's reason when the new profile cannot be sealed", function()
+			local lossy: ProfileLayout.Layout = {
+				read = ProfileLayout.envelope.read,
+				write = function(stored: ProfileLayout.Stored): unknown
+					local data = assert(Value.raw(stored.data))
+					data.name = "Renamed"
+					return ProfileLayout.envelope.write({
+						lock = stored.lock,
+						revision = stored.revision,
+						data = data,
+						ext = stored.ext,
+					})
+				end,
+			}
+			local throwing: ProfileLayout.Layout = {
+				read = ProfileLayout.envelope.read,
+				write = function(): unknown
+					error("layout exploded")
+				end,
+			}
+			local cases: { { layout: ProfileLayout.Layout, reason: string } } = {
+				{ layout = lossy, reason = "layout_invalid" },
+				{ layout = throwing, reason = "layout_failed" },
+			}
+			for _, case in cases do
+				local world = Accounts.new()
+				local records, updates = counting(world.scene.store)
+				local scene, built = assembled({ layout = case.layout, records = records })
+				scene.world.commit(USER, FIRST, "First Hero")
+				local refused = admitted(built, FIRST, "s1")
+				expect(refused.ok):toBe(false)
+				expect(refused.reason):toBe(case.reason)
+				expect(refused.releaseReason):toBeNil()
+				expect(world.scene.values[PROFILE]):toBeNil()
+				expect(updates.count):toBe(0)
+				expect(built.admission.leaseHeldSeconds(FIRST)):toBeNil()
+			end
+		end)
+	end)
+
+	it("returns a frozen assembly with frozen account, admission and deletion groups", function()
+		local _, built = assembled()
+		expect(table.isfrozen(built)):toBe(true)
+		expect(table.isfrozen(built.accounts)):toBe(true)
+		expect(table.isfrozen(built.admission)):toBe(true)
+		expect(table.isfrozen(built.deletion)):toBe(true)
 	end)
 end

@@ -7,6 +7,7 @@ local Deletion = require("./character-deletion")
 local LeaseStore = require("../core/identity/character-lease-store")
 local Lobby = require("./roster-lobby")
 local ProfileAdmission = require("./character-profile-admission")
+local ProfileLayout = require("../core/persistence/profile-layout")
 local Result = require("../kernel/result")
 local Roster = require("../core/identity/roster")
 local Routing = require("../core/identity/routing")
@@ -58,6 +59,7 @@ export type Config<E, S, F> = {
 	read repository: Creation.Repository<E>,
 	read store: Store.Port,
 	read records: Store.Port?,
+	read layout: ProfileLayout.Layout?,
 	read keys: Keys,
 	read leases: LeaseStore.API,
 	read leaseRecord: CharacterLease.API,
@@ -82,8 +84,8 @@ export type Listed = {
 }
 export type Deleting = {
 	read recent: (number) -> { unknown }?,
-	read delete: (number, string) -> unknown,
-	read restore: (number, string) -> unknown,
+	read delete: (number, string) -> Deletion.SubmitResult,
+	read restore: (number, string) -> Deletion.RestoreResult,
 }
 export type Assembly<E, S, F> = {
 	read accounts: Lobby.Accounts<Account.Account<E>>,
@@ -95,8 +97,46 @@ export type Assembly<E, S, F> = {
 	read loadAccount: (number) -> Loaded<Account.Account<E>>,
 }
 
+local LAYOUT_REFUSALS: { [string]: boolean } = {
+	record_foreign = true,
+	record_invalid = true,
+	envelope_unsupported = true,
+	layout_failed = true,
+	layout_invalid = true,
+}
+table.freeze(LAYOUT_REFUSALS)
+
 local function failed<T>(reason: string?): Loaded<T>
 	return { ok = false, value = nil, reason = reason }
+end
+
+local function openStored(layout: ProfileLayout.Layout?, raw: unknown): (ProfileLayout.Stored?, string?)
+	if layout == nil or raw == nil then
+		return { lock = { sessionId = nil, lockExpiry = 0 }, revision = nil, data = raw, ext = nil }, nil
+	end
+	local stored, reason = ProfileLayout.open(layout, raw)
+	if stored ~= nil then
+		return stored, nil
+	end
+	return nil, if reason ~= nil and LAYOUT_REFUSALS[reason] == true then reason else "record_invalid"
+end
+
+local function sealCreated(layout: ProfileLayout.Layout?, profile: unknown): (unknown, string?)
+	if layout == nil then
+		return profile, nil
+	end
+	local sealed, reason = ProfileLayout.seal(
+		layout,
+		{ lock = { sessionId = nil, lockExpiry = 0 }, revision = 1, data = profile, ext = nil }
+	)
+	if sealed ~= nil then
+		return sealed, nil
+	end
+	return nil, if reason == "layout_failed" then reason else "layout_invalid"
+end
+
+local function sessionHeld(stored: ProfileLayout.Stored, now: number): boolean
+	return stored.lock.sessionId ~= nil and stored.lock.lockExpiry > now
 end
 
 local function prefixed(value: string, prefix: string): boolean
@@ -244,6 +284,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 	local repository, store, keys, clock = config.repository, config.store, config.keys, config.clock
 	local records = config.records or store
 	local profiles, leases, roster = config.profiles, config.leases, config.roster
+	local layout = config.layout
 
 	local function releaseLease(
 		_userId: number,
@@ -267,7 +308,15 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 			return false
 		end
 		local saved = records.read(profileKey)
-		if not saved.ok or not profiles.arrived(saved.value, userId, characterId, arrival.acquisitionId) then
+		local stored: ProfileLayout.Stored? = nil
+		if saved.ok then
+			stored = openStored(layout, saved.value)
+		end
+		if
+			stored == nil
+			or (layout ~= nil and sessionHeld(stored, clock()))
+			or not profiles.arrived(stored.data, userId, characterId, arrival.acquisitionId)
+		then
 			return false
 		end
 		return leases.release(store, keys.lease, characterId, arrival.sessionId, arrival.acquisitionId, lease.revision).ok
@@ -283,7 +332,11 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 		local holderLive = true
 		if keyed and profileKey ~= nil then
 			local read = records.read(profileKey)
-			holderLive = not read.ok or profiles.live(read.value, clock()) == true
+			if read.ok then
+				local now = clock()
+				local stored = openStored(layout, read.value)
+				holderLive = stored == nil or sessionHeld(stored, now) or profiles.live(stored.data, now) == true
+			end
 		end
 		local function acquire(): LeaseStore.Outcome
 			return leases.acquire(
@@ -342,18 +395,30 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 			if not read.ok then
 				return failed("store_failure")
 			end
-			return if read.value == nil then failed("not_found") else { ok = true, value = read.value }
+			if read.value == nil then
+				return failed("not_found")
+			end
+			local stored, refusal = openStored(layout, read.value)
+			return if stored == nil then failed(refusal) else { ok = true, value = stored.data }
 		end,
 		createProfile = function(context: ProfileAdmission.Context, profile: F): Loaded<unknown>
+			local sealed, unsealed = sealCreated(layout, profile)
+			if unsealed ~= nil then
+				return failed(unsealed)
+			end
 			local created = false
-			local stored = records.update(context.key, function(current: unknown): unknown
+			local written = records.update(context.key, function(current: unknown): unknown
 				created = current == nil
-				return if created then profile else current
+				return if created then sealed else current
 			end)
-			if not stored.ok then
+			if not written.ok then
 				return failed("store_failure")
 			end
-			return if created then { ok = true, value = stored.value } else failed("already_exists")
+			if not created then
+				return failed("already_exists")
+			end
+			local stored, refusal = openStored(layout, written.value)
+			return if stored == nil then failed(refusal) else { ok = true, value = stored.data }
 		end,
 		clock = clock,
 	})
@@ -447,7 +512,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 	end
 
 	local assembly: Assembly<E, S, F> = {
-		accounts = {
+		accounts = table.freeze({
 			load = loadAccount,
 			validate = roster.validate,
 			releaseLease = releaseLease,
@@ -463,8 +528,8 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 			end,
 			accountLimit = roster.ACCOUNT_LIMIT,
 			realmLimit = roster.REALM_LIMIT,
-		},
-		admission = {
+		}),
+		admission = table.freeze({
 			admit = admit,
 			leaseHeldSeconds = function(characterId: string): number?
 				local held = store.read(keys.lease(characterId))
@@ -474,17 +539,17 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 				end
 				return math.max(0, math.floor(lease.expiresAt - clock()))
 			end,
-		},
+		}),
 		submit = creation.submit,
-		deletion = {
+		deletion = table.freeze({
 			recent = listed,
-			delete = function(userId: number, characterId: string): unknown
+			delete = function(userId: number, characterId: string): Deletion.SubmitResult
 				return deletion.submit(userId, { characterId = characterId })
 			end,
-			restore = function(userId: number, characterId: string): unknown
+			restore = function(userId: number, characterId: string): Deletion.RestoreResult
 				return deletion.restore(userId, { characterId = characterId })
 			end,
-		},
+		}),
 		admit = admit,
 		persistence = persistence,
 		loadAccount = loadAccount,

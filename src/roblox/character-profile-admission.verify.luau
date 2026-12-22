@@ -3,7 +3,9 @@
 local Accounts = require("../../tools/fixtures/character-accounts")
 local Bdd = require("@verify/src/bdd")
 local ProfileAdmission = require("./character-profile-admission")
+local ProfileLayout = require("../core/persistence/profile-layout")
 local Result = require("../kernel/result")
+local SessionLock = require("../core/persistence/session-lock")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 
@@ -127,6 +129,84 @@ end
 
 local function leaseRow(world: typeof(Accounts.new())): { [unknown]: unknown }
 	return assert(Value.raw(world.scene.values[Accounts.leaseKey(CHARACTER)]))
+end
+
+local KEY = "profile/" .. CHARACTER
+
+type Shape = { name: string, layout: ProfileLayout.Layout, created: (Value.Raw) -> Value.Raw }
+
+local shapes: { Shape } = {
+	{
+		name = "envelope",
+		layout = ProfileLayout.envelope,
+		created = function(data: Value.Raw): Value.Raw
+			return { kind = "play.profile", version = 1, lock = { lockExpiry = 0 }, revision = 1, data = data }
+		end,
+	},
+	{
+		name = "flat",
+		layout = Accounts.flatLayout,
+		created = function(data: Value.Raw): Value.Raw
+			local row = table.clone(data)
+			row.__revision = 1
+			return row
+		end,
+	},
+}
+
+local function row(): Value.Raw
+	return assert(Value.raw(created()))
+end
+
+local function sealed(layout: ProfileLayout.Layout, lock: SessionLock.LockState, data: unknown): unknown
+	return assert(ProfileLayout.seal(layout, { lock = lock, revision = 2, data = data, ext = nil }))
+end
+
+local function layoutWorld(layout: ProfileLayout.Layout?)
+	local world, time = memoryWorld()
+	local normalized: { unknown } = {}
+	local held: { unknown } = {}
+	local updates = { count = 0 }
+	local binding = Accounts.admission.binding({
+		loadAccount = function(userId: number): unknown
+			return world.repository.loadAccount(userId)
+		end,
+		store = {
+			read = world.scene.store.read,
+			update = function(key: string, transform: (unknown) -> unknown)
+				if key == KEY then
+					updates.count += 1
+				end
+				return world.scene.store.update(key, transform)
+			end,
+		},
+		layout = layout,
+		leaseKey = Accounts.leaseKey,
+		profiles = {
+			key = Accounts.profiles.key,
+			context = Accounts.profiles.context,
+			normalize = function(raw: unknown, context: Context?, now: number)
+				table.insert(normalized, raw)
+				return Accounts.profiles.normalize(raw, context, now)
+			end,
+			blank = Accounts.profiles.blank,
+		},
+		liveHolder = function(record: unknown, now: number): string?
+			table.insert(held, if record == nil then "absent" else record)
+			return Accounts.liveHolder(record, now)
+		end,
+		clock = function(): number
+			return time.now
+		end,
+	})
+	return {
+		world = world,
+		binding = binding,
+		time = time,
+		normalized = normalized,
+		held = held,
+		updates = updates,
+	}
 end
 
 return function(suite: Verify.Harness)
@@ -747,6 +827,290 @@ return function(suite: Verify.Harness)
 			expect(result.ok):toBe(true)
 			expect(result.profile):toEqual(winner)
 			expect(world.scene.values[key]):toEqual(winner)
+		end)
+	end)
+
+	describe("roblox character-profile-admission profile layout", function()
+		local function consulted(held: { unknown }, expected: unknown)
+			expect(#held > 0):toBe(true)
+			for _, record in held do
+				expect(record):toEqual(expected)
+			end
+			table.clear(held)
+		end
+
+		it("stores a created profile in the layout's shape and admits it again through the layout", function()
+			for _, shape in shapes do
+				local f = layoutWorld(shape.layout)
+				local admitted = f.binding.admit(REQUEST)
+				expect(admitted.ok):toBe(true)
+				local profile = assert(admitted.profile)
+				expect(profile):toEqual(created())
+				expect(f.world.scene.values[KEY]):toEqual(shape.created(row()))
+				expect(f.normalized):toEqual({ row() })
+				expect(f.updates.count):toBe(1)
+				local revision = assert(admitted.lease).revision
+				expect(f.binding.release(101, CHARACTER, "session.1", "acquire.1", revision).ok):toBe(true)
+				local rival = table.clone(REQUEST)
+				rival.sessionId, rival.acquisitionId = "session.2", "acquire.2"
+				local again = f.binding.admit(rival)
+				expect(again.ok):toBe(true)
+				expect(again.profile):toEqual(profile)
+				expect(f.world.scene.values[KEY]):toEqual(shape.created(row()))
+				expect(f.normalized):toEqual({ row(), row() })
+				expect(f.updates.count):toBe(1)
+			end
+		end)
+
+		it("hands normalize and the live-holder hook only the layout's data", function()
+			for _, shape in shapes do
+				local f = layoutWorld(shape.layout)
+				local data = row()
+				data.level = 7
+				data.lock = { sessionId = "session.1", expiresAt = 200 }
+				f.world.scene.values[KEY] = sealed(shape.layout, { sessionId = "store.1", lockExpiry = 5 }, data)
+				local admitted = f.binding.admit(REQUEST)
+				expect(admitted.ok):toBe(true)
+				expect(assert(admitted.profile).level):toBe(7)
+				expect(f.normalized):toEqual({ data })
+				expect(f.held):toEqual({})
+				expect(f.binding.lease.acquire(CHARACTER, "foreign", "foreign", 300, 180).ok):toBe(true)
+				consulted(f.held, data)
+				expect(f.updates.count):toBe(0)
+			end
+		end)
+
+		it("keeps a lapsed lease while the layout's lock is live and takes it over when the lock lapses", function()
+			for _, shape in shapes do
+				local f = layoutWorld(shape.layout)
+				expect(f.binding.admit(REQUEST).ok):toBe(true)
+				local values = f.world.scene.values
+				values[KEY] = sealed(shape.layout, { sessionId = "store.9", lockExpiry = 301 }, row())
+				expect(f.binding.lease.acquire(CHARACTER, "foreign", "foreign", 300, 180).reason):toBe("lease_held")
+				expect(leaseRow(f.world).sessionId):toBe("session.1")
+				expect(f.held):toEqual({})
+				local playing = row()
+				playing.lock = { sessionId = "session.1", expiresAt = 480 }
+				values[KEY] = sealed(shape.layout, { sessionId = nil, lockExpiry = 0 }, playing)
+				expect(f.binding.lease.acquire(CHARACTER, "foreign", "foreign", 300, 180).reason):toBe("lease_held")
+				consulted(f.held, playing)
+				values[KEY] = sealed(shape.layout, { sessionId = "store.9", lockExpiry = 301 }, row())
+				expect(f.binding.lease.acquire(CHARACTER, "foreign", "foreign", 301, 180).ok):toBe(true)
+				expect(leaseRow(f.world).sessionId):toBe("foreign")
+				consulted(f.held, row())
+			end
+		end)
+
+		it("takes over a lapsed lease whose stored lock names no session", function()
+			local f = layoutWorld(ProfileLayout.envelope)
+			expect(f.binding.admit(REQUEST).ok):toBe(true)
+			f.world.scene.values[KEY] = sealed(ProfileLayout.envelope, { sessionId = nil, lockExpiry = 9000 }, row())
+			expect(f.binding.lease.acquire(CHARACTER, "foreign", "foreign", 300, 180).ok):toBe(true)
+			consulted(f.held, row())
+		end)
+
+		it("refuses a value the layout cannot open with the layout's reason and leaves it stored", function()
+			local throwing: ProfileLayout.Layout = {
+				read = function(): (ProfileLayout.Stored?, string?)
+					error("layout exploded")
+				end,
+				write = ProfileLayout.envelope.write,
+			}
+			local absent: ProfileLayout.Layout = {
+				read = function(): (ProfileLayout.Stored?, string?)
+					return nil, "not_found"
+				end,
+				write = ProfileLayout.envelope.write,
+			}
+			local cases: { { layout: ProfileLayout.Layout, stored: () -> unknown, reason: string } } = {
+				{
+					layout = ProfileLayout.envelope,
+					stored = function(): unknown
+						return {
+							kind = "play.profile",
+							version = 2,
+							lock = { lockExpiry = 0 },
+							revision = 1,
+							data = row(),
+						}
+					end,
+					reason = "envelope_unsupported",
+				},
+				{ layout = ProfileLayout.envelope, stored = row, reason = "record_foreign" },
+				{
+					layout = ProfileLayout.envelope,
+					stored = function(): unknown
+						return { kind = "play.profile", version = 1, revision = 1, data = "broken" }
+					end,
+					reason = "record_invalid",
+				},
+				{ layout = Accounts.flatLayout, stored = row, reason = "record_invalid" },
+				{ layout = throwing, stored = row, reason = "layout_failed" },
+				{ layout = absent, stored = row, reason = "record_invalid" },
+			}
+			for _, case in cases do
+				local f = layoutWorld(case.layout)
+				f.world.scene.values[KEY] = case.stored()
+				local result = f.binding.admit(REQUEST)
+				expect(result.ok):toBe(false)
+				expect(result.reason):toBe(case.reason)
+				expect(result.profile):toBeNil()
+				expect(result.profileInvalid):toBeNil()
+				expect(result.releaseReason):toBeNil()
+				expect(leaseRow(f.world).sessionId):toBeNil()
+				expect(f.world.scene.values[KEY]):toEqual(case.stored())
+				expect(f.updates.count):toBe(0)
+				expect(f.normalized):toEqual({})
+			end
+		end)
+
+		it("counts a profile the layout cannot open as a live holder of a lapsed lease", function()
+			local f = layoutWorld(ProfileLayout.envelope)
+			expect(f.binding.admit(REQUEST).ok):toBe(true)
+			local newer = assert(Value.raw(f.world.scene.values[KEY]))
+			newer.version = 2
+			f.world.scene.values[KEY] = newer
+			expect(f.binding.lease.acquire(CHARACTER, "foreign", "foreign", 300, 180).reason):toBe("lease_held")
+			expect(leaseRow(f.world).sessionId):toBe("session.1")
+			expect(f.held):toEqual({})
+			newer.version = 1
+			f.world.scene.values[KEY] = newer
+			expect(f.binding.lease.acquire(CHARACTER, "foreign", "foreign", 300, 180).ok):toBe(true)
+			consulted(f.held, row())
+		end)
+
+		it("asks the live-holder hook about an absent profile under a layout as it does without one", function()
+			for _, layout in { ProfileLayout.envelope, Accounts.flatLayout } do
+				local f = layoutWorld(layout)
+				expect(f.binding.lease.acquire(CHARACTER, "first", "first", 10, 180).ok):toBe(true)
+				expect(f.binding.lease.acquire(CHARACTER, "next", "next", 300, 180).ok):toBe(true)
+				consulted(f.held, "absent")
+			end
+			local bare = layoutWorld(nil)
+			expect(bare.binding.lease.acquire(CHARACTER, "first", "first", 10, 180).ok):toBe(true)
+			expect(bare.binding.lease.acquire(CHARACTER, "next", "next", 300, 180).ok):toBe(true)
+			consulted(bare.held, "absent")
+		end)
+
+		it("writes nothing and names the layout's reason when the new profile cannot be sealed", function()
+			local lossy: ProfileLayout.Layout = {
+				read = ProfileLayout.envelope.read,
+				write = function(stored: ProfileLayout.Stored): unknown
+					local data = assert(Value.raw(stored.data))
+					data.name = "Renamed"
+					return ProfileLayout.envelope.write({
+						lock = stored.lock,
+						revision = stored.revision,
+						data = data,
+						ext = stored.ext,
+					})
+				end,
+			}
+			local throwing: ProfileLayout.Layout = {
+				read = ProfileLayout.envelope.read,
+				write = function(): unknown
+					error("layout exploded")
+				end,
+			}
+			local empty: ProfileLayout.Layout = {
+				read = ProfileLayout.envelope.read,
+				write = function(): unknown
+					return nil
+				end,
+			}
+			local cases: { { layout: ProfileLayout.Layout, reason: string } } = {
+				{ layout = lossy, reason = "layout_invalid" },
+				{ layout = throwing, reason = "layout_failed" },
+				{ layout = empty, reason = "layout_failed" },
+			}
+			for _, case in cases do
+				local f = layoutWorld(case.layout)
+				local result = f.binding.admit(REQUEST)
+				expect(result.ok):toBe(false)
+				expect(result.reason):toBe(case.reason)
+				expect(result.releaseReason):toBeNil()
+				expect(f.world.scene.values[KEY]):toBeNil()
+				expect(f.updates.count):toBe(0)
+				expect(leaseRow(f.world).sessionId):toBeNil()
+			end
+		end)
+
+		it("opens a concurrent winner's stored value through the layout instead of claiming its own create", function()
+			for _, shape in shapes do
+				local world = memoryWorld()
+				local data = row()
+				data.level = 3
+				local winner = sealed(shape.layout, { sessionId = "store.2", lockExpiry = 40 }, data)
+				local binding = Accounts.admission.binding({
+					loadAccount = function(userId: number): unknown
+						return world.repository.loadAccount(userId)
+					end,
+					store = {
+						read = world.scene.store.read,
+						update = function(updated: string, transform: (unknown) -> unknown)
+							if updated == KEY then
+								transform(nil)
+								world.scene.values[KEY] = winner
+							end
+							return world.scene.store.update(updated, transform)
+						end,
+					},
+					layout = shape.layout,
+					leaseKey = Accounts.leaseKey,
+					profiles = Accounts.profiles,
+					liveHolder = Accounts.liveHolder,
+					clock = function(): number
+						return 10
+					end,
+				})
+				local result = binding.admit(REQUEST)
+				expect(result.ok):toBe(true)
+				expect(assert(result.profile).level):toBe(3)
+				expect(world.scene.values[KEY]):toEqual(
+					sealed(shape.layout, { sessionId = "store.2", lockExpiry = 40 }, data)
+				)
+			end
+		end)
+
+		it("answers a layout refusal from the profile ports as the admission reason", function()
+			for _, reason in
+				{ "record_foreign", "record_invalid", "envelope_unsupported", "layout_failed", "layout_invalid" }
+			do
+				local trace: { string } = {}
+				local read = admitter({
+					readProfile = function(): unknown
+						table.insert(trace, "read")
+						return { ok = false, reason = reason }
+					end,
+				}, trace)(REQUEST)
+				expect(read.reason):toBe(reason)
+				expect(read.releaseReason):toBeNil()
+				expect(trace):toEqual({ "load", "acquire", "read", RELEASE })
+				trace = {}
+				local made = admitter({
+					createProfile = function(): unknown
+						table.insert(trace, "create")
+						return { ok = false, reason = reason }
+					end,
+				}, trace)(REQUEST)
+				expect(made.reason):toBe(reason)
+				expect(trace):toEqual({ "load", "acquire", "read", "create", RELEASE })
+				trace = {}
+				local reads = 0
+				local collided = admitter({
+					readProfile = function(): unknown
+						reads += 1
+						table.insert(trace, "read")
+						return { ok = false, reason = if reads == 1 then "not_found" else reason }
+					end,
+					createProfile = function(): unknown
+						table.insert(trace, "create")
+						return { ok = false, reason = "already_exists" }
+					end,
+				}, trace)(REQUEST)
+				expect(collided.reason):toBe(reason)
+				expect(trace):toEqual({ "load", "acquire", "read", "create", "read", RELEASE })
+			end
 		end)
 	end)
 end
