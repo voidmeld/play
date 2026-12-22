@@ -82,8 +82,12 @@ function System.exactHash(key: string): number
 	return bit32.bxor(hash, bit32.rshift(hash, 16)) / WORD
 end
 
-local function defaultRoll(stream: Stream, key: string): number
+function System.exactRoll(stream: Stream, key: string): number
 	return System.exactHash(stream .. ":" .. key)
+end
+
+local function defaultRoll(stream: Stream, key: string): number
+	return System.hash(stream .. ":" .. key)
 end
 
 local function chance(value: unknown): boolean

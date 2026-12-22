@@ -37,6 +37,7 @@ return function(suite: Verify.Harness)
 				expect(Module.exactHash("probe:" .. index)):toBe(value)
 				local earlier = Module.hash("probe:" .. index)
 				expect(earlier >= 0 and earlier < 1):toBe(true)
+				expect(Module.hash("probe:" .. index)):toBe(earlier)
 			end
 			expect(Hits.roll("miss", "a") ~= Hits.roll("crit", "a")):toBe(true)
 		end)
@@ -57,35 +58,84 @@ return function(suite: Verify.Harness)
 			end
 		end)
 
-		it("draws the default roll from the exact hash of the stream, a colon and the key", function()
-			expect(Hits.roll("miss", "a")):toBe(Module.exactHash("miss:a"))
-			expect(Hits.roll("miss", "a")):toBe(1311518357 / 4294967296)
-			expect(Hits.roll("crit", "a")):toBe(3070285809 / 4294967296)
-			expect(Hits.roll("miss", "a") == Module.hash("miss:a")):toBe(false)
-			expect(Hits.strike({ damage = 10, kind = "physical", keys = { crit = "swing-13" } })):toEqual({
-				outcome = "crit",
-				damage = 20,
-			})
-			expect(Hits.strike({ damage = 10, kind = "physical", keys = { crit = "swing-18" } })):toEqual({
-				outcome = "hit",
-				damage = 10,
-			})
+		it("draws the default roll from the sine hash of the stream, a colon and the key", function()
+			expect(Hits.roll("miss", "a")):toBe(Module.hash("miss:a"))
+			expect(Hits.roll("crit", "swing-1")):toBe(Module.hash("crit:swing-1"))
+			expect(Hits.roll("miss", "a") == Module.exactHash("miss:a")):toBe(false)
+			expect(Module.rules(config(nil)).roll("flat", "swing-1")):toBe(Module.hash("flat:swing-1"))
 		end)
 
-		it("keeps the earlier sine hash under its name so a game can keep replaying its old stream", function()
+		it("keeps the default roll at the values the previous release produced", function()
+			local golden: { { stream: Module.Stream, key: string, roll: number } } = {
+				{ stream = "miss", key = "a", roll = 0.79171826852507365 },
+				{ stream = "crit", key = "a", roll = 0.67380440711713163 },
+				{ stream = "crit", key = "swing-1", roll = 0.19601776554918615 },
+				{ stream = "crit", key = "swing-13", roll = 0.11261157321132487 },
+				{ stream = "crit", key = "swing-18", roll = 0.024698208406334743 },
+				{ stream = "skill", key = "train-1", roll = 0.060913480192539282 },
+				{ stream = "avoid", key = "swing-3", roll = 0.29197540817403933 },
+				{ stream = "block", key = "swing-3", roll = 0.74757016483636107 },
+				{ stream = "flat", key = "swing-1", roll = 0.22115008435503114 },
+				{ stream = "miss", key = "", roll = 0.76973664372781059 },
+				{
+					stream = "crit",
+					key = "tick=120;attacker=actor-a;target=actor-b;ability=slash;hp=311",
+					roll = 0.33152985251217615,
+				},
+				{
+					stream = "flat",
+					key = "\255\0\128 wide key with spaces and a long tail 0123456789",
+					roll = 0.46854955021990463,
+				},
+			}
+			for _, probe in golden do
+				expect(Hits.roll(probe.stream, probe.key)):toBeCloseTo(probe.roll)
+			end
+		end)
+
+		it("keeps the crits and misses of a hundred default swings where the previous release put them", function()
+			local crits: { number } = {}
+			local misses: { number } = {}
+			for swing = 1, 100 do
+				local key = "swing-" .. swing
+				if Hits.strike({ damage = 10, kind = "physical", keys = { crit = key } }).outcome == "crit" then
+					table.insert(crits, swing)
+				end
+				local struck = Hits.strike({ damage = 10, kind = "physical", miss = 0.05, keys = { miss = key } })
+				if struck.outcome == "miss" then
+					table.insert(misses, swing)
+				end
+			end
+			expect(crits):toEqual({ 18, 73 })
+			expect(misses):toEqual({ 9, 15, 48, 50, 70, 71, 73, 75, 98 })
+		end)
+
+		it("keeps the sine hash at its released values", function()
 			expect(Module.hash("")):toBeCloseTo(0.16558013014491735)
 			expect(Module.hash("a")):toBeCloseTo(0.1861560976904002)
 			expect(Module.hash("miss:a")):toBeCloseTo(0.79171826852507365)
 			expect(Module.hash("crit:swing-1")):toBeCloseTo(0.19601776554918615)
 			expect(Module.hash("probe:200")):toBeCloseTo(0.050770836904121097)
-			local earlier = Module.rules(config(function(stream: Module.Stream, key: string): number
-				return Module.hash(stream .. ":" .. key)
-			end))
-			expect(earlier.roll("miss", "a")):toBe(Module.hash("miss:a"))
-			expect(earlier.strike({ damage = 10, kind = "physical", keys = { crit = "swing-13" } }).outcome):toBe("hit")
-			expect(earlier.strike({ damage = 10, kind = "physical", keys = { crit = "swing-18" } }).outcome):toBe(
-				"crit"
-			)
+		end)
+
+		it("rolls from the exact hash when a game passes the exact roll", function()
+			local exact = Module.rules(config(Module.exactRoll))
+			expect(exact.roll == Module.exactRoll):toBe(true)
+			expect(Module.exactRoll("miss", "a")):toBe(Module.exactHash("miss:a"))
+			expect(exact.roll("miss", "a")):toBe(1311518357 / 4294967296)
+			expect(exact.roll("crit", "a")):toBe(3070285809 / 4294967296)
+			expect(exact.roll("crit", "swing-1")):toBe(1693591750 / 4294967296)
+			expect(exact.roll("miss", "a") == Hits.roll("miss", "a")):toBe(false)
+			expect(exact.strike({ damage = 10, kind = "physical", keys = { crit = "swing-13" } })):toEqual({
+				outcome = "crit",
+				damage = 20,
+			})
+			expect(exact.strike({ damage = 10, kind = "physical", keys = { crit = "swing-18" } })):toEqual({
+				outcome = "hit",
+				damage = 10,
+			})
+			expect(Hits.strike({ damage = 10, kind = "physical", keys = { crit = "swing-13" } }).outcome):toBe("hit")
+			expect(Hits.strike({ damage = 10, kind = "physical", keys = { crit = "swing-18" } }).outcome):toBe("crit")
 		end)
 	end)
 

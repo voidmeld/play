@@ -403,7 +403,10 @@ success; a value calculated during an earlier callback is not a receipt.
 `compareAndSwap` checks absence or the entire decoded expected record, then copies
 the desired record for the backend. Revision equality alone does not prove that
 private payload fields still match. `committed` decodes and compares the returned
-record against the desired value, refusing valid but divergent readback.
+record against the desired value, refusing valid but divergent readback with `readback_conflict`.
+The record store's `update` returns `readback_conflict` for that readback.
+It returns the same reason when the port cancels the write with `callback_cancelled`, because the stored record no longer equals the snapshot.
+Read the record again before a retry.
 
 `confirm` reconciles a cancelled or uncertain update against a captured
 `codec.copyData` result. It reads through the injected port and compares the entire
@@ -1134,27 +1137,27 @@ the game names (for example physical and spell), and the `blockFraction` of dama
 It also sets the `flatMiss` chance for attackers that have no weapon skill, and an optional keyed `Roll`.
 
 A `Roll` receives a `Stream` (`miss`, `crit`, `skill`, `avoid`, `block` or `flat`) and the caller's key, and
-returns a number in `[0, 1)`. The default passes the stream, a colon and the key to `exactHash`, so the same
-attack key produces the same outcome on every machine. Inject a different source to share an existing roll
-stream or to force outcomes in tests. Build keys from data that identifies one attack, such as tick, attacker,
-target, ability and current health, so retries and replays agree.
+returns a number in `[0, 1)`. The default passes the stream, a colon and the key to `hash`, as every earlier
+release did, so recorded fights and tuned balance keep their outcomes. Inject a different source to share an
+existing roll stream or to force outcomes in tests. Build keys from data that identifies one attack, such as tick,
+attacker, target, ability and current health, so retries and replays agree.
 
+`hash(key)` is unchanged. It passes a large number through `math.sin`, and the last digits of that result come from the host's math library.
+A `hash` roll that falls very close to a chance could therefore differ between two hosts; whether it does has not been measured.
 `exactHash(key)` is FNV-1a with an avalanche finalizer in exact 32-bit integer arithmetic, divided by 2^32.
-It returns a number in `[0, 1)` that is identical on every host. `hash(key)` is the earlier default and is unchanged.
-It passes a large number through `math.sin`, which hosts may round differently.
-So two machines can disagree on a `hash` roll that falls close to a chance.
-A game that must keep resolving rolls the way it did before passes a `roll` built on `hash`.
+It returns a number in `[0, 1)` that is identical on every host.
+`exactRoll(stream, key)` is a ready `Roll` that passes the stream, a colon and the key to `exactHash`.
+A game opts in with `roll = exactRoll`. Every roll then differs from the default one, so opt in before fights are recorded or balance is tuned.
 Both rolls appear in [combat.luau](../examples/snippets/combat.luau):
 
 ```luau
 local keyed = table.clone(tuning)
 keyed.roll = nil
-assert(Combat.hits.rules(keyed).roll("crit", "swing-1") == Combat.hits.exactHash("crit:swing-1"))
-local earlier = table.clone(tuning)
-earlier.roll = function(stream: Combat.HitsStream, key: string): number
-	return Combat.hits.hash(stream .. ":" .. key)
-end
-assert(Combat.hits.rules(earlier).roll("crit", "swing-1") == Combat.hits.hash("crit:swing-1"))
+assert(Combat.hits.rules(keyed).roll("crit", "swing-1") == Combat.hits.hash("crit:swing-1"))
+local exact = table.clone(tuning)
+exact.roll = Combat.hits.exactRoll
+assert(Combat.hits.rules(exact).roll("crit", "swing-1") == Combat.hits.exactHash("crit:swing-1"))
+assert(Combat.hits.rules(exact).roll("crit", "swing-1") ~= Combat.hits.rules(keyed).roll("crit", "swing-1"))
 ```
 
 | Operation | Purpose |
@@ -1706,7 +1709,7 @@ Types and configuration are exported from [src/core/identity/init.luau](../src/c
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [account-lease](../src/core/identity/account-lease.luau) | `MAX_FENCE`, `MAX_ID_BYTES`, `MAX_REVISION`, `MAX_SAFE_INTEGER`, `SCHEMA_VERSION`, `acquire`, `copy`, `empty`, `equal`, `release`, `renew`, `validate` | `Lease` |
+| [account-lease](../src/core/identity/account-lease.luau) | `MAX_FENCE`, `MAX_ID_BYTES`, `MAX_REVISION`, `MAX_SAFE_INTEGER`, `SCHEMA_VERSION`, `acquire`, `cleared`, `copy`, `empty`, `equal`, `held`, `release`, `renew`, `validate` | `Lease` |
 | [account](../src/core/identity/account.luau) | `characterCard`, `clearDeletionTerminal`, `clearTerminal`, `copy`, `create`, `empty`, `equal`, `equalStored`, `markCharacterDeparted`, `markCharacterLevel`, `markCharacterPlayed`, `receiptFor`, `removeCharacter`, `transition`, `transitionDeletion`, `validate`, `validateStored` | `DeletionState`, `Base`, `CreationReceipt`, `Account`, `Extension` |
 | [character-lease](../src/core/identity/character-lease.luau) | `create`, `copy`, `equal`, `witness`, `claim`, `retire`, `restore`, `arrive`, receipt readers | `Config`, `API`, `Record`, `Retirement`, `Arrival`, `Witness`, `Claim` |
 | [character-lease-store](../src/core/identity/character-lease-store.luau) | `create`, `acquire`, `renew`, `release`, `retire`, `restore`, `arrive` | `Config`, `API`, `Store`, `StoreOutcome`, `Outcome`, `Accepted`, `Refused` |
@@ -3256,12 +3259,26 @@ A skill roll that is not finite lands the catch without a skill point.
 
 `canAttempt`, `harvestNode` and `skinCorpse` give the same reason for the same refusal.
 They refuse with `unknown_profession` when the profession is not in the catalogue, then `profession_not_known` when the character has not learned it, then `skill_too_low`.
-Each raises for an invalid row before it looks at the profession or draws a roll.
-A row needs a whole `minYield` of at least 1, a whole `maxYield` of at least `minYield`, and a whole `quantity` of at least 1 on every extra.
-`harvest.create` receives no rows, so the check runs each time a row is used.
+None of them checks a row or raises for one, because rows arrive with each call while a player gathers.
+Check the rows once at start-up: `harvest.checkNode(nodeKind)` and `harvest.checkSkin(skinRow)` raise for a row whose yields cannot be granted.
+The message is `invalid minimum yield`, `invalid maximum yield` or `invalid extra quantity`, then a colon and the row's `id` or `mobId`.
+A checked row has a whole `minYield` of at least 0, a whole `maxYield` of at least `minYield`, and a whole `quantity` of at least 1 on every extra.
+A `minYield` of 0 is valid. The roll can then yield a quantity of 0, and that entry stays in `yields`.
+An unchecked row resolves as it did in earlier releases.
+A `maxYield` at or below `minYield` yields `minYield` without a yield roll, and fractional yields give fractional quantities.
+A negative yield or one that is not finite can give a quantity that is negative or not finite, so run the checks.
 `harvestNode` and `skinCorpse` refuse with `invalid_sample` when a yield or extra roll is not finite, and grant nothing.
 A finite yield or extra roll below 0 counts as 0, so a yield is never below `minYield`.
 A skill roll that is not finite yields without a skill point.
+Check a node row at start-up, as in [professions.luau](../examples/snippets/professions.luau):
+
+```luau
+Professions.harvest.checkNode(vein)
+local reversed = table.clone(vein)
+reversed.minYield = 3
+local checked, fault = pcall(Professions.harvest.checkNode, reversed)
+assert(not checked and string.find(tostring(fault), "invalid maximum yield: vein_a", 1, true) ~= nil)
+```
 
 ### Gathering nodes
 
@@ -3283,7 +3300,7 @@ Types and configuration are exported from [src/core/professions/init.luau](../sr
 | [crafting](../src/core/professions/crafting.luau) | `create`; `create(config)` returns `craft`, `plan` and the constant `MAX_STACK` | `Plan`, `Outcome`, `Config` |
 | [fishing](../src/core/professions/fishing.luau) | `create`; `create(config)` returns `cast`, `hook`, `idle`, `isJunk`, `observe`, `pick`, `reel` | `Phase`, `Line`, `Catch`, `Config` |
 | [gathering](../src/core/professions/gathering.luau) | `create`; `create(config)` returns `computeYield`, `emptyState`, `projectNode`, `step` and the constants `MAX_YIELD_MULTIPLIER`, `MIN_YIELD_MULTIPLIER` and `REALMS` | `RealmId`, `SpaceKind`, `Phase`, `Node`, `State`, `CommandKind`, `Command`, `Result` |
-| [harvest](../src/core/professions/harvest.luau) | `create`; `create(config)` returns `canAttempt`, `harvestNode`, `skinCorpse` | `Yield`, `Outcome`, `Config` |
+| [harvest](../src/core/professions/harvest.luau) | `checkNode`, `checkSkin`, `create`; `create(config)` returns `canAttempt`, `harvestNode`, `skinCorpse` | `Yield`, `Outcome`, `Config` |
 | [milestones](../src/core/professions/milestones.luau) | `create`; `create(definitions)` returns `normalize`, `receipt` | `Receipt`, `Definition`, `Config`, `State` |
 | [progression](../src/core/professions/progression.luau) | `create` and the constant `MAX_INTEGER`; `create(config)` returns `default`, `milestone`, `normalize`, `tokens` | `Tokens`, `WorkOrder`, `State`, `Config` |
 | [session](../src/core/professions/session.luau) | `create`; `create(config)` returns `advance`, `begin`, `check` and the constant `MOVE_TOLERANCE` | `Kind`, `Session`, `Sample` |
@@ -7947,8 +7964,8 @@ local view = notes.projection(2)
 ### State shape
 
 Durable inbox records own note identities, authors, phrase identities, read status and receipt history.
-The coordinator caches inboxes. For each sender it keeps the start time of the last delivered send and whether a
-send is running. Catalog text remains external.
+The coordinator caches inboxes. For each sender it keeps the start time of the last send attempt, whether that
+send is still running and whether it delivered a note. Catalog text remains external.
 
 ### Operations and required host operations
 
@@ -7960,13 +7977,18 @@ read-privacy and notification ports. A missing filter fails closed. The game own
 permissions, storage namespace, native filtering and notifications.
 Stored notes expire against the clock, so it must be wall time comparable across servers and restarts; see [shared time](#shared-time).
 
-`send` refuses with `note_cooldown` while an earlier send by the same sender is still running.
-It also refuses with `note_cooldown` within `sendIntervalSec` of the start of that sender's last delivered send.
-Only a delivered note starts the cooldown.
-A send refused for its phrase, recipient, sender name, contact policy or filter starts none.
-A delivery the inbox refuses starts none, and neither does a host operation that throws.
-The cooldown starts as soon as the inbox stores the note, before the cache refresh and the notification run.
-`forget` clears the sender's cooldown. A send still running for a forgotten sender then starts none.
+The cooldown limits attempts, not deliveries.
+It starts when a send passes the `note_cooldown` check, before `send` reads recipients or the sender name and before it calls the contact policy, the filter or the inbox.
+By default `send` refuses with `note_cooldown` within `sendIntervalSec` of the start of that sender's last attempt.
+A send that is then refused, that the inbox refuses or whose host operation throws has still spent the interval.
+A send refused for a missing inbox, with `phrase_unknown` or with `note_cooldown` starts no cooldown and calls none of those operations.
+`attemptIntervalSec` is optional and defaults to `sendIntervalSec`. Set it lower to let a sender retry sooner after a send that delivered nothing.
+An attempt that is still running, or that delivered a note, holds the sender for `sendIntervalSec` from its start.
+An attempt that ended without a delivery holds the sender for `attemptIntervalSec` from its start.
+`configure` raises `invalid note attempt interval` unless the value is from 0 to `sendIntervalSec`.
+At 0 a refused send is not limited here, so limit the request before it reaches `send`.
+A note counts as delivered as soon as the inbox stores it, before the cache refresh and the notification run.
+`forget` clears the sender's cooldown. A send still running for a forgotten sender then leaves none.
 
 `send` checks in this order and returns the first refusal:
 
@@ -7982,15 +8004,36 @@ The cooldown starts as soon as the inbox stores the note, before the cache refre
 
 `projection` returns `label` whenever `available` is true, including for a reader who may not read notes.
 The unavailable projection has no `label`. `notes` is a frozen list in every projection.
-A refused send starts no cooldown and a delivered one does, as in [roblox-social-notes.luau](../examples/snippets/roblox-social-notes.luau):
+A refused send spends the interval as a delivered one does, as in [roblox-social-notes.luau](../examples/snippets/roblox-social-notes.luau):
 
 ```luau
 host.now = 104
 assert(notes.send(1, 2, "farewell").reason == "phrase_unknown")
 assert(notes.send(2, 2, "greeting").reason == "recipient_unknown")
+assert(notes.send(2, 1, "greeting").reason == "note_cooldown")
+host.now = 107
 assert(notes.send(2, 1, "greeting").ok and notes.send(2, 1, "greeting").reason == "note_cooldown")
 notes.forget(2)
 assert(not notes.projection(2).loaded)
+```
+
+A shorter attempt interval lets a refused send retry sooner, while a delivered note still costs the send interval, as in [roblox-social-notes.luau](../examples/snippets/roblox-social-notes.luau):
+
+```luau
+local lenient = SocialNotes.configure({
+	phrases = decoded,
+	live = kept,
+	presetLabel = "Set phrases",
+	sendIntervalSec = 3,
+	attemptIntervalSec = 1,
+}).create(deps, fellowshipOf, nearby, nameFor)
+host.now = 200
+assert(lenient.send(1, 1, "greeting").reason == "recipient_unknown")
+assert(lenient.send(1, 2, "greeting").reason == "note_cooldown")
+host.now = 201
+assert(lenient.send(1, 2, "greeting").ok)
+host.now = 203
+assert(lenient.send(1, 2, "greeting").reason == "note_cooldown")
 ```
 
 ### Runnable example
@@ -8009,8 +8052,8 @@ coordination with neutral phrases, a three-second throttle and a fifty-second li
 - Privacy hides cached inbox contents; expiry removes notes from projections.
 - Read acknowledgment changes durable inbox state before cache replacement.
 - Forgetting a subject discards its throttle and inbox caches.
-- Only a delivered note starts a sender's cooldown.
-- A sender has at most one send in flight.
+- A send that passes the cooldown check spends the sender's interval before any contact, filter or inbox operation runs.
+- Two delivered notes of one sender start at least `sendIntervalSec` apart.
 
 ## roblox-social-panel
 
@@ -8314,24 +8357,42 @@ message text. Native channels, filtering and communication permissions belong to
 
 `open` admits distinct subjects in the same realm, serializes concurrent opens for the pair and
 revalidates both realm identities after the host returns.
-`open` for a pair that is already open returns the stored channel name. It does not call `pairName` or the host.
-Either participant may repeat it. The realm check still runs first, so a repeat across realms refuses with
-`direct_chat_target_absent`. To get a new channel for a pair, `close` one participant and `open` again.
+`open` asks the host on every call, also for a pair that is already open, so the host's current permission decides.
+Either participant may repeat it.
+When the host refuses a pair that is open, `open` removes both cached sides, asks the host to close that channel and returns the host's refusal.
+After a refused `open`, send both participants their projection; read `projection` before the call to learn whether the pair was open.
+When the host names the same channel again, `open` returns it and changes nothing.
+When the host names a different channel, `open` stores the new name for both sides and asks the host to close the old channel.
+A host open that throws leaves an open pair as it was.
+The realm check still runs first, so a repeat across realms refuses with `direct_chat_target_absent` before the host is asked.
+That refusal leaves the cached pair for `close`.
+When a participant leaves the realm while the host answers a repeated open, `open` closes the pair and the channel the host returned.
+A host close that throws during `open` is rethrown after the cached sides are gone.
+`open` has no limiter of its own, so limit the request before it reaches `open`.
 `projection` provides sorted recipient views.
 `close` first removes both cached sides of every channel of the subject.
 It then asks the host to close each channel, in ascending order of the other participant's user id, and returns those ids.
 When a host close throws, `close` still attempts the remaining channels and then rethrows the first failure.
 The cached views are already gone, so a later `open` asks the host again.
-A repeated open returns the open channel without the host, as in [roblox-social-whispers.luau](../examples/snippets/roblox-social-whispers.luau):
+A repeated open asks the host again, and a refusal closes the pair for both participants, as in [roblox-social-whispers.luau](../examples/snippets/roblox-social-whispers.luau):
 
 ```luau
 local reopened = whispers.open(2, 1)
 local repeated = whispers.open(1, 2)
-assert(reopened.channelName == "direct-2" and repeated.channelName == "direct-2" and host.channels == 2)
+assert(reopened.channelName == "direct-1-2" and repeated.channelName == "direct-1-2" and host.asked == 3)
+host.blocked = true
+local refused = whispers.open(1, 2)
+assert(not refused.ok and refused.reason == "direct_chat_blocked" and host.closed[2] == "direct-1-2")
+assert(#whispers.projection(1) == 0 and #whispers.projection(2) == 0)
+host.blocked = false
+assert(whispers.open(2, 1).ok and #whispers.projection(1) == 1 and #host.closed == 2)
 ```
 
 The host must enforce current platform direct-chat permission, create/mark/seat channels, return
 refusals and dispose channels when requested. The game owns namespace, display policy and native lifetime.
+This module carries no lines; the host's native channel delivers them.
+A pair that one participant has blocked can therefore exchange lines until either participant calls `open` again or the host calls `close`.
+The host must stop delivery when a block is reported: check [`directAllowed`](#roblox-chat) for each line it relays, or `close` the pair.
 
 ### Runnable example
 
@@ -8349,7 +8410,8 @@ symmetric views/disposal and a realm change during the asynchronous host operati
 - A stale successful open is disposed without adding cached views.
 - Pending exclusion is cleared even when the platform callback throws.
 - Closing a subject removes its peer views; platform message handling remains external.
-- An open pair keeps one channel name until a participant is closed.
+- Every `open` asks the host, and a pair the host refuses is closed for both participants.
+- An open pair holds the channel name the host gave last, and a channel it replaced is closed.
 - A host close that throws leaves no cached view behind.
 
 ## roblox-target-selection

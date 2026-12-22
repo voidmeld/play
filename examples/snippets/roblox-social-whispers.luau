@@ -2,14 +2,28 @@
 
 local Whispers = require("@play/src/roblox/social-whispers")
 
-type Host = { realms: { [number]: string }, names: { [number]: string }, channels: number, closed: { string } }
+type Host = {
+	realms: { [number]: string },
+	names: { [number]: string },
+	asked: number,
+	blocked: boolean,
+	closed: { string },
+}
 
-local host: Host =
-	{ realms = { "hall", "hall", "yard" }, names = { "player-1", "player-2" }, channels = 0, closed = {} }
+local host: Host = {
+	realms = { "hall", "hall", "yard" },
+	names = { "player-1", "player-2" },
+	asked = 0,
+	blocked = false,
+	closed = {},
+}
 
-local function openChannel(_actorUserId: number, _targetUserId: number): (string?, string?)
-	host.channels += 1
-	return "direct-" .. host.channels, nil
+local function openChannel(actorUserId: number, targetUserId: number): (string?, string?)
+	host.asked += 1
+	if host.blocked then
+		return nil, "direct_chat_blocked"
+	end
+	return "direct-" .. math.min(actorUserId, targetUserId) .. "-" .. math.max(actorUserId, targetUserId), nil
 end
 local function closeChannel(channelName: string)
 	table.insert(host.closed, channelName)
@@ -34,13 +48,19 @@ local absent = whispers.open(1, 3)
 local listed = whispers.projection(2)
 local affected = whispers.close(1)
 
-assert(opened.ok and opened.channelName == "direct-1")
-assert(not absent.ok and absent.reason == "direct_chat_target_absent" and host.channels == 1)
+assert(opened.ok and opened.channelName == "direct-1-2")
+assert(not absent.ok and absent.reason == "direct_chat_target_absent" and host.asked == 1)
 assert(#listed == 1 and listed[1].userId == 1 and listed[1].displayName == "player-1")
-assert(listed[1].channelName == "direct-1")
-assert(#affected == 1 and affected[1] == 2 and host.closed[1] == "direct-1")
+assert(listed[1].channelName == "direct-1-2")
+assert(#affected == 1 and affected[1] == 2 and host.closed[1] == "direct-1-2")
 assert(#whispers.projection(2) == 0)
 
 local reopened = whispers.open(2, 1)
 local repeated = whispers.open(1, 2)
-assert(reopened.channelName == "direct-2" and repeated.channelName == "direct-2" and host.channels == 2)
+assert(reopened.channelName == "direct-1-2" and repeated.channelName == "direct-1-2" and host.asked == 3)
+host.blocked = true
+local refused = whispers.open(1, 2)
+assert(not refused.ok and refused.reason == "direct_chat_blocked" and host.closed[2] == "direct-1-2")
+assert(#whispers.projection(1) == 0 and #whispers.projection(2) == 0)
+host.blocked = false
+assert(whispers.open(2, 1).ok and #whispers.projection(1) == 1 and #host.closed == 2)

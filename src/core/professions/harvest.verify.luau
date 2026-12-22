@@ -170,7 +170,86 @@ return function(suite: Verify.Harness)
 			expect(singleUsed()):toBe(1)
 		end)
 
-		it("refuses a row whose yield is below one, reversed or not a whole number", function()
+		it("yields from zero up to the maximum for a row whose minimum yield is zero", function()
+			local row = node("primary", 1, 0, 2, {})
+			local function quantity(roll: number): number
+				return harvest.harvestNode(known(1), row, fixed({ roll })).yields[1].quantity
+			end
+			expect(quantity(0)):toBe(0)
+			expect(quantity(0.33)):toBe(0)
+			expect(quantity(0.34)):toBe(1)
+			expect(quantity(0.67)):toBe(2)
+			expect(quantity(0.999)):toBe(2)
+			expect((harvest.canAttempt(known(1), "primary", row))):toBe(true)
+			local rng, used = rolls({ 0.5, 0.999 })
+			local empty = harvest.harvestNode(
+				known(1),
+				node("primary", 1, 0, 0, { { itemId = "gem", chance = 1, quantity = 2 } }),
+				rng
+			)
+			expect(empty.ok):toBe(true)
+			expect(empty.yields):toEqual({ { itemId = "copper_ore", quantity = 0 }, { itemId = "gem", quantity = 2 } })
+			expect(empty.skillUp):toBe(true)
+			expect(used()):toBe(2)
+			local skin = hide(1)
+			skin.minYield = 0
+			local skinned = harvest.skinCorpse({ skills = { other = 2 }, recipes = {} }, skin, fixed({ 0 }))
+			expect(skinned.ok):toBe(true)
+			expect(skinned.yields):toEqual({ { itemId = "hide", quantity = 0 } })
+		end)
+
+		it(
+			"yields the minimum without a yield roll when the maximum is below it, as the previous release did",
+			function()
+				for _, roll in { 0, 0.5, 0.999 } do
+					local rng, used = rolls({ roll })
+					local result = harvest.harvestNode(known(1), node("primary", 1, 4, 1, {}), rng)
+					expect(result.ok):toBe(true)
+					expect(result.yields):toEqual({ { itemId = "copper_ore", quantity = 4 } })
+					expect(used()):toBe(1)
+				end
+				local extras: { Types.Extra } = { { itemId = "gem", chance = 0.5, quantity = 1 } }
+				local rng, used = rolls({ 0.25, 0.999 })
+				local result = harvest.harvestNode(known(1), node("primary", 1, 4, 1, extras), rng)
+				expect(result.yields):toEqual({
+					{ itemId = "copper_ore", quantity = 4 },
+					{ itemId = "gem", quantity = 1 },
+				})
+				expect(result.skill):toBe(2)
+				expect(used()):toBe(2)
+				expect((harvest.canAttempt(known(1), "primary", node("primary", 1, 4, 1, {})))):toBe(true)
+			end
+		)
+
+		it("keeps the fractional yields the previous release produced", function()
+			local function quantity(minYield: number, maxYield: number, roll: number): number
+				local row = node("primary", 1, minYield, maxYield, {})
+				expect((harvest.canAttempt(known(1), "primary", row))):toBe(true)
+				return harvest.harvestNode(known(1), row, fixed({ roll })).yields[1].quantity
+			end
+			expect(quantity(1.5, 3.5, 0)):toBe(1.5)
+			expect(quantity(1.5, 3.5, 0.33)):toBe(1.5)
+			expect(quantity(1.5, 3.5, 0.34)):toBe(2.5)
+			expect(quantity(1.5, 3.5, 0.67)):toBe(3.5)
+			expect(quantity(1.5, 3.5, 0.999)):toBe(3.5)
+			expect(quantity(1, 2.5, 0)):toBe(1)
+			expect(quantity(1, 2.5, 0.39)):toBe(1)
+			expect(quantity(1, 2.5, 0.4)):toBe(2)
+			expect(quantity(1, 2.5, 0.79)):toBe(2)
+			expect(quantity(1, 2.5, 0.8)):toBe(2.5)
+			expect(quantity(1, 2.5, 0.999)):toBe(2.5)
+			local extras: { Types.Extra } = {
+				{ itemId = "gem", chance = 1, quantity = 1.5 },
+				{ itemId = "dust", chance = 1, quantity = 0 },
+			}
+			expect(harvest.harvestNode(known(1), node("primary", 1, 1, 1, extras), fixed({ 0, 0 })).yields):toEqual({
+				{ itemId = "copper_ore", quantity = 1 },
+				{ itemId = "gem", quantity = 1.5 },
+				{ itemId = "dust", quantity = 0 },
+			})
+		end)
+
+		it("never raises for a row while a player attempts, harvests or skins", function()
 			local ranges = {
 				{ 0, 0 },
 				{ 0, 3 },
@@ -182,53 +261,114 @@ return function(suite: Verify.Harness)
 				{ 1, math.nan },
 				{ 1, math.huge },
 				{ math.huge, math.huge },
+				{ -math.huge, 1 },
 			}
+			local skinner: Skills.State = { skills = { other = 2 }, recipes = {} }
 			for _, range in ranges do
-				local row = node("primary", 1, range[1], range[2], {})
-				local rng, used = rolls({})
-				expect(function()
-					harvest.harvestNode(known(1), row, rng)
-				end):toThrow("yield")
-				expect(function()
-					harvest.canAttempt(known(1), "primary", row)
-				end):toThrow("yield")
-				expect(used()):toBe(0)
-			end
-			expect(function()
-				harvest.harvestNode(known(1), node("primary", 1, 0, 0, {}), fixed({}))
-			end):toThrow("invalid minimum yield")
-			expect(function()
-				harvest.harvestNode(known(1), node("primary", 1, 4, 1, {}), fixed({}))
-			end):toThrow("invalid maximum yield")
-			local skin = hide(1)
-			skin.minYield = 0
-			expect(function()
-				harvest.skinCorpse({ skills = { other = 2 }, recipes = {} }, skin, fixed({}))
-			end):toThrow("invalid minimum yield")
-		end)
-
-		it("refuses a row with an extra whose quantity is below one or not a whole number", function()
-			for _, quantity in { 0, -1, 1.5, math.nan, math.huge } do
-				local row = node("primary", 1, 1, 1, { { itemId = "gem", chance = 1, quantity = quantity } })
-				local rng, used = rolls({})
-				expect(function()
-					harvest.harvestNode(known(1), row, rng)
-				end):toThrow("invalid extra quantity")
-				expect(function()
-					harvest.canAttempt(known(1), "primary", row)
-				end):toThrow("invalid extra quantity")
-				expect(used()):toBe(0)
+				for _, quantity in { 1, 0, -1, 1.5, math.nan, math.huge } do
+					local extras: { Types.Extra } = { { itemId = "gem", chance = 1, quantity = quantity } }
+					local row = node("primary", 1, range[1], range[2], extras)
+					for _, roll in { 0, 0.5, 0.999 } do
+						expect((harvest.canAttempt(known(1), "primary", row))):toBe(true)
+						local result = harvest.harvestNode(known(1), row, fixed({ roll, roll, roll }))
+						expect(result.ok):toBe(true)
+						expect(#result.yields):toBe(2)
+						local skin = hide(1)
+						skin.minYield, skin.maxYield, skin.extras = range[1], range[2], extras
+						expect((harvest.canAttempt(skinner, "other", skin))):toBe(true)
+						expect(harvest.skinCorpse(skinner, skin, fixed({ roll, roll, roll })).ok):toBe(true)
+					end
+				end
 			end
 		end)
 
-		it("rejects an invalid row before it considers the profession or the skill", function()
+		it("gives an unchecked row the same refusals as any other row", function()
 			local row = node("absent", 9, 0, 0, {})
+			expect(harvest.harvestNode(known(1), row, fixed({})).reason):toBe("unknown_profession")
+			expect(select(2, harvest.canAttempt(known(1), "absent", row))):toBe("unknown_profession")
+			local low = node("primary", 9, 4, 1, {})
+			expect(harvest.harvestNode(known(1), low, fixed({})).reason):toBe("skill_too_low")
+			expect(select(2, harvest.canAttempt(known(1), "primary", low))):toBe("skill_too_low")
+		end)
+
+		it("accepts at start-up a row with whole yields from zero and whole extras from one", function()
+			local limit = 9007199254740991
+			for _, range in { { 0, 0 }, { 0, 3 }, { 1, 1 }, { 2, 5 }, { limit, limit } } do
+				local extras: { Types.Extra } = {
+					{ itemId = "gem", chance = 0.5, quantity = 1 },
+					{ itemId = "dust", chance = 2, quantity = limit },
+				}
+				local row = node("primary", 1, range[1], range[2], extras)
+				local skin = hide(1)
+				skin.minYield, skin.maxYield, skin.extras = range[1], range[2], extras
+				Harvest.checkNode(row)
+				Harvest.checkSkin(skin)
+				expect(row):toEqual(node("primary", 1, range[1], range[2], {
+					{ itemId = "gem", chance = 0.5, quantity = 1 },
+					{ itemId = "dust", chance = 2, quantity = limit },
+				}))
+				expect(skin.minYield):toBe(range[1])
+				expect(skin.maxYield):toBe(range[2])
+			end
+			expect(table.isfrozen(Harvest)):toBe(true)
+		end)
+
+		it(
+			"refuses at start-up a yield that is negative, reversed, fractional or not finite, naming the row",
+			function()
+				local limit = 9007199254740991
+				local ranges: { { minYield: number, maxYield: number, fault: string } } = {
+					{ minYield = -1, maxYield = 1, fault = "invalid minimum yield" },
+					{ minYield = 1.5, maxYield = 2, fault = "invalid minimum yield" },
+					{ minYield = math.nan, maxYield = 2, fault = "invalid minimum yield" },
+					{ minYield = math.huge, maxYield = math.huge, fault = "invalid minimum yield" },
+					{ minYield = -math.huge, maxYield = 1, fault = "invalid minimum yield" },
+					{ minYield = limit + 1, maxYield = limit + 1, fault = "invalid minimum yield" },
+					{ minYield = 4, maxYield = 1, fault = "invalid maximum yield" },
+					{ minYield = 1, maxYield = 0, fault = "invalid maximum yield" },
+					{ minYield = 1, maxYield = 2.5, fault = "invalid maximum yield" },
+					{ minYield = 1, maxYield = math.nan, fault = "invalid maximum yield" },
+					{ minYield = 1, maxYield = math.huge, fault = "invalid maximum yield" },
+					{ minYield = 0, maxYield = -1, fault = "invalid maximum yield" },
+				}
+				for _, range in ranges do
+					local row = node("primary", 1, range.minYield, range.maxYield, {})
+					row.id = "vein-b"
+					expect(function()
+						Harvest.checkNode(row)
+					end):toThrow(range.fault .. ": vein-b")
+					local skin = hide(1)
+					skin.minYield, skin.maxYield = range.minYield, range.maxYield
+					expect(function()
+						Harvest.checkSkin(skin)
+					end):toThrow(range.fault .. ": beast-a")
+				end
+			end
+		)
+
+		it("refuses at start-up an extra whose quantity is below one or not whole, naming the row", function()
+			for _, quantity in { 0, -1, 1.5, math.nan, math.huge, 9007199254740992 } do
+				local extras: { Types.Extra } = {
+					{ itemId = "dust", chance = 1, quantity = 1 },
+					{ itemId = "gem", chance = 1, quantity = quantity },
+				}
+				expect(function()
+					Harvest.checkNode(node("primary", 1, 1, 1, extras))
+				end):toThrow("invalid extra quantity: node-a")
+				local skin = hide(1)
+				skin.extras = extras
+				expect(function()
+					Harvest.checkSkin(skin)
+				end):toThrow("invalid extra quantity: beast-a")
+			end
+		end)
+
+		it("reports the yield fault before an extra fault and checks no profession or skill", function()
+			local extras: { Types.Extra } = { { itemId = "gem", chance = 1, quantity = 0 } }
 			expect(function()
-				harvest.harvestNode(known(1), row, fixed({}))
-			end):toThrow("invalid minimum yield")
-			expect(function()
-				harvest.canAttempt(known(1), "absent", row)
-			end):toThrow("invalid minimum yield")
+				Harvest.checkNode(node("absent", 9, 4, 1, extras))
+			end):toThrow("invalid maximum yield: node-a")
+			Harvest.checkNode(node("absent", 9, 1, 1, {}))
 		end)
 
 		it("clamps a finite yield roll below zero to the minimum", function()

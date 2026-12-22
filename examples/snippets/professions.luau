@@ -62,3 +62,22 @@ assert(session.check(kept, sampleAt(12, 0)) == "interrupt")
 assert(session.check(started, sampleAt(12, 0)) == "complete")
 assert(select(2, session.check(started, sampleAt(math.nan, 0))) == "invalid_sample")
 assert(select(2, session.begin("gather", "copper_ore", math.huge, sampleAt(10, 0))) == "invalid_sample")
+
+local vein: Professions.TypesNodeKind = {
+	id = "vein_a",
+	profession = "primary",
+	name = "Vein",
+	itemId = "copper_ore",
+	requiredSkill = 1,
+	thresholds = { orange = 1, yellow = 3, green = 5, grey = 7 },
+	minYield = 0,
+	maxYield = 2,
+	gatherSec = 2,
+	respawnSec = 30,
+	extras = {},
+}
+Professions.harvest.checkNode(vein)
+local reversed = table.clone(vein)
+reversed.minYield = 3
+local checked, fault = pcall(Professions.harvest.checkNode, reversed)
+assert(not checked and string.find(tostring(fault), "invalid maximum yield: vein_a", 1, true) ~= nil)

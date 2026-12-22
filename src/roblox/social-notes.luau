@@ -42,7 +42,9 @@ export type Config = {
 	read live: ({ PhraseNoteCore.Note }, number) -> { PhraseNoteCore.Note },
 	read presetLabel: string,
 	read sendIntervalSec: number,
+	read attemptIntervalSec: number?,
 }
+type Attempt = { at: number, running: boolean, delivered: boolean }
 export type API = {
 	read create: (
 		Dependencies,
@@ -55,6 +57,13 @@ local function configure(config: Config): API
 	config = table.freeze(table.clone(config))
 	assert(config.sendIntervalSec >= 0 and config.sendIntervalSec < math.huge, "invalid note interval")
 	local NOTE_SEND_INTERVAL_SEC = config.sendIntervalSec
+	local NOTE_ATTEMPT_INTERVAL_SEC = if config.attemptIntervalSec == nil
+		then NOTE_SEND_INTERVAL_SEC
+		else config.attemptIntervalSec
+	assert(
+		NOTE_ATTEMPT_INTERVAL_SEC >= 0 and NOTE_ATTEMPT_INTERVAL_SEC <= NOTE_SEND_INTERVAL_SEC,
+		"invalid note attempt interval"
+	)
 
 	local function create(
 		deps: Dependencies,
@@ -62,9 +71,7 @@ local function configure(config: Config): API
 		candidateProjection: (number) -> { Candidate },
 		memberNameFor: (number) -> string?
 	): Service
-		local lastNoteSentAtByUser: { [number]: number } = {}
-		local sendInFlightByUser: { [number]: number } = {}
-		local sends = 0
+		local lastAttemptByUser: { [number]: Attempt } = {}
 		local inboxCache: { [number]: { PhraseNoteCore.Note } } = {}
 		local noNotes: { NoteRow } = {}
 		table.freeze(noNotes)
@@ -125,8 +132,7 @@ local function configure(config: Config): API
 
 		local function noteDeliver(
 			inbox: Records.Inbox,
-			flight: number,
-			nowSec: number,
+			attempt: Attempt,
 			actorUserId: number,
 			targetUserId: number,
 			phraseId: string,
@@ -161,9 +167,7 @@ local function configure(config: Config): API
 			end
 			local delivered = inbox.deliver(actorUserId, senderName, targetUserId, phraseId)
 			if delivered.ok then
-				if sendInFlightByUser[actorUserId] == flight then
-					lastNoteSentAtByUser[actorUserId] = nowSec
-				end
+				attempt.delivered = true
 				if inboxCache[targetUserId] ~= nil then
 					noteInboxRefresh(targetUserId)
 				end
@@ -184,17 +188,19 @@ local function configure(config: Config): API
 				return { ok = false, reason = "phrase_unknown" }
 			end
 			local nowSec = deps.clock()
-			local last = lastNoteSentAtByUser[actorUserId]
-			if sendInFlightByUser[actorUserId] ~= nil or (last ~= nil and nowSec - last < NOTE_SEND_INTERVAL_SEC) then
-				return { ok = false, reason = "note_cooldown" }
+			local last = lastAttemptByUser[actorUserId]
+			if last ~= nil then
+				local interval = if last.running or last.delivered
+					then NOTE_SEND_INTERVAL_SEC
+					else NOTE_ATTEMPT_INTERVAL_SEC
+				if nowSec - last.at < interval then
+					return { ok = false, reason = "note_cooldown" }
+				end
 			end
-			sends += 1
-			local flight = sends
-			sendInFlightByUser[actorUserId] = flight
-			local ran, response = pcall(noteDeliver, inbox, flight, nowSec, actorUserId, targetUserId, phraseId, text)
-			if sendInFlightByUser[actorUserId] == flight then
-				sendInFlightByUser[actorUserId] = nil
-			end
+			local attempt: Attempt = { at = nowSec, running = true, delivered = false }
+			lastAttemptByUser[actorUserId] = attempt
+			local ran, response = pcall(noteDeliver, inbox, attempt, actorUserId, targetUserId, phraseId, text)
+			attempt.running = false
 			if not ran then
 				error(response, 0)
 			end
@@ -280,8 +286,7 @@ local function configure(config: Config): API
 				end
 			end,
 			forget = function(userId: number)
-				lastNoteSentAtByUser[userId] = nil
-				sendInFlightByUser[userId] = nil
+				lastAttemptByUser[userId] = nil
 				inboxCache[userId] = nil
 			end,
 		})

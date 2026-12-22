@@ -86,9 +86,10 @@ assert(state.targetActorId == "actor-b")
 ```
 
 Rules take state and return new state. Nothing touches the engine, and an impossible request
-comes back as a refusal rather than a crash. Borrowed state is never mutated. A per-frame
-tracker that updates a caller-owned record in place says so in its section: `motion.locomotion`
-`settle` and `step` do, and `advance` is their pure form. The
+comes back as a refusal rather than a crash. Most operations leave the state you pass unchanged.
+A few edit a table their caller owns in place, such as `chat.channels.trim`, the `match.inbox`
+operations `reserve` and `project`, and the per-frame tracker `motion.locomotion` `settle` and `step`.
+`chat.channels.keep` and `motion.locomotion` `advance` are the pure forms of the first and the last. The
 [API reference](docs/api.md) shows the same pattern for every family, with the returns and
 refusals of each call.
 

@@ -102,9 +102,8 @@ assert(hits.train(48, 50, "train-1") == 49 and hits.train(50, 50, "train-1") == 
 assert(not hits.flatMiss("swing-1"))
 local keyed = table.clone(tuning)
 keyed.roll = nil
-assert(Combat.hits.rules(keyed).roll("crit", "swing-1") == Combat.hits.exactHash("crit:swing-1"))
-local earlier = table.clone(tuning)
-earlier.roll = function(stream: Combat.HitsStream, key: string): number
-	return Combat.hits.hash(stream .. ":" .. key)
-end
-assert(Combat.hits.rules(earlier).roll("crit", "swing-1") == Combat.hits.hash("crit:swing-1"))
+assert(Combat.hits.rules(keyed).roll("crit", "swing-1") == Combat.hits.hash("crit:swing-1"))
+local exact = table.clone(tuning)
+exact.roll = Combat.hits.exactRoll
+assert(Combat.hits.rules(exact).roll("crit", "swing-1") == Combat.hits.exactHash("crit:swing-1"))
+assert(Combat.hits.rules(exact).roll("crit", "swing-1") ~= Combat.hits.rules(keyed).roll("crit", "swing-1"))

@@ -26,6 +26,49 @@ local function configure(config: Config): API
 	local function create(deps: Dependencies, memberNameFor: (number) -> string?): Service
 		local whispersByUser: { [number]: { [number]: string } } = {}
 		local whisperPending: { [string]: boolean } = {}
+		local function forget(userId: number, otherUserId: number): string?
+			local channelName: string? = nil
+			for _, pair in { { userId, otherUserId }, { otherUserId, userId } } do
+				local open = whispersByUser[pair[1]]
+				if open ~= nil then
+					channelName = open[pair[2]] or channelName
+					open[pair[2]] = nil
+					if next(open) == nil then
+						whispersByUser[pair[1]] = nil
+					end
+				end
+			end
+			return channelName
+		end
+
+		local function distinct(first: string?, second: string?): { string }
+			local channelNames: { string } = {}
+			if first ~= nil then
+				channelNames[#channelNames + 1] = first
+			end
+			if second ~= nil and second ~= first then
+				channelNames[#channelNames + 1] = second
+			end
+			return channelNames
+		end
+
+		local function dispose(channelNames: { string })
+			local closeWhisper = deps.closeWhisper
+			if closeWhisper == nil then
+				return
+			end
+			local failed, failure = false, nil
+			for _, channelName in channelNames do
+				local ran, raised = pcall(closeWhisper, channelName)
+				if not ran and not failed then
+					failed, failure = true, raised
+				end
+			end
+			if failed then
+				error(failure, 0)
+			end
+		end
+
 		local function whisperOpen(actorUserId: number, targetUserId: number): WhisperResponse
 			if deps.openWhisper == nil then
 				return { ok = false, reason = "direct_chat_unavailable" }
@@ -33,11 +76,6 @@ local function configure(config: Config): API
 			local actorRealm = deps.realmFor(actorUserId)
 			if actorUserId == targetUserId or actorRealm == nil or deps.realmFor(targetUserId) ~= actorRealm then
 				return { ok = false, reason = "direct_chat_target_absent" }
-			end
-			local opened = whispersByUser[actorUserId]
-			local existing = if opened ~= nil then opened[targetUserId] else nil
-			if existing ~= nil then
-				return { ok = true, reason = nil, channelName = existing }
 			end
 			local pairName = config.pairName(actorUserId, targetUserId)
 			if whisperPending[pairName] then
@@ -50,18 +88,21 @@ local function configure(config: Config): API
 				error(channelName, 0)
 			end
 			if channelName == nil then
+				dispose(distinct(forget(actorUserId, targetUserId), nil))
 				return { ok = false, reason = refusal or "direct_chat_refused" }
 			end
 			if deps.realmFor(actorUserId) ~= actorRealm or deps.realmFor(targetUserId) ~= actorRealm then
-				if deps.closeWhisper ~= nil then
-					deps.closeWhisper(channelName)
-				end
+				dispose(distinct(channelName, forget(actorUserId, targetUserId)))
 				return { ok = false, reason = "direct_chat_target_absent" }
 			end
+			local replaced = forget(actorUserId, targetUserId)
 			for _, pair in { { actorUserId, targetUserId }, { targetUserId, actorUserId } } do
 				local open = whispersByUser[pair[1]] or {}
 				whispersByUser[pair[1]] = open
 				open[pair[2]] = channelName
+			end
+			if replaced ~= channelName then
+				dispose(distinct(replaced, nil))
 			end
 			return { ok = true, reason = nil, channelName = channelName }
 		end
@@ -83,30 +124,19 @@ local function configure(config: Config): API
 		end
 
 		local function whisperClose(userId: number): { number }
-			local closeWhisper = deps.closeWhisper
 			local affected: { number } = {}
-			local open: { [number]: string } = whispersByUser[userId] or {}
-			for otherUserId in open do
-				local other = whispersByUser[otherUserId]
-				if other ~= nil then
-					other[userId] = nil
-				end
+			for otherUserId in whispersByUser[userId] or {} do
 				affected[#affected + 1] = otherUserId
 			end
-			whispersByUser[userId] = nil
 			table.sort(affected)
-			if closeWhisper ~= nil then
-				local failed, failure = false, nil
-				for _, otherUserId in affected do
-					local ran, raised = pcall(closeWhisper, open[otherUserId])
-					if not ran and not failed then
-						failed, failure = true, raised
-					end
-				end
-				if failed then
-					error(failure, 0)
+			local channelNames: { string } = {}
+			for _, otherUserId in affected do
+				local channelName = forget(userId, otherUserId)
+				if channelName ~= nil then
+					channelNames[#channelNames + 1] = channelName
 				end
 			end
+			dispose(channelNames)
 			return affected
 		end
 
