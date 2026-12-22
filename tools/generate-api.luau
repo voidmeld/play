@@ -9,7 +9,7 @@ assert(
 	#process.args == 1 or (#process.args == 2 and process.args[2] == "--write"),
 	"usage: generate-api.luau [--write]"
 )
-local path = Config.publicSurface.docs
+local path = Config.signatures
 for _, entry in fs.listDirectory("src/core") do
 	if entry.type == "dir" and entry.name ~= "internal" then
 		local system = "src/core/" .. entry.name .. "/init.luau"

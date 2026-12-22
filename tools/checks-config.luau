@@ -49,6 +49,7 @@ local function manifest(): Manifest.Config
 	}
 end
 
+local SIGNATURES = "docs/api-signatures.md"
 local packages: { Surface.Package } = {}
 for _, file in Walk.paths("src", { ".luau" }) do
 	if string.match(file, "%.verify%.luau$") == nil and string.find(file, "/internal/", 1, true) == nil then
@@ -74,6 +75,7 @@ local config: {
 	comments: () -> Comments.Config,
 	manifest: () -> Manifest.Config,
 	publicSurface: Surface.Config,
+	signatures: string,
 	reference: string,
 	cleanClone: Clone.Config,
 	noAny: Repository.Selection,
@@ -132,7 +134,8 @@ local config: {
 		},
 		comments = comments,
 		manifest = manifest,
-		publicSurface = { docs = "docs/api-signatures.md", packages = packages, includeTypes = true },
+		publicSurface = { docs = SIGNATURES, packages = packages, includeTypes = true },
+		signatures = SIGNATURES,
 		reference = "docs/api.md",
 		cleanClone = {
 			prefix = "play-clean-clone",

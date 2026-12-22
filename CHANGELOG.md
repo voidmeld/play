@@ -41,7 +41,7 @@ What an adopter of 0.41.2 needs first. The [migration notes](#migration-notes) g
 - New documentation covers [shared time](docs/api.md#shared-time), the request limits a host owns, [Roblox distribution](docs/adoption.md#distribute-to-roblox) and what the package ships.
 - Each fix has a specification case that fails on 0.41.2. Another specification asserts that every module table is frozen.
 - This changelog has one section per released version.
-- The development dependencies are pinned to Verify `v0.20.0`, Compose `v0.9.0` and Facet `v0.22.23`. The world example maps Facet's `vendor/compose` to the installed Compose with Facet's `compose_mount`.
+- The development dependencies are pinned to Verify `v0.21.1`, Compose `v0.9.2` and Facet `v0.22.23`. The world example maps Facet's `vendor/compose` to the installed Compose with Facet's `compose_mount`.
 
 ### Migration notes
 
@@ -271,7 +271,7 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - A type that a family entry re-exports no longer has a heading of its own in the generated signatures. Link to the entry of the module that declares it.
 
-- About 104 numbered heading anchors in `docs/api.md`, such as `#invariants-26`, moved to another number. Update links to them.
+- About 104 numbered heading anchors in `docs/api.md`, such as `#invariants-62`, moved to another number. Update links to them.
 
 - The package now also ships `examples/`. Leave that folder out of a place, as `docs/adoption.md` shows.
 
