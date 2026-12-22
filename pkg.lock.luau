@@ -3,7 +3,7 @@ return {
   dependencies = {},
   devDependencies = {
     compose = "compose@v0.9.2",
-    facet = "facet@v0.23.0",
+    facet = "facet@v0.23.2",
     verify = "verify@v0.21.1",
   },
   packages = {
@@ -15,10 +15,10 @@ return {
       sourceKind = "github",
       dependencies = {},
     },
-    ["facet@v0.23.0"] = {
-      installPath = "@pkg/Facet--github-e319eee60319a6717fd1d8179458ec97261488d70312903242dd6c00c98bf719@2b09d15c30186577aa07166706a9fd85e705730e0a07713d1806955a667cf48f/src",
+    ["facet@v0.23.2"] = {
+      installPath = "@pkg/Facet--github-e319eee60319a6717fd1d8179458ec97261488d70312903242dd6c00c98bf719@8981954429c1e6eaa4642a731713e45309f38d2d7debff553ce98bef790f93c3/src",
       name = "facet",
-      rev = "v0.23.0",
+      rev = "v0.23.2",
       source = "https://github.com/josha/Facet",
       sourceKind = "github",
       dependencies = {

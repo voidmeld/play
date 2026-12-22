@@ -76,6 +76,7 @@ local function rig(recovery: Host.LapseRecovery?, repair: Host.RepairProgress?, 
 		scheduleUnavailable = false,
 		interrupt = function() end,
 		saving = function() end,
+		updating = function() end,
 	}
 	local handle: Host.Handle? = nil
 	local store: Host.OutcomeStore = {
@@ -87,6 +88,7 @@ local function rig(recovery: Host.LapseRecovery?, repair: Host.RepairProgress?, 
 				control.leaseFailures -= 1
 				return { ok = false, reason = "lease_pending" }
 			end
+			control.updating()
 			local value = transform(raw[key])
 			if value == nil then
 				return { ok = false, value = nil, reason = "callback_cancelled" }
@@ -895,6 +897,47 @@ return function(suite: Verify.Harness)
 			expect(r.snapshots["zone:c"].encoded.first ~= nil):toBe(true)
 			assert(r.handle.flush("c").ok)
 			expect(r.snapshots["zone:c"].encoded.later ~= nil):toBe(true)
+		end)
+		it("keeps saving when its own renewal finishes while a save is running", function()
+			local r = rig()
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			assert(r.handle.markDirty("c", r.record("c", "first")))
+			r.control.clock = 5
+			local renewing = coroutine.create(r.renewals[1])
+			r.control.updating = function()
+				r.control.updating = function() end
+				coroutine.yield()
+			end
+			assert(coroutine.resume(renewing))
+			r.control.saving = function()
+				r.control.saving = function() end
+				assert(coroutine.resume(renewing))
+				r.control.clock = 6
+			end
+			r.pending[1]()
+			expect(coroutine.status(renewing)):toBe("dead")
+			expect(r.snapshots["zone:c"]):toBe(nil)
+			expect(r.handle.phase("c")):toBe("active")
+			expect(#r.pending):toBe(2)
+			r.pending[2]()
+			expect(r.snapshots["zone:c"].encoded.first ~= nil):toBe(true)
+			assert(r.handle.detach("c").ok)
+		end)
+		it("keeps unsaved progress when the store holds its own lease at a later revision that has expired", function()
+			local r = rig(RECOVERY)
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			assert(r.handle.markDirty("c", r.record("c", "first")))
+			local moved = table.clone(assert(lease.copy(r.raw["lease:c"])))
+			moved.revision += 1
+			moved.expiresAt = 1
+			r.raw["lease:c"] = moved
+			r.control.clock = 2
+			r.pending[1]()
+			expect(r.handle.phase("c")):toBe("active")
+			r.control.clock = 21
+			r.pending[2]()
+			expect(r.snapshots["zone:c"].encoded.first ~= nil):toBe(true)
+			assert(r.handle.detach("c").ok)
 		end)
 		it("keeps saving after a save that outlasted the save delay", function()
 			local r = rig()
