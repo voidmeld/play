@@ -11,7 +11,7 @@ return {
 			play = ".",
 			verify = "./.lpm/verify@v0.21.1",
 			compose = "./.lpm/compose@v0.9.2",
-			facet = "./.lpm/facet@v0.23.2",
+			facet = "./.lpm/facet@v0.23.4",
 		},
 	},
 }

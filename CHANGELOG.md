@@ -3,6 +3,10 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.42.4
+
+- The examples and their tests use Facet 0.23.4. Nothing changes in the library.
+
 ## 0.42.3
 
 - `roblox.quest-durability`: a save that overlapped the handle's own lease renewal fenced the character, so later quest progress was refused and not saved. The host now keeps the character active and saves again when the store still names its session and acquisition, also when that lease has expired there. This fault came with 0.42.0, where the lease store began to answer `lease_stale` in this case. Upgrade from 0.42.0 to 0.42.2.
