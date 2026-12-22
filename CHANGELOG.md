@@ -3,6 +3,12 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.42.2
+
+No module changed, so an adopter of 0.42.1 has nothing to do.
+
+- The examples and their tests use Facet 0.23.0 and Compose 0.9.2, so the package lock holds one version of each.
+
 ## 0.42.1
 
 Documents only. No module changed, so an adopter of 0.42.0 has nothing to do.
