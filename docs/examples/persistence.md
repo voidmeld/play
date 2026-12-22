@@ -14,7 +14,7 @@ On success it prints `Persistence: locked load, commits, renewal, a fenced and r
 | Refuse the same profile on a second server | [`profile-store`](../api.md#roblox-profile-store) | `session_held` and no write |
 | Commit a change and refuse another | [`profile-store`](../api.md#roblox-profile-store) | `committed` after a matching readback; `rejected` with the game's reason and no write |
 | Let time pass | [`profile-store`](../api.md#roblox-profile-store) | The lock is renewed on schedule |
-| Claim a unique name with the record | [`persistence` indexed write](../api.md#writes-across-keys) | The record and its name key commit together, fenced by the profile's session lock |
+| Claim a unique name with the record | [`persistence` indexed write](../api.md#writes-across-keys) | The record and its name key commit together, [fenced](../api.md#terms) by the profile's session lock |
 | Lose a reply mid-rename | [`persistence` indexed write](../api.md#writes-across-keys) | The transaction stays pending, the old name stays visible and the new one stays hidden |
 | Repair and replay | [`persistence` indexed write](../api.md#writes-across-keys) | The rename finishes once; the repeat reports `replayed` |
 | Take a held name | [`persistence` indexed write](../api.md#writes-across-keys) | `index_taken`, and nothing of the rival transaction remains |

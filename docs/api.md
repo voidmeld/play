@@ -12,7 +12,7 @@ The sections here explain how to use those declarations.
 | Task | Reference |
 | --- | --- |
 | Assemble a server and client UI | [Genre examples](spine.md) and the [MMORPG demo](examples/mmorpg.md), [presentation subscriptions](#presentation-subscriptions) |
-| Admit values and stored records | [Kernel value](#kernel-value), [codec](#kernel-codec) and [result](#kernel-result) |
+| [Admit](#terms) values and stored records | [Kernel value](#kernel-value), [codec](#kernel-codec) and [result](#kernel-result) |
 | Coordinate atomic writes and leases | [Kernel store](#kernel-store), [lease](#kernel-lease) and [persistence](#persistence) |
 | Bind clocks, storage and native effects | [Host operations](#host-operations) |
 | Select and update a target | [Threat](#threat) |
@@ -38,7 +38,6 @@ The sections here explain how to use those declarations.
 | Bind input, camera, prompts and name plates on a client | [Input contexts](#roblox-input-contexts), [camera](#roblox-camera), [world prompts](#roblox-world-prompts) and [name plates](#roblox-nameplates) |
 | Play gaits and actions and show them to other clients | [Animator](#roblox-animator) and [pose sync](#pose-sync) |
 | Draw a map and track a waypoint | [Map](#map) and its [adapter](#roblox-map) |
-| Select another area | [Area index](#area-index) |
 
 ## Shared setup
 
@@ -46,13 +45,7 @@ Each fragment on this page is a contiguous part of a file under `examples/snippe
 `lute run tools/check-snippets.luau` runs every file and compares every fragment with its file.
 A fragment that needs engine services is named on the line before it, which says that it is not run.
 Fragments require Play through the `@play` alias; [adoption](adoption.md#require-play) gives the form for each context.
-This one is from [threat.luau](../examples/snippets/threat.luau):
-
-```luau
-local Threat = require("@play/src/core/threat")
-local rules = Threat.table.rules({ meleeTakeover = 1.1, rangedTakeover = 1.3, tauntLead = 1 })
-local state = Threat.table.empty()
-```
+The [README example](../README.md#example) is such a fragment, from [threat.luau](../examples/snippets/threat.luau).
 
 Require one family through `src/core/<family>`. Its `API` type exposes its components and prefixed type aliases.
 Require one native adapter through `src/roblox/<adapter>` and kernel primitives through `src/kernel/<primitive>`.
@@ -61,7 +54,18 @@ Use dots for functions and returned operations unless a signature declares a met
 scheduler and Instance destruction to the host contracts. Signals use Verify directly, including
 ordered dispatch and independent yielding listeners. Time advances by simulated frames; delayed
 work observes the current frame clock. `internal` modules are not public contracts.
-The [quickstart](quickstart.md) runs a complete fixture. Each area below links executable specifications or examples.
+The [quickstart](quickstart.md) runs a complete fixture.
+
+### Area layout
+
+Each area below is a second-level heading named after its module: a family name, `kernel-<primitive>` or `roblox-<adapter>`.
+Most areas use the headings `State shape`, `Operations`, `Required host operations`, `Runnable example` and `Invariants`.
+An area's types and configuration are exported from its entry: `src/core/<family>/init.luau`, `src/roblox/<adapter>.luau` or `src/kernel/<primitive>.luau`.
+Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
+Run each `Runnable example` command from the repository root after [tool setup](validation.md#tools).
+It runs one case of the area's executable specification: `--file` names the specification and `--name` names the case.
+A specification supplies complete configured inputs, fake host operations where needed and expected results.
+The gate runs it through Verify; a module load alone is not a test.
 
 ### Returns and failures
 
@@ -73,22 +77,23 @@ Every module table is frozen, so assigning into one raises an error.
 An optional result or `nil, reason` is a refusal. Inspect all declared return values before installing state.
 Kernel result envelopes require `ok` before `value` or `reason`. Other response shapes remain operation-specific.
 Assertions reject invalid trusted configuration or impossible arithmetic. Do not catch them and invent a successful result.
-Decode untrusted input with the selected request or record projector.
+Decode untrusted input with the selected request or record [projector](#terms).
 Host failures retain uncertainty and recovery receipts. Never infer a committed write from a callback observation.
-The same [threat.luau](../examples/snippets/threat.luau) continues:
 
-```luau
-local nextState, firstTarget = rules.add(state, "actor-a", 10, true)
-state = nextState
-assert(firstTarget)
-state = rules.taunt(state, "actor-b")
-assert(state.targetActorId == "actor-b")
-```
-
-`Threat.table.rules(config)` returns `add(state, actorId, amount, inMelee) -> (State, boolean)` and `taunt(state, actorId) -> State`.
+In the [README example](../README.md#example), `Threat.table.rules(config)` returns `add(state, actorId, amount, inMelee) -> (State, boolean)` and `taunt(state, actorId) -> State`.
 The boolean reports that the previous holder was absent. Invalid ratios, actor IDs, non-finite additions and overflow raise.
 The [threat specification](../src/core/threat/table.verify.luau) exercises takeover thresholds, taunts and invalid inputs.
-The linked tests in each remaining area exercise that area's refusal and recovery shapes.
+The specification named in each other area exercises that area's refusal and recovery shapes.
+
+### Terms
+
+| Term | Meaning |
+| --- | --- |
+| admit | To check an untrusted value, request or actor against the declared rules and accept it. Whatever is not admitted is refused and changes nothing. |
+| fence | A check that work still belongs to its current owner: a token, a generation or a function that reports a held lock. Work whose fence is stale is refused. |
+| readback | The value a store returns after a write. Only a readback equal to the intended value proves that the write was committed. |
+| projection | A typed, detached value derived from another: a decoded record, a public view of private state, a row derived from a record or the state rebuilt from an event log. A projector builds one. |
+| custody | Responsibility for something of value. Its holder keeps an item, a lock or a membership until it is delivered, released or recovered. |
 
 ## Host operations
 
@@ -98,8 +103,8 @@ There is no universal native host interface. Supply only its requested capabilit
 - Keep policy callbacks deterministic and stable for one configured instance.
 - Supply monotonic time for elapsed deadlines inside one server, and [shared time](#shared-time) for every time that is stored or compared across servers.
 - Install related state and profile effects atomically. Atomic-store transforms can retry and must have no external effects.
-- Return actual committed readbacks. Retain receipts after missing replies or uncertain writes.
-- Fence yielding work against session, body and operation generations.
+- Return actual committed [readbacks](#terms). Retain receipts after missing replies or uncertain writes.
+- [Fence](#terms) yielding work against session, body and operation generations.
 - Disconnect listeners, cancel work and dispose owned native resources when their lifetime ends.
 
 Core rules discover no services. Adapters use injected operations.
@@ -160,6 +165,13 @@ Omit `maxEvents` for no event ceiling, or supply a positive finite integer; a co
 continues to apply before replay deduplication and to new appends.
 
 Run `lute run tools/gate.luau --only specs --file src/kernel/event-log.verify.luau`.
+
+[kernel-event-log.luau](../examples/snippets/kernel-event-log.luau) begins with its requires:
+
+```luau
+local Log = require("@play/src/kernel/event-log")
+local Value = require("@play/src/kernel/value")
+```
 
 Create a log from your decoder, identity, equality, seed and ordered apply callbacks, then append events and rebuild the projection from the stored shape, as in [kernel-event-log.luau](../examples/snippets/kernel-event-log.luau):
 
@@ -247,6 +259,11 @@ admission; storage hosts use the same data primitives.
 Build a versioned record decoder from your field set and domain decoder, then admit the current format and refuse an older schema, as in [kernel-codec.luau](../examples/snippets/kernel-codec.luau):
 
 ```luau
+local Codec = require("@play/src/kernel/codec")
+local Value = require("@play/src/kernel/value")
+
+type Row = { schemaVersion: number, amount: number }
+
 local copy = Codec.versioned({
 	version = 2,
 	fields = { schemaVersion = true, amount = true },
@@ -316,6 +333,12 @@ generation fencing, the opt-in fencing token across replay, renewal, release and
 detached transitions, live and uncertain ownership, and invalid state/time refusal. The identity account and character specifications prove their stored formats and host
 readback contracts while consuming these same rules.
 
+[kernel-lease.luau](../examples/snippets/kernel-lease.luau) begins with its require:
+
+```luau
+local Lease = require("@play/src/kernel/lease")
+```
+
 Configure the lease rules with your bounds, then acquire, renew and take over an expired lease while the fence advances only on a change of owner, as in [kernel-lease.luau](../examples/snippets/kernel-lease.luau):
 
 ```luau
@@ -365,6 +388,8 @@ envelopes and divergent committed readbacks against fake storage ports.
 Return the shared envelope from an operation, branch on `ok` at a runtime boundary and unwrap where failure should abort, as in [kernel-result.luau](../examples/snippets/kernel-result.luau):
 
 ```luau
+local Result = require("@play/src/kernel/result")
+
 local function halve(amount: number): Result.Result<number>
 	if amount % 2 ~= 0 then
 		return Result.fail("amount_odd", tostring(amount))
@@ -385,7 +410,7 @@ assert(not raised and string.find(tostring(message), "amount_odd", 1, true) ~= n
 ## kernel-store
 
 `src/kernel/store` owns the atomic storage port, compare-and-swap transform and
-committed-readback check. Exact types and operations are in the [signature appendix](api-signatures.md#kernelstore).
+committed-[readback](#terms) check. Exact types and operations are in the [signature appendix](api-signatures.md#kernelstore).
 The primitive has no domain state, key namespace, clock or host service. Records and
 character leases use the same port; their codecs and authority rules remain in their systems.
 The shared [codec contract](api.md#kernel-codec) owns record decoders and domain equality; record-store
@@ -456,6 +481,15 @@ detached read values, and transactions with change refusals, clock regression, b
 reasons and divergent readback. It uses the real binding and fake backend, and does not
 claim native cross-server or network proof.
 
+[kernel-store.luau](../examples/snippets/kernel-store.luau) begins with its requires:
+
+```luau
+local Codec = require("@play/src/kernel/codec")
+local Result = require("@play/src/kernel/result")
+local Store = require("@play/src/kernel/store")
+local Value = require("@play/src/kernel/value")
+```
+
 Write through your atomic port with a compare-and-swap transform, accept only the committed readback, confirm an uncertain write and run a clocked transaction, as in [kernel-store.luau](../examples/snippets/kernel-store.luau):
 
 ```luau
@@ -511,6 +545,10 @@ these same operations; their system specifications own domain invariants.
 Admit an untrusted row with an exact field set and bounded scalars, then freeze the detached result, as in [kernel-value.luau](../examples/snippets/kernel-value.luau):
 
 ```luau
+local Value = require("@play/src/kernel/value")
+
+local fields = { id = true, count = true, tags = true }
+
 local function decode(raw: unknown): { id: string, count: number, tags: { unknown } }?
 	local row = Value.record(raw, fields, true)
 	if row == nil then
@@ -529,6 +567,12 @@ assert(decode({ id = "copper ore", count = 3, tags = {} }) == nil)
 ```
 
 ## actors
+
+[actors.luau](../examples/snippets/actors.luau) begins with its require:
+
+```luau
+local Actors = require("@play/src/core/actors")
+```
 
 Configure the leash rules with your tuning, restart pursuit at the attacker, read each frame's verdict and walk the actor home when the leash breaks, as in [actors.luau](../examples/snippets/actors.luau):
 
@@ -561,7 +605,6 @@ Compile a closed itinerary once with `local sample = actors.circuit.compile(stop
 | [Guard posts](../examples/guard-patrol/run.luau) | Offset the relief guard’s clock by half a rotation. |
 | [Caravan](../examples/caravan/run.luau) | Follow connected roads and place escorts behind the wagon on each flank. |
 
-
 Pass horizontal waypoints and a distance to `route.pointAt` to sample a route. Use `route.nearestS` to resume from an observed position.
 
 Call `group.advance(path, distance, speed, elapsed)` and retain the returned distance for the next tick. Pass its anchor and unit heading to `group.slot(anchor, heading, forward, lateral)` for each member. Your offsets define the formation. See the [guard patrol](../examples/guard-patrol/run.luau).
@@ -572,15 +615,9 @@ Call `engagement.step(groups, policy)` with a dense ordered list. Supply side an
 
 Use `engagement.assignTargets(attackers, rivals, range, across, lateralWeight)` for individual target assignment. Supply dense rosters with unique member IDs, planar positions and optional current target IDs. Reach is exclusive. Reachable reciprocal or existing engagements receive priority up to the fair share per rival. Remaining attackers prefer nearer, less crowded rivals, with an optional lateral distance penalty. Results map attacker IDs to rival IDs and omit attackers outside reach. Inputs retain their order.
 
-
-Keep hostile actors fair and predictable. The rules cover how far a spawn notices a player by level difference, how long it
-warns before it attacks. They cover when a chase breaks off and the enemy walks home, when a defeated spawn returns. They also cover how
-long it spares the player who just cleared it. Players test these rules first in any open world.
-They are the easiest to get subtly wrong: an enemy that can be dragged across the map, one that never gives up on
-an unreachable ledge, or one that respawns on top of the player who killed it.
-
-The game supplies every tuning value and every content lookup. Play owns the arithmetic and the order of checks,
-so the server simulation, client previews and tests share one definition of a leash.
+The leash, aggro and respawn rules cover how far a spawn notices a player by level difference and how long it warns before it attacks.
+They cover when a chase breaks off and the enemy walks home, when a defeated spawn returns and how long it spares the player who just cleared it.
+The game supplies every tuning value and every content lookup. Play owns the arithmetic and the order of checks.
 
 ### State shape
 
@@ -599,8 +636,6 @@ whether the member can help, so it works over any actor record without copying i
 `RespawnConfig` sets the default `delayTicks` and the returning-player `graceSec`. A `RespawnGrace` names the
 spared `actorId` and its `remainingSec`.
 
-Types and configuration are exported from [src/core/actors/init.luau](../src/core/actors/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -608,8 +643,6 @@ Types and configuration are exported from [src/core/actors/init.luau](../src/cor
 | [aggro](../src/core/actors/aggro.luau) | `rules`; rules return `radius`, `reach`, `alertSec`, `alert`, `advance`, `peer` | `Point`, `Alert`, `Curve`, `Config`, `View`, `Rules` |
 | [leash](../src/core/actors/leash.luau) | `rules`; rules return `radius`, `distance`, `inside`, `engage`, `pursue`, `evade` | `Point`, `Pursuit`, `Watch`, `Verdict`, `Config`, `Rules` |
 | [respawn](../src/core/actors/respawn.luau) | `rules`; rules return `delay`, `at`, `due`, `grace`, `hold` | `Config`, `Grace`, `Rules` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -624,8 +657,6 @@ the game says the player is alive and inside the leash. Feed `inside` to the [th
 spawns, encounter phases and faction rules stay in the game and decide what it passes in.
 
 ### Runnable example
-
-From the repository root after [tool setup](validation.md#tools):
 
 ```sh
 lute run tools/gate.luau --file src/core/actors/leash.verify.luau --name "times out a target that kites far from the engage point without fresh pressure"
@@ -650,6 +681,12 @@ and keep no state.
 
 Move items between carried inventory and a vault with bounded receipt replay.
 
+[bank.luau](../examples/snippets/bank.luau) begins with its require:
+
+```luau
+local Bank = require("@play/src/core/bank")
+```
+
 Build the vault over your profile callbacks, then apply a deposit, replay its receipt and read each refusal, as in [bank.luau](../examples/snippets/bank.luau):
 
 ```luau
@@ -669,15 +706,11 @@ assert(select(2, vault.apply(stored, keepsake)) == "item_permanent")
 
 `State = { items, receipts, receiptOrder }`; requests identify direction, item, count, banker and receipt.
 
-Types and configuration are exported from [src/core/bank/init.luau](../src/core/bank/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [vault](../src/core/bank/vault.luau) | `adjust`, `vault`; `vault(config)` returns `apply`, `default`, `project`, `request`, `sameRequest` | `Inventory`, `Request`, `State`, `Config`, `Vault` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -685,16 +718,9 @@ Supply profile read/write, permanent-item admission, capacity/fit and transfer c
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/bank/vault.verify.luau --name "refuses permanent carried items without moving or duplicating them"
 ```
-
-The [executable specification](../src/core/bank/vault.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: refuses permanent carried items without moving or duplicating them.
 
 ### Invariants
 
@@ -709,6 +735,8 @@ Queue a cast near its cooldown deadline and reject stale wakeups.
 Configure the queue window, admit a cast that arrives just inside its cooldown and consume it only with the matching token once it is due, as in [cast.luau](../examples/snippets/cast.luau):
 
 ```luau
+local Cast = require("@play/src/core/cast")
+
 local rules = Cast.queue.rules({ windowSec = 0.4, minRetrySec = 0.05, maxRequeues = 4 })
 local windows = Cast.queue.windows(10, 1.5, 0, 0)
 local remaining = Cast.queue.remaining(windows, 11.25)
@@ -726,15 +754,11 @@ assert(due ~= nil and due.payload == "ability-a" and drained.queued == nil)
 
 `State<T> = { nextToken, queued? }`; queued entries retain payload, due time and a generation token. `Windows` holds independent deadlines.
 
-Types and configuration are exported from [src/core/cast/init.luau](../src/core/cast/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [queue](../src/core/cast/queue.luau) | `cancel`, `empty`, `ready`, `remaining`, `rules`, `take`, `windows`; `rules(config)` returns `delayFor`, `enqueue`, `minimumCadenceSec`, `shouldQueue` | `Config`, `Entry`, `State`, `Windows` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -742,16 +766,9 @@ Supply time from one steady clock of the process that owns the queue, queue-wind
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/cast/queue.verify.luau --name "queue admission preserves reason, inclusive window and finite boundaries"
 ```
-
-The [executable specification](../src/core/cast/queue.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: queue admission preserves reason, inclusive window and finite boundaries.
 
 ### Invariants
 
@@ -761,6 +778,14 @@ Window admission is inclusive. Only a matching due token is consumed. Refusals r
 
 Keep one character session authoritative across renewal, takeover, departure/arrival and deletion recovery.
 Import [core/identity](../src/core/identity/init.luau); it exports the component APIs and their types.
+
+[character-leases.luau](../examples/snippets/character-leases.luau) begins with its requires:
+
+```luau
+local Codec = require("@play/src/kernel/codec")
+local Identity = require("@play/src/core/identity")
+local Result = require("@play/src/kernel/result")
+```
 
 Create the record policy and the store coordinator, then acquire, renew and release one character through your atomic store port, as in [character-leases.luau](../examples/snippets/character-leases.luau):
 
@@ -902,6 +927,12 @@ See [adoption](adoption.md) for consumer boundary and cutover requirements.
 
 Coordinate death observations, recovery timers and cancellable body replacement.
 
+[character.luau](../examples/snippets/character.luau) begins with its require:
+
+```luau
+local Character = require("@play/src/core/character")
+```
+
 Create the respawn host over your injected dependencies, track a player, schedule recovery after an observed death and let the timer respawn it, as in [character.luau](../examples/snippets/character.luau):
 
 ```luau
@@ -918,15 +949,11 @@ assert(respawns == 1 and host.pendingAt["player-1"] == nil)
 
 A `Host<P,C,O>` owns character generations and watches; `Observation<C>` carries current body/death observations.
 
-Types and configuration are exported from [src/core/character/init.luau](../src/core/character/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [respawn-host](../src/core/character/respawn-host.luau) | `completeSpawn`, `create` | `Refresh`, `Observation`, `Dependencies`, `Host` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -934,16 +961,9 @@ Inject ownership, observe/connect, schedule/cancel, current-session checks, spaw
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/character/respawn-host.verify.luau --name "uses authoritative death state after a previously live body disappears"
 ```
-
-The [executable specification](../src/core/character/respawn-host.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: uses authoritative death state after a previously live body disappears.
 
 ### Invariants
 
@@ -952,6 +972,12 @@ A body change revokes old waits. Spawn retries are bounded. Restoration requires
 ## chat
 
 Project channel audiences, parse commands and budget senders.
+
+[chat.luau](../examples/snippets/chat.luau) begins with its require:
+
+```luau
+local Chat = require("@play/src/core/chat")
+```
 
 Parse a channel command, test whether a listener is in the audience and charge the sender's budget, as in [chat.luau](../examples/snippets/chat.luau):
 
@@ -974,16 +1000,12 @@ assert((channels.consume(drained, budget, 12)))
 `Member` describes audience admission; `Bucket` and `Budget` track consumption; `Audience` and `Rule` describe channel scope.
 `Audiences` is a set of channel names the game declared, each with its `Rule`.
 
-Types and configuration are exported from [src/core/chat/init.luau](../src/core/chat/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [channels](../src/core/chat/channels.luau) | `allows`, `audiences`, `consume`, `keep`, `pairName`, `parse`, `trim`, `window`; `audiences(rules)` returns `allows`, `names`, `rule` | `Member`, `Audience`, `Rule`, `Audiences`, `Bucket`, `Budget` |
-| [phrases](../src/core/chat/phrases.luau) | `catalog`, `rules`; `rules(config)` returns `admit`, `catalog` | `Phrase`, `Config`, `Admitted`, `Refusal`, `API` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
+| [channels](../src/core/chat/channels.luau) | `allows`, `audiences`, `consume`, `pairName`, `parse`, `trim`, `window`; `audiences(rules)` returns `allows`, `names`, `rule` | `Member`, `Audience`, `Rule`, `Audiences`, `Bucket`, `Budget` |
+| [phrases](../src/core/chat/phrases.luau) | `rules`; `rules(config)` returns `admit`, `catalog` | `Phrase`, `Config`, `Admitted`, `Refusal`, `API` |
 
 `Audience` is a fixed union of six built-in checks: `say`, `realm`, `party`, `guild`, `warband` and `whisper`.
 `channels.audiences(rules)` declares the game's own channel names.
@@ -995,11 +1017,10 @@ It returns an `Audiences` value with `names`, `rule` and `allows`.
 An empty name, an unknown audience or a flag that is not a boolean raises.
 The value keeps its own copy of the rules.
 
-`channels.keep(lines, limit)` returns two fresh lists: the newest `limit` lines, then the older lines it dropped, each in the original order.
-It never changes `lines`, so it accepts a frozen or shared list.
-`channels.trim(lines, limit)` is the in-place form: it removes the oldest lines from the list you pass and returns them.
-Both keep the same lines for the same `limit`.
-Declare channel names and keep a bounded history, as in [chat-phrases.luau](../examples/snippets/chat-phrases.luau):
+`channels.trim(lines, limit)` bounds a history in place: it removes the oldest lines from the list you pass until `limit` remain and returns the removed lines, oldest first.
+It needs a list it may edit, so clone a frozen or shared list first.
+A `limit` of zero or less empties the list, and a `limit` that is not a number removes nothing. `trim` returns for every `limit`.
+Declare channel names and trim a history to its bound, as in [chat-phrases.luau](../examples/snippets/chat-phrases.luau):
 
 ```luau
 local audiences = Chat.channels.audiences({
@@ -1008,9 +1029,9 @@ local audiences = Chat.channels.audiences({
 })
 assert(audiences.rule("team") ~= nil and audiences.rule("spectators") == nil)
 assert(table.concat(audiences.names(), ",") == "lobby,team")
-local history = table.freeze({ "one", "two", "three" })
-local kept, dropped = Chat.channels.keep(history, 2)
-assert(#history == 3 and kept[1] == "two" and dropped[1] == "one")
+local history = { "one", "two", "three" }
+local dropped = Chat.channels.trim(history, 2)
+assert(#history == 2 and history[1] == "two" and dropped[1] == "one")
 ```
 
 ### Required host operations
@@ -1019,21 +1040,14 @@ Supply member observations, audience rules, sender budgets, time and history lim
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/chat/channels.verify.luau --name "membership preserves proximity, realm, group and private pair boundaries"
 ```
 
-The [executable specification](../src/core/chat/channels.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: membership preserves proximity, realm, group and private pair boundaries.
-
 ### Invariants
 
 Private pair identities are deterministic. Realm/group/proximity filters do not leak membership. Rate refusal does not invent budget.
-An undeclared channel name reaches no listener. `keep` and `window` leave their input unchanged; `trim` edits the list it is given.
+An undeclared channel name reaches no listener. `window` leaves its input unchanged; `trim` edits the list it is given.
 The [example chat specification](../examples/world/chat.verify.luau) covers native filter failures
 and sender/recipient session changes during filtering at the consumer's transport boundary.
 
@@ -1043,13 +1057,9 @@ Quick phrases let a player send a preset line instead of free text. The game sup
 
 `Phrase` holds an id, its `text`, an optional category and an optional list of allowed channels. `text` is opaque to Play: use the line itself or a key the client translates. A phrase without `channels` is allowed in every channel whose name is a non-empty string of at most `maximumLength`. `Config` holds the list, `maximumPhrases` and `maximumLength`, which bounds each id, text, category and channel name.
 
-| Component | Operations | Exported types |
-| --- | --- | --- |
-| [phrases](../src/core/chat/phrases.luau) | `rules`, `catalog`; the rules return `admit`, `catalog` | `Phrase`, `Config`, `Admitted`, `Refusal`, `API` |
-
 - `admit(bucket, budget, now, phraseId, channel, cost)` returns the admitted phrase, a refusal and the bucket to keep. An admitted phrase carries its id, the channel, its text and its category, and is frozen. `cost` defaults to 1; a negative or non-finite `cost` raises `invalid phrase cost`.
 - It refuses with `phrase_unknown`, `channel_invalid` or `channel_not_allowed`, in that order, before spending and hands back the bucket it was given. `channel_invalid` means the channel is not a non-empty string of at most `maximumLength`. That check applies to every phrase, including one that lists no channels. It refuses with `rate_limited` when [`channels.consume`](../src/core/chat/channels.luau) refuses, and returns that refilled bucket.
-- `catalog(channel)` lists fresh copies of the phrases in the supplied order, all of them or only those allowed in one channel. A channel that `admit` would refuse as `channel_invalid` lists nothing. `Phrases.catalog(config, channel)` does the same from a configuration.
+- `catalog(channel)` lists fresh copies of the phrases in the supplied order, all of them or only those allowed in one channel. A channel that `admit` would refuse as `channel_invalid` lists nothing.
 
 A list past `maximumPhrases`, a duplicate id, an empty or overlong id, text, category or channel name and a repeated channel raise.
 
@@ -1101,6 +1111,14 @@ Cast retry windows remain a separate [cast](api.md#cast) concern.
 The family entry exports every component type under a prefix. Beside the `Hits*` aliases it exports
 `ContactIdentity`, `ContactPlan<P>`, `ContactState<P>`, `ContactStatus`, `ContactTransition<P>`,
 `ContactConfig<P>` and `ContactAPI<P>`.
+
+[combat.luau](../examples/snippets/combat.luau) begins with its requires:
+
+```luau
+local Combat = require("@play/src/core/combat")
+local Result = require("@play/src/kernel/result")
+local Value = require("@play/src/kernel/value")
+```
 
 Configure contact with your payload decoder and the hit rules with your tuning, then admit a swing, reserve and resolve its contact and roll the strike, as in [combat.luau](../examples/snippets/combat.luau):
 
@@ -1249,6 +1267,8 @@ Apply diminishing control durations with fixed reset deadlines.
 Configure the duration steps and categories, then apply repeated control and install each returned state, as in [control.luau](../examples/snippets/control.luau):
 
 ```luau
+local Control = require("@play/src/core/control")
+
 local rules = Control.diminishing.rules({
 	resetSec = 18,
 	multipliers = { 1, 0.5, 0.25, 0 },
@@ -1272,15 +1292,11 @@ assert(third.grantedSec == 1 and fourth.immune and fourth.grantedSec == 0)
 A category's bucket counts its duration steps until the reset deadline. A family's bucket holds that family's immunity window.
 `Category` selects policy and `Result` returns the admitted duration and next state.
 
-Types and configuration are exported from [src/core/control/init.luau](../src/core/control/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [diminishing](../src/core/control/diminishing.luau) | `clone`, `empty`, `rules`; `rules(config)` returns `apply` | `Bucket`, `State`, `Category`, `Config`, `Step`, `Result` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -1288,16 +1304,9 @@ Supply category definitions, duration steps, reset windows and time. The host ap
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/control/diminishing.verify.luau --name "duration steps retain a fixed reset deadline and saturate until exact expiry"
 ```
-
-The [executable specification](../src/core/control/diminishing.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: duration steps retain a fixed reset deadline and saturate until exact expiry.
 
 ### Invariants
 
@@ -1310,6 +1319,8 @@ Validate and project recipe definitions into immutable material requirements.
 Build a catalog from your source and rung rules, then project an authored row into a frozen recipe, as in [craft.luau](../examples/snippets/craft.luau):
 
 ```luau
+local Craft = require("@play/src/core/craft")
+
 local catalog = Craft.recipes.catalog({
 	sources = { common = true, contested = true },
 	rungs = {
@@ -1331,15 +1342,11 @@ assert(recipe.inputs[1].quantity == 2 and table.isfrozen(recipe.inputs))
 
 `Recipe` contains material stacks and output; `Catalog` holds projected definitions under caller-provided source rules.
 
-Types and configuration are exported from [src/core/craft/init.luau](../src/core/craft/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [recipes](../src/core/craft/recipes.luau) | `catalog`; `catalog(config)` returns `projectRecipe` | `MaterialStack`, `Recipe`, `SourceRule`, `Config`, `Catalog` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -1347,16 +1354,9 @@ Supply authored rows, source classification, identifiers and bounds. Inventory s
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/craft/recipes.verify.luau --name "projects a frozen recipe and rejects malformed authored rows"
 ```
-
-The [executable specification](../src/core/craft/recipes.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: projects a frozen recipe and rejects malformed authored rows.
 
 ### Invariants
 
@@ -1371,6 +1371,12 @@ revive it, and how much experience the defeat costs until the character walks ba
 The death record itself (generation, phase, corpse, anchor and declared cost) is
 [progression recovery](#progression); bind and hearth return is [progression hearth](#progression). This family
 supplies the rules around them.
+
+[death.luau](../examples/snippets/death.luau) begins with its require:
+
+```luau
+local Death = require("@play/src/core/death")
+```
 
 Configure release, revive and debt, stamp the defeat, gate recovery on the hold, charge the debt and apply the chosen release outcome, as in [death.luau](../examples/snippets/death.luau):
 
@@ -1402,8 +1408,6 @@ it costs. `PlacesConfig` supplies authored recovery places per zone, an optional
 posts per faction and the zone order. `PlacesOffer` is a recovery choice offered on the death screen and
 `PlacesBeacon` a contested point whose holder unlocks a forward post.
 
-Types and configuration are exported from [src/core/death/init.luau](../src/core/death/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -1412,8 +1416,6 @@ Types and configuration are exported from [src/core/death/init.luau](../src/core
 | [revive](../src/core/death/revive.luau) | `revive`; returns `WINDOW_SEC`, `NEARBY_RANGE`, `REACH`, `HEALTH_FRACTION`, `sameParty`, `allyNearby`, `refusal`, `open`, `isOpen`, `remainingSec`, `health` | `Point`, `Ally`, `Refusal`, `Window`, `Claim`, `Config`, `Revive` |
 | [debt](../src/core/death/debt.luau) | `debt`; returns `START_LEVEL`, `SLICE`, `amount`, `floor`, `settles` | `Config`, `Debt` |
 | [places](../src/core/death/places.luau) | `places`; returns `CAMP_CHOICE`, `POST_CHOICE`, `zones`, `forZone`, `arrivalFor`, `wakeOffsetFor`, `wakePointFor`, `nameFor`, `postsFor`, `postFor`, `pick`, `nearestBeacon`, `offers`, `resolve` | `Offset`, `Point`, `Place`, `Post`, `Beacon`, `Offer`, `Refusal`, `Config`, `Places` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -1433,15 +1435,11 @@ game.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/death/release.verify.luau --name "forgives the debt and clears the echo only when a bind point exists"
 ```
 
-The [executable specification](../src/core/death/release.verify.luau) supplies complete configured inputs and
-expected results. The gate runs it through Verify; a module load alone is not a test. The
-[revive specification](../src/core/death/revive.verify.luau) covers refusal order and wait windows, the
+The [revive specification](../src/core/death/revive.verify.luau) covers refusal order and wait windows, the
 [debt specification](../src/core/death/debt.verify.luau) covers level slices and settlement, and the
 [places specification](../src/core/death/places.verify.luau) covers nearest places, forward posts and choice
 resolution.
@@ -1459,6 +1457,12 @@ missing choice resolves to the camp. Malformed configuration refuses at construc
 ## dialogue
 
 Admit NPC conversations, hold one open conversation per actor and route each choice to the host.
+
+[dialogue.luau](../examples/snippets/dialogue.luau) begins with its require:
+
+```luau
+local Dialogue = require("@play/src/core/dialogue")
+```
 
 Bind conversation admission, your reach test and your offer hook into a session coordinator, then open a conversation and route a decoded choice to its offer, as in [dialogue.luau](../examples/snippets/dialogue.luau):
 
@@ -1485,8 +1489,6 @@ optional `changed` observer. `SessionSessions` is the coordinator. `SessionSelec
 `SessionChoice` (conversation, index, the offer at that index and the opening `SessionToken`) or a
 `SessionRefusal`. `ChoiceSender` deduplicates client choice sends.
 
-Types and configuration are exported from [src/core/dialogue/init.luau](../src/core/dialogue/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -1494,8 +1496,6 @@ Types and configuration are exported from [src/core/dialogue/init.luau](../src/c
 | [conversation](../src/core/dialogue/conversation.luau) | `rules`, `within`; rules return `admit`, `choosable`, `request` | `PageKind`, `Page`, `RewardItem`, `Rewards`, `Conversation`, `Request`, `Point`, `Config`, `Rules` |
 | [session](../src/core/dialogue/session.luau) | `new`; sessions return `open`, `refresh`, `close`, `current`, `speaker`, `token`, `offer`, `reachable`, `matches`, `select`, `sweep`, `active` | `Token`, `Refusal`, `Choice`, `Selection`, `Config`, `Sessions` |
 | [choice](../src/core/dialogue/choice.luau) | `once`; senders return `send`, `refused` | `Sender` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -1509,14 +1509,10 @@ On the client, wrap the choice remote with `Choice.once` and call `refused` when
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/dialogue/session.verify.luau --name "refuses selections in order of reach, open conversation and choice bounds"
 ```
 
-The [executable specification](../src/core/dialogue/session.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
 The [conversation specification](../src/core/dialogue/conversation.verify.luau) covers admission and request decoding;
 the [choice specification](../src/core/dialogue/choice.verify.luau) covers client deduplication.
 
@@ -1537,6 +1533,8 @@ Advance timed effects, stacks, periodic deadlines and dispels.
 Apply a timed effect, advance it, stack it to the authored cap and refresh its duration, as in [effects.luau](../examples/snippets/effects.luau):
 
 ```luau
+local Effects = require("@play/src/core/effects")
+
 local timed = Effects.timed
 local bleed: Effects.TimedApplication = { durationSec = 6, stackLimit = 2, tickInSec = 2 }
 local applied = timed.application(nil, bleed)
@@ -1555,8 +1553,6 @@ assert(spent.remainingSec == 0 and timed.expired(spent, 1e-6) and not timed.expi
 
 `Entry` holds source, stack count, duration/expiry and periodic timing. `Application` and `Refresh` describe requested updates.
 
-Types and configuration are exported from [src/core/effects/init.luau](../src/core/effects/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -1572,7 +1568,9 @@ An effect without `tickInSec` never ticks.
 A timer that `advance` already brought to zero ticks on the next call, even when `dt` is zero.
 Pass the `epsilon` you pass to `expired`, so rounding cannot drop the tick at the end of the effect.
 Keep it far below the interval. It defaults to zero.
-A negative `dt`, or one that is not a number, counts no tick.
+A negative `dt` counts no tick.
+A `dt` that is not finite is refused: `advanceTicks` returns a copy of the entry with every time unchanged and counts no tick.
+It does not raise for `dt`, because one bad frame delta must not stop the other effects of that frame.
 `intervalSec` must be positive and finite; any other value is a programming error and raises.
 Count periodic ticks and rearm the timer, as in [effects.luau](../examples/snippets/effects.luau):
 
@@ -1586,8 +1584,6 @@ local after, none = timed.advanceTicks(ended, 5, 2, 1e-6)
 assert(none == 0 and after.tickInSec == ended.tickInSec)
 ```
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply applications, time/delta, refresh policy and stack caps. The host installs returned timing and applies the counted ticks before it removes an expired effect.
@@ -1595,16 +1591,9 @@ Supply applications, time/delta, refresh policy and stack caps. The host install
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/effects/timed.verify.luau --name "applications increment to the authored cap and reset duration and tick phase"
 ```
-
-The [executable specification](../src/core/effects/timed.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: applications increment to the authored cap and reset duration and tick phase.
 
 ### Invariants
 
@@ -1613,6 +1602,12 @@ Stack caps hold. Refresh resets the selected duration/tick phase. Expired effect
 ## events
 
 Resolve configured event schedules and track participation through reward-ticket recovery.
+
+[events.luau](../examples/snippets/events.luau) begins with its require:
+
+```luau
+local Events = require("@play/src/core/events")
+```
 
 Configure the schedule over your catalog and reward keys, then resolve the active events and their merged effect for a moment in time, as in [events.luau](../examples/snippets/events.luau):
 
@@ -1638,8 +1633,6 @@ assert(table.concat(active.effect.contentScale.questIds, ",") == "quest-b,quest-
 
 `Catalog` contains configured events; schedule `Context` projects active effects; watch `State` tracks phase, work, participants and tickets.
 
-Types and configuration are exported from [src/core/events/init.luau](../src/core/events/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -1647,8 +1640,6 @@ Types and configuration are exported from [src/core/events/init.luau](../src/cor
 | [catalog](../src/core/events/catalog.luau) | `catalog`, `finite`; `catalog(config)` returns `projectEvent`, `validateCatalog` and the constant `SCHEMA_VERSION` | `Flag`, `Rollout`, `Schedule`, `Event`, `Catalog`, `Config` |
 | [schedule](../src/core/events/schedule.luau) | `schedule`; `schedule(config)` returns `resolve`, `stableBucket`, `validateCatalog` and the constants `MAX_REWARD_MULTIPLIER` and `SCHEMA_VERSION` | `Event`, `Catalog`, `Context`, `Effect`, `Resolution`, `Config` |
 | [watch](../src/core/events/watch.luau) | `watch`; `watch(config)` returns `claim`, `emptyState`, `join`, `leave`, `projectEvent`, `protect`, `protectionBindingsValid`, `sync`, `work` | `Phase`, `WorkPoint`, `Event`, `State`, `Result`, `Config` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -1658,16 +1649,9 @@ Both need wall time comparable across servers and restarts; see [shared time](#s
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/events/catalog.verify.luau --name "validates supplied schema and content hooks"
 ```
-
-The [executable specification](../src/core/events/catalog.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: validates supplied schema and content hooks.
 
 ### Invariants
 
@@ -1687,6 +1671,8 @@ and domain fences remain in their record codecs.
 Acquire one fenced account lease, refuse a second session before expiry, then renew and release it with the exact revision and fence, as in [identity.luau](../examples/snippets/identity.luau):
 
 ```luau
+local Identity = require("@play/src/core/identity")
+
 local Lease = Identity.account_lease
 local empty = assert(Lease.empty(101))
 local held, status = Lease.acquire(empty, 101, "session-a", "acquisition-a", 100, 180)
@@ -1703,17 +1689,15 @@ assert(released ~= nil and release == "released" and released.sessionId == false
 
 `Roster` holds stable character identities. Account snapshots hold profiles and receipts. Creation/deletion `State` records phase, revision and fence; leases record owner and expiry.
 
-Types and configuration are exported from [src/core/identity/init.luau](../src/core/identity/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [account-lease](../src/core/identity/account-lease.luau) | `MAX_FENCE`, `MAX_ID_BYTES`, `MAX_REVISION`, `MAX_SAFE_INTEGER`, `SCHEMA_VERSION`, `acquire`, `cleared`, `copy`, `empty`, `equal`, `held`, `release`, `renew`, `validate` | `Lease` |
 | [account](../src/core/identity/account.luau) | `characterCard`, `clearDeletionTerminal`, `clearTerminal`, `copy`, `create`, `empty`, `equal`, `equalStored`, `markCharacterDeparted`, `markCharacterLevel`, `markCharacterPlayed`, `receiptFor`, `removeCharacter`, `transition`, `transitionDeletion`, `validate`, `validateStored` | `DeletionState`, `Base`, `CreationReceipt`, `Account`, `Extension` |
-| [character-lease](../src/core/identity/character-lease.luau) | `create`, `copy`, `equal`, `witness`, `claim`, `retire`, `restore`, `arrive`, receipt readers | `Config`, `API`, `Record`, `Retirement`, `Arrival`, `Witness`, `Claim` |
+| [character-lease](../src/core/identity/character-lease.luau) | `create`, `copy`, `equal`, `witness`, `claim`, `retire`, `restore`, `arrive`, receipt readers | `Config`, `API`, `Record`, `CharacterLeaseRecord`, `Retirement`, `Arrival`, `Witness`, `Claim` |
 | [character-lease-store](../src/core/identity/character-lease-store.luau) | `create`, `acquire`, `renew`, `release`, `retire`, `restore`, `arrive` | `Config`, `API`, `Store`, `StoreOutcome`, `Outcome`, `Accepted`, `Refused` |
-| [creation-record](../src/core/identity/creation-record.luau) | `MAX_ID_BYTES`, `MAX_ROSTER_ID_BYTES`, `copy`, `copyReceipt`, `create`, `fromTransaction`, `matchesTransaction`, `receiptFromTransaction`, `receiptMatchesSeed`, `seedMatchesReceipt`, `validate`, `validateReceipt`, `validateStored` | `Seed`, `Receipt` |
+| [creation-record](../src/core/identity/creation-record.luau) | `MAX_ID_BYTES`, `copy`, `copyReceipt`, `create`, `fromTransaction`, `matchesTransaction`, `receiptFromTransaction`, `receiptMatchesSeed`, `seedMatchesReceipt`, `validate`, `validateReceipt`, `validateStored` | `Seed`, `Receipt` |
 | [creation](../src/core/identity/creation.luau) | `copy`, `create`, `fingerprint`, `observeLeaseRelease`, `observeName`, `observeProfile`, `observeRollback`, `observeRoster`, `plan`, `prepare`, `requestRollback`, `takeover`, `validate`, `validateStored` | `Completion`, `Receipt`, `Phase`, `State`, `Prepared`, `Rejected`, `Accepted`, `Result`, `Plan` |
 | [deletion](../src/core/identity/deletion.luau) | `copy`, `create`, `fingerprint`, `observeLeaseRelease`, `observeNameRelease`, `observeRollback`, `observeRoster`, `plan`, `prepare`, `requestRollback`, `takeover`, `validate` | `Phase`, `State`, `Prepared`, `Rejected`, `Accepted`, `Result`, `Plan` |
 | [name-claims](../src/core/identity/name-claims.luau) | `availability`, `claim`, `create`, `release`, `validate` | `Claim`, `ClaimStatus`, `ReleaseStatus`, `Availability` |
@@ -1724,16 +1708,14 @@ Types and configuration are exported from [src/core/identity/init.luau](../src/c
 | [roster-selection](../src/core/identity/roster-selection.luau) | `create`, `initial`, `load`, `select`, `revalidateSelected`, `opening`, `owned` | `AccountKernel`, `Kernel`, `API`, `State`, `Ready`, `Chosen`, `Refused`, `Projection`, `Intent`, `Opening`, `Selected`, `StarterProfile`, `CharacterIdentity` |
 | [routing](../src/core/identity/routing.luau) | `create`, `projectPolicy`, `decide`, `refuse`, `accept`, `boundPlaceIds` | `Config`, `API`, `Policy`, `Binding`, `PlaceBinding`, `Budget`, `Handoff`, `DestinationProjection`, `RefusalRow`, `Session`, `Character`, `Request`, `Route`, `Refusal`, `Decision`, `Arrival` |
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply `policy.Policy`, pure extension projectors and identity/key/destination validation. Apply transaction plans through ordered durable operations and return actual readbacks.
 Lease and receipt times such as `expiresAtUnix` are stored and compared across servers, so pass [shared time](#shared-time).
 
-`creation-record` bounds `operationId` at `MAX_ID_BYTES`, which is 128.
-It bounds `characterId`, `realmId`, `peopleId`, `classId` and `appearancePresetId` at `MAX_ROSTER_ID_BYTES`, which is 64 and equals the roster's own limit.
-A receipt's `characterId` has the same 64-byte bound, so every valid receipt names a character that a seed can carry.
+`creation-record` bounds `operationId`, `characterId`, `realmId`, `peopleId`, `classId` and `appearancePresetId` at `MAX_ID_BYTES`, which is 128, as every earlier release did.
+A seed must also pass the roster's own check, which refuses any of those five roster ids above 64 bytes.
+A receipt is not checked against the roster, so a saved receipt whose `characterId` is 65 to 128 bytes long still reads; no seed matches it.
 
 `creation-record.matchesTransaction(seed, candidate, stored)` is true only when `candidate` is a valid creation transaction without a metatable and its ten identity fields equal the seed's.
 The transaction may be in any phase. Its revision and fences are not compared.
@@ -1758,16 +1740,9 @@ fencing, attempt/deadline budgets and arrival source checks. It has no native se
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/identity/account-lease.verify.luau --name "acquires one fenced account lease and permits exact-expiry takeover"
 ```
-
-The [executable specification](../src/core/identity/account-lease.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: acquires one fenced account lease and permits exact-expiry takeover.
 
 ### Invariants
 
@@ -1775,11 +1750,13 @@ Foreign names survive stale release. Fences reject old owners. Missing or confli
 
 ## inventory
 
-Manage stack capacity, equipment exchanges and wear, plus replay-safe cargo custody, drops, recovery and delivery.
+Manage stack capacity, equipment exchanges and wear, plus replay-safe cargo [custody](#terms), drops, recovery and delivery.
 
 Configure stack, capacity and permanent-item policy. Check the room in the stack and the fit before adding, as in [inventory.luau](../examples/snippets/inventory.luau):
 
 ```luau
+local Inventory = require("@play/src/core/inventory")
+
 local stacks = Inventory.stacks.stacks({
 	maxStack = 20,
 	baseCapacity = 2,
@@ -1811,8 +1788,6 @@ Every plan leaves its input bag intact.
 Equipment `Wear` tracks accumulated use per equipped slot and per-copy wear lists in bag and bank.
 Equipment plans return new inventory/slot maps, displacement and refusal information without installing state.
 
-Types and configuration are exported from [src/core/inventory/init.luau](../src/core/inventory/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -1820,8 +1795,6 @@ Types and configuration are exported from [src/core/inventory/init.luau](../src/
 | [cargo](../src/core/inventory/cargo.luau) | `create`; `create` returns `carriedOf`, `census`, `emptyState`, `openDrops`, `projectState`, `retireTransient`, `step` | `Status`, `Cause`, `Claim`, `Drop`, `Total`, `Extraction`, `State`, `Intent`, `CommandKind`, `Command`, `Result`, `CensusRow`, `Config` |
 | [equipment](../src/core/inventory/equipment.luau) | `equipment` configures wear normalization/copy transfers, breakage, repair quotes/plans and equip/unequip exchanges | `Requirements`, `ItemDef`, `ItemLookup`, `Equipment`, `Inventory`, `Wear`, `Decision`, `InventoryPort`, `Config`, `Plan`, `API` |
 | [stacks](../src/core/inventory/stacks.luau) | `stacks`; `stacks(config)` returns `addToBag`, `capacity`, `copyBag`, `entries`, `fits`, `hasItem`, `isValidCount`, `normalizeBindings`, `permanent`, `removeFromBag`, `unboundCount` and the constants `BASE_CAPACITY` and `MAX_STACK` | `Inventory`, `Holdings`, `Config` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -1834,16 +1807,9 @@ Keep item catalogs, class/proficiency rules, currency display, balance, bindings
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/inventory/cargo.verify.luau --name "hands off a dropped claim once and deposits it with replay-safe credit"
 ```
-
-The [executable specification](../src/core/inventory/cargo.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: hands off a dropped claim once and deposits it with replay-safe credit.
 
 Run the [equipment fixture](../src/core/inventory/equipment.verify.luau) with:
 
@@ -1872,6 +1838,12 @@ Broken items contribute no active equipment. A changed quote or insufficient fun
 
 Draw configured loot and settle party need/greed/pass choices.
 
+[loot.luau](../examples/snippets/loot.luau) begins with its require:
+
+```luau
+local Loot = require("@play/src/core/loot")
+```
+
 Roll a deterministic drop with its receipt, open a party decision on it and settle the declared choices at the deadline, as in [loot.luau](../examples/snippets/loot.luau):
 
 ```luau
@@ -1892,8 +1864,6 @@ assert(result.winner == "player-1" and result.by == "need")
 
 Roll tables produce `Drop` values with receipt identity. A party `Decision` holds seats, choices, fixed deadline and saved `Result`.
 
-Types and configuration are exported from [src/core/loot/init.luau](../src/core/loot/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -1911,8 +1881,6 @@ Choose a one-character separator that no prefix contains, such as `:`, so two pr
 Such an ID could be read as carrying an epoch.
 The prefix and the separator are read once, at configuration.
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply authored tables, the receipt prefix and separator, the decision window, the party cursor and party eligibility. The host selects recipients and persists grants.
@@ -1921,16 +1889,9 @@ A stored decision keeps its deadline, so its `now` must be wall time comparable 
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/loot/decision.verify.luau --name "closes thirty seconds after it opens"
 ```
-
-The [executable specification](../src/core/loot/decision.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: closes thirty seconds after it opens.
 
 ### Invariants
 
@@ -1938,7 +1899,13 @@ Choice deadlines are fixed. Each seat chooses once under the configured decision
 
 ## mail
 
-Manage attachment custody, claims, returns and uncertain-write recovery.
+Manage attachment [custody](#terms), claims, returns and uncertain-write recovery.
+
+[mail.luau](../examples/snippets/mail.luau) begins with its require:
+
+```luau
+local Mail = require("@play/src/core/mail")
+```
 
 Build the mailbox over your profile conversion, escrow the sender's attachments and advance the envelope until the recipient is credited, as in [mail.luau](../examples/snippets/mail.luau):
 
@@ -1961,15 +1928,11 @@ assert(received.balance == 5 and received.goods.copper_ore == 2)
 
 `Envelope` contains phase, sender/recipient, attachments and receipts. `Pointer` indexes mailbox entries; `Account` holds coin and inventory.
 
-Types and configuration are exported from [src/core/mail/init.luau](../src/core/mail/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [mailbox](../src/core/mail/mailbox.luau) | `mailbox`; `mailbox(config)` returns `advance`, `attachments`, `credit`, `debit`, `id`, `pointers`, `prepare`, `read`, `sameRequest`, `valid` | `Inventory`, `Account`, `Stack`, `Attachments`, `Phase`, `Envelope`, `Pointer`, `Config`, `Mailbox` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -1979,16 +1942,9 @@ Supply wall time comparable across servers and restarts; see [shared time](#shar
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/mail/mailbox.verify.luau --name "reads detached envelopes and refuses malformed or executable stored values"
 ```
-
-The [executable specification](../src/core/mail/mailbox.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: reads detached envelopes and refuses malformed or executable stored values.
 
 ### Invariants
 
@@ -1998,6 +1954,12 @@ The `mailbox` module table and every `mailbox(config)` result are frozen; the co
 ## match
 
 Admit and commit turns in a saved match: idempotent request receipts, revision and seat checks, clock skew, and per-kind turn deadlines. Keep each player's list of saved matches within limits. Rate the two players when a match ends. Bridge one kernel store port to the stores that the leaderboard, pairing and invitations take.
+
+[match.luau](../examples/snippets/match.luau) begins with its require:
+
+```luau
+local Match = require("@play/src/core/match")
+```
 
 Configure turn rules, admit the seat to move, commit its turn and replay the retried request as applied, as in [match.luau](../examples/snippets/match.luau):
 
@@ -2046,8 +2008,6 @@ A store returns success and the actual committed row, or nil for absence. An upd
 
 `Standing` is one player's rating with games, wins, losses and draws. `rules` takes the initial rating, a floor, `maximumGames`, the largest factor and a factor chosen from each standing. `maximumGames` is required: a whole number of at least 1. `read` returns nil for a standing with more games, and `pair` raises for a standing that has reached it. `pair` returns equal and opposite changes for a win, a loss or a draw (`winner` nil), never below the floor. `read` returns nil for a stored standing that its counts cannot reach.
 
-Types and configuration are exported from [src/core/match/init.luau](../src/core/match/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -2055,14 +2015,12 @@ Types and configuration are exported from [src/core/match/init.luau](../src/core
 | [turns](../src/core/match/turns.luau) | `rules`, `seat`; the rules return `deadline`, `new`, `admit`, `commit`, `expire` | `Config`, `Record`, `Receipt`, `Request`, `Refusal`, `Admission` |
 | [lobby](../src/core/match/lobby.luau) | `rules`; the rules return the operations listed under [casual lobby](#casual-lobby) | `Config`, `Check`, `Launch`, `State`, `Outcome`, `Step`, `Refusal`, `API` |
 | [inbox](../src/core/match/inbox.luau) | `rules`; the rules return `reserve`, `project`, `ordered` | `Config`, `Inbox`, `Refusal` |
-| [invitations](../src/core/match/invitations.luau) | `new`, `sameTerms`, `public`. The service supports `send`, `rematch`, `list`, `sent`, `respond`, `cancel`, `allow`, `block` and `contact` | `Config<M,L,G>`, `API<M,L,G>`, `Mailbox<M,L>`, `Outbox<M,L>`, `Store<T>`, `Reply<M,L,G>` |
-| [leaderboard](../src/core/match/leaderboard.luau) | `rules`, `empty`, `index`, `pinned`, `batch`. The rules supply period arithmetic, posting, projection, incremental ranking and paging. | `Config`, `Ledger`, `Contribution`, `Projection<S>`, `Batch`, `Index`, `Page` |
+| [invitations](../src/core/match/invitations.luau) | `new`, `sameTerms`, `public`. The service supports `send`, `rematch`, `list`, `sent`, `respond`, `cancel`, `allow`, `block` and `contact` | `Config<M,L,G>`, `API<M,L,G>`, `Status`, `Cursor`, `Terms<M,L>`, `Invitation<M,L>`, `Entry<M,L>`, `Reference<M,L>`, `Mailbox<M,L>`, `Outbox<M,L>`, `Store<T>`, `Source<M,L>`, `Reply<M,L,G>` |
+| [leaderboard](../src/core/match/leaderboard.luau) | `rules`, `empty`, `index`, `pinned`, `batch`. The rules supply period arithmetic, posting, projection, incremental ranking and paging. | `Config`, `Ledger`, `Contribution`, `Entry`, `Row`, `Page`, `Index`, `Store`, `Projection<S>`, `Turn`, `Batch` |
 | [pairing](../src/core/match/pairing.luau) | `new` returns `enqueue`, `get`, `cancel`, `claim` and `repair` | `Config<E>`, `API<E>`, `Ticket<E>`, `Pair<E>`, `Store<T>`, `Guard<E>`, `Effect`, `Reply<E>` |
 | [search](../src/core/match/search.luau) | `rules` returns `active`, `window`, `compatible` and `choose` | `Config<Entry>`, `Ticket` |
 | [rating](../src/core/match/rating.luau) | `rules`, `expected`; the rules return `empty`, `read`, `pair`, `expected` | `Config`, `Standing`, `Change` |
 | [port](../src/core/match/port.luau) | `fromKernel`, `toKernel`, `pairing`, `invitations` | `Store`, `API` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -2130,15 +2088,9 @@ It also runs the leaderboard writer and batch, pairing and invitations over one 
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/match/turns.verify.luau --name "replays a retried request as applied and refuses a reused request id"
 ```
-
-The [executable specification](../src/core/match/turns.verify.luau) supplies complete configured inputs and expected results.
-
-This example exercises: replays a retried request as applied and refuses a reused request id.
 
 ### Invariants
 
@@ -2150,9 +2102,11 @@ An inbox counts open matches and unprojected pending entries against its limits,
 
 A lobby gathers players before an unrated match. Members join up to a capacity and mark themselves ready. The host opens a ready check with a deadline. The check launches a frozen roster once every member accepts, or ends by naming who declined or who did not answer.
 
-`State` holds the member ids in join order, a ready flag per member, the host, the open `Check` if any, the `Launch` that has not been cleared, a check `sequence` and a revision. `Check` holds its id, its deadline and the set of members who accepted. The lobby assigns check ids: the first check is 1 and each later check is one higher. `sequence` is the id of the last check opened, or 0 before the first. `Launch` holds the check id, the launch time, the roster in join order and the teams when configured. Every state, step, outcome and launch the rules return is frozen, with its lists. The exported types mark those fields `read`.
+`State` holds the member ids in join order, a ready flag per member, the host, the open `Check` if any, the `Launch` that has not been cleared, a check `sequence` and a revision. `Check` holds its id, its deadline and the set of members who accepted. The lobby assigns check ids: the first check is 1 and each later check is one higher. `sequence` is the id of the last check opened, or 0 before the first. `State` also holds `beganAt`, the `now` of the last accepted `begin`; it is absent before the first check. `Launch` holds the check id, the launch time, the roster in join order and the teams when configured. Every state, step, outcome and launch the rules return is frozen, with its lists. The exported types mark those fields `read`.
 
-`rules(config)` takes `capacity`, `minimum`, `checkSeconds`, `maximumIdLength` and optional `teams`. `minimum` is at most `capacity`, and `teams` is at most `minimum`. Member ids are non-empty strings up to `maximumIdLength`. Use one time unit for `checkSeconds` and every `now`.
+`rules(config)` takes `capacity`, `minimum`, `checkSeconds`, `maximumIdLength` and optional `teams` and `checkGapSeconds`. `minimum` is at most `capacity`, and `teams` is at most `minimum`. Member ids are non-empty strings up to `maximumIdLength`. Use one time unit for `checkSeconds`, `checkGapSeconds` and every `now`.
+`checkGapSeconds` is the least time from one accepted `begin` to the next, whoever is host and however the earlier check ended. It is finite and at least 0. It defaults to 0, which sets no gap: a lobby without the field opens checks exactly as before.
+Set it to bound how often one lobby can open a check.
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
@@ -2161,11 +2115,11 @@ A lobby gathers players before an unrated match. Members join up to a capacity a
 - `join(state, memberId)` appends a member who is not ready. It refuses with `MEMBER_INVALID`, `ALREADY_MEMBER`, `CHECK_OPEN` or `FULL`.
 - `leave(state, memberId)` removes a member, passes the host to the next member in join order and cancels an open check. It leaves the other ready flags and an uncleared launch as they were. It refuses with `NOT_MEMBER`.
 - `setReady(state, memberId, ready)` sets one flag. An unchanged flag returns the same state. Clearing the flag during an open check withdraws that member's accept, so the check waits for them again. Setting the flag does not accept a check. It refuses with `NOT_MEMBER`.
-- `begin(state, memberId, now)` opens a check that closes at `now + checkSeconds` and gives it the next check id. Read the id from `check.id` on the returned state. The host counts as accepted and ready. It refuses with `NOT_MEMBER`, `NOT_HOST`, `CHECK_OPEN`, `LAUNCH_PENDING` or `BELOW_MINIMUM`.
+- `begin(state, memberId, now)` opens a check that closes at `now + checkSeconds` and gives it the next check id. Read the id from `check.id` on the returned state. The host counts as accepted and ready. It records `now` as `beganAt`. It refuses with `NOT_MEMBER`, `NOT_HOST`, `CHECK_OPEN`, `LAUNCH_PENDING`, `BELOW_MINIMUM` or `CHECK_COOLDOWN`, in that order. `CHECK_COOLDOWN` means `checkGapSeconds` is above 0 and `now` is earlier than `beganAt + checkGapSeconds`; a `begin` exactly at that time opens the check.
 - `respond(state, memberId, checkId, accept, now)` returns a `Step` with the next state and an `Outcome`. An accept marks the member ready, and the last accept launches. A decline cancels the check, clears the decliner's ready flag and reports `declined` with their id. Until the launch is cleared, an answer from a roster member that names the launched check returns the same launch. It refuses with `NOT_MEMBER`, `CHECK_STALE` or `CHECK_EXPIRED`.
 - `settle(state, now)` never refuses. It reports `idle`, `waiting` with the deadline and the members still pending, `launched` with the launch, or `expired` with the members who did not answer. An expiry closes the check and clears those members' ready flags. It reports `launched` on every call until `clearLaunch` removes that launch.
 - `clearLaunch(state, checkId)` acknowledges a launch. It removes the launch with that check id and leaves the members and their ready flags as they were. It refuses with `CHECK_STALE` when the state holds no launch with that id, so a second call for the same id refuses.
-- `copy(raw)` decodes stored or remote state into fresh frozen tables. When a field breaks the rules above it returns nil and `STATE_INVALID`, `MEMBERS_INVALID`, `CHECK_INVALID` or `LAUNCH_INVALID`. A state that holds both an open check and a launch is `STATE_INVALID`. An open check whose id is not `sequence`, or that counts a member who is not ready as accepted, is `CHECK_INVALID`. A launch whose check id is above `sequence` is `LAUNCH_INVALID`.
+- `copy(raw)` decodes stored or remote state into fresh frozen tables. When a field breaks the rules above it returns nil and `STATE_INVALID`, `MEMBERS_INVALID`, `CHECK_INVALID` or `LAUNCH_INVALID`. A state that holds both an open check and a launch is `STATE_INVALID`. An open check whose id is not `sequence`, or that counts a member who is not ready as accepted, is `CHECK_INVALID`. A launch whose check id is above `sequence` is `LAUNCH_INVALID`. `copy` accepts a state stored without `beganAt` and keeps a stored one. A `beganAt` that is not a finite number, or one beside a `sequence` of 0, is `STATE_INVALID`.
 
 Refusals return `nil` and a reason. Reasons are upper-case codes, as in the rest of the match family. Invalid configuration and a non-finite `now` raise.
 
@@ -2201,7 +2155,7 @@ The [casual lobby example](examples/casual-lobby.md) runs a full session with `l
 
 #### Invariants
 
-No operation changes the state it is given. Every change adds one to the revision. The host is always the first member in join order. A check stays open only while every member who was present when it opened remains, and nobody joins while it is open. A member can answer strictly before the deadline; at the deadline the check expires unless everyone has accepted. A check id launches at most once: every check gets an id one higher than the last, and no id opens twice. A launch stays in the state until `clearLaunch` removes it, and no check opens before then, so a launch is never replaced unseen. Every accepted member is ready, and a check launches only when every member is accepted. Teams deal the roster in join order, one member to each team in turn, so team sizes differ by at most one and the same roster always gives the same teams.
+No operation changes the state it is given. Every change adds one to the revision. The host is always the first member in join order. A check stays open only while every member who was present when it opened remains, and nobody joins while it is open. A member can answer strictly before the deadline; at the deadline the check expires unless everyone has accepted. A check id launches at most once: every check gets an id one higher than the last, and no id opens twice. With a `checkGapSeconds` above 0, two checks of one lobby never begin less than that far apart, and a refused `begin` changes nothing. A launch stays in the state until `clearLaunch` removes it, and no check opens before then, so a launch is never replaced unseen. Every accepted member is ready, and a check launches only when every member is accepted. Teams deal the roster in join order, one member to each team in turn, so team sizes differ by at most one and the same roster always gives the same teams.
 
 #### Focused gate
 
@@ -2218,6 +2172,11 @@ Track discoveries, project normalized world markers into a viewport and find pat
 Convert a world position into normalized map coordinates and back, then find a path across a cell grid from your own open rule, as in [map.luau](../examples/snippets/map.luau):
 
 ```luau
+local Map = require("@play/src/core/map")
+
+local rows = { "..#..", "..#..", "....." }
+local bounds = { minX = -100, maxX = 100, minZ = 0, maxZ = 400 }
+
 local marker = assert(Map.coordinates.worldToMap(bounds, { x = 0, z = 100 }))
 assert(marker.u == 0.5 and marker.v == 0.25)
 local world = assert(Map.coordinates.mapToWorld(bounds, marker))
@@ -2237,8 +2196,6 @@ assert(path[1].x == 1 and path[#path].x == 5 and path[#path].y == 1)
 
 `ExploredState` stores discoveries by identity; bounds and points define coordinate conversion. Update `State` records sample/revision cadence; `Viewport` contains projected markers.
 
-Types and configuration are exported from [src/core/map/init.luau](../src/core/map/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -2252,24 +2209,15 @@ Types and configuration are exported from [src/core/map/init.luau](../src/core/m
 | [updates](../src/core/map/updates.luau) | `new`; `new` returns `emptyState`, `transition` | `NormalizedPoint`, `Sample`, `State`, `PanUpdate`, `MarkerUpdate`, `Output`, `Result` |
 | [viewport](../src/core/map/viewport.luau) | `build` | `NormalizedPoint`, `MarkerRow`, `TrackedWaypoint`, `Input`, `PoiMarker`, `Viewport` |
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply catalog normalization, marker-kind decoding, reveal radius, surface policy, observed position/time and marker revisions. The game renders native UI. For a grid path, supply the grid size, an `open` rule per cell and, optionally, a `pass` rule for steps into closed cells such as a building's own footprint.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/map/exploration.verify.luau --name "reveals the configured boundary once without mutating prior state or another zone"
 ```
-
-The [executable specification](../src/core/map/exploration.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: reveals the configured boundary once without mutating prior state or another zone.
 
 ### Invariants
 
@@ -2312,6 +2260,9 @@ Choose a moving character's gait from its speed without flicker, and time an act
 Settle a gait from the speed sampled each frame and time an action's phase and clip position, as in [motion.luau](../examples/snippets/motion.luau):
 
 ```luau
+local Motion = require("@play/src/core/motion")
+
+local Locomotion = Motion.locomotion
 local config = {
 	gaits = { { name = "idle", speed = 0 }, { name = "walk", speed = 0.5 }, { name = "run", speed = 10 } },
 	settle = 0.15,
@@ -2333,64 +2284,53 @@ assert(position == 0.2 and speed == 2)
 
 `Settle` holds the gait shown, when it started and how long each other candidate has been seen since. `Timing` gives an action's phase lengths in seconds; `Marks` gives the clip positions of contact, optional recovery and the end.
 
-Types and configuration are exported from [src/core/motion/init.luau](../src/core/motion/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [action](../src/core/motion/action.luau) | `phase`, `position` | `Timing`, `Phase`, `Marks` |
+| [action](../src/core/motion/action.luau) | `phase`, `position`, `outcomePosition` | `Timing`, `Phase`, `Marks` |
 | [locomotion](../src/core/motion/locomotion.luau) | `advance`, `classify`, `new`, `settle`, `step` | `Gait`, `Config`, `Settle` |
 | [pose](../src/core/motion/pose.luau) | `codec`, `following`, `newer` and the constants `SEQUENCE_MODULUS` and `STALE_WINDOW`; see [pose sync](#pose-sync) | `Config`, `Sample`, `Codec` |
 
 `phase(timing, elapsed, confirmed?, refused?)` names the part of the action.
-`position(timing, elapsed, marks, confirmed?, refused?)` returns the clip position in seconds and the playback speed for the same inputs.
+`outcomePosition(timing, elapsed, marks, confirmed?, refused?)` returns the clip position in seconds and the playback speed for the same inputs.
 While the outcome is unknown, the position stays at `marks.contact` with speed zero once anticipation ends.
 With `confirmed`, contact and recovery play from the moment of confirmation.
 With `refused` and no `confirmed`, only the recovery part of the clip plays, starting at `elapsed` zero.
 `confirmed` wins when both are given. Pass a `confirmed` of zero or more.
-For a negative one, `position` counts it as zero and `phase` reports `anticipation`.
+For a negative one, `phase` reports `anticipation` and `outcomePosition` waits as it does for an unknown outcome.
 
-`position(timing, elapsed, marks)` with exactly three arguments is unchanged.
-It treats the outcome as known from the start, the same as passing `elapsed` as `confirmed`.
-A fourth argument, even nil, selects the rule above, so `position(timing, elapsed, marks, nil)` holds at the contact mark.
+`position(timing, elapsed, marks)` takes three arguments and is unchanged from earlier releases.
+It treats the outcome as known from the start, the same as `outcomePosition` with `elapsed` as `confirmed`.
+It ignores anything passed after `marks`, so the number of arguments never changes its result.
 Hold, strike and refusal appear in [motion.luau](../examples/snippets/motion.luau):
 
 ```luau
 local pending: number? = nil
-local heldAt, heldSpeed = Motion.action.position(swing, 0.5, marks, pending)
+local heldAt, heldSpeed = Motion.action.outcomePosition(swing, 0.5, marks, pending)
 assert(Motion.action.phase(swing, 0.5, pending) == "hold" and heldAt == 0.4 and heldSpeed == 0)
-local struckAt = Motion.action.position(swing, 0.55, marks, 0.05)
+local struckAt = Motion.action.outcomePosition(swing, 0.55, marks, 0.05)
 assert(Motion.action.phase(swing, 0.55, 0.05) == "contact" and math.abs(struckAt - 0.45) < 1e-9)
-local refusedAt = Motion.action.position(swing, 0.15, marks, nil, true)
+local refusedAt = Motion.action.outcomePosition(swing, 0.15, marks, nil, true)
 assert(Motion.action.phase(swing, 0.15, nil, true) == "recovery" and math.abs(refusedAt - 0.75) < 1e-9)
 ```
 
 `settle` and `step` update the caller-owned `Settle` in place and return the gait shown; use them for a per-frame tracker that one owner holds.
 `advance(config, state, candidate, now)` leaves `state` untouched and returns a new `Settle` with the gait shown, for replicated or replayed state.
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
-Supply the character's speed and the time each frame, gaits in rising speed with the first one as rest, and any airborne state such as jump or fall as a `settle` candidate. For an action, supply the seconds since it started and, once the outcome is known, the seconds since then; a game whose simulation already decided the outcome passes the elapsed time. Pass the same `confirmed` and `refused` values to `phase` and to `position`. The game plays the clips on its own animator at the returned position and speed.
+Supply the character's speed and the time each frame, gaits in rising speed with the first one as rest, and any airborne state such as jump or fall as a `settle` candidate. For an action, supply the seconds since it started and, once the outcome is known, the seconds since then; a game whose simulation already decided the outcome passes the elapsed time. Pass the same `confirmed` and `refused` values to `phase` and to `outcomePosition`. The game plays the clips on its own animator at the returned position and speed.
 
 ### Runnable example
-
-From the repository root after [tool setup](validation.md#tools):
 
 ```sh
 lute run tools/gate.luau --file src/core/motion/locomotion.verify.luau --name "holds a gait through a brief flicker and switches once the new gait settles"
 ```
 
-The [executable specification](../src/core/motion/locomotion.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: holds a gait through a brief flicker and switches once the new gait settles.
-
 ### Invariants
 
-A gait changes only after the new one is seen for the settle time, except a return to rest, which is immediate. When several candidates compete, the one seen longest wins, and a tie goes to the first name in order. An action waits in `hold` until its outcome is confirmed, then plays contact and recovery for their full lengths; a refused action plays recovery only. While `phase` reports `hold`, `position` with the same inputs stays at the contact mark with speed zero. For the same inputs with a `confirmed` of zero or more, the position lies in the part of the clip that `phase` names. A held action stays in contact after recovery. During anticipation the clip reaches its contact mark exactly as anticipation ends, and the clip position never passes its end.
+A gait changes only after the new one is seen for the settle time, except a return to rest, which is immediate. When several candidates compete, the one seen longest wins, and a tie goes to the first name in order. An action waits in `hold` until its outcome is confirmed, then plays contact and recovery for their full lengths; a refused action plays recovery only. While `phase` reports `hold`, `outcomePosition` with the same inputs stays at the contact mark with speed zero. For the same inputs, whatever `confirmed` is, the position lies in the part of the clip that `phase` names. `position` gives the same result for the same three arguments, however many follow them. A held action stays in contact after recovery. During anticipation the clip reaches its contact mark exactly as anticipation ends, and the clip position never passes its end.
 
 ### Pose sync
 
@@ -2459,15 +2399,9 @@ Supply the same ordered gait names and action ids on every client and the server
 
 #### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/motion/pose.verify.luau --name "refuses malformed, truncated, oversize and out-of-range input without raising"
 ```
-
-The [executable specification](../src/core/motion/pose.verify.luau) supplies complete configured inputs and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: refuses malformed, truncated, oversize and out-of-range input without raising.
 
 #### Invariants
 
@@ -2483,6 +2417,12 @@ This example exercises: refuses malformed, truncated, oversize and out-of-range 
 ## market
 
 Coordinate listings, fills, fees, wallet holds and economic conservation.
+
+[market.luau](../examples/snippets/market.luau) begins with its require:
+
+```luau
+local Market = require("@play/src/core/market")
+```
 
 Configure a book, list goods into a realm-local state, fill the listing against the buyer's hold and replay the same operation, as in [market.luau](../examples/snippets/market.luau):
 
@@ -2502,8 +2442,6 @@ assert(book.apply(filled.state, purchase, 1011).replayed)
 
 Book `State` contains listings, operations and receipts. Wallet `State` retains pending holds/claims. Conservation `Totals` and `Audit` compare both sides.
 
-Types and configuration are exported from [src/core/market/init.luau](../src/core/market/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -2513,25 +2451,19 @@ Types and configuration are exported from [src/core/market/init.luau](../src/cor
 | [goods](../src/core/market/goods.luau) | `catalog`; `catalog(config)` returns `bookFor`, `bookIds`, `isCategoryBook`, `matches`, `tradeableCount` | `ItemFacts`, `Class`, `Config`, `Filters` |
 | [wallet](../src/core/market/wallet.luau) | `wallet`; `wallet(config)` returns `beginBuy`, `beginConsign`, `claim`, `compose`, `emptyLedger`, `emptyState`, `heal`, `ledgerOf`, `npcTrade`, `projectLedger`, `projectState`, `refund`, `settleConsign` | `Pending`, `State`, `Ledger`, `Result`, `Config` |
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply book/fee/expiry rules, goods classification, account conversion, identifiers, clocks and durable coordination. The game provides realm admission and storage.
 Listings store their expiry and every server compares it. Supply wall time comparable across servers and restarts; see [shared time](#shared-time).
+The host must limit how often one actor calls `book.apply`. `maxOperationsPerActor` counts only accepted `list`, `cancel` and `fill` commands inside `actorWindowSec`.
+A refused command returns no state, so the book cannot count it: a thousand refused commands cost the actor nothing here.
+Spend a per-actor budget before each `apply`, for example a [remote admission](#roblox-remote-admission) lane.
 
 ### Runnable example
-
-From the repository root after [tool setup](validation.md#tools):
 
 ```sh
 lute run tools/gate.luau --file src/core/market/book.verify.luau --name "lists into a 48-hour realm-local book at the default 5% burning cut"
 ```
-
-The [executable specification](../src/core/market/book.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: lists into a 48-hour realm-local book at the default 5% burning cut.
 
 ### Invariants
 
@@ -2544,6 +2476,11 @@ Apply token buckets independently to network senders.
 Bound an incoming payload graph before any handler reads it, then charge each sender's own token bucket, as in [net.luau](../examples/snippets/net.luau):
 
 ```luau
+local Net = require("@play/src/core/net")
+
+local budget = { capacity = 2, refillPerSec = 1 }
+local request = { itemId = "copper_ore", count = 2 }
+
 local payload = Net.payload.create({
 	bounds = { maxArguments = 2, maxEntries = 8, maxDepth = 2, maxString = 16, maxKey = 16 },
 })
@@ -2564,8 +2501,6 @@ assert(other and refilled)
 
 `Bucket` holds token/time state; `KeyedState` partitions buckets by sender identity.
 
-Types and configuration are exported from [src/core/net/init.luau](../src/core/net/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -2581,8 +2516,6 @@ vectors or Roblox value types, without traversing them. Omit it to accept only d
 graph admission; handlers still validate their own request schemas. Run
 `lute run tools/gate.luau --only specs --file src/core/net/payload.verify.luau`.
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply token capacity/refill policy, the time, sender identity and requested cost. The host decodes requests and decides when to disconnect.
@@ -2591,16 +2524,9 @@ A bucket that is stored or moves between servers needs wall time comparable acro
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/net/rate-limit.verify.luau --name "keyed budgets isolate senders and preserve the input state"
 ```
-
-The [executable specification](../src/core/net/rate-limit.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: keyed budgets isolate senders and preserve the input state.
 
 ### Invariants
 
@@ -2629,7 +2555,7 @@ and buffers. Without an atom such a value refuses with `payload_refused` and the
 Functions and threads never pass. An admitted native value reaches the decoder as it arrived, not as a copy.
 
 Declaration asserts unique non-empty names, a valid direction, a callable `decode`, `encode` and `atom`, a
-finite non-negative cost and valid bounds for every message. Ids are 1-based declaration positions, so
+finite cost of at least 1 and valid bounds for every message. Any other cost raises `message_cost_invalid`. Ids are 1-based declaration positions, so
 appending a message keeps earlier ids and reordering changes them.
 
 `side` is `client` or `server`. `encode` and `decode` refuse any other value with `side_invalid` before they
@@ -2644,13 +2570,14 @@ then `decode_refused` with the decoder's reason as `detail`. The decoder only ev
 copy. `names()` lists names in id order. `describe(wire)` takes a name or a numeric id, whichever wire form
 arrived, and returns the frozen `id`, `name`, `direction`, `cost` and `bounds`. It returns nil for any other
 value. Call it before `decode` to charge a message's `cost` even when its payload or its decoder then refuses.
-`fingerprint()` is a short string over every id, name, direction and bounds; exchange it at connect and refuse
-a peer whose value differs. It does not cover `cost`, `atom` or `compact`.
+`fingerprint()` is a short string over every id, name, direction, cost and bounds; exchange it at connect and refuse
+a peer whose value differs. A changed `cost` therefore changes it. It does not cover `atom` or `compact`.
 
 The registry composes with [remote admission](api.md#roblox-remote-admission) without changing it: admission
 keeps channel budgets, handler lanes and graph admission, and the handler decodes through the registry. The
 message `cost` is the declared weight of one message. Pass it as the lane's `Options.cost` and the handler lane
-spends it. A cost below one needs a game-owned [rate limit](../src/core/net/rate-limit.luau) bucket instead.
+spends it. The registry and the lane apply one rule: a cost is a finite number of at least 1.
+So every declared cost is a valid lane cost, provided the lane's capacity is at least that cost.
 `decode` returns the cost only on success, so read it from `describe(wire)` when a refused message must still be paid for.
 The fragment declares two messages and serves one through an admission lane that spends the declared cost, from [net-messages.luau](../examples/snippets/net-messages.luau):
 
@@ -2689,7 +2616,7 @@ assert(aimed.value == vector.create(0, 0, 1))
 
 Run `lute run tools/gate.luau --only specs --file src/core/net/messages.verify.luau`.
 
-Invariants: both ends built from the same declaration agree on ids, bounds and directions, and a changed
+Invariants: both ends built from the same declaration agree on ids, bounds, directions and costs, and a changed
 declaration changes the fingerprint. A message is never decoded for a side that may not receive it. Decoders
 never see unbounded, cyclic or executable input. Refusals are values; the registry holds no clock, sender or
 transport state and never mutates its declaration or its arguments.
@@ -2697,6 +2624,12 @@ transport state and never mutates its declaration or its arguments.
 ## orders
 
 Advance work orders and realm patron payouts with durable claims.
+
+[orders.luau](../examples/snippets/orders.luau) begins with its require:
+
+```luau
+local Orders = require("@play/src/core/orders")
+```
 
 Admit the authored patron catalog, pay one turn-in for the goods it consumes and replay the same turn-in id without a second payout, as in [orders.luau](../examples/snippets/orders.luau):
 
@@ -2714,16 +2647,12 @@ assert(replay.replayed and replay.payout == 0 and replay.consume == 0)
 
 Work `State` holds orders, steps, phases and claims. Patron `State` holds order progress, calendar carry and payout history.
 
-Types and configuration are exported from [src/core/orders/init.luau](../src/core/orders/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [patron](../src/core/orders/patron.luau) | `patron`; `patron(config)` returns `allowance`, `catalog`, `emptyState`, `projectState`, `turnIn`, `weekOf` | `Order`, `Catalog`, `State`, `Result`, `Config` |
 | [work](../src/core/orders/work.luau) | `emptyState`, `projectOrder`, `projectState`, `step` | `Phase`, `WorkOrderStep`, `WorkOrder`, `State`, `CommandKind`, `Command`, `Result` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -2732,16 +2661,9 @@ A patron turn-in places `atSec` in a calendar week, and the stored state keeps t
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/orders/patron.verify.luau --name "accepts the authored catalog and refuses a payout above the weekly cap or a duplicate id"
 ```
-
-The [executable specification](../src/core/orders/patron.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: accepts the authored catalog and refuses a payout above the weekly cap or a duplicate id.
 
 ### Invariants
 
@@ -2751,6 +2673,13 @@ Malformed definitions refuse. Progress follows declared steps. Claims replay wit
 
 Provide session exclusion, profile save lifetime, ordered stores, bounded shutdown, writes that claim index keys with a record, and shared rows derived from a record.
 The [persistence example](examples/persistence.md) and the [shared inbox example](examples/async-inbox.md) run the family end to end.
+
+[persistence.luau](../examples/snippets/persistence.luau) begins with its requires:
+
+```luau
+local Persistence = require("@play/src/core/persistence")
+local Result = require("@play/src/kernel/result")
+```
 
 Configure an indexed write over a kernel store port, as in [persistence.luau](../examples/snippets/persistence.luau):
 
@@ -2787,8 +2716,6 @@ assert(outcome.ok and not outcome.replayed)
 nonempty string owner and a finite expiry are kept, and any other shape decodes as unlocked with expiry zero.
 A damaged lock lets the next session take over instead of holding the profile forever. Profile-session `State` tracks dirty/in-flight generations. Store queues retain per-key ordering and operation outcomes.
 
-Types and configuration are exported from [src/core/persistence/init.luau](../src/core/persistence/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -2800,8 +2727,6 @@ Types and configuration are exported from [src/core/persistence/init.luau](../sr
 | [projected-write](../src/core/persistence/projected-write.luau) | `configure`; it returns `commit`, `repair` | `Store`, `Change<R>`, `Outcome<R>`, `Config<R>`, `API<R>` |
 | [profile-layout](../src/core/persistence/profile-layout.luau) | `KIND`, `FORMAT`, `envelope`, `inspect`, `open`, `seal` | `Stored`, `Layout`, `Inspection`, `API` |
 | [store-host](../src/core/persistence/store-host.luau) | `create`, `drain`, `memory`, `real` | `Outcome`, `DrainOutcome`, `Operation`, `Observation`, `Observer`, `BudgetKind`, `QueuedWrite`, `Circuit`, `RawKeyInfo`, `RawTransform`, `RawStore`, `RealDependencies`, `MemoryStore`, `TestOptions`, `Store`, `Config` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -2818,6 +2743,33 @@ remain in the adopter. Codec functions must reject invalid records and never mut
 Build them with [`persistence/store.new`](#roblox-persistence-store) over a budgeted store host, so every step inherits its budget, retry and circuit.
 Each port's `update` must be atomic for its key and return the stored value.
 For a projected write the game owns the record and row formats, their decoders, the key names, the token and its receipt, and when a reader repairs a mark.
+
+### Store host dependencies
+
+`store_host.create(config).real(name, state, circuit, dependencies)` returns a `Store` over one engine data store.
+`name` labels its observations and queued writes. `circuit` is the game's `Circuit`: it decides when an attempt may run and holds the queue of failed writes.
+The host keeps the callback of each queued write under `state`, by the id the circuit gave it. Keep that table as long as its circuit holds writes.
+`dependencies` is a `RealDependencies` table:
+
+| Field | Purpose | Unit and clock |
+| --- | --- | --- |
+| `raw` | The engine data store. The host calls its `GetAsync`, `SetAsync` and `UpdateAsync` as methods. | None |
+| `sleep(seconds)` | Yields between retries and while the host waits for request budget. | Seconds, as `config.backoff` returns them |
+| `jitter()` | Returns the number `config.retry` passes to its delay. `data-store.retryPolicy` multiplies the delay by it. | A factor; 1 keeps the whole delay |
+| `now()` | The time passed to every `Circuit` call. A queued write is tried again once `now()` reaches its `nextAttemptAt`. | The unit and clock of the game's circuit |
+| `clock()` | A stopwatch for the observer. `durationMs` and `budgetWaitMs` are differences of two readings, times 1000. It is read only while `observer()` returns a function. | Seconds with a fraction, from one steady clock of this server |
+| `requestBudget(kind)` | Returns how many requests of kind `get`, `set` or `update` the engine allows now. Below 1 the host sleeps, at most `config.maxAttempts` times. `writeBudget()` returns its `update` value. | A count |
+| `waitForBudget(kind)` | Optional. Replaces that wait for every call except the plain `get`. Returns whether a request may run and how many times it slept. | None |
+| `observer()` | Optional. Returns nil or a function that receives one frozen `Observation` for each operation. | None |
+| `uncachedOptions()` | Returns the options passed to `GetAsync` for `getUncachedOutcome`, such as get options with the cache off. | None |
+| `validUncachedOptions(value)` | Checks those options. A missing, refused or failing value answers `uncached_read_unavailable`. | None |
+| `userIdsOf(key, value)` | Optional. Chooses the UserIds written with a key, as the next subsection describes. | None |
+
+`now` and `clock` are separate because they answer different questions: `now` schedules attempts, and `clock` only measures them.
+The host stores neither reading, so neither needs [shared time](#shared-time) unless the game's circuit saves its times.
+Supply `requestBudget` or `waitForBudget`, although the type marks both optional.
+With neither, only the plain `get` reaches the data store; `set` and the calls that return an outcome answer `budget_exhausted`.
+`config.clock` times the memory store's operations for its observer in the same way as `clock`.
 
 ### UserIds and metadata on stored keys
 
@@ -2855,16 +2807,9 @@ A hand-written backend for [`persistence/store.new`](#roblox-persistence-store) 
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/persistence/profile-session.verify.luau --name "preserves changes arriving during a successful save"
 ```
-
-The [executable specification](../src/core/persistence/profile-session.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: preserves changes arriving during a successful save.
 
 ### Invariants
 
@@ -3140,6 +3085,12 @@ For a key that older servers share, use a custom profile layout or `projected_wr
 
 ## professions
 
+[professions.luau](../examples/snippets/professions.luau) begins with its require:
+
+```luau
+local Professions = require("@play/src/core/professions")
+```
+
 Configure the progression model, restore a saved state for its character, admit the issued tokens and accept the active order, as in [professions.luau](../examples/snippets/professions.luau):
 
 ```luau
@@ -3291,8 +3242,6 @@ For any other amount `step` returns nil and records no claim, and `computeYield`
 Skill `State` holds learned professions/recipes. Crafting `Plan` captures reagents/output. Fishing `Line`, session `Session` and gathering `State` carry timing and claim identity.
 A `Session` that `session.advance` returns after it ends also carries `verdict` and `reason`.
 
-Types and configuration are exported from [src/core/professions/init.luau](../src/core/professions/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -3309,8 +3258,6 @@ Types and configuration are exported from [src/core/professions/init.luau](../sr
 | [types](../src/core/professions/types.luau) |  | `Sustain`, `Reagent`, `QuestInput`, `Thresholds`, `Source`, `Descriptor`, `Recipe`, `Extra`, `NodeKind`, `SkinRow`, `FishRow` |
 | [workOrders](../src/core/orders/work.luau) | `emptyState`, `projectOrder`, `projectState`, `step`; the same module as `orders.work` | `Phase`, `WorkOrderStep`, `WorkOrder`, `State`, `CommandKind`, `Command`, `Result` |
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply catalogs, skill curves/chances, quality and yield rules, stations, item/profile operations, clocks and random samples. The adapter commits through injected profile/world ports.
@@ -3320,16 +3267,9 @@ or activity names; the game owns their admission and presentation.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/professions/professions.verify.luau --name "admits configured skills and releases recipes without changing the prior snapshot"
 ```
-
-The [executable specification](../src/core/professions/professions.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: admits configured skills and releases recipes without changing the prior snapshot.
 
 ### Invariants
 
@@ -3340,6 +3280,12 @@ A session that `session.advance` returned with `interrupt` cannot complete.
 ## progression
 
 Compose levels, talents, recovery, bind and hearth, consumables, action bars, reputation, seasons and reward settlement.
+
+[progression.luau](../examples/snippets/progression.luau) begins with its require:
+
+```luau
+local Progression = require("@play/src/core/progression")
+```
 
 Validate the authored level curve and commit an experience reward once per transaction id over your profile's receipts, as in [progression.luau](../examples/snippets/progression.luau):
 
@@ -3364,8 +3310,6 @@ assert(changed.outcome == "rejected" and changed.reason == "transaction_conflict
 ### State shape
 
 Each component has its own saved shape: talent ranks/loadouts, consumable channels/buffs, death records, actionbar slots, event ledgers, seasonal tracks and settlement receipts.
-
-Types and configuration are exported from [src/core/progression/init.luau](../src/core/progression/init.luau).
 
 ### Operations
 
@@ -3421,8 +3365,6 @@ Receipt codecs own shape validation and must return detached new receipts.
 
 Run `lute run tools/gate.luau --only specs --file src/core/progression/fingerprinted-transactions.verify.luau`.
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply curves, class/resource/admission policy, catalogs, numeric/time bounds and pure account/profile projectors. Standing-credit coordinates injected authority/readiness/write callbacks.
@@ -3451,16 +3393,9 @@ failure notices for each outstanding claim or delivery, and ignores overlapping 
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/progression/actionbar.verify.luau --name "skips malformed and unearned loadout rows while retaining valid entries"
 ```
-
-The [executable specification](../src/core/progression/actionbar.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: skips malformed and unearned loadout rows while retaining valid entries.
 
 ### Invariants
 
@@ -3477,8 +3412,8 @@ met. It holds rules only. The game supplies the catalog, the events and their re
 `{ key, threshold }`, and optional `points`, `requires` and `hidden`. Every criterion must be met.
 `requires` lists achievements that must unlock first. An achievement with no criteria needs a prerequisite.
 `order` lists every ID once and sets the catalog order. Without it the order is by ID.
-`maxAchievements` bounds the catalog. It also bounds the unlocks one record may hold for achievements the
-catalog does not list. `maxCounter` is where `record` and `set` stop raising a counter and the largest
+`maxAchievements` bounds the catalog, and so what one configuration can add to a record. It never bounds
+what a stored record may hold. `maxCounter` is where `record` and `set` stop raising a counter and the largest
 threshold. An achievement has at most 32 criteria.
 `maxReceipts` bounds the stored receipt IDs and is at most 4096. IDs and keys are at most 128 bytes.
 Invalid configuration raises, including an unknown prerequisite and a prerequisite cycle.
@@ -3486,7 +3421,7 @@ Invalid configuration raises, including an unknown prerequisite and a prerequisi
 | Operation | Result |
 | --- | --- |
 | `empty()` | A frozen record with no counters, unlocks or receipts. |
-| `copy(raw)` | `(Record?, reason?)`. Admits stored data into a new frozen record. Refuses `record_invalid`, `counter_invalid`, `counters_full`, `unlocked_invalid`, `unlocked_full` or `receipts_invalid`. |
+| `copy(raw)` | `(Record?, reason?)`. Admits stored data into a new frozen record. Refuses only malformed data: `record_invalid`, `counter_invalid`, `unlocked_invalid` or `receipts_invalid`. |
 | `prune(record)` | A new frozen record without the counters the catalog does not track and the unlocks it does not list. Receipt IDs are kept. |
 | `record(record, key, amount, receiptId)` | `(Outcome?, reason?)`. Adds a whole `amount` of at least 1 to a counter, once per receipt ID. |
 | `set(record, key, value, receiptId)` | `(Outcome?, reason?)`. Raises a counter to `value`. A lower value changes nothing. |
@@ -3513,10 +3448,12 @@ leaves its points out.
 so an unlisted unlock adds no points and no row. A server with an older catalog can load and save a record
 without losing what a newer catalog earned.
 
-`copy` refuses `unlocked_full` when a record holds more than `maxAchievements` unlisted unlocks. It refuses
-`counters_full` when a record holds more than 32 × `maxAchievements` untracked counters. Listed unlocks and
-tracked counters do not count toward these bounds. `record` and `set` add only those, so a record that `copy`
-admitted is admitted again after any operation. A malformed entry is reported before a full record.
+`copy` never refuses or drops an entry because the catalog does not know it, however many a record holds.
+A player who played through many retired seasons therefore always loads, and `prune` always has a record to work on.
+Storage is bounded by what servers add, not by what `copy` accepts.
+`record` and `set` add only listed unlocks and tracked counters: at most `maxAchievements` unlocks and 32 × `maxAchievements` counters for one catalog.
+A record thus holds at most what the game's catalogs have listed over time, and `prune` removes the retired part.
+During a rolling update, each version keeps the other's entries unchanged, so neither loses what the other earned.
 
 `copy` drops a counter of 0 and keeps a counter above `maxCounter` as stored. It keeps the newest
 `maxReceipts` receipt IDs. Only `prune` drops untracked counters and unlisted unlocks.
@@ -3543,8 +3480,8 @@ assert(older.prune(loaded).unlocked.veteran == nil and older.prune(loaded).unloc
 Supply one stable receipt ID per counted event and each player's stored record. Decode a stored record with
 `copy`. Save the returned record and grant rewards for `Outcome.unlocked` under one storage authority.
 An achievement removed from the catalog keeps its unlock in stored records until the game calls `prune`.
-Call `prune` only when no running server still lists what it drops. Leave room in `maxAchievements` for the
-achievements another release adds or retires.
+Call `prune` only when no running server still lists what it drops. A record grows by each catalog's entries
+until then, so prune after a season retires when stored size matters.
 
 #### Invariants
 
@@ -3555,6 +3492,7 @@ achievements another release adds or retires.
 - `copy`, `record` and `set` keep untracked counters and unlisted unlocks unchanged. `points` and `project`
   ignore them. Only `prune` removes them, and it removes nothing the catalog knows.
 - An unlock is never taken back by `copy`, `record` or `set`.
+- `copy` loads every well-formed record. No number of untracked counters or unlisted unlocks makes it refuse.
 - An achievement unlocks only after every prerequisite. A newly added achievement whose criteria are already
   met unlocks on the next applied event.
 - Rows and unlock lists follow the catalog order.
@@ -3592,6 +3530,12 @@ hidden masking, stored-data admission, invalid configuration and purity.
 
 Index declarative objectives and coordinate saved journals, quest progress projections, runs and claims.
 
+[quest.luau](../examples/snippets/quest.luau) begins with its require:
+
+```luau
+local Quest = require("@play/src/core/quest")
+```
+
 Declare objective kinds, index your quests and route a gameplay event to the objectives it credits, as in [quest.luau](../examples/snippets/quest.luau):
 
 ```luau
@@ -3616,8 +3560,6 @@ assert(sources.copper_ore[1].objectiveId == "gather")
 Journal `Record` holds an exact version, zone/character identity, quest status/step/count maps and semantic
 event receipt identities. Its parser copies admitted maps and applies configured bounds and vocabulary.
 
-Types and configuration are exported from [src/core/quest/init.luau](../src/core/quest/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -3633,8 +3575,6 @@ Types and configuration are exported from [src/core/quest/init.luau](../src/core
 | [progress](../src/core/quest/progress.luau) | `progress` configures admission, prerequisites, exclusive paths, objective lookup, ordered counts and replay status | `QuestProgress`, `Rule`, `Branch`, `Statuses`, `ObjectiveView`, `QuestView`, `ActorView`, `ContentView`, `Config`, `API` |
 | [rotation](../src/core/quest/rotation.luau) | `empty`, `pick`, `rules`; the rules return the operations listed under [rotations](#periodic-quest-rotations) | `Calendar`, `Schedule`, `Window`, `Pick`, `Index`, `Pool`, `Config`, `Offers`, `Record`, `Roll` |
 | [run](../src/core/quest/run.luau) | `encounters`, `newTracker`, `run`, `sharedCycle`; `run(config)` returns `transition`, `projectRunState` and the table `Reason`; `encounters(config)` returns `addSpawns`, `advance`, `calledSpawns`, `enterRoom`, `observe`, `reachedCheckpoint`, `waveSpawns`; `sharedCycle(config)` returns `callDue`, `moved`, `occupiedRetreat`, `presenceActive`, `repopulation`, `respawnAt`, `rollCount` | `Package`, `RunStatus`, `Member`, `RunState`, `StartEvent`, `CompletePhaseEvent`, `MemberEvent`, `WipeEvent`, `Event`, `Recovery`, `TransitionApplied`, `TransitionRejected`, `TransitionResult`, `Core`, `Config`, `Tracker`, `WaveReading`, `WaveRoom`, `WaveConfig`, `Decision`, `Health`, `Reinforcement`, `Repopulation`, `Retreat`, `CycleConfig` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -3686,16 +3626,9 @@ See the [objective specification](../src/core/quest/objectives.verify.luau).
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/quest/counter.verify.luau --name "counts level-eligible quests and turned-in completions"
 ```
-
-The [executable specification](../src/core/quest/counter.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: counts level-eligible quests and turned-in completions.
 
 Run the [journal fixture](../src/core/quest/journal.verify.luau) with:
 
@@ -4036,8 +3969,9 @@ A clip is tried at most `config.loadAttempts` times in all (default `DEFAULT_LOA
 
 `locomotion(gait)` shows a gait and reports whether its clip is showing. A change stops the previous gait track and plays the new one, both with `config.fade` seconds (default `DEFAULT_FADE`, 0.2); the same gait again, or a gait that shares the showing clip, makes no host call. A gait with no clip, or one whose clip has not loaded, leaves the previous gait playing and returns false.
 When a retry loads the clip, that request cross-fades to it and returns true.
+When `host.load` raises, the error reaches the caller and the previous gait keeps playing; the next request for that gait loads and plays it.
 
-`action(actionId, phase, position, speed?)` drives a one-shot clip from [`motion` action](#motion) and reports whether it is playing. Pass the phase from `phase` and the clip position and speed from `position` each frame, both with the same `confirmed` and `refused` values.
+`action(actionId, phase, position, speed?)` drives a one-shot clip from [`motion` action](#motion) and reports whether it is playing. Pass the phase from `phase` and the clip position and speed from `outcomePosition` each frame, both with the same `confirmed` and `refused` values.
 An action that waits for its outcome then holds at its contact mark. The first call with a phase other than `done` plays the clip with `config.actionFade` seconds (default `DEFAULT_ACTION_FADE`, 0.1), sets its speed and sets its time. Later calls set the speed only when it changes.
 They set the time again when the phase or the speed changes or when the position moves back; between those points the track runs at the speed it was given.
 In `hold`, or at speed zero, the track is frozen and its time follows each supplied position.
@@ -4055,6 +3989,13 @@ When the action ends, a track that the showing gait uses is played again with `c
 
 `config.report(reason, name)` is optional and is called once per name with `clip_missing` or `load_failed`; a retry that fails is not reported again.
 
+[roblox-animator.luau](../examples/snippets/roblox-animator.luau) begins with its requires:
+
+```luau
+local Animator = require("@play/src/roblox/animator")
+local MotionAction = require("@play/src/core/motion/action")
+```
+
 A binding creates one animator per character, then feeds it the gait and the action each frame.
 The action holds at its contact mark until its outcome is confirmed, as in [roblox-animator.luau](../examples/snippets/roblox-animator.luau):
 
@@ -4067,7 +4008,7 @@ local animator = Animator.create({
 local timing: MotionAction.Timing = { anticipation = 0.25, contact = 0.125, recovery = 0.5 }
 local marks: MotionAction.Marks = { contact = 0.5, recovery = 0.75, ending = 1.25 }
 local function show(elapsed: number, confirmed: number?): boolean
-	local at, speed = MotionAction.position(timing, elapsed, marks, confirmed)
+	local at, speed = MotionAction.outcomePosition(timing, elapsed, marks, confirmed)
 	return animator.action("swing", MotionAction.phase(timing, elapsed, confirmed), at, speed)
 end
 animator.locomotion("idle")
@@ -4081,15 +4022,11 @@ local struck = show(0.5625, 0.0625)
 An `Animator` holds the loaded track per clip in load order, and the attempt count and last failure time of each clip that failed to load.
 It also holds the names already reported, the gait requested and its track, and the playing action's id, track, phase, speed and last position.
 
-Types and configuration are exported from [src/roblox/animator.luau](../src/roblox/animator.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [animator](../src/roblox/animator.luau) | `create` and the constants `DEFAULT_FADE`, `DEFAULT_ACTION_FADE`, `DEFAULT_RETRY_SECONDS` and `DEFAULT_LOAD_ATTEMPTS`; `create(config)` returns `locomotion`, `action`, `stopAll`, `dispose`, `loaded` | `Phase`, `Host`, `Config`, `Animator` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -4136,16 +4073,9 @@ The game supplies the clips, which gait and action to show, looping and priority
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/animator.verify.luau --name "cross-fades from the previous gait track to the new one once and reuses loaded tracks"
 ```
-
-The [executable specification](../src/roblox/animator.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: cross-fades from the previous gait track to the new one once and reuses loaded tracks.
 
 ### Invariants
 
@@ -4164,6 +4094,14 @@ This example exercises: cross-fades from the previous gait track to the new one 
 Admit authenticated personal-bank transfers and commit them with a durable profile receipt.
 Import [roblox/bank](../src/roblox/bank.luau), call `configure(config)`, then `create(dependencies)`,
 or `hub(dependencies)` for a per-viewer banker panel over the same host.
+
+[roblox-bank.luau](../examples/snippets/roblox-bank.luau) begins with its requires:
+
+```luau
+local Bank = require("@play/src/roblox/bank")
+local Transfer = require("@play/src/roblox/profile-transfer")
+local Vault = require("@play/src/core/bank/vault")
+```
 
 Configure the bank with your vault rules and profile commit, create it over your session, position and banker lookups, then admit transfer requests, as in [roblox-bank.luau](../examples/snippets/roblox-bank.luau):
 
@@ -4247,6 +4185,12 @@ Project configured follow-camera dynamics and obstruction response.
 
 The default angles stay well away from the attacker-to-foe line. In melee the foe stands within a body length or two of the attacker, so a camera within about 15 degrees of that line looks almost straight past the attacker's shoulder and the attacker's own body covers the foe. Swinging 30 to 75 degrees off the line separates the two bodies on screen while keeping both facing the camera; the near-reverse fallback only applies when every preferred angle is obstructed.
 
+[roblox-camera.luau](../examples/snippets/roblox-camera.luau) begins with its require:
+
+```luau
+local Camera = require("@play/src/roblox/camera")
+```
+
 Create the camera from your tuning, pick the first encounter yaw whose fit distance is clear and step the zoom spring and field of view, as in [roblox-camera.luau](../examples/snippets/roblox-camera.luau):
 
 ```luau
@@ -4271,15 +4215,11 @@ assert(fov > 70 and fov <= 78)
 
 `Spring` holds position/velocity; `Obstruction` holds smoothing state.
 
-Types and configuration are exported from [src/roblox/camera.luau](../src/roblox/camera.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [camera](../src/roblox/camera.luau) | `chooseFit`, `create`, `encounterYaws`, `fitDistance` and the constants `ENCOUNTER_YAWS` and `ENCOUNTER_FALLBACK`; `create(tuning)` returns `fovTarget`, `isCameraStructure`, `newSpring`, `obstructedDistance`, `shoulderOffset`, `smoothObstruction`, `springStep`, `sprintWiden`, `yields`, `zoomLimits` | `Spring`, `Obstruction`, `Tuning`, `Subject` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -4287,16 +4227,9 @@ Supply tuning, collision observations and elapsed time; apply transforms in the 
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/camera.verify.luau --name "settles without overshoot and is stable across frame rates"
 ```
-
-The [executable specification](../src/roblox/camera.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: settles without overshoot and is stable across frame rates.
 
 ### Invariants
 
@@ -4309,6 +4242,13 @@ Stage a leased character's arrival into a host's profile, session, actor, body a
 then unwind those owners safely on failure or departure. Import
 [roblox/character-admission](../src/roblox/character-admission.luau) and call `start(config, dependencies)`.
 The result is a started runtime or a structured setup refusal. Profiles remain opaque generic values.
+
+[roblox-character-admission.luau](../examples/snippets/roblox-character-admission.luau) begins with its requires:
+
+```luau
+local Admission = require("@play/src/roblox/character-admission")
+local Routing = require("@play/src/core/identity/routing")
+```
 
 Start admission with your profile projection config and native owner ports; players already present are admitted in stage order and unwound in reverse on cleanup, as in [roblox-character-admission.luau](../examples/snippets/roblox-character-admission.luau):
 
@@ -4391,6 +4331,14 @@ account lease. Import [roblox/character-creation](../src/roblox/character-creati
 with the identity policy, the configured account aggregate (`identity.account.create(policy, extension)`) and a
 catalog of the choices you offer. The family is generic over the account extension and the selection you present,
 so adopter fields on the account survive every creation write and your client receives your own selection shape.
+
+[roblox-character-creation.luau](../examples/snippets/roblox-character-creation.luau) begins with its requires:
+
+```luau
+local Accounts = require("../../tools/fixtures/character-accounts")
+local Creation = require("@play/src/roblox/character-creation")
+local Result = require("@play/src/kernel/result")
+```
 
 Create the family from your policy, account aggregate and catalog, bind its repository to your stores and submit a creation through the authority, as in [roblox-character-creation.luau](../examples/snippets/roblox-character-creation.luau):
 
@@ -4482,6 +4430,13 @@ account extension and your profile shape, and its `binding(...)` supplies the `c
 [character admission](#roblox-character-admission) consumes, so the runtime admits your profiles unchanged.
 When [profile store](#roblox-profile-store) saves the same key, give `binding(...)` the store's `layout`.
 Admission then reads and creates the profile in the shape the store saves.
+
+[roblox-character-profile-admission.luau](../examples/snippets/roblox-character-profile-admission.luau) begins with its requires:
+
+```luau
+local Accounts = require("../../tools/fixtures/character-accounts")
+local ProfileAdmission = require("@play/src/roblox/character-profile-admission")
+```
 
 Create the family from your account aggregate, seed hooks and lease store, bind it to one atomic store and admit a committed character under its lease, as in [roblox-character-profile-admission.luau](../examples/snippets/roblox-character-profile-admission.luau):
 
@@ -4597,6 +4552,15 @@ identity policy, the configured account aggregate (`identity.account.create(poli
 lease record and store kernels and the retirement planner. The family is generic over the account extension, so
 adopter fields on the account survive deletion and restore unchanged.
 
+[roblox-character-deletion.luau](../examples/snippets/roblox-character-deletion.luau) begins with its requires:
+
+```luau
+local Accounts = require("../../tools/fixtures/character-accounts")
+local Deletion = require("@play/src/roblox/character-deletion")
+local Result = require("@play/src/kernel/result")
+local Retirement = require("@play/src/core/identity/retirement")
+```
+
 Create the family from your policy, account aggregate, lease kernels and retirement planner, then delete a character through the authority and list it as restorable, as in [roblox-character-deletion.luau](../examples/snippets/roblox-character-deletion.luau):
 
 ```luau
@@ -4677,6 +4641,17 @@ handle, your account aggregate and your teleport options. It composes the famili
 [character profile admission](#roblox-character-profile-admission) for `admission.admit`, and
 [identity routing](#identity) for the route and its refusals. Your game keeps the wire format, the creation catalog,
 the destination catalog, reservations and every name the player reads.
+
+[roblox-roster-lobby.luau](../examples/snippets/roblox-roster-lobby.luau) begins with its requires:
+
+```luau
+local Accounts = require("../../tools/fixtures/character-accounts")
+local Lobby = require("@play/src/roblox/roster-lobby")
+local Result = require("@play/src/kernel/result")
+local Roster = require("@play/src/core/identity/roster")
+local Routing = require("@play/src/core/identity/routing")
+local Value = require("@play/src/kernel/value")
+```
 
 Start the lobby over your ports, open a visit for an arriving player and answer their roster projection through the served channel, as in [roblox-roster-lobby.luau](../examples/snippets/roblox-roster-lobby.luau):
 
@@ -4766,6 +4741,15 @@ When [profile store](#roblox-profile-store) saves the profiles, also pass the st
 `accounts` and `admission` ports, the creation `submit`, and the deletion `recent`, `delete` and `restore`
 operations, so your game writes only its wire format, catalogs, destinations, channels and telemetry. The assembly
 is generic over the account extension, the creation selection and your profile shape.
+
+[roblox-roster-lobby-assembly.luau](../examples/snippets/roblox-roster-lobby-assembly.luau) begins with its requires:
+
+```luau
+local Accounts = require("../../tools/fixtures/character-accounts")
+local Assembly = require("@play/src/roblox/roster-lobby-assembly")
+local Roster = require("@play/src/core/identity/roster")
+local Value = require("@play/src/kernel/value")
+```
 
 Assemble the lobby persistence from your repository, stores, lease kernels and creation, deletion and admission factories, then create a character and admit it under its lease, as in [roblox-roster-lobby-assembly.luau](../examples/snippets/roblox-roster-lobby-assembly.luau):
 
@@ -4870,6 +4854,14 @@ where and why. Your game supplies the admission rules, the readiness and project
 and the native moves. The journey is generic over the member record, the seat row, the readiness, the projection,
 the per-run extension, the acceptance and the accepted member.
 
+[roblox-party-run.luau](../examples/snippets/roblox-party-run.luau) begins with its requires:
+
+```luau
+local PartyRun = require("@play/src/roblox/party-run")
+local Run = require("@play/src/core/quest/run")
+local Value = require("@play/src/kernel/value")
+```
+
 Create the ledger over your run core, build the journey from your ports and admit the party its leader brings, as in [roblox-party-run.luau](../examples/snippets/roblox-party-run.luau):
 
 ```luau
@@ -4957,6 +4949,12 @@ transitions and the reserved-server claim records beneath it.
 
 Bind admitted users to native channels and check platform privacy.
 
+[roblox-chat.luau](../examples/snippets/roblox-chat.luau) begins with its require:
+
+```luau
+local Chat = require("@play/src/roblox/chat")
+```
+
 Pass your chat-permission query, channel seating and privacy lookups to the chat helpers, which bound the retries and report each refusal, as in [roblox-chat.luau](../examples/snippets/roblox-chat.luau):
 
 ```luau
@@ -4973,15 +4971,11 @@ assert(#removed == 1 and removed[1] == "legacy")
 
 The adapter returns permission/refusal results and lists of removed/refused channels; native channel ownership stays with the game.
 
-Types and configuration are exported from [src/roblox/chat.luau](../src/roblox/chat.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [chat](../src/roblox/chat.luau) | `directAllowed`, `permission`, `removeForeign`, `seat` | `DirectQuery` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -4989,16 +4983,9 @@ Inject privacy queries, wait/retry, channel naming/add/remove and native destruc
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/chat.verify.luau --name "channel seating reports refusal and errors without stopping other seats"
 ```
-
-The [executable specification](../src/roblox/chat.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: channel seating reports refusal and errors without stopping other seats.
 
 ### Invariants
 
@@ -5007,6 +4994,13 @@ One failed channel does not stop other seats. Unavailable privacy queries remain
 ## roblox-consumables
 
 Coordinate durable item consumption before recovery dispatch.
+
+[roblox-consumables.luau](../examples/snippets/roblox-consumables.luau) begins with its requires:
+
+```luau
+local Consumables = require("@play/src/core/progression/consumables")
+local Host = require("@play/src/roblox/consumables")
+```
 
 Create the service over your consumable rules, snapshot, profile-commit and begin/cancel operations; the item is spent durably before recovery starts, as in [roblox-consumables.luau](../examples/snippets/roblox-consumables.luau):
 
@@ -5027,15 +5021,11 @@ assert(cancelled == 1)
 
 Pending uses retain receipt, character identity and interruption generation; `Status` reports progress/refusal.
 
-Types and configuration are exported from [src/roblox/consumables.luau](../src/roblox/consumables.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [consumables](../src/roblox/consumables.luau) | `create`, `decodeUseRequest`; `create` returns `enforce`, `forget`, `status`, `use` | `Actor`, `Snapshot`, `Status`, `CommitResult`, `Rules`, `Dependencies`, `Handle`, `UseRequest` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -5043,16 +5033,9 @@ Inject snapshots, profile readiness, receipt reads, durable commits, begin/cance
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/consumables.verify.luau --name "starts recovery only after durable consumption and rejects replayed input"
 ```
-
-The [executable specification](../src/roblox/consumables.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: starts recovery only after durable consumption and rejects replayed input.
 
 ### Invariants
 
@@ -5061,6 +5044,12 @@ No recovery starts before consumption commits. Uncertain writes retain identity.
 ## roblox-contact-markers
 
 Share animation-track watchers and confirm stamped contacts once.
+
+[roblox-contact-markers.luau](../examples/snippets/roblox-contact-markers.luau) begins with its require:
+
+```luau
+local Markers = require("@play/src/roblox/contact-markers")
+```
 
 Create the contact watcher over your stamp, track and marker operations, then present a contact once when the admitted marker fires for its stamp, as in [roblox-contact-markers.luau](../examples/snippets/roblox-contact-markers.luau):
 
@@ -5080,15 +5069,11 @@ assert(#landed == 1 and landed[1] == "strike@1")
 
 Per-character watches retain track stamps, waiter identity and release callbacks.
 
-Types and configuration are exported from [src/roblox/contact-markers.luau](../src/roblox/contact-markers.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [contact-markers](../src/roblox/contact-markers.luau) | `create`; `create` returns `confirmed`, `onContact`, `retrigger`, `watch` | `Host` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -5096,16 +5081,9 @@ Inject `Host<C,T>` stamp, listen, marker and admit callbacks.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/contact-markers.verify.luau --name "rejects stale tracks, presents once per stamp, and releases the last watcher"
 ```
-
-The [executable specification](../src/roblox/contact-markers.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: rejects stale tracks, presents once per stamp, and releases the last watcher.
 
 ### Invariants
 
@@ -5114,6 +5092,13 @@ Old tracks cannot confirm a new action. A contact presents once per stamp. The l
 ## roblox-conversation-camera
 
 Own conversation framing while allowing temporary obstruction and player override.
+
+[roblox-conversation-camera.luau](../examples/snippets/roblox-conversation-camera.luau) begins with its requires:
+
+```luau
+local Camera = require("@play/src/roblox/camera")
+local Conversation = require("@play/src/roblox/conversation-camera")
+```
 
 Create the conversation camera over the camera's spring operations and your tuning, frame the speaker in the space the card leaves free and release ownership on a player camera gesture, as in [roblox-conversation-camera.luau](../examples/snippets/roblox-conversation-camera.luau):
 
@@ -5135,15 +5120,11 @@ assert(state.released and state.blend.position == 0)
 
 `State` tracks conversation identity/ownership and framing; `Rect`/`View` describe measured safe space.
 
-Types and configuration are exported from [src/roblox/conversation-camera.luau](../src/roblox/conversation-camera.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [conversation-camera](../src/roblox/conversation-camera.luau) | `create`; `create(springs, tuning)` returns `cameraGesture`, `choose`, `new`, `space`, `step`, `views` | `Point`, `Rect`, `View`, `State`, `Tuning` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -5153,16 +5134,9 @@ returns can be passed directly.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/conversation-camera.verify.luau --name "snaps the blend to rest and releases the subject on an override"
 ```
-
-The [executable specification](../src/roblox/conversation-camera.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: snaps the blend to rest and releases the subject on an override.
 
 ### Invariants
 
@@ -5171,6 +5145,12 @@ Temporary obstruction allows reacquisition. Manual override releases ownership u
 ## roblox-cue-mixer
 
 Admit cue voices with retrigger, family caps and ducking.
+
+[roblox-cue-mixer.luau](../examples/snippets/roblox-cue-mixer.luau) begins with its require:
+
+```luau
+local Mixer = require("@play/src/roblox/cue-mixer")
+```
 
 Create the mixer over your cue catalog and clock, then admit cues against their interval and family voice budget and read the bed gain, as in [roblox-cue-mixer.luau](../examples/snippets/roblox-cue-mixer.luau):
 
@@ -5194,15 +5174,11 @@ assert(mixer:duckGain() == 0.25)
 
 `Mixer` retains cue deadlines and active voices by family; `MixSpec`/`DuckSpec` carry policy.
 
-Types and configuration are exported from [src/roblox/cue-mixer.luau](../src/roblox/cue-mixer.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [cue-mixer](../src/roblox/cue-mixer.luau) | `new`; `new` returns `activeVoices`, `admit`, `duckGain`, `gate`, `setVoiceActive` | `MixSpec`, `DuckSpec`, `CueSource`, `Mixer` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -5210,16 +5186,9 @@ Supply `CueSource`, mix definitions and a clock. Report native voice activity.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/cue-playback.verify.luau --name "limits voices and retriggers with a clock seam and ducks only active families"
 ```
-
-The [executable specification](../src/roblox/cue-playback.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: limits voices and retriggers with a clock seam and ducks only active families.
 
 ### Invariants
 
@@ -5228,6 +5197,12 @@ Unknown cues refuse admission. Retrigger/cap admission is deterministic. Only co
 ## roblox-cue-playback
 
 Play admitted cue identities and drive bounded frame effects.
+
+[roblox-cue-playback.luau](../examples/snippets/roblox-cue-playback.luau) begins with its require:
+
+```luau
+local Playback = require("@play/src/roblox/cue-playback")
+```
 
 Build the cue player from your voice mount, scheduler, admission gate and catalog, then play a cue at a place or at the listener, as in [roblox-cue-playback.luau](../examples/snippets/roblox-cue-playback.luau):
 
@@ -5253,15 +5228,11 @@ assert(not play("unlisted"))
 
 Voice lifetime belongs to the returned player; `VoiceProps`/`PlaySpec` describe configured native work.
 
-Types and configuration are exported from [src/roblox/cue-playback.luau](../src/roblox/cue-playback.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [cue-playback](../src/roblox/cue-playback.luau) | `animator`, `make` | `VoiceProps`, `PlaySpec`, `Source`, `Deps` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -5269,16 +5240,9 @@ Inject catalog/admission, voice mount/play, scheduler, home, tail duration, cloc
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/cue-playback.verify.luau --name "limits voices and retriggers with a clock seam and ducks only active families"
 ```
-
-The [executable specification](../src/roblox/cue-playback.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: limits voices and retriggers with a clock seam and ducks only active families.
 
 ### Invariants
 
@@ -5289,6 +5253,12 @@ Animation begins at zero and clamps progress. Even if the host delivers the fina
 ## roblox-data-store
 
 Retry injected operations with bounded exponential delay and jitter.
+
+[roblox-data-store.luau](../examples/snippets/roblox-data-store.luau) begins with its require:
+
+```luau
+local DataStore = require("@play/src/roblox/data-store")
+```
 
 Open a named hash map on demand, scan a bounded number of pages for the first key and retry a write under your backoff policy, as in [roblox-data-store.luau](../examples/snippets/roblox-data-store.luau):
 
@@ -5307,15 +5277,11 @@ assert(ok and result == "saved")
 
 `RetryPolicy` holds attempts/base/max delay; each run retains its latest result.
 
-Types and configuration are exported from [src/roblox/data-store.luau](../src/roblox/data-store.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [data-store](../src/roblox/data-store.luau) | `delay`, `firstKey`, `hashMaps`, `retryPolicy`, `run` | `RetryPolicy` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -5327,16 +5293,9 @@ Inject operation, sleep and random jitter; bind the actual backend in the game.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/data-store.verify.luau --name "retries transient failures on the fake host clock and returns the committed result"
 ```
-
-The [executable specification](../src/roblox/data-store.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: retries transient failures on the fake host clock and returns the committed result.
 
 ### Invariants
 
@@ -5345,6 +5304,12 @@ Attempts are bounded. The final committed result is returned. Delays respect con
 ## roblox-equipment-queue
 
 Serialize equipment application per owner across yielding work.
+
+[roblox-equipment-queue.luau](../examples/snippets/roblox-equipment-queue.luau) begins with its require:
+
+```luau
+local Queue = require("@play/src/roblox/equipment-queue")
+```
 
 Create the apply queue over your spawn, liveness and apply operations; a newer request for the same player fences off the one still in flight, as in [roblox-equipment-queue.luau](../examples/snippets/roblox-equipment-queue.luau):
 
@@ -5364,15 +5329,11 @@ assert(#fences == 2 and fences[2] == true and applied[1] == "body-b")
 
 `Queue<P,C>` retains latest pending body and per-owner generation.
 
-Types and configuration are exported from [src/roblox/equipment-queue.luau](../src/roblox/equipment-queue.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [equipment-queue](../src/roblox/equipment-queue.luau) | `create`; `create(deps)` returns `dispose`, `forget`, `generation`, `invalidate`, `request`, `running` | `Deps`, `Queue` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -5380,16 +5341,9 @@ Inject spawn, active/current body reads, perform and warn operations.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/equipment-queue.verify.luau --name "returns before stalled gear resolves and fences a stale request"
 ```
-
-The [executable specification](../src/roblox/equipment-queue.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: returns before stalled gear resolves and fences a stale request.
 
 ### Invariants
 
@@ -5399,6 +5353,12 @@ The module table and every `create(deps)` queue are frozen; the dependencies are
 ## roblox-equipment-rig
 
 Scope construction attempts, join meshes and settle equipment slots.
+
+[roblox-equipment-rig.luau](../examples/snippets/roblox-equipment-rig.luau) begins with its require:
+
+```luau
+local Rig = require("@play/src/roblox/equipment-rig")
+```
 
 Bind the ownership lifetime and the bounded mesh cache to your host operations, roll back a refused attempt and settle a batch of slots, as in [roblox-equipment-rig.luau](../examples/snippets/roblox-equipment-rig.luau):
 
@@ -5423,8 +5383,6 @@ lifetime.disposeLoose()
 
 `Ownership<O,C>` supplies lifetime/checkpoints; `MeshCache` and `BatchState` track bounded work and per-slot settlement.
 
-Types and configuration are exported from [src/roblox/equipment-rig.luau](../src/roblox/equipment-rig.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -5436,24 +5394,15 @@ Types and configuration are exported from [src/roblox/equipment-rig.luau](../src
 `afterExternal(fence, ok, value)` raises it when the fence answers false. A successful stale value is adopted and disposed first.
 Catch the error with `pcall` and compare it with `stale` to tell stale work from a failure.
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Inject ownership run/create/dispose/checkpoint/rollback, native mesh/adopt operations, recipes, fitting and reporting.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/equipment-rig.verify.luau --name "rolls back refused and throwing attempts without disposing the surrounding owner"
 ```
-
-The [executable specification](../src/roblox/equipment-rig.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: rolls back refused and throwing attempts without disposing the surrounding owner.
 
 ### Invariants
 
@@ -5465,6 +5414,15 @@ Settle authoritative profile inventory against a shared guild bank with durable 
 Import [roblox/guild-bank](../src/roblox/guild-bank.luau), configure profile/ledger projections
 and limits, then call `mount(dependencies)`. Call `bankLedger(core, dependencies)` to bind each
 guild's bank to one atomic store.
+
+[roblox-guild-bank.luau](../examples/snippets/roblox-guild-bank.luau) begins with its requires:
+
+```luau
+local Banks = require("@play/src/core/social/guildbank")
+local GuildBank = require("@play/src/roblox/guild-bank")
+local Ledgers = require("@play/src/core/social/guildledger")
+local Scene = require("../../tools/fixtures/persistence/store")
+```
 
 Bind the shared bank to one atomic store, configure the host with your profile projections and mount it over your profile and membership ports, as in [roblox-guild-bank.luau](../examples/snippets/roblox-guild-bank.luau):
 
@@ -5547,6 +5505,12 @@ Import [roblox/hit-pause](../src/roblox/hit-pause.luau). It is presentation only
 
 `flasher(host, style?)` returns a function that flashes a target and reports whether it did. A target that already shows a flash is skipped. Otherwise the host mounts a fill in `style.color` (default white) at starting fill transparency `style.fill` (default 0.4), fades it to fully transparent over `style.seconds` (default 0.09 s), and disposes it `style.linger` (default 0.02 s) after the fade. Defaults are `DEFAULT_FLASH`. A mount that returns no handle is disposed at once.
 
+[roblox-hit-pause.luau](../examples/snippets/roblox-hit-pause.luau) begins with its require:
+
+```luau
+local HitPause = require("@play/src/roblox/hit-pause")
+```
+
 Create the pause and the flasher over your animation-track and highlight operations, freeze both bodies on a confirmed hit and let the frame step restore them, as in [roblox-hit-pause.luau](../examples/snippets/roblox-hit-pause.luau):
 
 ```luau
@@ -5563,15 +5527,11 @@ assert(pause.held() == 0 and swing.speed == 1.5 and recoil.speed == 1)
 
 A `Pause` holds, per frozen track, its previous speed and release time, in freeze order, plus the frame disconnect. A flasher holds only its resolved style.
 
-Types and configuration are exported from [src/roblox/hit-pause.luau](../src/roblox/hit-pause.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [hit-pause](../src/roblox/hit-pause.luau) | `classify`, `create`, `flasher` and the constants `DEFAULT_DURATIONS` and `DEFAULT_FLASH`; `create` returns `held`, `hit`, `release`; `flasher` returns one function | `HitClass`, `Durations`, `Host`, `Pause`, `Rgb`, `FlashStyle`, `FlashHost` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -5607,16 +5567,9 @@ The flash host checks for a named `Highlight` under the target, parents a new on
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/hit-pause.verify.luau --name "merges overlapping freezes by extending the release without refreezing"
 ```
-
-The [executable specification](../src/roblox/hit-pause.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: merges overlapping freezes by extending the release without refreezing.
 
 ### Invariants
 
@@ -5629,6 +5582,12 @@ This example exercises: merges overlapping freezes by extending the release with
 ## roblox-input-bindings
 
 Project configured keyboard/gamepad bindings, labels and chords.
+
+[roblox-input-bindings.luau](../examples/snippets/roblox-input-bindings.luau) begins with its require:
+
+```luau
+local Bindings = require("@play/src/roblox/input-bindings")
+```
 
 Create the binding table from your action list, display labels and chord modifier, then match raw input and read device labels, as in [roblox-input-bindings.luau](../examples/snippets/roblox-input-bindings.luau):
 
@@ -5647,23 +5606,17 @@ assert(#bindings.forContext("world") == 2)
 
 `Action<C>` rows describe identity, context, keys, chord and touch affordance; the returned binding table indexes them.
 
-Types and configuration are exported from [src/roblox/input-bindings.luau](../src/roblox/input-bindings.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [input-bindings](../src/roblox/input-bindings.luau) | `create`; `create` returns `forContext`, `gamepad`, `gamepadLabel`, `get`, `keyboardLabel`, `keyboardNames`, `matches`, `matchesCode`, `matchesInput`, `primaryKeyboard` | `Action` |
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply action rows, labels, modifier, enum-like key values and held-button query. Bind native events in the game.
 
 ### Runnable example
-
-From the repository root after [tool setup](validation.md#tools):
 
 ```sh
 lute run examples/input-bindings/run.luau
@@ -5678,6 +5631,12 @@ Chorded gamepad actions require the held modifier. Keyboard admission is indepen
 ## roblox-input-contexts
 
 Resolve native readiness against one deadline and adopt server templates.
+
+[roblox-input-contexts.luau](../examples/snippets/roblox-input-contexts.luau) begins with its require:
+
+```luau
+local Contexts = require("@play/src/roblox/input-contexts")
+```
 
 Mount your planned server contexts through the surface operations, bind lookup to your instance operations and wait for an authored context and its actions under one deadline, as in [roblox-input-contexts.luau](../examples/snippets/roblox-input-contexts.luau):
 
@@ -5695,15 +5654,11 @@ assert(action == jump)
 
 `Template`, `Surfaces` and frozen `Mounted` readback describe context ownership.
 
-Types and configuration are exported from [src/roblox/input-contexts.luau](../src/roblox/input-contexts.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [input-contexts](../src/roblox/input-contexts.luau) | `create`, `mount`; `create` returns `action`, `context` | `Template`, `Surfaces`, `Mounted` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -5711,16 +5666,9 @@ Inject find/wait, clock, context/action conversion, names/minimum wait, surface 
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/input-contexts.verify.luau --name "reuses existing server contexts and fails closed when their query throws"
 ```
-
-The [executable specification](../src/roblox/input-contexts.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: reuses existing server contexts and fails closed when their query throws.
 
 ### Invariants
 
@@ -5729,6 +5677,12 @@ Readiness shares a deadline across the path. Wrong-class/missing actions refuse.
 ## roblox-input-profile
 
 Coordinate device reach, action coverage and rollback-safe sessions.
+
+[roblox-input-profile.luau](../examples/snippets/roblox-input-profile.luau) begins with its require:
+
+```luau
+local Profiles = require("@play/src/roblox/input-profile")
+```
 
 Create the profiles with your phase names and start a session over your bind, thumbstick, dispatch and intent operations, as in [roblox-input-profile.luau](../examples/snippets/roblox-input-profile.luau):
 
@@ -5753,8 +5707,6 @@ session.stop()
 
 `Profile` lists actions and affordances; `Session` owns admitted bindings until stop.
 
-Types and configuration are exported from [src/roblox/input-profile.luau](../src/roblox/input-profile.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -5773,24 +5725,15 @@ Next it refuses `profile_unknown`, then `device_parity_broken`.
 Then it refuses `dependencies_invalid` when `owns` is not a table or an operation is not a function.
 Last come `owned_actions_invalid`, then `thumbstick_mount_failed` or `action_bind_failed` while mounting.
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Inject bind, thumbstick, dispatch, intent and existing screen/button surfaces.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/input-profile.verify.luau --name "routes buttons, screen actions and movement across devices and rejects input after stop"
 ```
-
-The [executable specification](../src/roblox/input-profile.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: routes buttons, screen actions and movement across devices and rejects input after stop.
 
 ### Invariants
 
@@ -5800,6 +5743,13 @@ Partial mounts roll back. Coverage is exclusive. Input after stop is ignored and
 
 Bind inventory reads, item mutation and receipt-backed reward bundles to an authoritative profile owner.
 Import [roblox/inventory](../src/roblox/inventory.luau) and construct it with `create(config)`.
+
+[roblox-inventory.luau](../examples/snippets/roblox-inventory.luau) begins with its requires:
+
+```luau
+local Inventory = require("@play/src/roblox/inventory")
+local Stacks = require("@play/src/core/inventory/stacks")
+```
 
 Create the service over your profile owner's configuration, then mutate items and commit one receipt-backed reward bundle, as in [roblox-inventory.luau](../examples/snippets/roblox-inventory.luau):
 
@@ -5859,6 +5809,17 @@ malformed rewards and receipt replay. See the [signature appendix](api-signature
 Coordinate durable lease acquisition, record hydration, takeover fencing and payload saves over opaque
 record schemas. Import [roblox/leased-record-session](../src/roblox/leased-record-session.luau) and
 call `configure(config)`. It composes the configured lease store, profile-session rules and record store.
+
+[roblox-leased-record-session.luau](../examples/snippets/roblox-leased-record-session.luau) begins with its requires:
+
+```luau
+local LeaseStores = require("@play/src/core/identity/character-lease-store")
+local LeasedRecords = require("@play/src/roblox/leased-record-session")
+local Leases = require("@play/src/core/identity/character-lease")
+local Records = require("@play/src/core/persistence/record-store")
+local Sessions = require("@play/src/core/persistence/profile-session")
+local Value = require("@play/src/kernel/value")
+```
 
 Configure the coordinator with your lease, session and record rules, acquire the lease and hydrate the record, then save a payload under that lease, as in [roblox-leased-record-session.luau](../examples/snippets/roblox-leased-record-session.luau):
 
@@ -5937,6 +5898,14 @@ partition-family and retirement bindings; these fixtures do not certify native s
 Coordinate receipt-backed mail delivery between authoritative profiles and an envelope store.
 Import [roblox/mail](../src/roblox/mail.luau), call `configure(config)`, then `create(dependencies)`.
 Call `inbox` to bind envelopes and per-player indexes to one store, and `hub` for a per-viewer mailbox panel.
+
+[roblox-mail.luau](../examples/snippets/roblox-mail.luau) begins with its requires:
+
+```luau
+local Mail = require("@play/src/roblox/mail")
+local Mailbox = require("@play/src/core/mail/mailbox")
+local Transfer = require("@play/src/roblox/profile-transfer")
+```
 
 Configure the mail host with your mailbox rules and profile projections, create it over your envelope store and session ports, then send and claim one attachment exactly once, as in [roblox-mail.luau](../examples/snippets/roblox-mail.luau):
 
@@ -6049,8 +6018,6 @@ and one entry per mounted marker keyed by zone and point of interest. `Sample<K>
 `previousUpdateState`. `MarkerRow` is `zoneId`, `poiId` and the projected `x`, `y`; `WaypointView` adds
 `edgeClamped`; `ScreenPoint` is `x`, `y`. `Waypoint` is one tracked world point in a zone.
 
-Types and configuration are exported from [src/roblox/map.luau](../src/roblox/map.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -6070,6 +6037,13 @@ change. It sends `mountMarker` for a new marker, one `moveMarker` for a marker w
 `tracked(zoneId)` returns the renderer's `trackedWaypoint` for that zone through `normalize`, or nil in another
 zone; `arrived(zoneId, point)` is true within `radius` of it in the same zone, edge inclusive.
 
+[roblox-map.luau](../examples/snippets/roblox-map.luau) begins with its requires:
+
+```luau
+local Map = require("@play/src/core/map")
+local MapAdapter = require("@play/src/roblox/map")
+```
+
 The fragment mounts one sample with a tracked waypoint, from [roblox-map.luau](../examples/snippets/roblox-map.luau):
 
 ```luau
@@ -6086,8 +6060,6 @@ local mounted = map.sample({
 })
 ```
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply `mountMarker(row) -> handle?`, `moveMarker(handle, row)`, `unmountMarker(handle)`, `setPan(pan)`,
@@ -6098,16 +6070,9 @@ window; the host scales them to its frames. A handle is whatever the host mounts
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/map.verify.luau --name "moves a changed marker once, unmounts a removed one once and mounts an added one"
 ```
-
-The [executable specification](../src/roblox/map.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: moves a changed marker once, unmounts a removed one once and mounts an added one.
 
 ### Invariants
 
@@ -6124,6 +6089,14 @@ The waypoint is also sent again when only its `edgeClamped` flag changes.
 Project a market wallet from an authoritative profile and apply paired writes as deltas.
 Import [roblox/market-profile-wallet](../src/roblox/market-profile-wallet.luau), call
 `configure(config)`, then `create(dependencies)`.
+
+[roblox-market-profile-wallet.luau](../examples/snippets/roblox-market-profile-wallet.luau) begins with its requires:
+
+```luau
+local MarketWallet = require("@play/src/roblox/market-profile-wallet")
+local Stacks = require("@play/src/core/inventory/stacks")
+local Wallets = require("@play/src/core/market/wallet")
+```
 
 Configure the wallet host with your profile projections, create one wallet over the profile owner's read, update and save operations and apply a paired read and write, as in [roblox-market-profile-wallet.luau](../examples/snippets/roblox-market-profile-wallet.luau):
 
@@ -6186,6 +6159,16 @@ Coordinate an authoritative wallet with a shared order book without assuming cro
 Import [roblox/market-settlement](../src/roblox/market-settlement.luau) and call
 `configure(config).create(dependencies)`. Call `bookLedger(core, dependencies)` to bind the order
 book's `BookService` to one atomic store.
+
+[roblox-market-settlement.luau](../examples/snippets/roblox-market-settlement.luau) begins with its requires:
+
+```luau
+local Books = require("@play/src/core/market/book")
+local Result = require("@play/src/kernel/result")
+local Settlement = require("@play/src/roblox/market-settlement")
+local Store = require("@play/src/kernel/store")
+local Wallets = require("@play/src/core/market/wallet")
+```
 
 Configure settlement with your wallet transitions, bind the order book to an atomic store with bookLedger and settle one listing, purchase and claim between two wallets, as in [roblox-market-settlement.luau](../examples/snippets/roblox-market-settlement.luau):
 
@@ -6258,6 +6241,17 @@ races buyers and cancels, and audits that no coin or unit appears or vanishes.
 Coordinate market admission, catalog limits, cached book projections, merchant trades and item search.
 Import [roblox/market](../src/roblox/market.luau), call `configure(config)`, then `mount(dependencies)`.
 
+[roblox-market.luau](../examples/snippets/roblox-market.luau) begins with its requires:
+
+```luau
+local Books = require("@play/src/core/market/book")
+local Market = require("@play/src/roblox/market")
+local Result = require("@play/src/kernel/result")
+local Settlement = require("@play/src/roblox/market-settlement")
+local Store = require("@play/src/kernel/store")
+local Wallets = require("@play/src/core/market/wallet")
+```
+
 Bind the order book to your atomic store, configure the host and mount it over your catalog, wallets and admission policy, then list, buy and trade with the merchant, as in [roblox-market.luau](../examples/snippets/roblox-market.luau):
 
 ```luau
@@ -6325,6 +6319,13 @@ listings, holds sellers to the cross-book cap and audits conservation after each
 
 Publish and receive typed notices over injected messaging.
 
+[roblox-messaging.luau](../examples/snippets/roblox-messaging.luau) begins with its requires:
+
+```luau
+local Messaging = require("@play/src/roblox/messaging")
+local Value = require("@play/src/kernel/value")
+```
+
 Bind one topic to your messaging host and decoder, subscribe, publish and release the subscription, as in [roblox-messaging.luau](../examples/snippets/roblox-messaging.luau):
 
 ```luau
@@ -6344,15 +6345,11 @@ assert(#received == 1)
 `Host` carries `available`, `spawn`, `publish`, `subscribe` and `warn`. The notice decoder is the third argument of `bind`, not a `Host` field.
 `bind` returns `publish` and `subscribe` for one topic.
 
-Types and configuration are exported from [src/roblox/messaging.luau](../src/roblox/messaging.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [messaging](../src/roblox/messaging.luau) | `bind`, `native`; `bind(host, topic, decode)` and `native(resolve)` each return `publish`, `subscribe` | `Host` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -6379,16 +6376,9 @@ assert(warnings[2] == "subscribe:messaging_unavailable" and #received == 1)
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/messaging.verify.luau --name "fanout decodes notices, isolates unavailable service and disconnects"
 ```
-
-The [executable specification](../src/roblox/messaging.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: fanout decodes notices, isolates unavailable service and disconnects.
 
 ### Invariants
 
@@ -6398,6 +6388,13 @@ An unavailable publication is dropped, never queued. Malformed notices do not di
 ## roblox-movement-intake
 
 Validate authoritative movement against body epochs, ordering and speed bounds.
+
+[roblox-movement-intake.luau](../examples/snippets/roblox-movement-intake.luau) begins with its requires:
+
+```luau
+local MovementIntake = require("@play/src/roblox/movement-intake")
+local Value = require("@play/src/kernel/value")
+```
 
 Start the authority over your remote, step, player and snapshot ports, admit a player, and let a step acknowledge committed movement and revoke an impossible displacement, as in [roblox-movement-intake.luau](../examples/snippets/roblox-movement-intake.luau):
 
@@ -6419,8 +6416,6 @@ host.step()
 
 `State` retains epoch/sequence, baseline and motion budget; `Observation` and `Ack` carry host readback.
 
-Types and configuration are exported from [src/roblox/movement-intake.luau](../src/roblox/movement-intake.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -6431,24 +6426,15 @@ Types and configuration are exported from [src/roblox/movement-intake.luau](../s
 `dispose` is the same function as `stop`. Either disconnects both ports, revokes every admitted player and returns
 one frozen `StopResult`; every later call to either returns that same result.
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Inject body/session observations, clock, world admission, movement normalization, correction and acknowledgment.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/movement-intake.verify.luau --name "refuses and restores a same-body frontier displacement"
 ```
-
-The [executable specification](../src/roblox/movement-intake.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: refuses and restores a same-body frontier displacement.
 
 ### Invariants
 
@@ -6465,6 +6451,12 @@ When it returns false or throws, no final snapshot is written. No other revoke c
 ## roblox-movement-sender
 
 Send client movement through an epoch handshake and acknowledgment ledger.
+
+[roblox-movement-sender.luau](../examples/snippets/roblox-movement-sender.luau) begins with its require:
+
+```luau
+local MovementSender = require("@play/src/roblox/movement-sender")
+```
 
 Start the sender over your remote, heartbeat, input action and camera ports, activate the current body and let acknowledged epochs ride on the held movement it sends, as in [roblox-movement-sender.luau](../examples/snippets/roblox-movement-sender.luau):
 
@@ -6486,15 +6478,11 @@ local stopped = host.sent[#host.sent]
 Each connect port may return an unsubscribe function or a connection with a `Disconnect` method. Cleanup runs once per acquired subscription.
 The connection retains body epoch, pending sequence samples, resend timing and held planar movement.
 
-Types and configuration are exported from [src/roblox/movement-sender.luau](../src/roblox/movement-sender.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [movement-sender](../src/roblox/movement-sender.luau) | `start` | `Planar`, `Refused`, `Stopped`, `Started`, `StartResult`, `Payload`, `Connection`, `Subscription`, `Dependencies` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -6502,16 +6490,9 @@ Inject start/stop/heartbeat/ack wiring, body placement observations, clock and n
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/movement-sender.verify.luau --name "echoes the acknowledged body epoch and clears held movement when placement invalidates it"
 ```
-
-The [executable specification](../src/roblox/movement-sender.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: echoes the acknowledged body epoch and clears held movement when placement invalidates it.
 
 ### Invariants
 
@@ -6520,6 +6501,12 @@ Placement invalidation clears held movement. Acknowledgments reclaim only admitt
 ## roblox-nameplates
 
 Decide how overhead name plates look, fade, size and share the screen, and cache the costly sight checks behind them.
+
+[roblox-nameplates.luau](../examples/snippets/roblox-nameplates.luau) begins with its require:
+
+```luau
+local Nameplates = require("@play/src/roblox/nameplates")
+```
 
 Build the plate model from your tones, lay out one plate, fade it by distance and admit it to the screen through the sight cache, as in [roblox-nameplates.luau](../examples/snippets/roblox-nameplates.luau):
 
@@ -6544,15 +6531,11 @@ local shown =
 `Meta` names a plate's text, tone, level and role line. `ToneStyle` configures each tone's size, range, health bar and
 the narrower ambient band a hostile tone uses until focused. `Layout` is the resolved plate size and line split.
 
-Types and configuration are exported from [src/roblox/nameplates.luau](../src/roblox/nameplates.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [nameplates](../src/roblox/nameplates.luau) | `model`, `screen`, `sightCache`, `passGate`, `admitsToScreen`, `fade`, `sameDistanceView`, `defaultMeasure`, `labelWidthPx`, `roleLineTopPx`, `secondaryTextSizeFor`, `maxLabelWidthFor` | `Meta`, `ToneStyle`, `HealthBar`, `ModelConfig`, `Model`, `Layout`, `Measure`, `DistanceView`, `Sight`, `SightCache`, `PassGate`, `Admission`, `ScreenConfig`, `Screen`, `ScreenRect`, `ScreenPlate`, `ScreenPlacement` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -6561,16 +6544,9 @@ probe line of sight inside `SightCache.read` and pass clock times to the cache a
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/nameplates.verify.luau --name "keeps a focused or homeward hostile plate up past the ambient engagement band"
 ```
-
-The [executable specification](../src/roblox/nameplates.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: keeps a focused or homeward hostile plate up past the ambient engagement band.
 
 ### Invariants
 
@@ -6584,6 +6560,12 @@ Project bounded planar movement and repair externally displaced bodies.
 Create the movement and projection helpers from your tuning, step a body toward its target inside its leash and plan the transform to apply, as in [roblox-npc-motion.luau](../examples/snippets/roblox-npc-motion.luau):
 
 ```luau
+local Motion = require("@play/src/roblox/npc-motion")
+
+local home: Motion.Point = { x = 0, y = 7, z = 0 }
+local target: Motion.Point = { x = 3, y = 99, z = 4 }
+local observed: Motion.Observed = { position = { x = 0, z = 0 }, facing = { x = 0, z = -1 } }
+
 local movement = Motion.movement(1e-6)
 local projection = Motion.projection({ epsilon = 1e-4, facingEpsilon = 0.01, minimumDt = 0.001 })
 local step = movement.moveToward(home, target, 2.5)
@@ -6601,15 +6583,11 @@ assert(displaced.transform)
 
 `Point`/`Planar` describe geometry; `Projection` and `Changes` compare cached and observed transforms.
 
-Types and configuration are exported from [src/roblox/npc-motion.luau](../src/roblox/npc-motion.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [npc-motion](../src/roblox/npc-motion.luau) | `distance`, `movement`, `projection`; `movement` returns `insideLeash`, `moveToward`; `projection` returns `anchoredSurfaceY`, `groundedPivotY`, `plan` | `Planar`, `Point`, `Observed`, `Projection`, `Changes` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -6617,16 +6595,9 @@ Supply epsilon/timing tuning, observed position/facing, grounding and native piv
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/npc-motion.verify.luau --name "limits planar movement, preserves elevation and admits the leash edge"
 ```
-
-The [executable specification](../src/roblox/npc-motion.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: limits planar movement, preserves elevation and admits the leash edge.
 
 ### Invariants
 
@@ -6635,6 +6606,13 @@ Steps cannot overshoot. Elevation is preserved. Leash edges are inclusive and di
 ## roblox-party
 
 Apply immutable party membership through an atomic store.
+
+[roblox-party.luau](../examples/snippets/roblox-party.luau) begins with its requires:
+
+```luau
+local Membership = require("@play/src/core/social/membership")
+local Party = require("@play/src/roblox/party")
+```
 
 Configure the party host with your membership rules and schema, mount it over your atomic store port and open, invite and read one party, as in [roblox-party.luau](../examples/snippets/roblox-party.luau):
 
@@ -6660,15 +6638,11 @@ assert(read.ok and read.found and writes == 2)
 
 `PartyOutcome` and `MountResult` distinguish accepted/readback/refused results over configured membership state.
 
-Types and configuration are exported from [src/roblox/party.luau](../src/roblox/party.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [party](../src/roblox/party.luau) | `party`; `party` returns `mount` | `StoreOutcome`, `Store`, `Dependencies`, `PartyOutcome`, `Service`, `MountResult`, `Config` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -6679,16 +6653,9 @@ Pass the configured membership rules directly; their method ports are read-only.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/party.verify.luau --name "retries pure transforms and refuses old schemas without rewriting them"
 ```
-
-The [executable specification](../src/roblox/party.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: retries pure transforms and refuses old schemas without rewriting them.
 
 ### Invariants
 
@@ -6700,6 +6667,15 @@ Known absence comes from a successful fresh read; a speculative callback cannot 
 ## roblox-professions
 
 Coordinate profession requests with authoritative world/profile commits.
+
+[roblox-professions.luau](../examples/snippets/roblox-professions.luau) begins with its requires:
+
+```luau
+local Catalog = require("../../tools/fixtures/profession-catalog")
+local Professions = require("@play/src/roblox/professions")
+local Skills = require("@play/src/core/professions/skills")
+local Stacks = require("@play/src/core/inventory/stacks")
+```
 
 Create the profession host over your profile, world and commit operations, route a decoded request into it and step it on your clock, as in [roblox-professions.luau](../examples/snippets/roblox-professions.luau):
 
@@ -6721,15 +6697,11 @@ assert(not refused.ok and refused.reason == "no_corpse")
 
 `ProfilePort`, `World` and typed payloads describe observed inputs and durable effects.
 
-Types and configuration are exported from [src/roblox/professions.luau](../src/roblox/professions.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [professions](../src/roblox/professions.luau) | `decodeIntent`, `new`; `new(deps)` returns `forget`, `handle`, `harvestedSlots`, `interrupt`, `step` | `Fields`, `CommitResult`, `ProfilePort`, `SkinTarget`, `World`, `WorkKind`, `GatherPayload`, `SkinPayload`, `CraftPayload`, `WorkPayload`, `WorkMetadata`, `GatherEntry`, `SkinEntry`, `CraftEntry`, `WorkEntry`, `RecipeView`, `RecipeItemView`, `ProfessionView`, `ProfessionLesson`, `RecipeLesson`, `SupplyView`, `TrainerBook`, `Book`, `ResultExtras`, `ResultMessage`, `Message`, `Handle`, `CorePort`, `Policy`, `Deps`, `IntentPayload` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -6737,16 +6709,9 @@ Inject skill/craft/gather rules, profile read/commit, world target/session obser
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/professions.verify.luau --name "reports why a fishing line was interrupted during a step"
 ```
-
-The [executable specification](../src/roblox/professions.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: reports why a fishing line was interrupted during a step.
 
 ### Invariants
 
@@ -6785,172 +6750,142 @@ A store from [`store_host`](#persistence) `real` or `memory` already is one, and
 The backend must return what the store committed, and must return a key's UserIds and metadata from its update callback, or the engine clears them.
 The update callback must not yield, and the engine may run it more than once.
 
-This server bootstrap binds a real data store, the port and a [profile store](#roblox-profile-store). The engine fragment `datastore-bootstrap` is not run by the snippet check:
+This server bootstrap binds a real data store, the port and a [profile store](#roblox-profile-store).
+The [data store bootstrap example](examples/datastore-bootstrap.md) runs these lines for two servers over fake engine services.
+In a server script, `DataStoreService`, `HttpService` and `Players` come from `game:GetService`. `game`, `Instance` and `task` are the engine's globals.
+`Codec`, `PersistenceStore` and `ProfileStore` are `kernel/codec`, `roblox/persistence/store` and `roblox/profile-store`, required in the [Roblox form](adoption.md#distribute-to-roblox).
+`DataStoreKeyInfo` and `Player` are the engine's types.
+The lines are the body of `start` in [server.luau](../examples/datastore-bootstrap/server.luau):
 
 ```luau
-local DataStoreService = game:GetService("DataStoreService")
-local HttpService = game:GetService("HttpService")
-local Players = game:GetService("Players")
-local Play = game:GetService("ReplicatedStorage").Packages.Play
-local Codec = require(Play.kernel.codec)
-local PersistenceStore = require(Play.roblox.persistence.store)
-local ProfileStore = require(Play.roblox["profile-store"])
+	local raw = DataStoreService:GetDataStore("Profiles")
+	local uncached = Instance.new("DataStoreGetOptions")
+	uncached.UseCache = false
 
-local raw = DataStoreService:GetDataStore("Profiles")
-local uncached = Instance.new("DataStoreGetOptions")
-uncached.UseCache = false
+	local store = PersistenceStore.new({
+		getUncachedOutcome = function(key)
+			local ok, value = pcall(raw.GetAsync, raw, key, uncached)
+			if not ok then
+				return { ok = false, value = nil, reason = "read_failed" }
+			end
+			return { ok = true, value = value }
+		end,
+		updateOutcome = function(key, transform)
+			local cancelled = false
+			local ok, value = pcall(
+				raw.UpdateAsync,
+				raw,
+				key,
+				function(current: unknown, keyInfo: DataStoreKeyInfo?): ...unknown
+					local nextValue = transform(current)
+					cancelled = nextValue == nil
+					if nextValue == nil then
+						return nil
+					end
+					if keyInfo == nil then
+						return nextValue
+					end
+					return nextValue, keyInfo:GetUserIds(), keyInfo:GetMetadata()
+				end
+			)
+			if not ok then
+				return { ok = false, value = nil, reason = "store_failure" }
+			end
+			if cancelled or value == nil then
+				return { ok = false, value = nil, reason = "callback_cancelled" }
+			end
+			return { ok = true, value = value }
+		end,
+	})
 
-local store = PersistenceStore.new({
-	getUncachedOutcome = function(key)
-		local ok, value = pcall(raw.GetAsync, raw, key, uncached)
-		if not ok then
-			return { ok = false, value = nil, reason = "read_failed" }
+	type Profile = { coins: number }
+	local profiles = ProfileStore.create({
+		store = store,
+		sessionId = if game.JobId ~= "" then game.JobId else HttpService:GenerateGUID(false),
+		keyFor = function(subjectId)
+			return "profile:" .. subjectId
+		end,
+		schedule = function(seconds, run)
+			local cancelled = false
+			task.delay(seconds, function()
+				if not cancelled then
+					run()
+				end
+			end)
+			return function()
+				cancelled = true
+			end
+		end,
+		spawn = function(run)
+			task.spawn(run)
+			return function() end
+		end,
+		wait = function()
+			task.wait(0.1)
+		end,
+		leaseSeconds = 120,
+		renewalSeconds = 40,
+		retrySeconds = 5,
+		drainSeconds = 20,
+		onLost = function(subjectId)
+			local userId = tonumber(subjectId)
+			local player = if userId ~= nil then Players:GetPlayerByUserId(userId) else nil
+			if player ~= nil then
+				player:Kick("Your saved data is in use on another server. Rejoin in a moment.")
+			end
+		end,
+		schema = {
+			version = 1,
+			migrate = Codec.migrations({ version = 1, steps = {} }),
+			decode = function(row): (Profile?, string?)
+				local coins = row.coins
+				if type(coins) ~= "number" then
+					return nil, "profile_invalid"
+				end
+				return { coins = coins }, nil
+			end,
+			encode = function(profile: Profile)
+				return { schemaVersion = 1, coins = profile.coins }
+			end,
+			create = function(): Profile
+				return { coins = 0 }
+			end,
+		},
+	})
+
+	local function arrive(player: Player)
+		local subjectId = tostring(player.UserId)
+		local loaded = profiles.load(subjectId)
+		if not loaded.ok then
+			player:Kick("Your saved data could not be loaded. Rejoin in a moment.")
+		elseif player.Parent == nil then
+			profiles.release(subjectId)
 		end
-		return { ok = true, value = value }
-	end,
-	updateOutcome = function(key, transform)
-		local cancelled = false
-		local ok, value = pcall(raw.UpdateAsync, raw, key, function(current, keyInfo)
-			local nextValue = transform(current)
-			cancelled = nextValue == nil
-			if nextValue == nil then
-				return nil
-			end
-			if keyInfo == nil then
-				return nextValue
-			end
-			return nextValue, keyInfo:GetUserIds(), keyInfo:GetMetadata()
+	end
+
+	local function addCoins(player: Player, amount: number): boolean
+		local result = profiles.commit(tostring(player.UserId), function(profile)
+			profile.coins += amount
+			return profile, nil
 		end)
-		if not ok then
-			return { ok = false, value = nil, reason = "store_failure" }
-		end
-		if cancelled or value == nil then
-			return { ok = false, value = nil, reason = "callback_cancelled" }
-		end
-		return { ok = true, value = value }
-	end,
-})
+		return result.outcome == "committed"
+	end
 
-local function newOwner()
-	local cleanups = {}
-	local owner = {}
-	function owner.own(cleanup)
-		local token = {}
-		cleanups[token] = cleanup
-		return function()
-			if cleanups[token] ~= nil then
-				cleanups[token] = nil
-				cleanup()
-			end
-		end
+	Players.PlayerAdded:Connect(arrive)
+	for _, player in Players:GetPlayers() do
+		task.spawn(arrive, player)
 	end
-	function owner.createChild()
-		local child = newOwner()
-		child.dispose = owner.own(child.dispose)
-		return child
-	end
-	function owner.dispose()
-		for token, cleanup in cleanups do
-			cleanups[token] = nil
-			cleanup()
-		end
-	end
-	function owner.size()
-		local count = 0
-		for _ in cleanups do
-			count += 1
-		end
-		return count
-	end
-	return owner
-end
-
-local profiles = ProfileStore.create({
-	store = store,
-	owner = newOwner(),
-	sessionId = if game.JobId ~= "" then game.JobId else HttpService:GenerateGUID(false),
-	keyFor = function(subjectId)
-		return "profile:" .. subjectId
-	end,
-	schedule = function(seconds, run)
-		local cancelled = false
-		task.delay(seconds, function()
-			if not cancelled then
-				run()
-			end
-		end)
-		return function()
-			cancelled = true
-		end
-	end,
-	spawn = function(run)
-		task.spawn(run)
-		return function() end
-	end,
-	wait = function()
-		task.wait(0.1)
-	end,
-	leaseSeconds = 120,
-	renewalSeconds = 40,
-	retrySeconds = 5,
-	drainSeconds = 20,
-	onLost = function(subjectId)
-		local player = Players:GetPlayerByUserId(tonumber(subjectId))
-		if player ~= nil then
-			player:Kick("Your saved data is in use on another server. Rejoin in a moment.")
-		end
-	end,
-	schema = {
-		version = 1,
-		migrate = Codec.migrations({ version = 1, steps = {} }),
-		decode = function(row)
-			if type(row.coins) ~= "number" then
-				return nil, "profile_invalid"
-			end
-			return { coins = row.coins }
-		end,
-		encode = function(profile)
-			return { schemaVersion = 1, coins = profile.coins }
-		end,
-		create = function()
-			return { coins = 0 }
-		end,
-	},
-})
-
-local function arrive(player)
-	local subjectId = tostring(player.UserId)
-	local loaded = profiles.load(subjectId)
-	if not loaded.ok then
-		player:Kick("Your saved data could not be loaded. Rejoin in a moment.")
-	elseif player.Parent == nil then
-		profiles.release(subjectId)
-	end
-end
-
-local function addCoins(player, amount)
-	local result = profiles.commit(tostring(player.UserId), function(profile)
-		profile.coins += amount
-		return profile
+	Players.PlayerRemoving:Connect(function(player)
+		profiles.release(tostring(player.UserId))
 	end)
-	return result.outcome == "committed"
-end
-
-Players.PlayerAdded:Connect(arrive)
-for _, player in Players:GetPlayers() do
-	task.spawn(arrive, player)
-end
-Players.PlayerRemoving:Connect(function(player)
-	profiles.release(tostring(player.UserId))
-end)
-game:BindToClose(function()
-	profiles.drain()
-end)
+	game:BindToClose(function()
+		profiles.drain()
+	end)
 ```
 
 The profile store omits `clock`, so it uses `os.time()`, which is [shared time](#shared-time).
 `drainSeconds` stays below the engine's shutdown window of about 30 seconds, so the drain returns before the server is stopped.
-The `owner` is a plain table. It cancels a subject's scheduled renewal when that subject is released or lost.
+The bootstrap passes no `owner`. The profile store then keeps its own, which cancels a subject's scheduled renewal when that subject is released or lost.
 `schedule` cancels by a flag, so a timer that has already started is never stopped half way through a save.
 This backend has no retry and no request budget. Build it over `store_host.real` to add them.
 After a crash the lock lasts until `leaseSeconds` pass. A player who rejoins sooner gets `session_held`.
@@ -6958,8 +6893,6 @@ After a crash the lock lasts until `leaseSeconds` pass. A player who rejoins soo
 Pass `function() return profiles.holdsLock(subjectId) end` as the fence of an [indexed write](#writes-across-keys) for the same player.
 
 ### Runnable example
-
-From the repository root after [tool setup](validation.md#tools):
 
 ```sh
 lute run tools/gate.luau --file src/roblox/persistence/store.verify.luau
@@ -6976,9 +6909,27 @@ The port never retries and never reports a write that the backend did not confir
 
 Load, migrate, lock, commit, renew and drain player profiles through one assembly.
 Import [roblox/profile-store](../src/roblox/profile-store.luau). It wires the session lock, [profile sessions](#roblox-profile-sessions), [profile transactions](#roblox-profile-transaction), [codec migrations](#kernel-codec) and a [profile layout](#stored-formats-and-rolling-releases) over one kernel store port.
-The [server bootstrap](#roblox-persistence-store) binds it to a real data store. This fragment is from [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau):
+The [server bootstrap](#roblox-persistence-store) binds it to a real data store.
+
+[roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau) begins with its requires:
 
 ```luau
+local Codec = require("@play/src/kernel/codec")
+local ProfileStore = require("@play/src/roblox/profile-store")
+local Result = require("@play/src/kernel/result")
+local Sessions = require("@play/src/roblox/profile-sessions")
+local Store = require("@play/src/kernel/store")
+local Value = require("@play/src/kernel/value")
+```
+
+The game writes the decoder and the `schema`, and the other fields bind the host, as in [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau):
+
+```luau
+local function decode(row: Value.Raw): (Profile?, string?)
+	local coins = Value.whole(row.coins, 0, 1000000)
+	return if coins ~= nil then { coins = coins } else nil, "profile_invalid"
+end
+
 local profiles = ProfileStore.create({
 	store = store,
 	owner = owner(),
@@ -6993,6 +6944,29 @@ local profiles = ProfileStore.create({
 	renewalSeconds = 40,
 	retrySeconds = 5,
 	drainSeconds = 20,
+	onLost = function(subjectId: string, reason: string, _profile: Profile)
+		table.insert(lost, subjectId .. ":" .. reason)
+	end,
+	schema = {
+		version = 2,
+		migrate = Codec.migrations({
+			version = 2,
+			steps = {
+				[1] = function(row: Value.Raw): (unknown, string?)
+					row.coins, row.gold = row.gold, nil
+					return row, nil
+				end,
+			},
+		}),
+		decode = decode,
+		encode = function(profile: Profile): unknown
+			return { schemaVersion = 2, coins = profile.coins }
+		end,
+		create = function(_subjectId: string): Profile
+			return { coins = 0 }
+		end,
+	},
+})
 ```
 
 The same [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau) loads, commits, checks the lock and drains:
@@ -7013,8 +6987,6 @@ assert(profiles.drain()["player-1"].ok)
 The default layout stores `{ kind = "play.profile", version = 1, lock, revision, data, ext }` at each key.
 `lock` is the session lock, `revision` rises by one on every write, `data` is the game's record with its version field, and `ext` is an optional table kept unchanged.
 The adapter keeps one live profile per loaded subject. `Loaded<P>` carries a detached `profile`, `created`, `imported`, `migratedFrom` and `revision`.
-
-Types and configuration are exported from [src/roblox/profile-store.luau](../src/roblox/profile-store.luau).
 
 ### Operations
 
@@ -7094,14 +7066,11 @@ Set `drainSeconds` below the engine's shutdown window, and call `drain` from the
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/profile-store.verify.luau --name "keeps an existing flat record readable by older servers through a custom layout"
 ```
 
-The [executable specification](../src/roblox/profile-store.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The [cross specification](../src/roblox/profile-store-admission.verify.luau) runs one character through the profile store and through admission.
+The [cross specification](../src/roblox/profile-store-admission.verify.luau) runs one character through the profile store and through admission.
 The [persistence example](examples/persistence.md) runs two servers over one store.
 
 ### Invariants
@@ -7116,6 +7085,14 @@ A drain returns within `drainSeconds`, and a load that was in flight when it beg
 ## roblox-profile-sessions
 
 Own lease admission, coalesced saves, renewal and bounded close.
+
+[roblox-profile-sessions.luau](../examples/snippets/roblox-profile-sessions.luau) begins with its requires:
+
+```luau
+local Engine = require("../../tools/fixtures/engine")
+local Roblox = require("@verify/src/roblox")
+local Sessions = require("@play/src/roblox/profile-sessions")
+```
 
 Create the session owner over your clock, scheduler and lease-guarded write, admit a leased profile, save it now or on request and unload it, as in [roblox-profile-sessions.luau](../examples/snippets/roblox-profile-sessions.luau):
 
@@ -7136,15 +7113,11 @@ assert(closed.ok and host.released and not sessions.isAdmitted("profile-1"))
 
 `Owner` holds the cancel functions of scheduled work through `own`, `createChild`, `dispose` and `size`. `Outcome` is `{ ok, reason, expiresAt, lost }`.
 
-Types and configuration are exported from [src/roblox/profile-sessions.luau](../src/roblox/profile-sessions.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [profile-sessions](../src/roblox/profile-sessions.luau) | `admit`, `dispose`, `drain`, `isAdmitted`, `new`, `ownedTaskCount`, `requestSave`, `save`, `unload` | `Owner`, `Outcome`, `Dependencies` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -7160,16 +7133,9 @@ A `requestSave` made during a write runs as soon as that write ends.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/profile-sessions.verify.luau --name "renews from the current profile and retries failures without releasing ownership"
 ```
-
-The [executable specification](../src/roblox/profile-sessions.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: renews from the current profile and retries failures without releasing ownership.
 
 ### Invariants
 
@@ -7244,6 +7210,13 @@ capture the previous profile before installation, rather than reconstructing it 
 
 Run `lute run tools/gate.luau --only specs --file src/roblox/profile-transaction.verify.luau`.
 
+[roblox-profile-transaction.luau](../examples/snippets/roblox-profile-transaction.luau) begins with its requires:
+
+```luau
+local Sessions = require("@play/src/roblox/profile-sessions")
+local Transaction = require("@play/src/roblox/profile-transaction")
+```
+
 Create the coordinator over your session port, live profile authority and durable readback, then commit one guarded change and read its outcome, as in [roblox-profile-transaction.luau](../examples/snippets/roblox-profile-transaction.luau):
 
 ```luau
@@ -7271,6 +7244,13 @@ Read the profile for the caller's current session and exclude concurrent work on
 Inside the strict settlement, check the funds, save the candidate durably, and only then install it and answer `committed`.
 `save` stands for the game's durable write, one that answers true only after a committed readback.
 With a [profile store](#roblox-profile-store), `commit` does the check, the save and the readback in one call.
+
+[roblox-profile-transfer.luau](../examples/snippets/roblox-profile-transfer.luau) begins with its require:
+
+```luau
+local Transfer = require("@play/src/roblox/profile-transfer")
+```
+
 A refused save answers `not_durable` and leaves the live profile unchanged, as in [roblox-profile-transfer.luau](../examples/snippets/roblox-profile-transfer.luau):
 
 ```luau
@@ -7303,15 +7283,11 @@ assert(not poor.ok and poor.reason == "cannot_afford" and profile.coin == 6 and 
 
 `Identity` includes all lease fields; `Outcome`/`Result` and `Reader` preserve observed authority.
 
-Types and configuration are exported from [src/roblox/profile-transfer.luau](../src/roblox/profile-transfer.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [profile-transfer](../src/roblox/profile-transfer.luau) | `exclusive`, `profileFor`, `sameSession`, `settle` | `Identity`, `Outcome`, `Result`, `Reader` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -7319,16 +7295,9 @@ Inject current identity/profile observations, settled writes and keyed exclusion
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/profile-transfer.verify.luau --name "matches a session only when every lease field agrees"
 ```
-
-The [executable specification](../src/roblox/profile-transfer.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: matches a session only when every lease field agrees.
 
 ### Invariants
 
@@ -7345,6 +7314,16 @@ Coordinate journal hydration, dirty admission, coalesced saves, lease renewal an
 Import [roblox/quest-durability](../src/roblox/quest-durability.luau), call `configure(config)`,
 then `new(dependencies)`. Session snapshots remain generic; a typed projection exposes only existence,
 revision and encoded quest progress to the coordinator.
+
+[roblox-quest-durability.luau](../examples/snippets/roblox-quest-durability.luau) begins with its requires:
+
+```luau
+local Journal = require("@play/src/core/quest/journal")
+local LeaseStores = require("@play/src/core/identity/character-lease-store")
+local Leases = require("@play/src/core/identity/character-lease")
+local ProfileSessions = require("@play/src/core/persistence/profile-session")
+local QuestDurability = require("@play/src/roblox/quest-durability")
+```
 
 Configure journal and lease rules, your session ports and cadence, create the coordinator over your store and scheduling, then attach a character before accepting progress, as in [roblox-quest-durability.luau](../examples/snippets/roblox-quest-durability.luau):
 
@@ -7423,7 +7402,10 @@ reason. A hook that detaches the character refuses `not_attached`. Every refusal
 
 `flush` serializes a save,
 retains work accepted during the operation and handles renewal/readback uncertainty. `overwriteRecord`
-requires a validated full journal in a plain table and reports why it refuses one. `stopWrites`, `detach` and `drain` stop admission, flush and release.
+requires a validated full journal in a plain table and reports why it refuses one.
+An `overwriteRecord` whose save fails puts back the unsaved progress it replaced, so the failed journal is not stored later.
+Progress that `markDirty` accepted while that save ran is newer, so it stays queued instead, and the next `flush` or `detach` stores it.
+`stopWrites`, `detach` and `drain` stop admission, flush and release.
 `isAttached`, `canWrite` and `phase` expose bounded lifecycle observations.
 
 Supply journal and lease rules, lease renewal/release operations, session acquire/save ports, snapshot
@@ -7507,6 +7489,19 @@ Invoke handlers are never scheduled, so they stay exclusive.
 until the invocation returns. `dispose` releases every native connection and fences dispatch.
 Limits refuse excess senders until the host forgets departed keys.
 
+`Options.cost` sets how many lane tokens one request spends. Without it a request spends 1.
+It needs `Options.lane`; a cost without a lane raises `cost_invalid` at registration.
+A cost is a finite number from 1 to the lane's capacity, the same minimum as a [message registry](#message-registry) cost.
+A number is a fixed cost, and one outside that range raises `cost_invalid` at registration.
+A function `cost(player, ...)` is called for each request with the player and the decoded arguments, and returns that request's cost.
+A standalone lane passes it the arguments given to `admit`.
+When the function raises, or returns anything but a number in that range, the request is refused for that handler with `cost_invalid` and the handler does not run.
+That refusal still spends 1 token of the lane, the minimum cost.
+A lane with less than 1 token has nothing left to spend, and its valid requests refuse with `lane_limited` until it refills.
+A valid cost the lane cannot cover refuses with `lane_limited` and spends nothing.
+`cost_invalid` reaches the same `refused`, `refusedRecord`, `refusedArgs` and `notify` hooks as `lane_limited`, and `receive` counts it in `refused`.
+The channel bucket still spends one token for each invocation, whatever the lane cost.
+
 `register(name, handler, options)` registers without a native connection and returns an idempotent
 removal function. `registerRaw` instead supplies the player and decoded argument varargs.
 `serveInvoke(name, handler, options)` registers one synchronous request/response handler and returns
@@ -7547,6 +7542,13 @@ dispatch is unchanged.
 Run
 `lute run tools/gate.luau --only specs --file src/roblox/remote-admission.verify.luau`.
 
+[roblox-remote-admission.luau](../examples/snippets/roblox-remote-admission.luau) begins with its requires:
+
+```luau
+local Payload = require("@play/src/core/net/payload")
+local RemoteAdmission = require("@play/src/roblox/remote-admission")
+```
+
 Serve a channel through aggregate admission with a narrower handler lane and a per-refusal hook, then forget a departed sender, as in [roblox-remote-admission.luau](../examples/snippets/roblox-remote-admission.luau):
 
 ```luau
@@ -7571,6 +7573,12 @@ admission.forget(tostring(first.userId))
 
 Share one dispatcher per channel and release native handlers safely.
 
+[roblox-remote-events.luau](../examples/snippets/roblox-remote-events.luau) begins with its require:
+
+```luau
+local RemoteEvents = require("@play/src/roblox/remote-events")
+```
+
 Build one transport over your registry and native connect, serve two handlers on one channel and release one while the shared connection stays, as in [roblox-remote-events.luau](../examples/snippets/roblox-remote-events.luau):
 
 ```luau
@@ -7592,15 +7600,11 @@ host.fire.hello("player-2", "wave", "again")
 
 A transport retains disconnects by channel and release state per registration.
 
-Types and configuration are exported from [src/roblox/remote-events.luau](../src/roblox/remote-events.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [remote-events](../src/roblox/remote-events.luau) | `transport`; the transport it returns has `serve` | `Host` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -7608,16 +7612,9 @@ Inject `Host` register, served count, connect, receive and ownership callbacks.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/remote-events.verify.luau --name "one dispatcher per channel survives partial release and disconnects the last"
 ```
-
-The [executable specification](../src/roblox/remote-events.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: one dispatcher per channel survives partial release and disconnects the last.
 
 ### Invariants
 
@@ -7630,6 +7627,11 @@ Admit anchored labels around reserved screen rectangles.
 Configure the label policy once, then place each frame's projected plates against your HUD reserves, top bar floor and viewport, as in [roblox-screen-labels.luau](../examples/snippets/roblox-screen-labels.luau):
 
 ```luau
+local Labels = require("@play/src/roblox/screen-labels")
+
+local viewport = Labels.rect(0, 0, 800, 600)
+local reserves = { Labels.rect(0, 500, 300, 100) }
+
 local labels = Labels.create({ maximum = 2, farDistance = 40, farCount = 1, focusPriority = 2, defaultPriority = 0 })
 local plates: { Labels.ScreenPlate } = {
 	{ id = "actor-a", distanceStuds = 10, rect = Labels.rect(100, 100, 120, 30) },
@@ -7645,15 +7647,11 @@ local shift = Labels.horizontalAvoidance(plates[2].rect, plates[1].rect, 8)
 
 `ScreenRect`, `ScreenPlate` and `ScreenPlacement` hold bounds, priority and admission/collapse results.
 
-Types and configuration are exported from [src/roblox/screen-labels.luau](../src/roblox/screen-labels.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [screen-labels](../src/roblox/screen-labels.luau) | `contains`, `create`, `horizontalAvoidance`, `rect`, `rectsOverlap`; `create` returns `placementForScreen` | `ScreenRect`, `ScreenPlate`, `ScreenPlacement` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -7661,16 +7659,9 @@ Supply crowd/range/priority limits, projections, screen/topbar bounds and reserv
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/screen-labels.verify.luau --name "hides conflicting labels without displacing their anchors"
 ```
-
-The [executable specification](../src/roblox/screen-labels.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: hides conflicting labels without displacing their anchors.
 
 ### Invariants
 
@@ -7682,6 +7673,16 @@ Compose durable guild records with membership custody, privacy admission, invita
 Import [roblox/social-fellowship](../src/roblox/social-fellowship.luau) and configure the supplied
 home/group policies, TTLs, refresh interval, identifiers and fallback labels. `create` takes dependencies,
 a shared social host, member-name lookup, event-id source and notification callback.
+
+[roblox-social-fellowship.luau](../examples/snippets/roblox-social-fellowship.luau) begins with its requires:
+
+```luau
+local Fellowships = require("@play/src/roblox/social-fellowship")
+local Groups = require("@play/src/core/social/group")
+local Homes = require("@play/src/core/social/guildhome")
+local Social = require("../../tools/fixtures/social")
+local SocialHost = require("@play/src/roblox/social-host")
+```
 
 Configure home slots, group admission and lifetimes, bind the fellowship host with your records, names and event ids, then create a fellowship and admit a member, as in [roblox-social-fellowship.luau](../examples/snippets/roblox-social-fellowship.luau):
 
@@ -7720,10 +7721,21 @@ fellowship rules. The supplied social host owns actor exclusion, cache/custody a
 Keep names, home/catalog data, identifier namespaces, platform observations and native notices in the game.
 Use the separate formation coordinator when founding requires multiple consents or a profile fee.
 
+`answerFellowshipInvite(userId, true)` asks the admission policy again before it claims a seat.
+It reads fresh relations for the accepting user and for every current member, as `fellowshipInvite` does.
+So a block, a moderation denial or a privacy opt-out made after the invitation refuses the accept with the policy's reason, such as `blocked`.
+The accept asks only what can have changed for the pair. It does not ask again for the inviter's rank, realm or presence: the stored invitation already proves them.
+An invitation therefore still stands after its inviter lost rank, left the fellowship or went offline, as in earlier releases.
+`relationsFor` may return nil for a member it cannot read, such as one who is offline. The policy then covers the members it can read.
+It names the member who invited as the inviter, or the first member it can read when it cannot read that one.
+When it can read no member, it asks nothing and the accept proceeds. When it can read a member but not the accepting user, it refuses with `relations_missing`.
+A refused accept writes nothing and keeps the invitation, as `name_unavailable` and `already_member` do; the user can accept again until it expires, or decline.
+A decline asks no policy. An accept that the fellowship rules refuse anyway, such as one from another realm, keeps its own reason.
+
 ### Runnable example
 
 ```sh
-lute run tools/gate.luau --file src/roblox/social-fellowship.verify.luau --name "fellowship host"
+lute run tools/gate.luau --file src/roblox/social-fellowship.verify.luau
 ```
 
 The [executable fixture](../src/roblox/social-fellowship.verify.luau) composes real records,
@@ -7733,7 +7745,7 @@ durable seats, bank-role projection, privacy refusals, invitation expiry and con
 ### Invariants
 
 - Membership custody precedes durable founding or acceptance.
-- Invitations require fresh privacy admission against the current members.
+- An invitation and its acceptance each require fresh privacy admission against the current members.
 - Projections use the supplied visibility policy and authoritative member identities.
 - Expired invitation routes cannot authorize acceptance.
 - Steward observations respect the configured refresh interval.
@@ -7744,6 +7756,16 @@ durable seats, bank-role projection, privacy refusals, invitation expiry and con
 Coordinate a multi-founder charter and an idempotent profile fee across durable social records.
 Import [roblox/social-formation](../src/roblox/social-formation.luau), configure home/privacy policy,
 founder count, fee display and fallback label, then `create` it with the shared social host and ports.
+
+[roblox-social-formation.luau](../examples/snippets/roblox-social-formation.luau) begins with its requires:
+
+```luau
+local Formations = require("@play/src/roblox/social-formation")
+local Groups = require("@play/src/core/social/group")
+local Homes = require("@play/src/core/social/guildhome")
+local Social = require("../../tools/fixtures/social")
+local SocialHost = require("@play/src/roblox/social-host")
+```
 
 Configure founders and the fee, bind the fellowship host and your fee port, then take a charter from start through consent to completion, as in [roblox-social-formation.luau](../examples/snippets/roblox-social-formation.luau):
 
@@ -7794,7 +7816,7 @@ Reasons from the fee port, the admission policy, the formation rules and the rec
 | --- | --- |
 | `start` | `social_busy`, `creation_denied`, `charter_requires_home_hub`, `formation_active`, `formation_settling`, `formation_unavailable`, the fee port's hold reason or `fee_unavailable` |
 | `invite` | `social_busy`, `formation_unknown`, `realm_mismatch`, `name_unavailable`, `already_member`, the admission policy's reason, `formation_expired` |
-| `answer` | `social_busy`, `invite_unknown`, `name_unavailable`, `already_member`, `formation_expired` |
+| `answer` | `social_busy`, `invite_unknown`, `name_unavailable`, `already_member`, the admission policy's reason for a consent, `formation_expired` |
 | `complete` | `social_busy`, `formation_unknown`, `founders_missing`, `founder_unavailable`, `formation_expired`, `formation_closed` |
 | `settle` | the fee port's refund reason or `fee_unavailable`, the record port's reason |
 
@@ -7818,6 +7840,17 @@ assert(not late.ok and late.reason == "formation_expired" and balances[4] == 7)
 It refuses with `name_unavailable` when the target is in the realm but `memberNameFor` returns nil.
 A consent refuses with `name_unavailable` when the answering user has no display name.
 It refuses with `already_member` only when that user belongs to a fellowship.
+
+**Consent.** After those two checks, a consent asks the admission policy again with fresh relations for the consenting user and every founder.
+So a block, a moderation denial or a privacy opt-out made after the invitation refuses the consent with the policy's reason, such as `blocked`.
+The consent asks only what can have changed for the pair. It does not ask again for the proposer's realm or presence: the stored invitation already proves them.
+`relationsFor` may return nil for a founder it cannot read, such as one who is offline. The policy then covers the founders it can read.
+It names the proposer as the inviter, or the first founder it can read when it cannot read the proposer.
+When it can read no founder, it asks nothing and the consent proceeds. When it can read a founder but not the consenting user, it refuses with `relations_missing`.
+A refused consent records nothing: the invitation stays listed and the fee stays held, as after `name_unavailable`.
+The user can consent again, or decline, which cancels the charter and refunds the fee.
+A consent that the formation rules refuse anyway keeps their reason: `realm_mismatch` for a user who moved realm and `already_consented` for a founder.
+A decline or a withdrawal asks no policy.
 
 **Start.** `start` records the held fee on the new charter.
 When that write is refused, `start` cancels the charter, refunds the fee, clears the pointer and returns the refusal.
@@ -7847,7 +7880,7 @@ When the record can be neither read nor created, `settle` returns that refusal a
 ### Runnable example
 
 ```sh
-lute run tools/gate.luau --file src/roblox/social-fellowship.verify.luau --name "formation host"
+lute run tools/gate.luau --file src/roblox/social-fellowship.verify.luau
 ```
 
 The [executable fixture](../src/roblox/social-fellowship.verify.luau) uses a two-founder charter
@@ -7864,7 +7897,7 @@ retry can create a fresh charter. Uncertain refunds or pointer-clear failures ke
 
 - A durable proposer pointer precedes the fee hold and charter write.
 - Uncertain holds and refunds retain their proposer pointer for reconciliation.
-- Privacy admission and current membership precede founder consent.
+- An invitation and a consent each pass the current membership check and a fresh privacy admission before they are recorded.
 - All required membership claims precede charter completion.
 - Completed guild records and membership confirmation remain recoverable across fee-commit failure.
 - Proposer pointers clear only after the relevant fee outcome is confirmed.
@@ -7877,6 +7910,13 @@ retry can create a fresh charter. Uncertain refunds or pointer-clear failures ke
 ## roblox-social-host
 
 Coordinate actor exclusion, social caches and membership settlement.
+
+[roblox-social-host.luau](../examples/snippets/roblox-social-host.luau) begins with its requires:
+
+```luau
+local Social = require("../../tools/fixtures/social")
+local SocialHost = require("@play/src/roblox/social-host")
+```
 
 Wrap the record service in a fellowship host, then found under actor exclusion, read the cached membership and settle it, as in [roblox-social-host.luau](../examples/snippets/roblox-social-host.luau):
 
@@ -7898,8 +7938,6 @@ local settled = host.settleUnlessBusy(1)
 
 `Membership`, `Response` and `Host` bind observed record and per-actor ownership.
 
-Types and configuration are exported from [src/roblox/social-host.luau](../src/roblox/social-host.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -7910,8 +7948,6 @@ Types and configuration are exported from [src/roblox/social-host.luau](../src/r
 In that case it returns `{ ok = false, state = nil, replayed = false, reason = "social_busy" }` and does not call `body`.
 Every adapter operation that runs through `serially` can therefore return `social_busy`.
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 `fellowships(source)` takes one argument: an optional [social records](#roblox-social-records) service.
@@ -7921,16 +7957,9 @@ Without a service, `loadRecord`, `commitRecord` and `claimThenCommit` refuse wit
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/social-host.verify.luau --name "confirms a claimed membership once the record commits and serves it from cache"
 ```
-
-The [executable specification](../src/roblox/social-host.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: confirms a claimed membership once the record commits and serves it from cache.
 
 ### Invariants
 
@@ -7941,6 +7970,14 @@ Membership is confirmed only after record commit. Cached identity matches author
 Coordinate preset inbox delivery and projections without accepting arbitrary message text.
 Import [roblox/social-notes](../src/roblox/social-notes.luau), configure phrase parsing,
 expiry projection, label and send interval, then call `create` with inbox and recipient ports.
+
+[roblox-social-notes.luau](../examples/snippets/roblox-social-notes.luau) begins with its requires:
+
+```luau
+local Notes = require("@play/src/core/social/notes")
+local Records = require("@play/src/roblox/social-records")
+local SocialNotes = require("@play/src/roblox/social-notes")
+```
 
 Configure phrase decoding and the send interval, bind your inbox, catalog, filter and recipient sources, then send and project a note, as in [roblox-social-notes.luau](../examples/snippets/roblox-social-notes.luau):
 
@@ -8059,6 +8096,12 @@ coordination with neutral phrases, a three-second throttle and a fifty-second li
 
 Turn the social families' client projections into one pure list of panel rows with ready-built server intents.
 
+[roblox-social-panel.luau](../examples/snippets/roblox-social-panel.luau) begins with its require:
+
+```luau
+local Panel = require("@play/src/roblox/social-panel")
+```
+
 Build the panel rows from the published projections, your local state, host callbacks and content, then activate a row to send its ready-built intent, as in [roblox-social-panel.luau](../examples/snippets/roblox-social-panel.luau):
 
 ```luau
@@ -8081,15 +8124,11 @@ remove()
 guild bank views those families already publish. `State` holds the pane, chat scope, drafts, selections and pending
 review. `Row` is a label, button, input, slot grid, navigation strip, letter or trade exchange tagged with its pane.
 
-Types and configuration are exported from [src/roblox/social-panel.luau](../src/roblox/social-panel.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [social-panel](../src/roblox/social-panel.luau) | `rows`, `say`, `summary`, `inviteable`, `guildInviteable`, `noteComposer`, `founded`, `creedText`, `creedNext`, `amount`, `marketDraft`, `marketOffer`, `marketSearchOffer`, `marketSearchNext`, `itemFilterLabel`, `itemFilterNext`, `itemFilterPage`, `itemDraft` | `Projection`, `State`, `Host`, `Content`, `Builder`, `Input`, `Row`, `RowKind`, `RowAction`, `Slot`, `TradeSide`, `Review`, `Intent`, `MailIntent`, `TradeIntent`, `CreedIntent`, `MaterialIntent`, `MailCommand`, `TradeCommand`, `TradeOffer`, `BankTransfer`, `ItemFilters`, `MarketItems`, `MailDraft`, `Creed`, `CreedDraft` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -8100,16 +8139,9 @@ appends the adopter's own sections before panes are chosen.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/social-panel.verify.luau --name "builds the wire intent for each choice and shows the consumer's refusal text"
 ```
-
-The [executable specification](../src/roblox/social-panel.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: builds the wire intent for each choice and shows the consumer's refusal text.
 
 ### Invariants
 
@@ -8124,6 +8156,15 @@ Each service exposes its bounded projection refusal history through `service.pro
 Compose durable membership with invitation tracking, projections, reconnect/succession and rally admission.
 Import [roblox/social-party](../src/roblox/social-party.luau), call `configure(config)`, then
 `create(dependencies, partyPort)`.
+
+[roblox-social-party.luau](../examples/snippets/roblox-social-party.luau) begins with its requires:
+
+```luau
+local Membership = require("@play/src/core/social/membership")
+local Party = require("@play/src/roblox/party")
+local Rally = require("@play/src/core/social/rally")
+local SocialParty = require("@play/src/roblox/social-party")
+```
 
 Configure invitation lifetimes, projection bounds and party ids, bind the mounted party service with your membership projection and lookups, then invite and accept, as in [roblox-social-party.luau](../examples/snippets/roblox-social-party.luau):
 
@@ -8173,6 +8214,15 @@ Use clocks and TTLs consistent with the supplied party rules.
 Stored deadlines need wall time comparable across servers and restarts; see [shared time](#shared-time). Readbacks must reflect actual durable
 outcomes; projection refusals are observed rather than treated as successful index writes.
 
+`Dependencies.inviteAllowed(inviterUserId, targetUserId)` is optional and has the shape of the [warband](#roblox-social-warband) dependency of that name.
+Return false when either user has blocked the other or the game's contact policy forbids the pair.
+`partyInvite` asks it after the candidate check and before it opens a party. `partyAccept` asks it again for the same inviter and the accepting user.
+A false answer refuses with `invite_denied`. A refused invitation opens no party and records nothing.
+A refused accept joins nobody and keeps the pending invitation, as a character refusal does; the user can accept again or decline.
+`partyDecline` asks nothing. Without the dependency neither operation asks, and both behave as in earlier releases.
+The host answers from its current data on each call, so a block made after the invitation is seen at the accept.
+`partyDisconnect` already withdraws the invitations a departing inviter sent, so the accept names an inviter who is still connected.
+
 ### Runnable example
 
 ```sh
@@ -8186,6 +8236,7 @@ membership projection, pending-route cleanup, leadership succession, bounded ref
 ### Invariants
 
 - Invitations target visible candidates in the same configured grouping domain.
+- When `inviteAllowed` is bound, an invitation and its acceptance each need a true answer for the inviter and the invited user.
 - Successful member transitions project current seats and clear displaced seats.
 - Pending invitation routes are released on accept, decline, replacement and departure.
 - Reconnection uses current character identity and durable membership rules.
@@ -8196,6 +8247,15 @@ membership projection, pending-route cleanup, leadership succession, bounded ref
 ## roblox-social-records
 
 Coordinate ordered durable records, ledgers, inboxes and indexes.
+
+[roblox-social-records.luau](../examples/snippets/roblox-social-records.luau) begins with its requires:
+
+```luau
+local Fellowship = require("@play/src/core/social/fellowship")
+local Formation = require("@play/src/core/social/formation")
+local Records = require("@play/src/roblox/social-records")
+local Warband = require("@play/src/core/social/warband")
+```
 
 Create the record service over your store, key functions, clock and configured social rules, then claim, found and confirm a fellowship, as in [roblox-social-records.luau](../examples/snippets/roblox-social-records.luau):
 
@@ -8220,8 +8280,6 @@ local missing = records.read("f2")
 
 Typed store outcomes feed fellowship/formation/warband ports, settled ledgers, keyed records and bounded indexes.
 
-Types and configuration are exported from [src/roblox/social-records.luau](../src/roblox/social-records.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -8237,8 +8295,6 @@ Types and configuration are exported from [src/roblox/social-records.luau](../sr
 | Formation | `readFormation`, `startFormation`, `applyFormation`, `readProposerFormation`, `setProposerFormation`, `clearProposerFormation` |
 | Warband | `readWarband`, `foundWarband`, `applyWarband`, `readWarbandMembership`, `claimWarbandMembership`, `confirmWarbandMembership`, `releaseWarbandMembership` |
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Inject compare-and-swap/update/read operations, record projectors, clocks, keys and bounds.
@@ -8252,16 +8308,9 @@ readback confirmation before granting authority. Failed or different readback re
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/social-records.verify.luau --name "refuses foreign guild and formation identities before applying events"
 ```
-
-The [executable specification](../src/roblox/social-records.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: refuses foreign guild and formation identities before applying events.
 
 ### Invariants
 
@@ -8272,6 +8321,15 @@ Foreign record identity refuses before applying events. Ordered updates preserve
 Coordinate several intact parties through durable membership records, invitations, orders and rally requests.
 Import [roblox/social-warband](../src/roblox/social-warband.luau), configure the rule projections,
 limits, request lifetime, rally location, identifiers and display fallback, then call `create(dependencies)`.
+
+[roblox-social-warband.luau](../examples/snippets/roblox-social-warband.luau) begins with its requires:
+
+```luau
+local Membership = require("@play/src/core/social/membership")
+local Social = require("../../tools/fixtures/social")
+local SocialWarband = require("@play/src/roblox/social-warband")
+local Warband = require("@play/src/core/social/warband")
+```
 
 Configure unit and command rules and the rally zone, bind records, party readback and consent checks, then found a warband and invite another party, as in [roblox-social-warband.luau](../examples/snippets/roblox-social-warband.luau):
 
@@ -8307,6 +8365,13 @@ Supply durable record operations, party membership/read ports, clock, names, con
 objective validation. Reads and mutation replies must describe committed state; unavailable records
 refuse admission. Warband records store the clock's value, so supply wall time comparable across servers and restarts; see [shared time](#shared-time). The game owns objective catalogs, location policy, storage namespaces and native notices.
 
+`act(userId, "invite", targetId, ...)` asks `inviteAllowed(userId, targetId)`, and `accept` asks it again before it claims a membership.
+The accept passes the current leader of the party that invited and the accepting leader, so a block made after the invitation is seen.
+A false answer refuses with `warband_invite_invalid`, as it does for an invitation. So does an inviting party that no longer exists.
+An inviting party that cannot be read refuses with that read's reason, such as `party_unavailable`.
+A refused accept claims nothing and keeps the invitation, as `warband_membership_held` does; the leader can accept again until the invitation expires.
+`inviteAllowed` must answer for an inviting leader who has gone offline: return true when the game cannot know, or false to refuse.
+
 ### Runnable example
 
 ```sh
@@ -8324,12 +8389,19 @@ three independent parties, a seven-second request lifetime and a neutral rally l
 - Parties retain their membership and loot authority.
 - Repeated rally requests do not extend their original expiry or enroll a party.
 - Contact and objective permissions govern discovery and invitation requests.
+- Contact permission is asked for an invitation and again for its acceptance.
 
 ## roblox-social-whispers
 
 Coordinate platform-owned direct-chat channels and session projections.
 Import [roblox/social-whispers](../src/roblox/social-whispers.luau), configure a symmetric pair
 name and display fallback, then call `create` with realm, channel-open/close and name ports.
+
+[roblox-social-whispers.luau](../examples/snippets/roblox-social-whispers.luau) begins with its require:
+
+```luau
+local Whispers = require("@play/src/roblox/social-whispers")
+```
 
 Configure pair naming, bind your direct-channel operations and realm lookup, then open, list and close whispers, as in [roblox-social-whispers.luau](../examples/snippets/roblox-social-whispers.luau):
 
@@ -8418,6 +8490,12 @@ symmetric views/disposal and a realm change during the asynchronous host operati
 
 Cycle ordered candidates, select pointer hits and release distant targets.
 
+[roblox-target-selection.luau](../examples/snippets/roblox-target-selection.luau) begins with its require:
+
+```luau
+local Selection = require("@play/src/roblox/target-selection")
+```
+
 Bind your screen point type, resolve a tap to the nearest candidate, step the ranked cycle and release a target held out of range, as in [roblox-target-selection.luau](../examples/snippets/roblox-target-selection.luau):
 
 ```luau
@@ -8448,15 +8526,11 @@ When the signature changes, the first unvisited target in the new order wins. Wh
 visited, the timeout elapses or the selection changes externally, a fresh cycle skips the selected
 first choice if another target exists. An empty ranking returns nil.
 
-Types and configuration are exported from [src/roblox/target-selection.luau](../src/roblox/target-selection.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [target-selection](../src/roblox/target-selection.luau) | `create`, `nextInCycle`, `pickNext`, `release`; `create` returns `pickNearestToTap`, `tapSelection`; `release` returns `observe`, `reset` | `Candidate`, `Cycle`, `Pick`, `Release` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -8464,16 +8538,9 @@ Supply ordered candidates, coordinate reader, hit/radius observations, range and
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/target-selection.verify.luau --name "cycles, wraps and recovers from an absent selection"
 ```
-
-The [executable specification](../src/roblox/target-selection.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: cycles, wraps and recovers from an absent selection.
 
 ### Invariants
 
@@ -8486,6 +8553,10 @@ Convert touch displacement into dead-zone movement and a bounded knob.
 Create a pad from your radius, dead zone and touch zone, anchor it at the first touch and read the movement vector from each drag, as in [roblox-thumbstick.luau](../examples/snippets/roblox-thumbstick.luau):
 
 ```luau
+local Thumbstick = require("@play/src/roblox/thumbstick")
+
+local touch = { x = 120, y = 400 }
+
 local pad = Thumbstick.create({ radiusPx = 50, deadZone = 0.2, zoneWidth = 0.4, zoneHeight = 0.5 })
 local stick = pad.anchorAt(touch)
 local resting = pad.drag(stick, { x = 125, y = 400 })
@@ -8498,23 +8569,17 @@ local released = pad.release()
 
 `Stick = { anchor, knob, vector }`; each `Vec2` is `{ x, y }`.
 
-Types and configuration are exported from [src/roblox/thumbstick.luau](../src/roblox/thumbstick.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [thumbstick](../src/roblox/thumbstick.luau) | `create`; `create` returns `anchorAt`, `drag`, `knobFor`, `release`, `vectorFor` and the constants `DEAD_ZONE`, `RADIUS_PX`, `ZONE_HEIGHT_SCALE`, `ZONE_WIDTH_SCALE` | `Vec2`, `Stick` |
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply radius/dead-zone/screen-zone tuning and observed touch points. The game tracks touches, draws UI and submits movement.
 
 ### Runnable example
-
-From the repository root after [tool setup](validation.md#tools):
 
 ```sh
 lute run examples/thumbstick/run.luau
@@ -8531,6 +8596,15 @@ Dead-zone input yields zero. Movement magnitude and knob displacement clamp at t
 Coordinate a durable, revisioned two-profile exchange over injected profile and receipt stores.
 Import [roblox/trade](../src/roblox/trade.luau), call `configure(config)`, then `create(dependencies)`.
 Call `mount` to serve the intent remote, or `hub` for a per-viewer trade panel over the same service.
+
+[roblox-trade.luau](../examples/snippets/roblox-trade.luau) begins with its requires:
+
+```luau
+local Exchange = require("@play/src/core/trade/exchange")
+local Receipt = require("@play/src/core/trade/receipt")
+local Trade = require("@play/src/roblox/trade")
+local Transfer = require("@play/src/roblox/profile-transfer")
+```
 
 Create the trade service from your configured exchange policy and host ports, then open an exchange, place a revisioned offer and watch a stale request refuse, as in [roblox-trade.luau](../examples/snippets/roblox-trade.luau):
 
@@ -8623,6 +8697,12 @@ revision, revive a cancelled exchange or deliver into another character on the s
 
 Find clear, grounded arrival/entrance positions through injected geometry.
 
+[roblox-travel-placement.luau](../examples/snippets/roblox-travel-placement.luau) begins with its require:
+
+```luau
+local Travel = require("@play/src/roblox/travel-placement")
+```
+
 Search outward from a destination with your candidate, clearance, floor and commit operations until one frame is clear and on safe ground, as in [roblox-travel-placement.luau](../examples/snippets/roblox-travel-placement.luau):
 
 ```luau
@@ -8641,15 +8721,11 @@ local placed = Travel.place({
 
 `PlacementHost`/`EntranceHost` describe candidates and floor evidence; operations return a frame or nil.
 
-Types and configuration are exported from [src/roblox/travel-placement.luau](../src/roblox/travel-placement.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [travel-placement](../src/roblox/travel-placement.luau) | `entrance`, `place` | `PlacementHost`, `EntranceHost` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -8657,16 +8733,9 @@ Inject candidate/point generation, collision clearance, ground/near/far floor qu
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/travel-placement.verify.luau --name "occupied arrival selects the first clear supported floor before committing"
 ```
-
-The [executable specification](../src/roblox/travel-placement.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: occupied arrival selects the first clear supported floor before committing.
 
 ### Invariants
 
@@ -8689,8 +8758,6 @@ A `Prompt` is one registered interactable. It has an `id`, a `position` getter r
 `priority` (default 0), an optional `enabled` predicate, optional `holdSeconds`, a `label` key and `onTrigger`. `Actor` is a position and a look
 direction. `View` is what the host presents for the winner: `id`, `label`, the bound `action` and `holdSeconds`.
 The adapter holds the registered prompts, one winner, one optional hold and the pressed flag.
-
-Types and configuration are exported from [src/roblox/world-prompts.luau](../src/roblox/world-prompts.luau).
 
 ### Operations
 
@@ -8728,6 +8795,12 @@ An actor with no look direction faces only a target it stands on.
 The client adapter only proposes: the server re-validates every interaction request with `reach`
 (and its own rules) against positions it owns before it changes anything.
 
+[roblox-world-prompts.luau](../examples/snippets/roblox-world-prompts.luau) begins with its require:
+
+```luau
+local Prompts = require("@play/src/roblox/world-prompts")
+```
+
 The fragment binds one prompt to a host and triggers it, from [roblox-world-prompts.luau](../examples/snippets/roblox-world-prompts.luau):
 
 ```luau
@@ -8756,8 +8829,6 @@ assert(not Prompts.reach({ x = -4, y = 0, z = 0 }, crate, tolerance))
 assert(not Prompts.reach(actor.position, crate, -tolerance))
 assert(Prompts.facing(actor, assert(crate.position()), math.rad(60)))
 ```
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -8835,16 +8906,9 @@ A trigger from any other engine prompt never reaches the winner's handler.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/roblox/world-prompts.verify.luau --name "keeps the winner inside the hysteresis margin and yields beyond it or to priority"
 ```
-
-The [executable specification](../src/roblox/world-prompts.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: keeps the winner inside the hysteresis margin and yields beyond it or to priority.
 
 ### Invariants
 
@@ -8861,6 +8925,12 @@ An old unregister never removes a newer prompt with the same id.
 Validate route policy, decide outgoing handoffs and admit destination arrivals using pure rules.
 Import [identity/routing](../src/core/identity/routing.luau) or `Identity.routing`, then call `create`.
 The game supplies realm labels, identifier validators, text limits and fallback refusal policy.
+
+[route-admission.luau](../examples/snippets/route-admission.luau) begins with its require:
+
+```luau
+local Identity = require("@play/src/core/identity")
+```
 
 Create the routing rules, give every reason id a refusal row, project the policy and decide a handoff before admitting its arrival, as in [route-admission.luau](../examples/snippets/route-admission.luau):
 
@@ -8941,6 +9011,12 @@ projection, routing, exact deadlines, session fencing, refused resolutions, arri
 
 Coordinate parties, fellowships, warbands, formation, shared banks, allies, notes and chronicles.
 
+[social.luau](../examples/snippets/social.luau) begins with its require:
+
+```luau
+local Social = require("@play/src/core/social")
+```
+
 Configure party membership, open a party, invite and admit a second account and refuse an invite past capacity, as in [social.luau](../examples/snippets/social.luau):
 
 ```luau
@@ -8958,8 +9034,6 @@ assert(full == nil and fullReason == "party_full")
 ### State shape
 
 Each component exports its own `State`: membership/invites/transfers, formation consent/fee holds, bank receipts, ally history, note delivery and witnessed vows.
-
-Types and configuration are exported from [src/core/social/init.luau](../src/core/social/init.luau).
 
 ### Operations
 
@@ -8980,8 +9054,6 @@ Types and configuration are exported from [src/core/social/init.luau](../src/cor
 | [roster](../src/core/social/roster.luau) | `roster` configures snapshot reduction. `sharing` configures presence admission, eligibility, XP and contribution splits. | `Member`, `Party`, `Actor`, `Runtime`, `Result`, `Config`, `RewardParty`, `Point`, `Presence`, `XpEvent`, `ContributionEvent`, `Share`, `Contribution`, `SharingConfig`, `Sharing` |
 | [warband](../src/core/social/warband.luau) | `warband`; `warband` returns `found`, `project`, `read`, `transition` | `Party`, `Unit`, `Invite`, `Transfer`, `Order`, `State`, `Event`, `Parties`, `Result`, `Config` |
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply realm/capacity/privacy/rank/admission policy, bounds, clocks and pure projectors. Use injected durable records and host settlement for multi-record effects.
@@ -8989,16 +9061,9 @@ Social records store invitation, charter and note deadlines. Their `now` must be
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/social/allies.verify.luau --name "combines every denial category without mutating the stored allies"
 ```
-
-The [executable specification](../src/core/social/allies.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: combines every denial category without mutating the stored allies.
 
 ### Invariants
 
@@ -9055,6 +9120,12 @@ effects add into a total, the total passes the level-tier caps into effective st
 effective stats. One configuration then feeds the server's damage rules and the client's character sheet, so the
 two never disagree.
 
+[stats.luau](../examples/snippets/stats.luau) begins with its require:
+
+```luau
+local Stats = require("@play/src/core/stats")
+```
+
 Build the rules once from your stat names, slot rule and coefficients, then read a worn character's sheet, a derived value and mitigated damage, as in [stats.luau](../examples/snippets/stats.luau):
 
 ```luau
@@ -9091,15 +9162,11 @@ A `SheetFormula` adds `base` and its `terms` in order, then optionally takes the
 and a `stats` table, or through `aggregate` to a `SheetContribution`. A `SheetSheet` holds `level`, `base`, `gear`,
 `effects`, `total`, `effective`, `maxHealth`, `mitigation` and `chances`. Every stat map holds one number per key.
 
-Types and configuration are exported from [src/core/stats/init.luau](../src/core/stats/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [sheet](../src/core/stats/sheet.luau) | `rules`; rules return `keys`, `level`, `tierOf`, `zero`, `sum`, `aggregate`, `fromDefinitions`, `effective`, `maxHealth`, `mitigation`, `mitigate`, `value`, `chances`, `forSubject` | `Values`, `Equipment`, `Contribution`, `Resolver`, `Term`, `Formula`, `Tier`, `Health`, `Armor`, `ChanceInputs`, `Config`, `Sheet`, `Rules` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -9110,8 +9177,6 @@ for incoming damage and `value` or `chances` for combat rolls. Rolls, random sou
 game.
 
 ### Runnable example
-
-From the repository root after [tool setup](validation.md#tools):
 
 ```sh
 lute run tools/gate.luau --file src/core/stats/sheet.verify.luau --name "projects a subject's level, gear, effects, caps, health, mitigation and chances"
@@ -9137,8 +9202,6 @@ Select threat targets and freeze combat contribution eligibility at encounter en
 
 `table.State = { threat: { [string]: number }, targetActorId: string }`; contribution records hold effective credit, presence and an encounter-end character snapshot.
 
-Types and configuration are exported from [src/core/threat/init.luau](../src/core/threat/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -9146,24 +9209,15 @@ Types and configuration are exported from [src/core/threat/init.luau](../src/cor
 | [contribution](../src/core/threat/contribution.luau) | `create`; `create` returns `asParticipant`, `eligible`, `eligibleAtEnd`, `finish`, `observe`, `record` | `Point`, `DungeonAdmission`, `Relation`, `Observation`, `Credit`, `ActorContribution`, `EndActor`, `Encounter`, `Participant`, `Config` |
 | [table](../src/core/threat/table.luau) | `empty`, `prune`, `remove`, `rules`, `targetFor`; `rules(config)` returns `add`, `taunt` | `Config`, `State`, `Candidate`, `Pruned` |
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply takeover/taunt tuning, eligible/alive/leash/melee observations, categories, radii and deadlines. The host installs state, drives pursuit and persists rewards.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/threat/contribution.verify.luau --name "credits only effective contested actions against an eligible relation"
 ```
-
-The [executable specification](../src/core/threat/contribution.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: credits only effective contested actions against an eligible relation.
 
 ### Invariants
 
@@ -9172,6 +9226,12 @@ Takeover requires exceeding the threshold. Ties use actor identity. Taunts excee
 ## trade
 
 Settle mutually confirmed, revisioned offers and retain recovery receipts.
+
+[trade.luau](../examples/snippets/trade.luau) begins with its require:
+
+```luau
+local Trade = require("@play/src/core/trade")
+```
 
 Configure the exchange limits, record one side's offer and settle only after both players lock and confirm the same revision, as in [trade.luau](../examples/snippets/trade.luau):
 
@@ -9192,8 +9252,6 @@ assert(settled.phase == "settled" and settled.offers[11].items[1].count == 2)
 
 `State` holds offers, revision, locks, confirmations and settlement phase. Receipt records/wire maps/pointers retain exact grant identity.
 
-Types and configuration are exported from [src/core/trade/init.luau](../src/core/trade/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
@@ -9201,24 +9259,15 @@ Types and configuration are exported from [src/core/trade/init.luau](../src/core
 | [exchange](../src/core/trade/exchange.luau) | `exchange`; `exchange(config)` returns `empty`, `offer`, `settled`, `step` | `Stack`, `Offer`, `Phase`, `State`, `Config` |
 | [receipt](../src/core/trade/receipt.luau) | `receipts`; `receipts(config)` returns `pointers`, `project`, `wire` | `Record`, `Projected`, `Wire`, `Pointer`, `Config` |
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
-
 ### Required host operations
 
 Supply item/count/coin/user/revision bounds, receipt policy and authoritative identities. The game handles proximity/admission and atomically persists both accounts.
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/trade/exchange.verify.luau --name "resets both locks and confirmations whenever an offer changes"
 ```
-
-The [executable specification](../src/core/trade/exchange.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: resets both locks and confirmations whenever an offer changes.
 
 ### Invariants
 
@@ -9228,6 +9277,12 @@ The `exchange` module table and every `exchange(config)` result are frozen; the 
 ## vendors
 
 Buy and sell against configured vendors, finite stock and owner-scoped buyback.
+
+[vendors.luau](../examples/snippets/vendors.luau) begins with its require:
+
+```luau
+local Vendors = require("@play/src/core/vendors")
+```
 
 Configure vendor arithmetic and admission, buy from finite stock, then sell an item back and reclaim it through the seller's own buyback receipt, as in [vendors.luau](../examples/snippets/vendors.luau):
 
@@ -9248,15 +9303,11 @@ assert(buyback.ok and restored.gold == 12 and #returned.buyback["player-1"] == 0
 
 `State` contains stock and buyback receipts. `Account` is `{ gold, inventory }`. Operations return the next vendor state, the account and a decision.
 
-Types and configuration are exported from [src/core/vendors/init.luau](../src/core/vendors/init.luau).
-
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [exchange](../src/core/vendors/exchange.luau) | `empty`, `vendor`; `vendor(config)` returns `buy`, `buyBack`, `buyStock`, `sell`, `sellBack`, `validateVendor` | `Inventory`, `Account`, `Ware`, `Vendor`, `Decision`, `Receipt`, `State`, `Config` |
-
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
@@ -9265,16 +9316,9 @@ Buyback receipts store `expiresAt`. Supply wall time comparable across servers a
 
 ### Runnable example
 
-From the repository root after [tool setup](validation.md#tools):
-
 ```sh
 lute run tools/gate.luau --file src/core/vendors/exchange.verify.luau --name "purchases and sales exchange coin and holdings without mutating inputs"
 ```
-
-The [executable specification](../src/core/vendors/exchange.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
-
-This example exercises: purchases and sales exchange coin and holdings without mutating inputs.
 
 ### Invariants
 
@@ -9285,110 +9329,3 @@ A refusal returns both original inputs. Receipt IDs increase within state. Consu
 Register the installed `src/checks/lint-rules/play_boundaries.luau` in Lute's `rulepaths` for code outside host adapters. The rule identifies direct channel operations, service lookups and input signals by syntax. Consumers can budget findings by file and `category` (`remote`, `input`, `store`, `cross-server`). Computed names and runtime authority remain the host's responsibility.
 
 Use `remote-events.transport` and `remote-admission.new` for server channels. Client channel calls belong in the client's host adapter, which the rule reports with that advice. Use `input-contexts.mount` and `input-bindings.forContext` for gameplay input, and `persistence/store.new` for budgeted stores. The host supplies native cross-server operations. It can validate a resolved service with `IsA` for `MemoryStoreService` or `MessagingService` without reporting a lookup. Use kernel leases and confirmed readbacks for durable coordination.
-
-## Area index
-
-The area table links every kernel primitive, configured rule family and native adapter on this page. Read only the area that the task needs.
-
-| Area | Reference |
-| --- | --- |
-| event-log | [Contract](#kernel-event-log) |
-| codec | [Contract](#kernel-codec) |
-| lease | [Contract](#kernel-lease) |
-| result | [Contract](#kernel-result) |
-| store | [Contract](#kernel-store) |
-| value | [Contract](#kernel-value) |
-| actors | [Contract](#actors) |
-| bank | [Contract](#bank) |
-| cast | [Contract](#cast) |
-| character-leases | [Contract](#character-leases) |
-| character | [Contract](#character) |
-| chat | [Contract](#chat) |
-| combat | [Contract](#combat) |
-| control | [Contract](#control) |
-| craft | [Contract](#craft) |
-| death | [Contract](#death) |
-| dialogue | [Contract](#dialogue) |
-| effects | [Contract](#effects) |
-| events | [Contract](#events) |
-| identity | [Contract](#identity) |
-| inventory | [Contract](#inventory) |
-| loot | [Contract](#loot) |
-| mail | [Contract](#mail) |
-| match | [Contract](#match) |
-| map | [Contract](#map) |
-| motion | [Contract](#motion) |
-| market | [Contract](#market) |
-| net | [Contract](#net) |
-| orders | [Contract](#orders) |
-| persistence | [Contract](#persistence) |
-| professions | [Contract](#professions) |
-| progression | [Contract](#progression) |
-| quest | [Contract](#quest) |
-| roblox-animator | [Contract](#roblox-animator) |
-| roblox-bank | [Contract](#roblox-bank) |
-| roblox-camera | [Contract](#roblox-camera) |
-| roblox-character-admission | [Contract](#roblox-character-admission) |
-| roblox-character-creation | [Contract](#roblox-character-creation) |
-| roblox-character-profile-admission | [Contract](#roblox-character-profile-admission) |
-| roblox-character-deletion | [Contract](#roblox-character-deletion) |
-| roblox-roster-lobby | [Contract](#roblox-roster-lobby) |
-| roblox-roster-lobby-assembly | [Contract](#roblox-roster-lobby-assembly) |
-| roblox-party-run | [Contract](#roblox-party-run) |
-| roblox-chat | [Contract](#roblox-chat) |
-| roblox-consumables | [Contract](#roblox-consumables) |
-| roblox-contact-markers | [Contract](#roblox-contact-markers) |
-| roblox-conversation-camera | [Contract](#roblox-conversation-camera) |
-| roblox-cue-mixer | [Contract](#roblox-cue-mixer) |
-| roblox-cue-playback | [Contract](#roblox-cue-playback) |
-| roblox-data-store | [Contract](#roblox-data-store) |
-| roblox-equipment-queue | [Contract](#roblox-equipment-queue) |
-| roblox-equipment-rig | [Contract](#roblox-equipment-rig) |
-| roblox-guild-bank | [Contract](#roblox-guild-bank) |
-| roblox-hit-pause | [Contract](#roblox-hit-pause) |
-| roblox-input-bindings | [Contract](#roblox-input-bindings) |
-| roblox-input-contexts | [Contract](#roblox-input-contexts) |
-| roblox-input-profile | [Contract](#roblox-input-profile) |
-| roblox-inventory | [Contract](#roblox-inventory) |
-| roblox-leased-record-session | [Contract](#roblox-leased-record-session) |
-| roblox-mail | [Contract](#roblox-mail) |
-| roblox-map | [Contract](#roblox-map) |
-| roblox-market-profile-wallet | [Contract](#roblox-market-profile-wallet) |
-| roblox-market-settlement | [Contract](#roblox-market-settlement) |
-| roblox-market | [Contract](#roblox-market) |
-| roblox-messaging | [Contract](#roblox-messaging) |
-| roblox-movement-intake | [Contract](#roblox-movement-intake) |
-| roblox-movement-sender | [Contract](#roblox-movement-sender) |
-| roblox-nameplates | [Contract](#roblox-nameplates) |
-| roblox-npc-motion | [Contract](#roblox-npc-motion) |
-| roblox-party | [Contract](#roblox-party) |
-| roblox-professions | [Contract](#roblox-professions) |
-| roblox-persistence-store | [Contract](#roblox-persistence-store) |
-| roblox-profile-store | [Contract](#roblox-profile-store) |
-| roblox-profile-sessions | [Contract](#roblox-profile-sessions) |
-| roblox-profile-transaction | [Contract](#roblox-profile-transaction) |
-| roblox-profile-transfer | [Contract](#roblox-profile-transfer) |
-| roblox-quest-durability | [Contract](#roblox-quest-durability) |
-| roblox-remote-admission | [Contract](#roblox-remote-admission) |
-| roblox-remote-events | [Contract](#roblox-remote-events) |
-| roblox-screen-labels | [Contract](#roblox-screen-labels) |
-| roblox-social-fellowship | [Contract](#roblox-social-fellowship) |
-| roblox-social-formation | [Contract](#roblox-social-formation) |
-| roblox-social-host | [Contract](#roblox-social-host) |
-| roblox-social-notes | [Contract](#roblox-social-notes) |
-| roblox-social-panel | [Contract](#roblox-social-panel) |
-| roblox-social-party | [Contract](#roblox-social-party) |
-| roblox-social-records | [Contract](#roblox-social-records) |
-| roblox-social-warband | [Contract](#roblox-social-warband) |
-| roblox-social-whispers | [Contract](#roblox-social-whispers) |
-| roblox-target-selection | [Contract](#roblox-target-selection) |
-| roblox-thumbstick | [Contract](#roblox-thumbstick) |
-| roblox-trade | [Contract](#roblox-trade) |
-| roblox-travel-placement | [Contract](#roblox-travel-placement) |
-| roblox-world-prompts | [Contract](#roblox-world-prompts) |
-| route-admission | [Contract](#route-admission) |
-| social | [Contract](#social) |
-| stats | [Contract](#stats) |
-| threat | [Contract](#threat) |
-| trade | [Contract](#trade) |
-| vendors | [Contract](#vendors) |

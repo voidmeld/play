@@ -48,7 +48,7 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | World | Map geometry, coordinates, exploration, viewports and map updates, a map adapter with waypoints, world prompts | [`map`](docs/api.md#map), [`map` adapter](docs/api.md#roblox-map), [`world-prompts`](docs/api.md#roblox-world-prompts) |
 | Motion | Gait choice without flicker, action timing, an animator adapter and compact pose sync | [`motion`](docs/api.md#motion), [`animator`](docs/api.md#roblox-animator) |
 | Networking | Rate limits, bounded payload graphs, a typed message registry, aggregate remote admission with handler lanes and deduplicated refusal notices | [`net`](docs/api.md#net), [`remote-admission`](docs/api.md#roblox-remote-admission) |
-| Persistence | A packaged profile store with locked load, ordered migrations, committed readback, renewal and drain; writes across a record and its index keys with repair; shared rows derived from one record across servers; profile sessions, session locks, record stores, store hosts, generic typed event logs, durable profile transactions with conditional rollback | [`profile-store`](docs/api.md#roblox-profile-store), [`persistence`](docs/api.md#persistence), [`event-log`](docs/api.md#kernel-event-log), [`profile-transaction`](docs/api.md#roblox-profile-transaction) |
+| Persistence | A packaged profile store with locked load, ordered migrations, saves confirmed by reading them back, renewal and drain; writes across a record and its index keys with repair; shared rows derived from one record across servers; profile sessions, session locks, record stores, store hosts, generic typed event logs, durable profile transactions with conditional rollback | [`profile-store`](docs/api.md#roblox-profile-store), [`persistence`](docs/api.md#persistence), [`event-log`](docs/api.md#kernel-event-log), [`profile-transaction`](docs/api.md#roblox-profile-transaction) |
 
 Every family lives at `src/core/<family>` and exports an `API` type with its components.
 
@@ -64,7 +64,7 @@ The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine over 
 | Economy | `inventory`, `consumables`, `professions`, `trade`, `mail`, `market`, `market-settlement`, `market-profile-wallet`, `bank`, `guild-bank` |
 | Social | `chat`, `party`, `party-run`, `social-host`, `social-panel`, `social-party`, `social-fellowship`, `social-warband`, `social-formation`, `social-notes`, `social-whispers`, `social-records` |
 
-Each adapter has a section named `roblox-<adapter>` in the [API reference](docs/api.md#area-index). See [host operations](docs/api.md#host-operations).
+Each adapter has a section named `roblox-<adapter>` in the [API reference](docs/api.md). See [host operations](docs/api.md#host-operations).
 
 The kernel at `src/kernel` holds the primitives everything else shares: value admission,
 codecs, result envelopes, leases and atomic stores.
@@ -113,9 +113,11 @@ Import only the public entries. Keep authoritative state transitions on the serv
 
 ## Install
 
-Play installs with Lute's package manager, `lute pkg`, and needs Lute `1.0.1-nightly.20261120`
-or newer. This repository pins Lute in [rokit.toml](rokit.toml) as `luau-lang/lute@1.0.1-nightly.20261120`.
+Play installs with Lute's package manager, `lute pkg`, and needs Lute `1.0.1-nightly.20261120` or newer.
+[Rokit](https://github.com/rojo-rbx/rokit) is a toolchain manager: it installs the tool versions that a `rokit.toml` pins.
+This repository pins Lute in [rokit.toml](rokit.toml) as `luau-lang/lute@1.0.1-nightly.20261120`.
 Put the same entry under `[tools]` in your own `rokit.toml` and run `rokit install`.
+Put Rokit's `bin` directory on `PATH` before you run `lute`.
 Add Play to your `pkg.luau`, pinned to an exact commit.
 The manifest fragment `consumer-manifest` is a template, so the [snippet check](docs/validation.md#documented-fragments) does not run it:
 
@@ -129,9 +131,10 @@ return {
 }
 ```
 
-Run `lute pkg install --vendor`, commit `pkg.lock.luau` and ignore `.lpm/`. Alias the vendored
-copy in `.config.luau` with `play = "./.lpm/play@<commit>"`, then
-`require("@play/src/core/threat")`.
+Run `lute pkg install --vendor`, commit `pkg.lock.luau` and ignore `.lpm/`.
+Alias the vendored copy in a `.config.luau` at the root of your repository.
+The whole file is `return { luau = { aliases = { play = "./.lpm/play@<commit>" } } }`.
+Then `require("@play/src/core/threat")` loads the threat family.
 
 The package ships `src`, `tools/fixtures`, `docs`, `examples`, the consumer skill, `README.md`,
 `CHANGELOG.md` and `LICENSE`. It ships no `*.verify.luau` specification; [pkg.luau](pkg.luau) lists the files.
