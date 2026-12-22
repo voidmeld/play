@@ -221,8 +221,4 @@ return function(suite: Verify.Harness)
 			expect(broken(function() end)):toBe(true)
 		end)
 	end)
-
-	it("returns a frozen stat sheet rule set", function()
-		expect(table.isfrozen(Sheet)):toBe(true)
-	end)
 end

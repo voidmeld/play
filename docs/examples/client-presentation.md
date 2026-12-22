@@ -1,6 +1,6 @@
 # Client presentation example
 
-A client shows what the simulation decided: it reads input, frames the camera, labels characters and animates them.
+A client shows what the simulation decided: it reads input, frames the camera, labels characters and picks their gait and action phase.
 This example walks one pass of that loop with the Play adapters that carry it, with fake hosts, no engine and no content of its own.
 Run it with `lute run examples/client-presentation/run.luau`; the source is [examples/client-presentation/run.luau](../../examples/client-presentation/run.luau).
 
@@ -13,8 +13,7 @@ Run it with `lute run examples/client-presentation/run.luau`; the source is [exa
 | Frame two subjects at phone and desktop aspect | [`roblox-camera`](../api.md#roblox-camera) | A portrait phone needs a longer distance than a desktop, and the first unobstructed angle is chosen |
 | Project and place name plates | [`roblox-nameplates`](../api.md#roblox-nameplates) | An occluded or out-of-range plate is not shown, and an ambient plate yields to the focused one |
 | Pick a gait from speed | [`motion` locomotion](../api.md#motion) | A brief burst of speed does not flicker the gait |
-| Play the gait through an animator | [`roblox-animator`](../api.md#roblox-animator) | Each change stops one track and plays one track, and unchanged frames make no call |
-| Hold an action until its outcome arrives | [`motion` action](../api.md#motion) and [`roblox-animator`](../api.md#roblox-animator) | The clip stops at its contact mark while the outcome is unknown and plays contact and recovery once it is confirmed |
+| Hold an action until its outcome arrives | [`motion` action](../api.md#motion) | The phase stays at `hold` while the outcome is unknown and runs through contact and recovery once it is confirmed |
 
 ## What the game supplies
 

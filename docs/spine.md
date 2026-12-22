@@ -13,7 +13,7 @@ very different games.
 | Real-time strategy | Bounded orders, a per-player order rate limit, grid hotkeys and controller chords, a squad marching in formation and target assignment between two lines | [Real-time strategy example](examples/rts.md) | `lute run examples/rts/run.luau` |
 | Async turn-based | A saved match with a turn deadline, a move admitted once by the player on turn, a timeout, and each player's list of matches within limits | [Async turn-based example](examples/turns.md) | `lute run examples/turns/run.luau` |
 | Instanced dungeon | A party of three through dialogue, admission, stats, casts, keyed hits, effects, control, threat, death, a wipe, rejoin, leader succession, loot and shared XP | [Instanced dungeon run example](examples/dungeon-run.md) | `lute run examples/dungeon-run/run.luau` |
-| Client presentation | Input contexts and bindings, camera fit, name plates, and gait and held action animation over fake hosts | [Client presentation example](examples/client-presentation.md) | `lute run examples/client-presentation/run.luau` |
+| Client presentation | Input contexts and bindings, camera fit, name plates, and gait and held action phases over fake hosts | [Client presentation example](examples/client-presentation.md) | `lute run examples/client-presentation/run.luau` |
 
 ## Example index
 

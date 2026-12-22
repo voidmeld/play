@@ -38,25 +38,6 @@ return function(suite: Verify.Harness)
 			expect(Locomotion.settle(CONFIG, state, "jump", 0.16)):toBe "fall"
 		end)
 
-		it("advances to a new state and leaves the supplied state unchanged", function()
-			local first = Locomotion.new(CONFIG)
-			local walking, shown = Locomotion.advance(CONFIG, first, "walk", 0)
-			expect(shown):toBe "walk"
-			expect(first.state):toBe(nil)
-			expect(first.last):toBe(nil)
-			local flicker, held = Locomotion.advance(CONFIG, walking, "run", 0.05)
-			expect(held):toBe "walk"
-			expect(walking.tally.run):toBe(nil)
-			expect(flicker.tally.run):toBe(0.05)
-			local settled, run = Locomotion.advance(CONFIG, flicker, "run", 0.3)
-			expect(run):toBe "run"
-			expect(settled.state):toBe "run"
-			expect(flicker.state):toBe "walk"
-			local replay, again = Locomotion.advance(CONFIG, flicker, "run", 0.3)
-			expect(again):toBe "run"
-			expect(replay.since):toBe(settled.since)
-		end)
-
 		it("returns to rest at once", function()
 			local state = Locomotion.new(CONFIG)
 			Locomotion.step(CONFIG, state, 12, 0)

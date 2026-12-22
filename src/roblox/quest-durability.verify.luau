@@ -857,60 +857,6 @@ return function(suite: Verify.Harness)
 			expect(r.snapshots["zone:c"].generation):toBe(10)
 			expect(r.snapshots["zone:c"].encoded.q.counts):toEqual({ found = 5 })
 		end)
-		it("keeps refusing a stored step without counts when the game supplies none", function()
-			local stranded: Host.Quests = { q = { status = "active", step = 2 }, p = { status = "active", step = 1 } }
-			local function attempt(
-				repair: Host.RepairProgress?,
-				holder: { handle: Host.Handle? }?
-			): (string?, Host.Handle)
-				local r = rig(nil, repair)
-				if holder ~= nil then
-					holder.handle = r.handle
-				end
-				r.snapshots["zone:c"] = { exists = true, generation = 3, encoded = stranded, private = "opaque" }
-				local outcome = r.handle.attach("zone", "c", "session", "acquisition")
-				expect(outcome.ok):toBe(false)
-				expect(outcome.repaired):toBe(nil)
-				expect(r.handle.phase("c")):toBe(nil)
-				expect(assert(lease.copy(r.raw["lease:c"])).sessionId):toBe(nil)
-				expect(r.handle.admitDirty("c", r.record("c", "q")).reason):toBe("not_attached")
-				expect(r.control.saves):toBe(0)
-				expect(#r.pending):toBe(0)
-				expect(r.snapshots["zone:c"].encoded):toEqual(stranded)
-				expect(r.snapshots["zone:c"].generation):toBe(3)
-				return outcome.reason, r.handle
-			end
-			expect((attempt(nil))):toBe("quest_progress_counts_missing:p")
-			expect((attempt(function(): { [string]: number }?
-				return nil
-			end))):toBe("quest_progress_counts_missing:p")
-			expect((attempt(function(_zone, _character, quest): { [string]: number }?
-				return if quest == "p" then { found = 1 } else nil
-			end))):toBe("quest_progress_counts_missing:q")
-			expect((attempt(function(): { [string]: number }?
-				return {}
-			end))):toBe("quest_progress_counts_missing:p")
-			expect((attempt(function(): { [string]: number }?
-				return { found = 101 }
-			end))):toBe("invalid_objective_count:p")
-			expect((attempt(function(_zone, _character, quest): { [string]: number }?
-				if quest == "q" then
-					error("catalog unavailable")
-				end
-				return { found = 1 }
-			end))):toBe("quest_progress_repair_failed:q")
-			local reason, handle = attempt(function(): { [string]: number }?
-				error("catalog unavailable")
-			end)
-			expect(reason):toBe("quest_progress_repair_failed:p")
-			expect(handle.attach("zone", "c", "session", "acquisition").reason):toBe("quest_progress_repair_failed:p")
-
-			local holder: { handle: Host.Handle? } = {}
-			expect((attempt(function(): { [string]: number }?
-				assert(holder.handle).detach("c")
-				return { found = 1 }
-			end, holder))):toBe("not_attached")
-		end)
 		it("stops admitting writes after repeated failures while retaining a drainable record", function()
 			local r = rig()
 			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)

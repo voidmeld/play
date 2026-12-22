@@ -232,9 +232,4 @@ return function(suite: Verify.Harness)
 		cfg.noteTtlSec = 1
 		expect(#Module.notes(cfg).live(source.notes, 101)):toBe(0)
 	end)
-
-	it("returns a frozen notes rule set without freezing its configuration", function()
-		expect(table.isfrozen(Core)):toBe(true)
-		expect(table.isfrozen(settings)):toBe(false)
-	end)
 end

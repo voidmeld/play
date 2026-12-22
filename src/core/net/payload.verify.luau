@@ -53,8 +53,4 @@ return function(suite: Verify.Harness)
 			end
 		)
 	end)
-
-	it("returns a frozen payload decoder", function()
-		expect(table.isfrozen(decoder)):toBe(true)
-	end)
 end

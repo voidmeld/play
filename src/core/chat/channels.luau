@@ -15,11 +15,6 @@ export type Rule = {
 	sameRealm: boolean,
 	selfDelivery: boolean,
 }
-export type Audiences = {
-	read names: () -> { string },
-	read rule: (name: unknown) -> Rule?,
-	read allows: (name: unknown, speaker: Member, listener: Member, reachable: boolean, pair: { number }?) -> boolean,
-}
 export type Bucket = Rate.Bucket
 export type Budget = Rate.Config
 
@@ -55,51 +50,6 @@ function Channels.allows(rule: Rule, speaker: Member, listener: Member, reachabl
 		return same(speaker.warband, listener.warband)
 	end
 	return pair ~= nil and #pair == 2 and table.find(pair, speaker.id) ~= nil and table.find(pair, listener.id) ~= nil
-end
-
-function Channels.audiences(rules: { [string]: Rule }): Audiences
-	local byName: { [string]: Rule } = {}
-	local ordered: { string } = {}
-	for name, rule in rules do
-		assert(type(name) == "string" and name ~= "", "invalid channel name")
-		assert(
-			type(rule) == "table"
-				and AUDIENCES[rule.audience] == true
-				and type(rule.sameRealm) == "boolean"
-				and type(rule.selfDelivery) == "boolean",
-			"invalid channel rule: " .. name
-		)
-		local kept: Rule = { audience = rule.audience, sameRealm = rule.sameRealm, selfDelivery = rule.selfDelivery }
-		byName[name] = kept
-		table.freeze(kept)
-		table.insert(ordered, name)
-	end
-	table.sort(ordered)
-	table.freeze(ordered)
-
-	local function names(): { string }
-		return ordered
-	end
-
-	local function find(name: unknown): Rule?
-		if type(name) ~= "string" then
-			return nil
-		end
-		return byName[name]
-	end
-
-	local function allows(
-		name: unknown,
-		speaker: Member,
-		listener: Member,
-		reachable: boolean,
-		pair: { number }?
-	): boolean
-		local rule = find(name)
-		return rule ~= nil and Channels.allows(rule, speaker, listener, reachable, pair)
-	end
-
-	return table.freeze({ names = names, rule = find, allows = allows })
 end
 
 function Channels.consume(bucket: Bucket?, budget: Budget, now: number, cost: number?): (boolean, Bucket)

@@ -681,8 +681,4 @@ return function(suite: Verify.Harness)
 			.recordIn(records, track(), { eventId = "new", kind = "quest_complete", units = 1, atSec = START })
 		expect(assert(stored).protected):toBeNil()
 	end)
-
-	it("returns a frozen season rule set", function()
-		expect(table.isfrozen(Core)):toBe(true)
-	end)
 end

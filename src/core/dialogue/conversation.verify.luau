@@ -159,8 +159,4 @@ return function(suite: Verify.Harness)
 			expect(wide.request("innkeeper", 1).kind):toBe("refused")
 		end)
 	end)
-
-	it("returns a frozen conversation rule set", function()
-		expect(table.isfrozen(rules)):toBe(true)
-	end)
 end

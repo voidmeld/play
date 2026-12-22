@@ -564,7 +564,7 @@ local rewards = Roster.sharing({
 		return eventId .. "/" .. accountId
 	end,
 })
-local loot = Loot.roll({ receiptPrefix = "loot", receiptSeparator = ":" })
+local loot = Loot.roll({ receiptPrefix = "loot:" })
 local decisions = Decision.decision({ windowSeconds = 30 })
 local TABLES = {
 	{

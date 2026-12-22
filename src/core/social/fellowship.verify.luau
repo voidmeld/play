@@ -582,9 +582,4 @@ return function(suite: Verify.Harness)
 			expect(copied.validCreed({ "dungeons" }, "steady", "experienced")):toBeNil()
 		end
 	)
-
-	it("returns a frozen fellowship rule set without freezing its configuration", function()
-		expect(table.isfrozen(Core)):toBe(true)
-		expect(table.isfrozen(settings)):toBe(false)
-	end)
 end

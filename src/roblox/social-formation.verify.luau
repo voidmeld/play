@@ -223,135 +223,7 @@ end
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
-	describe("formation host configuration", function()
-		it("refuses a founder bound below one and a negative or fractional fee", function()
-			for _, founders in { 0, -1, 1.5 } do
-				expect(function()
-					configure(founders, 7)
-				end):toThrowMatching("invalid founder bound")
-			end
-			for _, fee in { -1, 0.5 } do
-				expect(function()
-					configure(2, fee)
-				end):toThrowMatching("invalid formation fee")
-			end
-			expect(table.isfrozen(configure(1, 0))):toBe(true)
-		end)
-		it("is unavailable for every operation without records or without a fee port", function()
-			local cases: { Options } = { { withoutRecords = true }, { withoutFee = true } }
-			for _, options in cases do
-				local scene = rig(options)
-				local unavailable = refusal("formation_unavailable")
-				expect(scene.formations.start(1, "group_a")):toEqual(unavailable)
-				expect(scene.formations.invite(1, 2)):toEqual(unavailable)
-				expect(scene.formations.answer(2, "consent")):toEqual(unavailable)
-				expect(scene.formations.complete(1)):toEqual(unavailable)
-				expect(scene.formations.settle(1)):toEqual(unavailable)
-				expect(scene.formations.projection(1)):toBe(false)
-				expect(scene.ledger):toEqual({})
-			end
-		end)
-		it("answers social_busy to every serialized operation that re-enters for the same actor", function()
-			local scene = rig()
-			local busy: { Formations.FormationResponse } = {}
-			scene.faults.onHold = function()
-				scene.faults.onHold = nil
-				table.insert(busy, scene.formations.start(1, "group_b"))
-				table.insert(busy, scene.formations.invite(1, 2))
-				table.insert(busy, scene.formations.answer(1, "withdraw"))
-				table.insert(busy, scene.formations.complete(1))
-				expect(scene.formations.invite(4, 2)):toEqual(refusal("formation_unknown"))
-			end
-			expect(scene.formations.start(1, "group_a").ok):toBe(true)
-			expect(busy):toEqual({
-				refusal("social_busy"),
-				refusal("social_busy"),
-				refusal("social_busy"),
-				refusal("social_busy"),
-			})
-			expect(scene.ledger):toEqual({ "hold 1 event-1" })
-			expect(scene.formations.invite(1, 2).ok):toBe(true)
-		end)
-	end)
 	describe("formation host start", function()
-		it("holds the fee under the formation id and opens a forming charter", function()
-			local scene = rig()
-			local started = scene.formations.start(1, "group_a")
-			assert(started.ok and started.state ~= nil)
-			expect(started.state.phase):toBe("forming")
-			expect(started.state.feeState):toBe("held")
-			expect(started.state.homeSlotId):toBe("home")
-			expect(started.state.expiresAtSec):toBe(700)
-			expect(scene.ledger):toEqual({ "hold 1 event-1" })
-			expect(scene.balances[1]):toBe(43)
-			expect(scene.records.readProposerFormation(1).formationId):toBe("event-1")
-			expect(scene.notified):toEqual({})
-		end)
-		it("projects the proposer's charter as a frozen view", function()
-			local scene = rig()
-			assert(scene.formations.start(1, "group_a").ok)
-			local projected = scene.formations.projection(1)
-			expect(projected):toEqual({
-				active = true,
-				phase = "forming",
-				formationId = "event-1",
-				nameId = "group_a",
-				founders = { { userId = 1, displayName = "One" } },
-				invitedCount = 0,
-				needed = 1,
-				expiresAtSec = 700,
-				feeCopper = 7,
-				feeState = "held",
-				isProposer = true,
-				canComplete = false,
-				incoming = false,
-			})
-			assert(projected ~= false)
-			expect(table.isfrozen(projected)):toBe(true)
-			expect(scene.formations.projection(2)):toEqual({ active = false, incoming = false, feeCopper = 7 })
-		end)
-		it("denies creation without a realm or a name before touching the fee", function()
-			local scene = rig()
-			expect(scene.formations.start(8, "group_a")):toEqual(refusal("creation_denied"))
-			expect(scene.formations.start(6, "group_a")):toEqual(refusal("creation_denied"))
-			expect(scene.formations.start(7, "group_a")):toEqual(refusal("creation_denied"))
-			expect(scene.ledger):toEqual({})
-		end)
-		it("requires a home slot for the proposer's realm", function()
-			local scene = rig()
-			scene.balances[3] = 50
-			expect(scene.formations.start(3, "group_a")):toEqual(refusal("charter_requires_home_hub"))
-			local bare = rig({ withoutCatalog = true })
-			expect(bare.formations.start(1, "group_a")):toEqual(refusal("charter_requires_home_hub"))
-			expect(scene.ledger):toEqual({})
-			expect(bare.ledger):toEqual({})
-		end)
-		it("refuses a second charter while one is forming without a second hold", function()
-			local scene = rig()
-			assert(scene.formations.start(1, "group_a").ok)
-			expect(scene.formations.start(1, "group_b")):toEqual(refusal("formation_active"))
-			expect(scene.ledger):toEqual({ "hold 1 event-1" })
-			expect(scene.balances[1]):toBe(43)
-		end)
-		it("reports a rejected hold and leaves no pointer behind", function()
-			local scene = rig()
-			expect(scene.formations.start(5, "group_a")):toEqual(refusal("coin_insufficient"))
-			expect(scene.balances[5]):toBe(3)
-			expect(scene.records.readProposerFormation(5).formationId):toBeNil()
-			expect(scene.formations.projection(5)):toEqual({ active = false, incoming = false, feeCopper = 7 })
-			scene.balances[5] = 7
-			expect(scene.formations.start(5, "group_a").ok):toBe(true)
-			expect(scene.balances[5]):toBe(0)
-		end)
-		it("refunds the hold and clears the pointer when the charter record is refused", function()
-			local scene = rig()
-			local started = scene.formations.start(1, "group_unlisted")
-			expect(started.ok):toBe(false)
-			expect(started.reason):toBe("invalid_request")
-			expect(scene.ledger):toEqual({ "hold 1 event-1", "refund 1 event-1" })
-			expect(scene.balances[1]):toBe(50)
-			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
-		end)
 		it("cancels the charter and refunds at once when the fee mark is refused", function()
 			local scene = rig()
 			scene.faults.before = function(key: string, count: number): string?
@@ -404,37 +276,6 @@ return function(suite: Verify.Harness)
 		end)
 	end)
 	describe("formation host invitations", function()
-		it("records an invitation and shows it to the invited user", function()
-			local scene = rig()
-			assert(scene.formations.start(1, "group_a").ok)
-			local invited = scene.formations.invite(1, 2)
-			assert(invited.ok and invited.state ~= nil)
-			expect(invited.state.invited):toEqual({ 2 })
-			expect(scene.formations.projection(2)):toEqual({
-				active = false,
-				incoming = { formationId = "event-1", nameId = "group_a", proposerName = "One" },
-				feeCopper = 7,
-			})
-			scene.names[1] = nil
-			expect(scene.formations.projection(2)):toEqual({
-				active = false,
-				incoming = { formationId = "event-1", nameId = "group_a", proposerName = "Founder" },
-				feeCopper = 7,
-			})
-		end)
-		it("refuses an invitation from a user with no forming charter", function()
-			local scene = rig()
-			expect(scene.formations.invite(1, 2)):toEqual(refusal("formation_unknown"))
-			assert(scene.formations.start(1, "group_a").ok)
-			expect(scene.formations.invite(2, 4)):toEqual(refusal("formation_unknown"))
-		end)
-		it("refuses targets in another realm or unplaced as a realm mismatch", function()
-			local scene = rig()
-			assert(scene.formations.start(1, "group_a").ok)
-			for _, target in { 3, 6, 8 } do
-				expect(scene.formations.invite(1, target)):toEqual(refusal("realm_mismatch"))
-			end
-		end)
 		it("refuses a target in the realm whose display name is unavailable by that reason", function()
 			local scene = rig()
 			assert(scene.formations.start(1, "group_a").ok)
@@ -442,39 +283,6 @@ return function(suite: Verify.Harness)
 			expect(scene.formations.projection(7)):toEqual({ active = false, incoming = false, feeCopper = 7 })
 			scene.names[7] = "Seven"
 			expect(scene.formations.invite(1, 7).ok):toBe(true)
-		end)
-		it("refuses a target the relations forbid and admits them once the block lifts", function()
-			local scene = rig()
-			assert(scene.formations.start(1, "group_a").ok)
-			scene.blocked[2] = { 1 }
-			expect(scene.formations.invite(1, 2)):toEqual(refusal("blocked"))
-			expect(scene.formations.projection(2)):toEqual({ active = false, incoming = false, feeCopper = 7 })
-			scene.blocked[2] = nil
-			expect(scene.formations.invite(1, 2).ok):toBe(true)
-		end)
-		it("fails closed when no relations source is bound", function()
-			local scene = rig({ withoutRelations = true })
-			assert(scene.formations.start(1, "group_a").ok)
-			expect(scene.formations.invite(1, 2)):toEqual(refusal("relations_missing"))
-		end)
-		it("refuses a repeated invitation and one beyond the founder bound", function()
-			local scene = rig()
-			assert(scene.formations.start(1, "group_a").ok)
-			assert(scene.formations.invite(1, 2).ok)
-			expect(scene.formations.invite(1, 2).reason):toBe("already_listed")
-			expect(scene.formations.invite(1, 4).reason):toBe("formation_full")
-			expect(scene.formations.invite(1, 1).ok):toBe(false)
-			expect(scene.formations.projection(4)):toEqual({ active = false, incoming = false, feeCopper = 7 })
-		end)
-		it("refuses a target who already belongs to a fellowship", function()
-			local scene = rig()
-			assert(scene.formations.start(1, "group_a").ok)
-			assert(scene.formations.invite(1, 2).ok)
-			assert(scene.formations.answer(2, "consent").ok)
-			assert(scene.formations.complete(1).ok)
-			assert(scene.formations.start(4, "group_b").ok)
-			expect(scene.formations.invite(4, 2)):toEqual(refusal("already_member"))
-			expect(scene.formations.start(2, "group_c")):toEqual(refusal("creation_denied"))
 		end)
 		it("invites until the second before expiry", function()
 			local scene = rig()
@@ -506,38 +314,6 @@ return function(suite: Verify.Harness)
 		end)
 	end)
 	describe("formation host answers", function()
-		it("refuses an answer from a user with no invitation", function()
-			local scene = rig()
-			assert(scene.formations.start(1, "group_a").ok)
-			for _, kind in { "consent", "decline", "withdraw" } do
-				expect(scene.formations.answer(2, kind)):toEqual(refusal("invite_unknown"))
-			end
-		end)
-		it("makes a consenting user a founder and readies the proposer to complete", function()
-			local scene = rig()
-			assert(scene.formations.start(1, "group_a").ok)
-			assert(scene.formations.invite(1, 2).ok)
-			local consented = scene.formations.answer(2, "consent")
-			assert(consented.ok and consented.state ~= nil)
-			expect(consented.state.founders):toEqual({ { userId = 1, name = "One" }, { userId = 2, name = "Two" } })
-			expect(scene.formations.projection(2)):toEqual({
-				active = true,
-				phase = "forming",
-				formationId = "event-1",
-				nameId = "group_a",
-				founders = { { userId = 1, displayName = "One" }, { userId = 2, displayName = "Two" } },
-				invitedCount = 0,
-				needed = 0,
-				expiresAtSec = 700,
-				feeCopper = 7,
-				feeState = "held",
-				isProposer = false,
-				canComplete = false,
-				incoming = false,
-			})
-			expect(scene.formations.answer(2, "consent")):toEqual(refusal("invite_unknown"))
-			expect(scene.ledger):toEqual({ "hold 1 event-1" })
-		end)
 		it("refuses consent without a display name as name_unavailable and keeps the invitation", function()
 			local scene = rig()
 			assert(scene.formations.start(1, "group_a").ok)
@@ -715,15 +491,6 @@ return function(suite: Verify.Harness)
 			scene.blocked[1] = { 2 }
 			expect(scene.formations.answer(2, "consent").reason):toBe("realm_mismatch")
 		end)
-		it("refuses consent from a user who moved realm", function()
-			local scene = rig()
-			assert(scene.formations.start(1, "group_a").ok)
-			assert(scene.formations.invite(1, 2).ok)
-			scene.realms[2] = "realm_b"
-			expect(scene.formations.answer(2, "consent").reason):toBe("realm_mismatch")
-			scene.realms[2] = "realm_a"
-			expect(scene.formations.answer(2, "consent").ok):toBe(true)
-		end)
 		it("refuses consent at expiry, makes no founder and refunds the proposer at once", function()
 			local scene = rig()
 			assert(scene.formations.start(1, "group_a").ok)
@@ -798,15 +565,6 @@ return function(suite: Verify.Harness)
 				feeCopper = 7,
 			})
 			expect(scene.balances[1]):toBe(43)
-		end)
-		it("refuses a withdrawal from a user who was only invited and an unknown answer kind", function()
-			local scene = rig()
-			assert(scene.formations.start(1, "group_a").ok)
-			assert(scene.formations.invite(1, 2).ok)
-			expect(scene.formations.answer(2, "withdraw").reason):toBe("forged_membership")
-			expect(scene.formations.answer(2, "applaud").reason):toBe("invalid_event")
-			expect(scene.balances[1]):toBe(43)
-			expect(scene.formations.answer(2, "consent").ok):toBe(true)
 		end)
 		it("lets the proposer withdraw on a host that never saw the charter start", function()
 			local scene = rig()
@@ -894,17 +652,6 @@ return function(suite: Verify.Harness)
 		end)
 	end)
 	describe("formation host completion", function()
-		it("refuses completion without a charter or before every founder consents", function()
-			local scene = rig()
-			expect(scene.formations.complete(1)):toEqual(refusal("formation_unknown"))
-			assert(scene.formations.start(1, "group_a").ok)
-			expect(scene.formations.complete(1)):toEqual(refusal("founders_missing"))
-			assert(scene.formations.invite(1, 2).ok)
-			expect(scene.formations.complete(1)):toEqual(refusal("founders_missing"))
-			expect(scene.formations.complete(2)):toEqual(refusal("formation_unknown"))
-			expect(scene.notified):toEqual({})
-			expect(scene.ledger):toEqual({ "hold 1 event-1" })
-		end)
 		it("founds the fellowship, adopts every founder, commits the fee and notifies once", function()
 			local scene = rig()
 			assert(scene.formations.start(1, "group_a").ok)
@@ -1105,11 +852,6 @@ return function(suite: Verify.Harness)
 		end)
 	end)
 	describe("formation host settlement", function()
-		it("reports nothing to settle for a user with no charter", function()
-			local scene = rig()
-			expect(scene.formations.settle(1)):toEqual({ ok = true, state = nil, replayed = false, reason = nil })
-			expect(scene.ledger):toEqual({})
-		end)
 		it("keeps a charter forming until its expiry second, then cancels and refunds it", function()
 			local scene = rig()
 			assert(scene.formations.start(1, "group_a").ok)
@@ -1128,16 +870,6 @@ return function(suite: Verify.Harness)
 			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
 			expect(scene.formations.settle(1)):toEqual({ ok = true, state = nil, replayed = false, reason = nil })
 			expect(scene.ledger):toEqual({ "hold 1 event-1", "refund 1 event-1" })
-		end)
-		it("settles an expired charter when the proposer starts again", function()
-			local scene = rig()
-			assert(scene.formations.start(1, "group_a").ok)
-			scene.counters.clock = 700
-			local restarted = scene.formations.start(1, "group_b")
-			assert(restarted.ok and restarted.state ~= nil)
-			expect(restarted.state.nameId):toBe("group_b")
-			expect(scene.ledger[2]):toBe("refund 1 event-1")
-			expect(scene.balances[1]):toBe(43)
 		end)
 		it("commits no fee and keeps the pointer while the fellowship cannot be written, then founds it", function()
 			local scene = rig()

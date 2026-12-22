@@ -37,12 +37,6 @@ local recent = channels.window({ 1, 2, 3, 4, 5 }, 4, 2, function(line: number): 
 end)
 assert(#recent == 3 and recent[1] == 2 and recent[3] == 4)
 
-local audiences = Chat.channels.audiences({
-	team = { audience = "party", sameRealm = true, selfDelivery = true },
-	lobby = { audience = "realm", sameRealm = true, selfDelivery = true },
-})
-assert(audiences.rule("team") ~= nil and audiences.rule("spectators") == nil)
-assert(table.concat(audiences.names(), ",") == "lobby,team")
 local history = { "one", "two", "three" }
 local removed = Chat.channels.trim(history, 2)
 assert(#history == 2 and history[1] == "two" and removed[1] == "one")

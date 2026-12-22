@@ -14,10 +14,8 @@ local GENERATED: { [string]: boolean } = { ["docs/api-signatures.md"] = true }
 local GATE = "tools/gate.luau"
 local LANGUAGES = { "luau", "sh", "console", "json", "text" }
 local UNRUN: { [string]: string } = {
-	["animator-track-host"] = "docs/api.md",
 	["consumer-manifest"] = "README.md",
 	["hit-pause-host"] = "docs/api.md",
-	["world-prompts-proximity-host"] = "docs/api.md",
 }
 
 local documents: { string } = {}

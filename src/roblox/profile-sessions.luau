@@ -39,60 +39,6 @@ export type Dependencies<C, P> = {
 
 local Sessions = {}
 
-local function scope(): Owner
-	local owned: { [number]: () -> () } = {}
-	local count, serial, closed = 0, 0, false
-
-	local function own(cancel: () -> ()): () -> ()
-		if closed then
-			cancel()
-			return function() end
-		end
-		serial += 1
-		local id = serial
-		owned[id] = cancel
-		count += 1
-		return function()
-			if owned[id] ~= nil then
-				owned[id] = nil
-				count -= 1
-				cancel()
-			end
-		end
-	end
-
-	local function dispose()
-		if closed then
-			return
-		end
-		closed = true
-		local pending = owned
-		owned = {}
-		count = 0
-		for _, cancel in pending do
-			cancel()
-		end
-	end
-
-	local function createChild(): Owner
-		local child = scope()
-		return table.freeze({
-			own = child.own,
-			createChild = child.createChild,
-			dispose = own(child.dispose),
-			size = child.size,
-		})
-	end
-
-	local function size(): number
-		return count
-	end
-
-	return table.freeze({ own = own, createChild = createChild, dispose = dispose, size = size })
-end
-
-Sessions.scope = scope
-
 function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 	local entries: { [string]: Entry<C, P> } = {}
 	local released: { [string]: C } = {}

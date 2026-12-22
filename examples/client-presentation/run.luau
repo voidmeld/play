@@ -1,6 +1,5 @@
 --!strict
 
-local Animator = require("../../src/roblox/animator")
 local Bindings = require("../../src/roblox/input-bindings")
 local Camera = require("../../src/roblox/camera")
 local Contexts = require("../../src/roblox/input-contexts")
@@ -154,69 +153,18 @@ local locomotion: Motion.LocomotionConfig = {
 	gaits = { { name = "idle", speed = 0 }, { name = "walk", speed = 0.5 }, { name = "run", speed = 10 } },
 	settle = 0.15,
 }
-local calls: { string } = {}
-local scrubbed: { string } = {}
-local animator = Animator.create({
-	host = {
-		load = function(clip: string): string?
-			table.insert(calls, "load " .. clip)
-			return clip
-		end,
-		play = function(track: string, _fade: number)
-			table.insert(calls, "play " .. track)
-		end,
-		stop = function(track: string, _fade: number)
-			table.insert(calls, "stop " .. track)
-		end,
-		setSpeed = function(_track: string, speed: number)
-			table.insert(scrubbed, `speed {speed}`)
-		end,
-		setTime = function(_track: string, seconds: number)
-			table.insert(scrubbed, `time {seconds}`)
-		end,
-		length = function(_track: string): number
-			return 1
-		end,
-		playing = function(_track: string): boolean
-			return true
-		end,
-		destroy = function(track: string)
-			table.insert(calls, "destroy " .. track)
-		end,
-		clock = os.clock,
-	},
-	gaits = { idle = "clip-idle", walk = "clip-walk", run = "clip-run" },
-	actions = { swing = "clip-swing" },
-})
 local settle = Motion.locomotion.new(locomotion)
 local shown: { string } = {}
 for frame, speed in { 0, 6, 6, 12, 6, 12, 12, 12, 12 } do
 	local gait = Motion.locomotion.step(locomotion, settle, speed, (frame - 1) * 0.05)
-	assert(animator.locomotion(gait))
 	table.insert(shown, gait)
 end
 assert(table.concat(shown, " ") == "idle idle idle walk walk walk walk run run")
-assert(
-	table.concat(calls, ", ")
-		== "load clip-idle, play clip-idle, load clip-walk, stop clip-idle, play clip-walk, load clip-run, stop clip-walk, play clip-run"
-)
-
 local swing: Motion.ActionTiming = { anticipation = 0.25, contact = 0.125, recovery = 0.5 }
-local swingMarks: Motion.ActionMarks = { contact = 0.5, recovery = 0.75, ending = 1 }
 local phases: { string } = {}
 for _, frame in { { 0 }, { 0.25 }, { 0.5 }, { 0.75 }, { 0.8125, 0.0625 }, { 1, 0.25 }, { 1.375, 0.625 } } do
 	local elapsed, confirmed = frame[1], frame[2]
-	local phase = Motion.action.phase(swing, elapsed, confirmed)
-	local at, speed = Motion.action.outcomePosition(swing, elapsed, swingMarks, confirmed)
-	animator.action("swing", phase, at, speed)
-	table.insert(phases, phase)
+	table.insert(phases, Motion.action.phase(swing, elapsed, confirmed))
 end
 assert(table.concat(phases, " ") == "anticipation hold hold hold contact recovery done")
-assert(
-	table.concat(scrubbed, ", ") == "speed 2, time 0, speed 0, time 0.5, speed 2, time 0.625, speed 0.5, time 0.8125"
-)
-assert(calls[#calls] == "stop clip-swing" and animator.locomotion("run"))
-
-animator.dispose()
-assert(animator.loaded() == 0 and not animator.locomotion("idle"))
-print("Client presentation: input contexts, bindings, camera fit, name plates, gait and held action animation passed")
+print("Client presentation: input contexts, bindings, camera fit, name plates, gait and held action passed")

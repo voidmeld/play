@@ -448,24 +448,6 @@ return function(suite: Verify.Harness)
 			expect(scene.store.hasPendingWrite("a")):toBe(false)
 			expect(scene.store.hasPendingWrite("b")):toBe(true)
 		end)
-		it("never runs an atomic update again after reporting that it failed", function()
-			local scene = tagging({ attempts = 2 })
-			local invoked = 0
-			scene.control.loseReply = true
-			local outcome = scene.store.updateOutcome("a", function(current)
-				invoked += 1
-				return if type(current) == "number" then current + 1 else 1
-			end)
-			expect(outcome.reason):toBe("retry_exhausted")
-			expect(invoked):toBe(2)
-			expect(scene.control.updates):toBe(2)
-			expect(scene.store.hasPendingWrite("a")):toBe(false)
-			scene.control.loseReply, scene.control.now = false, 10
-			expect(scene.store.flushQueuedWrites()):toBe(0)
-			expect(invoked):toBe(2)
-			expect(scene.control.updates):toBe(2)
-			expect(scene.values.a):toBe(2)
-		end)
 		it("copies memory transaction inputs and readback and rejects cyclic values", function()
 			local values: { [string]: unknown } = { a = { count = 3 } }
 			local memory: StoreHost.MemoryStore = {

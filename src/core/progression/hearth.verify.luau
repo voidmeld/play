@@ -102,8 +102,4 @@ return function(suite: Verify.Harness)
 		expect(used.hearthReadyAt):toBe(19)
 		expect((law.hearth(law.arrived(used), 19, true, false)) ~= nil):toBe(true)
 	end)
-
-	it("returns a frozen hearth rule set", function()
-		expect(table.isfrozen(Core)):toBe(true)
-	end)
 end

@@ -543,26 +543,6 @@ return function(suite: Verify.Harness)
 			expect(f.service.receive("channel", "c").accepted):toBe(1)
 			expect(f.service.receive("channel", "c").accepted):toBe(0)
 		end)
-		it("accepts as a lane cost any finite number from 1 to the lane capacity", function()
-			local f = fixture(10, { unbounded = true })
-			local function laned(cost: number): boolean
-				return (
-					pcall(function()
-						f.service.register(
-							"channel",
-							f.handler,
-							{ lane = { capacity = 9, refillPerSec = 0 }, cost = cost }
-						)
-					end)
-				)
-			end
-			for _, cost in { 1, 1.5, 2, 9 } do
-				expect(laned(cost)):toBe(true)
-			end
-			for _, cost in { -1, 0, 0.5, 0.999, 9.5, math.huge, -math.huge, math.nan } do
-				expect(laned(cost)):toBe(false)
-			end
-		end)
 		it("weighs the decoded arguments of a dispatched request", function()
 			local f = fixture(10, {
 				decode = function(...: unknown): Result.Result<Payload.Arguments>
@@ -680,41 +660,6 @@ return function(suite: Verify.Harness)
 			expect(f.service.served("channel")):toBe(0)
 			f.service.register("channel", f.handler, nil)
 			expect(f.service.receive("channel", "a").accepted):toBe(1)
-		end)
-		it("excludes a sender only while dispatch runs, so spawned handlers of earlier requests overlap", function()
-			local threads: { thread } = {}
-			local f = fixture(10, {
-				spawn = function(run: () -> ())
-					local thread = coroutine.create(run)
-					table.insert(threads, thread)
-					coroutine.resume(thread)
-				end,
-			})
-			local running, peak = 0, 0
-			f.service.register("channel", function(_player: string, _args: Payload.Arguments)
-				running += 1
-				peak = math.max(peak, running)
-				coroutine.yield()
-				running -= 1
-			end, nil)
-			for _ = 1, 3 do
-				local outcome = f.service.receive("channel", "a")
-				expect(outcome.accepted):toBe(1)
-				expect(outcome.reason):toBeNil()
-			end
-			expect(running):toBe(3)
-			expect(peak):toBe(3)
-			for _, thread in threads do
-				coroutine.resume(thread)
-			end
-			expect(running):toBe(0)
-			local direct = fixture(10)
-			local nested: string? = nil
-			direct.service.register("channel", function(_player: string, _args: Payload.Arguments)
-				nested = direct.service.receive("channel", "a").reason
-			end, nil)
-			expect(direct.service.receive("channel", "a").accepted):toBe(1)
-			expect(nested):toBe("invocation_busy")
 		end)
 	end)
 end

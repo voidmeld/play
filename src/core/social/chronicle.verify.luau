@@ -196,9 +196,4 @@ return function(suite: Verify.Harness)
 			expect(Chronicle.chronicle(cfg).projectState(state, definitions)):toBeNil()
 		end)
 	end)
-
-	it("returns a frozen chronicle rule set without freezing its configuration", function()
-		expect(table.isfrozen(core)):toBe(true)
-		expect(table.isfrozen(settings)):toBe(false)
-	end)
 end

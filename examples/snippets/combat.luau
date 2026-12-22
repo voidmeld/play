@@ -1,6 +1,7 @@
 --!strict
 
 local Combat = require("@play/src/core/combat")
+local Contact = require("@play/src/core/combat/contact")
 local Result = require("@play/src/kernel/result")
 local Value = require("@play/src/kernel/value")
 
@@ -13,8 +14,8 @@ local function copyPayload(raw: unknown): (Payload?, string?)
 	end
 	return { impact = impact }, nil
 end
-local attacker: Combat.ContactIdentity = { id = "actor-a", characterId = "body-a", epoch = 1 }
-local defender: Combat.ContactIdentity = { id = "actor-b", characterId = "body-b", epoch = 1 }
+local attacker: Contact.Identity = { id = "actor-a", characterId = "body-a", epoch = 1 }
+local defender: Contact.Identity = { id = "actor-b", characterId = "body-b", epoch = 1 }
 local plan = {
 	source = attacker,
 	target = defender,
@@ -70,9 +71,8 @@ assert(taken.outcome == "block" and taken.damage == 20)
 
 assert(math.abs(miss - 0.072) < 1e-9 and plan.payload.impact == 20 and table.isfrozen(swing.plan))
 assert(contact.resolve(landed.next, observed(3)).reason == "contact_not_reserved")
-local recovering: Combat.ContactTransition<Payload> =
-	contact.advance(landed.next, { tick = 12, dt = 0.1, source = source })
-local status: Combat.ContactStatus = recovering.status
+local recovering: Contact.Transition<Payload> = contact.advance(landed.next, { tick = 12, dt = 0.1, source = source })
+local status: Contact.Status = recovering.status
 assert(status == "waiting")
 assert(contact.advance(recovering.next, { tick = 13, dt = 0.2, source = source }).status == "complete")
 local far = contact.resolve(windup.next, observed(5))
@@ -81,13 +81,13 @@ local disarmed = { identity = attacker, alive = true, blocked = false, equipment
 local dropped = contact.advance(swing, { tick = 11, dt = 0.25, source = disarmed })
 assert(dropped.status == "cancelled" and dropped.reason == "source_invalidated")
 assert(Result.reason(contact.admit({ source = attacker })) == "plan_invalid")
-local function reach(state: Combat.ContactState<Payload>): number
-	local planned: Combat.ContactPlan<Payload> = state.plan
+local function reach(state: Contact.State<Payload>): number
+	local planned: Contact.Plan<Payload> = state.plan
 	return planned.rangeStuds
 end
 assert(reach(swing) == 4)
-local terse: Combat.ContactConfig<Payload> = { copyPayload = copyPayload, epsilon = 1e-6, idLimit = 4 }
-local strict: Combat.ContactAPI<Payload> = Combat.contact.configure<<Payload>>(terse)
+local terse: Contact.Config<Payload> = { copyPayload = copyPayload, epsilon = 1e-6, idLimit = 4 }
+local strict: Contact.API<Payload> = Combat.contact.configure<<Payload>>(terse)
 assert(Result.reason(strict.admit(plan)) == "plan_invalid")
 rolls["miss:swing-2"] = 0.01
 local whiff =

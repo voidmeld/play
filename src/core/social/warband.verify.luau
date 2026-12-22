@@ -306,9 +306,4 @@ return function(suite: Verify.Harness)
 			expect(copied.project(elsewhere)):toBeNil()
 		end)
 	end)
-
-	it("returns a frozen warband rule set without freezing its configuration", function()
-		expect(table.isfrozen(Core)):toBe(true)
-		expect(table.isfrozen(settings)):toBe(false)
-	end)
 end

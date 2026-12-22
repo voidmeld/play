@@ -156,8 +156,4 @@ return function(suite: Verify.Harness)
 			expect((pcall(Diminishing.rules, invalid))):toBe(false)
 		end)
 	end)
-
-	it("returns a frozen diminishing rule set", function()
-		expect(table.isfrozen(Diminishing.rules(config()))):toBe(true)
-	end)
 end

@@ -917,40 +917,10 @@ export type Rule = {
 }
 ```
 
-### `core.chat.channels.Audiences`
-
-```luau
-export type Audiences = {
-	read names: () -> { string },
-	read rule: (name: unknown) -> Rule?,
-	read allows: (name: unknown, speaker: Member, listener: Member, reachable: boolean, pair: { number }?) -> boolean,
-}
-```
-
 ### `core.chat.channels.allows`
 
 ```luau
 function Channels.allows(rule: Rule, speaker: Member, listener: Member, reachable: boolean, pair: { number }?): boolean
-```
-
-### `core.chat.channels.audiences`
-
-```luau
-function Channels.audiences(rules: { [string]: Rule }): Audiences
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-names = function names(): { string }
-rule = function find(name: unknown): Rule?
-allows = function allows(
-		name: unknown,
-		speaker: Member,
-		listener: Member,
-		reachable: boolean,
-		pair: { number }?
-	): boolean
 ```
 
 ### `core.chat.channels.consume`
@@ -992,7 +962,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.chat.ChannelsMember` = `core.chat.channels.Member`
 - `core.chat.ChannelsAudience` = `core.chat.channels.Audience`
 - `core.chat.ChannelsRule` = `core.chat.channels.Rule`
-- `core.chat.ChannelsAudiences` = `core.chat.channels.Audiences`
 - `core.chat.ChannelsBucket` = `core.chat.channels.Bucket`
 - `core.chat.ChannelsBudget` = `core.chat.channels.Budget`
 
@@ -1267,13 +1236,6 @@ flatMiss = function flatMiss(key: string): boolean
 
 Types declared in another module, as `alias` = `declaration`:
 
-- `core.combat.ContactIdentity` = `core.combat.contact.Identity`
-- `core.combat.ContactPlan` = `core.combat.contact.Plan<P>`
-- `core.combat.ContactState` = `core.combat.contact.State<P>`
-- `core.combat.ContactStatus` = `core.combat.contact.Status`
-- `core.combat.ContactTransition` = `core.combat.contact.Transition<P>`
-- `core.combat.ContactConfig` = `core.combat.contact.Config<P>`
-- `core.combat.ContactAPI` = `core.combat.contact.API<P>`
 - `core.combat.HitsStream` = `core.combat.hits.Stream`
 - `core.combat.HitsRoll` = `core.combat.hits.Roll`
 - `core.combat.HitsMiss` = `core.combat.hits.Miss`
@@ -4806,7 +4768,7 @@ export type Drop = {
 ### `core.loot.roll.Config`
 
 ```luau
-export type Config = { receiptPrefix: string, read receiptSeparator: string? }
+export type Config = { receiptPrefix: string }
 ```
 
 ### `core.loot.roll.roll`
@@ -6918,18 +6880,6 @@ export type Phase = "anticipation" | "hold" | "contact" | "recovery" | "done"
 export type Marks = { contact: number, recovery: number?, ending: number }
 ```
 
-### `core.motion.action.outcomePosition`
-
-```luau
-function outcomePosition(
-	timing: Timing,
-	elapsed: number,
-	marks: Marks,
-	confirmed: number?,
-	refused: boolean?
-): (number, number)
-```
-
 ### `core.motion.action.phase`
 
 ```luau
@@ -6996,12 +6946,6 @@ export type Config = { gaits: { Gait }, settle: number }
 
 ```luau
 export type Settle = { state: string?, since: number, last: number?, tally: { [string]: number } }
-```
-
-### `core.motion.locomotion.advance`
-
-```luau
-function advance(config: Config, state: Settle, candidate: string, now: number): (Settle, string)
 ```
 
 ### `core.motion.locomotion.classify`
@@ -8165,18 +8109,6 @@ export type Config = {
 }
 ```
 
-### `core.professions.harvest.checkNode`
-
-```luau
-function System.checkNode(nodeKind: NodeKind)
-```
-
-### `core.professions.harvest.checkSkin`
-
-```luau
-function System.checkSkin(skinRow: SkinRow)
-```
-
 ### `core.professions.harvest.create`
 
 ```luau
@@ -8458,8 +8390,6 @@ export type Session = {
 	startX: number,
 	startZ: number,
 	startHealth: number,
-	verdict: ("interrupt" | "complete")?,
-	reason: string?,
 }
 ```
 
@@ -8488,7 +8418,6 @@ Returned operations and values (declarations; unannotated results are inferred):
 ```luau
 begin = function Session.begin(kind: Kind, key: string, durationSec: number, sample: Sample): (Session?, string?)
 check = function Session.check(session: Session, sample: Sample): (string, string?)
-advance = function Session.advance(session: Session, sample: Sample): (Session, string, string?)
 ```
 
 ## `core.professions.skills`
@@ -10793,7 +10722,7 @@ export type API = {
 	read decode: (unknown) -> (Record?, string?),
 	read copyQuests: (unknown) -> ({ [string]: QuestProgress }?, string?),
 	read copySemanticEventIds: (unknown) -> ({ [string]: boolean }?, string?),
-	read storageQuests: (unknown, { [string]: boolean }?) -> ({ [string]: QuestProgress }?, string?),
+	read storageQuests: (unknown) -> ({ [string]: QuestProgress }?, string?),
 	read fromStorageQuests: (
 		unknown,
 		unknown,
@@ -10825,10 +10754,7 @@ create = function create(
 decode = function decode(raw: unknown): (Record?, string?)
 copyQuests = function copyQuests(raw: unknown): ({ [string]: QuestProgress }?, string?)
 copySemanticEventIds = function copySemanticEventIds(raw: unknown): ({ [string]: boolean }?, string?)
-storageQuests = function storageQuests(
-		recordRaw: unknown,
-		knownQuestIds: { [string]: boolean }?
-	): ({ [string]: QuestProgress }?, string?)
+storageQuests = function storageQuests(recordRaw: unknown): ({ [string]: QuestProgress }?, string?)
 fromStorageQuests = function fromStorageQuests(
 		zoneId: unknown,
 		characterId: unknown,
@@ -14545,75 +14471,6 @@ function Value.record(value: unknown, fields: { [string]: boolean }, required: b
 function Value.whole(value: unknown, low: number, high: number): number?
 ```
 
-## `roblox.animator`
-
-[Source](../src/roblox/animator.luau)
-
-### `roblox.animator.Phase`
-
-```luau
-export type Phase = "anticipation" | "hold" | "contact" | "recovery" | "done"
-```
-
-### `roblox.animator.Host`
-
-```luau
-export type Host<C, T> = {
-	load: (C) -> T?,
-	play: (T, number) -> (),
-	stop: (T, number) -> (),
-	setSpeed: (T, number) -> (),
-	setTime: (T, number) -> (),
-	length: (T) -> number,
-	playing: (T) -> boolean,
-	destroy: (T) -> (),
-	clock: () -> number,
-}
-```
-
-### `roblox.animator.Config`
-
-```luau
-export type Config<C, T> = {
-	host: Host<C, T>,
-	gaits: { [string]: C },
-	actions: { [string]: C },
-	fade: number?,
-	actionFade: number?,
-	retrySeconds: number?,
-	loadAttempts: number?,
-	report: ((reason: string, name: string) -> ())?,
-}
-```
-
-### `roblox.animator.Animator`
-
-```luau
-export type Animator = {
-	read locomotion: (gait: string) -> boolean,
-	read action: (actionId: string, phase: Phase, position: number, speed: number?) -> boolean,
-	read stopAll: () -> (),
-	read dispose: () -> (),
-	read loaded: () -> number,
-}
-```
-
-### `roblox.animator.create`
-
-```luau
-function Animator.create<C, T>(config: Config<C, T>): Animator
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-locomotion = function locomotion(name: string): boolean
-action = function action(id: string, phase: Phase, position: number, speed: number?): boolean
-stopAll = function stopAll()
-dispose = function dispose()
-loaded = function loaded(): number
-```
-
 ## `roblox.bank`
 
 [Source](../src/roblox/bank.luau)
@@ -17233,109 +17090,6 @@ hub = function MailService.hub(depsValue: HubDependencies<P, Surface>): (Hub?, s
 inbox = function MailService.inbox(deps: InboxDependencies): (Inbox?, string?)
 ```
 
-## `roblox.map`
-
-[Source](../src/roblox/map.luau)
-
-### `roblox.map.ScreenPoint`
-
-```luau
-export type ScreenPoint = { read x: number, read y: number }
-```
-
-### `roblox.map.MarkerRow`
-
-```luau
-export type MarkerRow = { read zoneId: string, read poiId: string, read x: number, read y: number }
-```
-
-### `roblox.map.WaypointView`
-
-```luau
-export type WaypointView = { read x: number, read y: number, read edgeClamped: boolean }
-```
-
-### `roblox.map.Host`
-
-```luau
-export type Host<H> = {
-	mountMarker: (MarkerRow) -> H?,
-	moveMarker: (H, MarkerRow) -> (),
-	unmountMarker: (H) -> (),
-	setPan: (ScreenPoint) -> (),
-	setPlayer: (ScreenPoint) -> (),
-	setWaypoint: (WaypointView?) -> (),
-	setVisible: (boolean) -> (),
-}
-```
-
-### `roblox.map.Sample`
-
-```luau
-export type Sample<K> = {
-	preferredInput: Renderer.PreferredInput,
-	explicitEnabled: boolean?,
-	sample: Updates.Sample,
-	zoneId: string,
-	markerRows: { Exploration.Record<K> },
-	exploredMap: Exploration.ExploredState,
-	imageScale: number,
-	trackedWaypoint: Viewport.TrackedWaypoint?,
-}
-```
-
-### `roblox.map.Config`
-
-```luau
-export type Config<H> = {
-	compose: (unknown) -> Renderer.Result?,
-	host: Host<H>,
-}
-```
-
-### `roblox.map.WorldPoint`
-
-```luau
-export type WorldPoint = { x: number, z: number }
-```
-
-### `roblox.map.Waypoint`
-
-```luau
-export type Waypoint = { read zoneId: string, read position: { read x: number, read z: number } }
-```
-
-### `roblox.map.create`
-
-```luau
-function Map.create<H>(config: Config<H>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-sample = function sample<K>(input: Sample<K>): (boolean, string?)
-mounted = function count(): number
-updateState = function(): Updates.State
-dispose = function dispose()
-```
-
-### `roblox.map.waypoint`
-
-```luau
-function Map.waypoint(config: { radius: number, normalize: (string, WorldPoint) -> Viewport.NormalizedPoint? })
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-set = function set(zoneId: string, position: WorldPoint): (boolean, string?)
-clear = function clear(): boolean
-get = function get(): Waypoint?
-tracked = function tracked(zoneId: string): Viewport.TrackedWaypoint?
-arrived = function arrived(zoneId: string, position: WorldPoint): boolean
-```
-
 ## `roblox.market-profile-wallet`
 
 [Source](../src/roblox/market-profile-wallet.luau)
@@ -19331,21 +19085,6 @@ ownedTaskCount = function ownedTaskCount(context: C): number
 dispose = function dispose()
 ```
 
-### `roblox.profile-sessions.scope`
-
-```luau
-function scope(): Owner
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-own = function own(cancel: () -> ()): () -> ()
-createChild = function createChild(): Owner
-dispose = function dispose()
-size = function size(): number
-```
-
 ## `roblox.profile-transaction`
 
 [Source](../src/roblox/profile-transaction.luau)
@@ -20928,7 +20667,6 @@ export type Config = {
 	read live: ({ PhraseNoteCore.Note }, number) -> { PhraseNoteCore.Note },
 	read presetLabel: string,
 	read sendIntervalSec: number,
-	read attemptIntervalSec: number?,
 }
 ```
 
@@ -22688,117 +22426,6 @@ function Travel.entrance<Frame, Point, Floor>(host: EntranceHost<Frame, Point, F
 
 ```luau
 function Travel.place<Frame, Floor>(host: PlacementHost<Frame, Floor>): Frame?
-```
-
-## `roblox.world-prompts`
-
-[Source](../src/roblox/world-prompts.luau)
-
-### `roblox.world-prompts.Point`
-
-```luau
-export type Point = { x: number, y: number, z: number }
-```
-
-### `roblox.world-prompts.Position`
-
-```luau
-export type Position = () -> Point?
-```
-
-### `roblox.world-prompts.Reach`
-
-```luau
-export type Reach = { read position: Position, read range: number }
-```
-
-### `roblox.world-prompts.Actor`
-
-```luau
-export type Actor = { position: Point, look: Point }
-```
-
-### `roblox.world-prompts.Prompt`
-
-```luau
-export type Prompt = {
-	id: string,
-	position: Position,
-	range: number,
-	label: string,
-	onTrigger: (string) -> (),
-	facing: number?,
-	priority: number?,
-	enabled: (() -> boolean)?,
-	holdSeconds: number?,
-}
-```
-
-### `roblox.world-prompts.View`
-
-```luau
-export type View = { read id: string, read label: string, read action: string, read holdSeconds: number? }
-```
-
-### `roblox.world-prompts.HoldPhase`
-
-```luau
-export type HoldPhase = "started" | "completed" | "cancelled"
-```
-
-### `roblox.world-prompts.Host`
-
-```luau
-export type Host = {
-	actor: () -> Actor?,
-	clock: () -> number,
-	show: (string, View) -> (),
-	hide: (string) -> (),
-	bind: (string, (boolean) -> ()) -> () -> (),
-	hold: ((string, HoldPhase) -> ())?,
-}
-```
-
-### `roblox.world-prompts.Config`
-
-```luau
-export type Config = { action: string, margin: number, host: Host }
-```
-
-### `roblox.world-prompts.Outcome`
-
-```luau
-export type Outcome = "triggered" | "holding"
-```
-
-### `roblox.world-prompts.create`
-
-```luau
-function Prompts.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-register = function register(prompt: Prompt): () -> ()
-update = function update(): string?
-trigger = function trigger(): (Outcome?, string?)
-release = function release()
-winner = function(): string?
-holding = function(): string?
-dispose = function dispose()
-```
-
-### `roblox.world-prompts.facing`
-
-```luau
-function Prompts.facing(actor: Actor, target: Point, maxAngle: number): boolean
-```
-
-### `roblox.world-prompts.reach`
-
-```luau
-function Prompts.reach(actor: Point, prompt: Reach, tolerance: number): boolean
 ```
 
 

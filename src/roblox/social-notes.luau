@@ -25,7 +25,6 @@ export type Dependencies = {
 }
 type NoteResponse = Response
 type NoteRecipientView = Recipient
-type NoteRow = { read id: string, read fromName: string, read text: string, read read: boolean }
 export type FellowshipView = { read members: { { read userId: number, read displayName: string } } }
 export type Service = {
 	read recipients: (number) -> { Recipient },
@@ -37,14 +36,13 @@ export type Service = {
 	read forget: (number) -> (),
 }
 
+type NoteRow = { read id: string, read fromName: string, read text: string, read read: boolean }
 export type Config = {
 	read phrases: (unknown) -> { PhraseNoteCore.Phrase }?,
 	read live: ({ PhraseNoteCore.Note }, number) -> { PhraseNoteCore.Note },
 	read presetLabel: string,
 	read sendIntervalSec: number,
-	read attemptIntervalSec: number?,
 }
-type Attempt = { at: number, running: boolean, delivered: boolean }
 export type API = {
 	read create: (
 		Dependencies,
@@ -57,13 +55,6 @@ local function configure(config: Config): API
 	config = table.freeze(table.clone(config))
 	assert(config.sendIntervalSec >= 0 and config.sendIntervalSec < math.huge, "invalid note interval")
 	local NOTE_SEND_INTERVAL_SEC = config.sendIntervalSec
-	local NOTE_ATTEMPT_INTERVAL_SEC = if config.attemptIntervalSec == nil
-		then NOTE_SEND_INTERVAL_SEC
-		else config.attemptIntervalSec
-	assert(
-		NOTE_ATTEMPT_INTERVAL_SEC >= 0 and NOTE_ATTEMPT_INTERVAL_SEC <= NOTE_SEND_INTERVAL_SEC,
-		"invalid note attempt interval"
-	)
 
 	local function create(
 		deps: Dependencies,
@@ -71,10 +62,10 @@ local function configure(config: Config): API
 		candidateProjection: (number) -> { Candidate },
 		memberNameFor: (number) -> string?
 	): Service
-		local lastAttemptByUser: { [number]: Attempt } = {}
-		local inboxCache: { [number]: { PhraseNoteCore.Note } } = {}
+		local lastNoteSentAtByUser: { [number]: number } = {}
 		local noNotes: { NoteRow } = {}
 		table.freeze(noNotes)
+		local inboxCache: { [number]: { PhraseNoteCore.Note } } = {}
 		local function phraseCatalog(): { PhraseNoteCore.Phrase }
 			if deps.phraseCatalog == nil then
 				return {}
@@ -130,14 +121,24 @@ local function configure(config: Config): API
 			return { ok = outcome.ok, reason = outcome.reason }
 		end
 
-		local function noteDeliver(
-			inbox: Records.Inbox,
-			attempt: Attempt,
+		local function noteSend(
 			actorUserId: number,
 			targetUserId: number,
-			phraseId: string,
-			text: string
-		): NoteResponse
+			phraseId: string
+		): { ok: boolean, reason: string? }
+			if deps.phraseNotes == nil then
+				return { ok = false, reason = "notes_unavailable" }
+			end
+			local text = phraseText(phraseId)
+			if text == nil then
+				return { ok = false, reason = "phrase_unknown" }
+			end
+			local nowSec = deps.clock()
+			local last = lastNoteSentAtByUser[actorUserId]
+			if last ~= nil and nowSec - last < NOTE_SEND_INTERVAL_SEC then
+				return { ok = false, reason = "note_cooldown" }
+			end
+			lastNoteSentAtByUser[actorUserId] = nowSec
 			local known = false
 			for _, recipient in noteRecipients(actorUserId) do
 				if recipient.userId == targetUserId then
@@ -165,9 +166,8 @@ local function configure(config: Config): API
 			if filterRefusal ~= nil then
 				return { ok = false, reason = filterRefusal }
 			end
-			local delivered = inbox.deliver(actorUserId, senderName, targetUserId, phraseId)
+			local delivered = deps.phraseNotes.deliver(actorUserId, senderName, targetUserId, phraseId)
 			if delivered.ok then
-				attempt.delivered = true
 				if inboxCache[targetUserId] ~= nil then
 					noteInboxRefresh(targetUserId)
 				end
@@ -176,35 +176,6 @@ local function configure(config: Config): API
 				end
 			end
 			return { ok = delivered.ok, reason = delivered.reason }
-		end
-
-		local function noteSend(actorUserId: number, targetUserId: number, phraseId: string): NoteResponse
-			local inbox = deps.phraseNotes
-			if inbox == nil then
-				return { ok = false, reason = "notes_unavailable" }
-			end
-			local text = phraseText(phraseId)
-			if text == nil then
-				return { ok = false, reason = "phrase_unknown" }
-			end
-			local nowSec = deps.clock()
-			local last = lastAttemptByUser[actorUserId]
-			if last ~= nil then
-				local interval = if last.running or last.delivered
-					then NOTE_SEND_INTERVAL_SEC
-					else NOTE_ATTEMPT_INTERVAL_SEC
-				if nowSec - last.at < interval then
-					return { ok = false, reason = "note_cooldown" }
-				end
-			end
-			local attempt: Attempt = { at = nowSec, running = true, delivered = false }
-			lastAttemptByUser[actorUserId] = attempt
-			local ran, response = pcall(noteDeliver, inbox, attempt, actorUserId, targetUserId, phraseId, text)
-			attempt.running = false
-			if not ran then
-				error(response, 0)
-			end
-			return response
 		end
 
 		local function noteMarkRead(userId: number, noteId: string): { ok: boolean, reason: string? }
@@ -286,7 +257,7 @@ local function configure(config: Config): API
 				end
 			end,
 			forget = function(userId: number)
-				lastAttemptByUser[userId] = nil
+				lastNoteSentAtByUser[userId] = nil
 				inboxCache[userId] = nil
 			end,
 		})

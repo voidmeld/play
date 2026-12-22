@@ -90,9 +90,9 @@ return function(suite: Verify.Harness)
 			expect(core.key("a", "bc") == core.key("ab", "c")):toBe(false)
 		end)
 		it("refuses to store a journal it would refuse to load", function()
-			local function stored(quests: unknown, known: { [string]: boolean }?): string?
+			local function stored(quests: unknown): string?
 				local record = assert(core.create("zone", "character", quests))
-				local saved, reason = core.storageQuests(record, known)
+				local saved, reason = core.storageQuests(record)
 				expect(saved):toBeNil()
 				return reason
 			end
@@ -107,16 +107,13 @@ return function(suite: Verify.Harness)
 				"reserved_quest_id:receipt[event_a"
 			)
 			expect(stored({ ["receipt[x"] = { status = "Done", step = 0 } })):toBe("reserved_quest_id:receipt[x")
-			expect(stored({ q = { status = "Done", step = 0 } }, {})):toBe("unknown_quest_id:q")
-			expect(stored({ q = { status = "Done", step = 0 } }, { other = true })):toBe("unknown_quest_id:q")
-			expect(stored({ q = { status = "Done", step = 0 } }, { q = false })):toBe("unknown_quest_id:q")
 
 			local kept = assert(core.create("zone", "character", {
 				done = { status = "Done", step = 4 },
 				fresh = { status = "Active", step = 0 },
 				["receipt["] = { status = "Active", step = 1, counts = { objective = 0 } },
 			}))
-			local saved = assert(core.storageQuests(kept, { done = true, fresh = true, ["receipt["] = true }))
+			local saved = assert(core.storageQuests(kept))
 			local restored = assert(core.fromStorageQuests("zone", "character", saved))
 			expect(restored.quests):toEqual(kept.quests)
 			expect(restored.semanticEventIds):toEqual({})
@@ -194,36 +191,6 @@ return function(suite: Verify.Harness)
 			)
 			expect(asked):toEqual({})
 		end)
-		it(
-			"refuses a stored row under the event prefix that is not a receipt without asking the repair hook",
-			function()
-				local asked: { string } = {}
-				local function repair(questId: string, _progress: Journal.QuestProgress): { [string]: number }?
-					table.insert(asked, questId)
-					return { objective = 1 }
-				end
-				local rows: { unknown } = {
-					{ status = "Active", step = 2, counts = { objective = 1 } },
-					{ status = "Active", step = 2 },
-					{ status = "Active", step = 0 },
-					{ status = "Done", step = 1 },
-					{ status = "Done", step = 0, counts = {} },
-					true,
-				}
-				for _, row in rows do
-					local stored = { ["receipt[event_a"] = row, q = { status = "Done", step = 0 } }
-					local record, reason = core.fromStorageQuests("zone", "character", stored, nil, repair)
-					expect(record):toBeNil()
-					expect(reason):toBe("invalid_stored_semantic_event")
-				end
-				expect(asked):toEqual({})
-				local receipt = { ["receipt[event_a"] = { status = "Done", step = 0 } }
-				local read = assert(core.fromStorageQuests("zone", "character", receipt, nil, repair))
-				expect(read.quests):toEqual({})
-				expect(read.semanticEventIds):toEqual({ event_a = true })
-				expect(asked):toEqual({})
-			end
-		)
 		it("keeps the refusal when the caller supplies no usable counts", function()
 			local stored = { b = { status = "Active", step = 2 }, a = { status = "Active", step = 1 } }
 			local function refusal(repair: ((string, Journal.QuestProgress) -> { [string]: number }?)?): string?

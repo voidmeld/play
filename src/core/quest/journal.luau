@@ -38,7 +38,7 @@ export type API = {
 	read decode: (unknown) -> (Record?, string?),
 	read copyQuests: (unknown) -> ({ [string]: QuestProgress }?, string?),
 	read copySemanticEventIds: (unknown) -> ({ [string]: boolean }?, string?),
-	read storageQuests: (unknown, { [string]: boolean }?) -> ({ [string]: QuestProgress }?, string?),
+	read storageQuests: (unknown) -> ({ [string]: QuestProgress }?, string?),
 	read fromStorageQuests: (
 		unknown,
 		unknown,
@@ -290,15 +290,12 @@ local function journal(config: Config): API
 		return nil
 	end
 
-	local function storageQuests(
-		recordRaw: unknown,
-		knownQuestIds: { [string]: boolean }?
-	): ({ [string]: QuestProgress }?, string?)
+	local function storageQuests(recordRaw: unknown): ({ [string]: QuestProgress }?, string?)
 		local record, reason = decode(recordRaw)
 		if record == nil then
 			return nil, reason
 		end
-		local refusal = admit(record.quests, knownQuestIds, nil)
+		local refusal = admit(record.quests, nil, nil)
 		if refusal ~= nil then
 			return nil, refusal
 		end

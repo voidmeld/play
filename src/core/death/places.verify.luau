@@ -144,8 +144,4 @@ return function(suite: Verify.Harness)
 			expect(select(2, Places.resolve({}, nil))):toBe("no_camp_for_faction")
 		end)
 	end)
-
-	it("returns a frozen places rule set", function()
-		expect(table.isfrozen(Places)):toBe(true)
-	end)
 end

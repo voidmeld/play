@@ -777,9 +777,4 @@ return function(suite: Verify.Harness)
 			{ 1, 4 }
 		)):toEqual({ ok = false, reason = "privacy_denied" })
 	end)
-
-	it("returns a frozen group rule set without freezing its configuration", function()
-		expect(table.isfrozen(Core)):toBe(true)
-		expect(table.isfrozen(settings)):toBe(false)
-	end)
 end

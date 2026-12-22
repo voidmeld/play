@@ -100,24 +100,3 @@ host.now = 107
 assert(notes.send(2, 1, "greeting").ok and notes.send(2, 1, "greeting").reason == "note_cooldown")
 notes.forget(2)
 assert(not notes.projection(2).loaded)
-
-local function decoded(_catalog: unknown): { Notes.Phrase }?
-	return catalog
-end
-local function kept(stored: { Notes.Note }, _now: number): { Notes.Note }
-	return stored
-end
-local lenient = SocialNotes.configure({
-	phrases = decoded,
-	live = kept,
-	presetLabel = "Set phrases",
-	sendIntervalSec = 3,
-	attemptIntervalSec = 1,
-}).create(deps, fellowshipOf, nearby, nameFor)
-host.now = 200
-assert(lenient.send(1, 1, "greeting").reason == "recipient_unknown")
-assert(lenient.send(1, 2, "greeting").reason == "note_cooldown")
-host.now = 201
-assert(lenient.send(1, 2, "greeting").ok)
-host.now = 203
-assert(lenient.send(1, 2, "greeting").reason == "note_cooldown")

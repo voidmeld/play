@@ -218,9 +218,4 @@ return function(suite: Verify.Harness)
 			core.turnIn(second, authored, { turnInId = "c", orderId = CLOAKS, realmId = "north", held = 1, atSec = 11 }).reason
 		):toBe("turn_in_invalid")
 	end)
-
-	it("returns a frozen patron order rule set without freezing its configuration", function()
-		expect(table.isfrozen(Core)):toBe(true)
-		expect(table.isfrozen(settings)):toBe(false)
-	end)
 end

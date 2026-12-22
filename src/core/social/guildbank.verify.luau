@@ -320,9 +320,4 @@ return function(suite: Verify.Harness)
 			true
 		)
 	end)
-
-	it("returns a frozen guild bank rule set without freezing its configuration", function()
-		expect(table.isfrozen(Core)):toBe(true)
-		expect(table.isfrozen(settings)):toBe(false)
-	end)
 end

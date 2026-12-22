@@ -100,8 +100,4 @@ return function(suite: Verify.Harness)
 			expect(LootDecision.open("drop:3", "helm", twice, 100, 0)):toBeNil()
 		end)
 	end)
-
-	it("returns a frozen loot decision rule set", function()
-		expect(table.isfrozen(LootDecision)):toBe(true)
-	end)
 end

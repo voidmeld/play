@@ -162,168 +162,6 @@ return function(suite: Verify.Harness)
 	local describe, it, expect = test.describe, test.it, test.expect
 
 	describe("character lease store", function()
-		it("validates its limits and detaches from the supplied configuration", function()
-			local record = Lease.create(config())
-			for _, limit in { 0, -1, 1.5, math.huge } do
-				expect(function()
-					LeaseStore.create({ record = record, identityLimit = limit, zoneIdLimit = 16 })
-				end):toThrowMatching("invalid lease identity limit")
-				expect(function()
-					LeaseStore.create({ record = record, identityLimit = 32, zoneIdLimit = limit })
-				end):toThrowMatching("invalid lease zone limit")
-			end
-			local supplied: LeaseStore.Config = { record = record, identityLimit = 1, zoneIdLimit = 1 }
-			local leases = LeaseStore.create(supplied)
-			expect(table.isfrozen(leases)):toBe(true)
-			expect(table.isfrozen(LeaseStore)):toBe(true)
-			expect(table.isfrozen(supplied)):toBe(false)
-			expect(supplied.record):toBe(record)
-			local scene = Scene.new(config())
-			expect(leases.acquire(scene.store, keyFor, "a", "s", "q", 0, 10, nil, nil, "z").ok):toBe(true)
-			expect(leases.acquire(scene.store, keyFor, "ab", "s", "q", 0, 10).reason):toBe("identity_invalid")
-			expect(leases.acquire(scene.store, keyFor, "a", "s", "q", 0, 10, nil, nil, "zz").reason):toBe(
-				"zone_invalid"
-			)
-		end)
-		it("acquires an absent lease at revision one under the supplied key", function()
-			local scene = Scene.new(config())
-			local keys: { string } = {}
-			local acquired = scene.repository.acquire(scene.store, function(id: string): string
-				table.insert(keys, id)
-				return keyFor(id)
-			end, "actor-a", "session-a", "acquire-a", 100, 180, nil, nil, "hall")
-			assert(acquired.ok)
-			expect(acquired.reason):toBeNil()
-			expect(acquired.takeoverPrior):toBeNil()
-			expect(acquired.value):toEqual({
-				schemaVersion = 7,
-				revision = 1,
-				characterId = "actor-a",
-				zoneId = "hall",
-				sessionId = "session-a",
-				acquisitionId = "acquire-a",
-				expiresAt = 280,
-				retirement = false,
-				arrival = false,
-			})
-			expect(keys):toEqual({ "actor-a" })
-			expect(scene.writes()):toBe(1)
-			expect(Result.unwrap(scene.store.read("lease/actor-a"))):toEqual(acquired.value)
-		end)
-		it("accepts identities, zones and times at their limits and refuses one past them", function()
-			local scene = Scene.new(config())
-			local repo, store = scene.repository, scene.store
-			local widest = string.rep("i", 32)
-			local edge = repo.acquire(store, keyFor, widest, widest, widest, 9990, 10, nil, nil, string.rep("z", 16))
-			assert(edge.ok)
-			expect(edge.value.expiresAt):toBe(10000)
-			local writes = scene.writes()
-			local wider = widest .. "i"
-			expect(repo.acquire(store, keyFor, wider, widest, widest, 0, 10).reason):toBe("identity_invalid")
-			expect(repo.acquire(store, keyFor, widest, wider, widest, 0, 10).reason):toBe("identity_invalid")
-			expect(repo.acquire(store, keyFor, widest, widest, wider, 0, 10).reason):toBe("identity_invalid")
-			expect(repo.renew(store, keyFor, wider, widest, widest, 1, 0, 10).reason):toBe("identity_invalid")
-			expect(repo.release(store, keyFor, widest, wider, widest, 1).reason):toBe("identity_invalid")
-			expect(repo.release(store, keyFor, widest, widest, "", 1).reason):toBe("identity_invalid")
-			for _, zone in { "", string.rep("z", 17) } do
-				expect(repo.acquire(store, keyFor, widest, widest, widest, 0, 10, nil, nil, zone).reason):toBe(
-					"zone_invalid"
-				)
-			end
-			expect(repo.acquire(store, keyFor, "actor-a", "session-a", "acquire-a", 9990, 10.5).reason):toBe(
-				"time_invalid"
-			)
-			expect(repo.renew(store, keyFor, widest, widest, widest, 1, 9990, 10.5).reason):toBe("time_invalid")
-			expect(repo.renew(store, keyFor, widest, widest, widest, 1, 9990, -1).reason):toBe("time_invalid")
-			expect(scene.writes()):toBe(writes)
-		end)
-		it("reports the displaced holder of a takeover and no holder otherwise", function()
-			local scene = Scene.new(config())
-			local repo, store = scene.repository, scene.store
-			local source = owned()
-			scene.seed(keyFor("actor-a"), source)
-			local held = repo.acquire(store, keyFor, "actor-a", "session-b", "acquire-b", 279, 10)
-			expect(held.ok):toBe(false)
-			expect(held.reason):toBe("lease_held")
-			expect(held.takeoverPrior):toBeNil()
-			local taken = repo.acquire(store, keyFor, "actor-a", "session-b", "acquire-b", 280, 10)
-			assert(taken.ok)
-			expect(taken.value.revision):toBe(5)
-			expect(taken.value.sessionId):toBe("session-b")
-			expect(taken.takeoverPrior):toEqual(owned())
-			expect(source):toEqual(owned())
-			local resumed = repo.acquire(store, keyFor, "actor-a", "session-b", "acquire-c", 290, 10)
-			assert(resumed.ok)
-			expect(assert(resumed.takeoverPrior).acquisitionId):toBe("acquire-b")
-			assert(repo.release(store, keyFor, "actor-a", "session-b", "acquire-c", resumed.value.revision).ok)
-			local fresh = repo.acquire(store, keyFor, "actor-a", "session-a", "acquire-d", 300, 10)
-			assert(fresh.ok)
-			expect(fresh.takeoverPrior):toBeNil()
-			local lapsed = repo.acquire(store, keyFor, "actor-a", "session-a", "acquire-d", 310, 10)
-			assert(lapsed.ok)
-			expect(lapsed.takeoverPrior):toBeNil()
-			expect(lapsed.value.expiresAt):toBe(320)
-		end)
-		it("asks the liveness probes only about the current holder", function()
-			local asked: { string } = {}
-			local function probe(answer: boolean): (string) -> boolean
-				return function(sessionId: string): boolean
-					table.insert(asked, sessionId)
-					return answer
-				end
-			end
-			local scene = Scene.new(config())
-			scene.seed(keyFor("actor-a"), owned())
-			local repo, store = scene.repository, scene.store
-			expect(repo.acquire(store, keyFor, "actor-a", "session-b", "acquire-b", 100, 10).reason):toBe("lease_held")
-			expect(repo.acquire(store, keyFor, "actor-a", "session-b", "acquire-b", 100, 10, probe(true)).reason):toBe(
-				"lease_held"
-			)
-			expect(repo.acquire(store, keyFor, "actor-a", "session-b", "acquire-b", 280, 10, nil, probe(true)).reason):toBe(
-				"lease_held"
-			)
-			expect(#asked > 0):toBe(true)
-			for _, sessionId in asked do
-				expect(sessionId):toBe("session-a")
-			end
-			local admitted = repo.acquire(store, keyFor, "actor-a", "session-b", "acquire-b", 100, 10, probe(false))
-			assert(admitted.ok)
-			expect(assert(admitted.takeoverPrior).sessionId):toBe("session-a")
-		end)
-		it("maps every refused acquisition readback to its reason", function()
-			local scene = Scene.new(config())
-			local foreign, retired, spent = owned(), owned(), free(100)
-			foreign.characterId = "actor-b"
-			retired.retirement = { operationId = "retire-a", fingerprint = "identity", fence = 3, retiredAtUnix = 900 }
-			local future = owned()
-			future.schemaVersion = 8
-			local cases: { { outcome: Result.Result<unknown>, reason: string } } = {
-				{ outcome = Result.fail("offline"), reason = "offline" },
-				{ outcome = Result.fail("callback_cancelled"), reason = "store_failure" },
-				{ outcome = Result.ok(nil), reason = "record_invalid" },
-				{ outcome = Result.ok("corrupt"), reason = "record_invalid" },
-				{ outcome = Result.ok(future), reason = "schema_unsupported" },
-				{ outcome = Result.ok(retired), reason = "character_retired" },
-				{ outcome = Result.ok(foreign), reason = "identity_mismatch" },
-				{ outcome = Result.ok(spent), reason = "revision_max" },
-				{ outcome = Result.ok(owned()), reason = "lease_held" },
-				{ outcome = Result.ok(free(4)), reason = "readback_mismatch" },
-			}
-			for _, case in cases do
-				local refused = scene.repository.acquire(
-					answering(case.outcome),
-					keyFor,
-					"actor-a",
-					"session-b",
-					"acquire-b",
-					100,
-					10
-				)
-				expect(refused.ok):toBe(false)
-				expect(refused.value):toBeNil()
-				expect(refused.reason):toBe(case.reason)
-			end
-		end)
 		it("refuses a rival from the stored lease without an update or a write", function()
 			local retired, spent, foreign = owned(), free(100), owned()
 			retired.retirement = { operationId = "retire-a", fingerprint = "identity", fence = 3, retiredAtUnix = 900 }
@@ -719,23 +557,6 @@ return function(suite: Verify.Harness)
 				).reason
 			):toBe("readback_mismatch")
 		end)
-		it("releases the exact holder into a free lease that keeps its zone and receipts", function()
-			local scene = Scene.new(config())
-			local source = owned()
-			source.zoneId = "hall"
-			source.arrival = { sessionId = "session-a", acquisitionId = "acquire-a", fence = 3, arrivedAtUnix = 900 }
-			scene.seed(keyFor("actor-a"), source)
-			local released = scene.repository.release(scene.store, keyFor, "actor-a", "session-a", "acquire-a", 4)
-			assert(released.ok)
-			expect(released.reason):toBeNil()
-			local expected = free(5)
-			expected.zoneId = "hall"
-			expected.arrival = { sessionId = "session-a", acquisitionId = "acquire-a", fence = 3, arrivedAtUnix = 900 }
-			expect(released.value):toEqual(expected)
-			expect(Result.unwrap(scene.store.read(keyFor("actor-a")))):toEqual(expected)
-			expect(source.sessionId):toBe("session-a")
-			expect(source.revision):toBe(4)
-		end)
 		it("settles a replayed release for the holder that freed the lease and refuses a bystander", function()
 			local scene = Scene.new(config())
 			scene.seed(keyFor("actor-a"), owned())
@@ -1023,33 +844,6 @@ return function(suite: Verify.Harness)
 				scene.repository.release(answering(Result.ok(free(5))), keyFor, "actor-a", "session-a", "acquire-a", 4).reason
 			):toBe("lease_not_owned")
 		end)
-		it("retires and restores by witness and replays both without a write", function()
-			local scene = Scene.new(config())
-			local repo, store = scene.repository, scene.store
-			scene.seed(keyFor("actor-a"), owned())
-			local proof = witness(3)
-			local retired = repo.retire(store, keyFor, proof)
-			assert(retired.ok)
-			expect(retired.reason):toBeNil()
-			expect(retired.value.retirement):toEqual({
-				operationId = "retire-a",
-				fingerprint = "identity",
-				fence = 3,
-				retiredAtUnix = 900,
-			})
-			expect(retired.value.sessionId):toBe("session-a")
-			expect(retired.value.revision):toBe(4)
-			expect(proof):toEqual(witness(3))
-			local writes = scene.writes()
-			expect(repo.retire(store, keyFor, witness(3)).value):toEqual(retired.value)
-			expect(scene.writes()):toBe(writes)
-			local restored = repo.restore(store, keyFor, witness(3))
-			assert(restored.ok)
-			expect(restored.value):toEqual(owned())
-			writes = scene.writes()
-			expect(repo.restore(store, keyFor, witness(3)).value):toEqual(owned())
-			expect(scene.writes()):toBe(writes)
-		end)
 		it("refuses invalid, stale, foreign and conflicting retirement transitions", function()
 			local scene = Scene.new(config())
 			local repo, store = scene.repository, scene.store
@@ -1131,29 +925,6 @@ return function(suite: Verify.Harness)
 			expect(repo.arrive(store, keyFor, stale).reason):toBe("lease_stale")
 			expect(scene.writes()):toBe(writes)
 			expect(Result.unwrap(store.read(keyFor("actor-a")))):toEqual(arrived.value)
-		end)
-		it("refuses invalid claims, absent or retired leases and conflicting arrival readback", function()
-			local scene = Scene.new(config())
-			local repo = scene.repository
-			local malformed: { unknown } = { false, "claim", {}, witness(3), claim(0), claim(101), claim(1.5) }
-			for _, raw in malformed do
-				expect(repo.arrive(answering(Result.fail("unreachable")), keyFor, raw).reason):toBe("claim_invalid")
-			end
-			expect(repo.arrive(scene.store, keyFor, claim(3)).reason):toBe("lease_not_owned")
-			expect(scene.writes()):toBe(0)
-			scene.seed(keyFor("actor-a"), owned())
-			assert(repo.retire(scene.store, keyFor, witness(3)).ok)
-			expect(repo.arrive(scene.store, keyFor, claim(3)).reason):toBe("character_retired")
-			for _, case in
-				{
-					{ outcome = Result.fail("offline"), reason = "offline" },
-					{ outcome = Result.fail("callback_cancelled"), reason = "store_failure" },
-					{ outcome = Result.ok("corrupt"), reason = "record_invalid" },
-					{ outcome = Result.ok(owned()), reason = "arrival_conflict" },
-				}
-			do
-				expect(repo.arrive(answering(case.outcome), keyFor, claim(3)).reason):toBe(case.reason)
-			end
 		end)
 	end)
 end

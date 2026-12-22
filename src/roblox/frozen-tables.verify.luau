@@ -7,7 +7,6 @@ local CueMixer = require("./cue-mixer")
 local EquipmentQueue = require("./equipment-queue")
 local Exchange = require("../core/trade/exchange")
 local Index = require("../core/quest/index")
-local InputProfile = require("./input-profile")
 local Levels = require("../core/progression/levels")
 local Lifecycle = require("../core/quest/lifecycle")
 local Mailbox = require("../core/mail/mailbox")
@@ -16,7 +15,6 @@ local Nameplates = require("./nameplates")
 local NpcMotion = require("./npc-motion")
 local Objectives = require("../core/quest/objectives")
 local Recipes = require("../core/craft/recipes")
-local RemoteAdmission = require("./remote-admission")
 local Schedule = require("../core/events/schedule")
 local ScreenLabels = require("./screen-labels")
 local Stacks = require("../core/inventory/stacks")
@@ -201,7 +199,6 @@ local modules: { [string]: unknown } = {
 	["kernel/result"] = require("../kernel/result"),
 	["kernel/store"] = require("../kernel/store"),
 	["kernel/value"] = require("../kernel/value"),
-	["roblox/animator"] = require("./animator"),
 	["roblox/bank"] = require("./bank"),
 	["roblox/camera"] = require("./camera"),
 	["roblox/character-admission"] = require("./character-admission"),
@@ -226,7 +223,6 @@ local modules: { [string]: unknown } = {
 	["roblox/inventory"] = require("./inventory"),
 	["roblox/leased-record-session"] = require("./leased-record-session"),
 	["roblox/mail"] = require("./mail"),
-	["roblox/map"] = require("./map"),
 	["roblox/market"] = require("./market"),
 	["roblox/market-profile-wallet"] = require("./market-profile-wallet"),
 	["roblox/market-settlement"] = require("./market-settlement"),
@@ -261,7 +257,6 @@ local modules: { [string]: unknown } = {
 	["roblox/thumbstick"] = require("./thumbstick"),
 	["roblox/trade"] = require("./trade"),
 	["roblox/travel-placement"] = require("./travel-placement"),
-	["roblox/world-prompts"] = require("./world-prompts"),
 }
 
 local function release() end
@@ -645,42 +640,6 @@ return function(suite: Verify.Harness)
 			expect(frozen(Thumbstick.create(options))):toBe(true)
 			expect(frozen(tuning)):toBe(false)
 			expect(frozen(options)):toBe(false)
-		end)
-
-		it("keeps the remote admission module, coordinator, lane and invoker frozen", function()
-			local admission = RemoteAdmission.new({
-				clock = function(): number
-					return 0
-				end,
-				keyFor = function(player: string): string
-					return player
-				end,
-				budget = function(_name: string): { capacity: number, refillPerSec: number }
-					return { capacity = 1, refillPerSec = 1 }
-				end,
-				payload = { bounds = { maxArguments = 1, maxEntries = 1, maxDepth = 1, maxString = 8, maxKey = 8 } },
-				connect = function(_event: string, _callback: (string, ...unknown) -> ()): () -> ()
-					return release
-				end,
-				own = function(_release: () -> ()) end,
-				notify = function(_name: string, _player: string, _reason: string) end,
-			})
-			expect(frozen(RemoteAdmission)):toBe(true)
-			expect(frozen(admission)):toBe(true)
-			expect(frozen(admission.lane("lane", nil))):toBe(true)
-			expect(frozen(admission.serveInvoke("invoke", function(_player: string): nil
-				return nil
-			end, nil))):toBe(true)
-		end)
-
-		it("keeps the input profile module, profile set, device list and sessions frozen", function()
-			local profiles: { [string]: InputProfile.Profile } = {}
-			local input = InputProfile.create(profiles, { mounted = "mounted", refused = "refused" })
-			expect(frozen(InputProfile)):toBe(true)
-			expect(frozen(input)):toBe(true)
-			expect(frozen(input.DEVICES)):toBe(true)
-			expect(frozen(input.start({ profile = "absent" }))):toBe(true)
-			expect(frozen(profiles)):toBe(false)
 		end)
 	end)
 end

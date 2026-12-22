@@ -45,8 +45,8 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | Death | Release timing, respawn choice, ally revive windows, experience debt with echo recovery, authored recovery places and forward posts | [`death`](docs/api.md#death) |
 | Stats | Configured stat keys, gear contribution with slot rules, base and effect layers, level-tier soft and hard caps, maximum health, armor mitigation, derived values and gated defensive chances | [`stats`](docs/api.md#stats) |
 | Dialogue | NPC conversations with pages and rewards, per-actor sessions with speaker reach, host offers for services and quests, one-send client choices | [`dialogue`](docs/api.md#dialogue) |
-| World | Map geometry, coordinates, exploration, viewports and map updates, a map adapter with waypoints, world prompts | [`map`](docs/api.md#map), [`map` adapter](docs/api.md#roblox-map), [`world-prompts`](docs/api.md#roblox-world-prompts) |
-| Motion | Gait choice without flicker, action timing and an animator adapter | [`motion`](docs/api.md#motion), [`animator`](docs/api.md#roblox-animator) |
+| World | Map geometry, coordinates, exploration, viewports and map updates | [`map`](docs/api.md#map) |
+| Motion | Gait choice without flicker and action timing | [`motion`](docs/api.md#motion) |
 | Networking | Rate limits, bounded payload graphs, aggregate remote admission with handler lanes and deduplicated refusal notices | [`net`](docs/api.md#net), [`remote-admission`](docs/api.md#roblox-remote-admission) |
 | Persistence | Profile sessions with renewal and drain, session locks, record stores, store hosts, generic typed event logs, durable profile transactions with conditional rollback | [`persistence`](docs/api.md#persistence), [`profile-sessions`](docs/api.md#roblox-profile-sessions), [`event-log`](docs/api.md#kernel-event-log), [`profile-transaction`](docs/api.md#roblox-profile-transaction) |
 
@@ -60,7 +60,7 @@ The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine over 
 | Network | `remote-events`, `remote-admission`, `messaging`, `movement-intake`, `movement-sender` |
 | Characters | `character-admission`, `character-profile-admission`, `character-creation`, `character-deletion`, `roster-lobby`, `roster-lobby-assembly`, `travel-placement` |
 | Input and camera | `input-profile`, `input-bindings`, `input-contexts`, `thumbstick`, `target-selection`, [`camera`](src/roblox/camera.luau), `conversation-camera` |
-| Presentation | `animator`, `map`, `world-prompts`, `nameplates`, `screen-labels`, `contact-markers`, `cue-playback`, `cue-mixer`, [`hit-pause`](src/roblox/hit-pause.luau), `equipment-rig`, `equipment-queue`, `npc-motion` |
+| Presentation | `nameplates`, `screen-labels`, `contact-markers`, `cue-playback`, `cue-mixer`, [`hit-pause`](src/roblox/hit-pause.luau), `equipment-rig`, `equipment-queue`, `npc-motion` |
 | Economy | `inventory`, `consumables`, `professions`, `trade`, `mail`, `market`, `market-settlement`, `market-profile-wallet`, `bank`, `guild-bank` |
 | Social | `chat`, `party`, `party-run`, `social-host`, `social-panel`, `social-party`, `social-fellowship`, `social-warband`, `social-formation`, `social-notes`, `social-whispers`, `social-records` |
 
@@ -89,7 +89,7 @@ Rules take state and return new state. Nothing touches the engine, and an imposs
 comes back as a refusal rather than a crash. Most operations leave the state you pass unchanged.
 A few edit a table their caller owns in place, such as `chat.channels.trim`, the `match.inbox`
 operations `reserve` and `project`, and the per-frame tracker `motion.locomotion` `settle` and `step`.
-`motion.locomotion` `advance` is the pure form of the last. The
+The
 [API reference](docs/api.md) shows the same pattern for every family, with the returns and
 refusals of each call.
 

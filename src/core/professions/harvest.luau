@@ -31,39 +31,7 @@ export type Config = {
 	skinningId: string,
 }
 
-local MAX_WHOLE = 9007199254740991
-
-local function rowFault(row: NodeKind | SkinRow): string?
-	if Value.whole(row.minYield, 0, MAX_WHOLE) == nil then
-		return "invalid minimum yield"
-	end
-	if Value.whole(row.maxYield, row.minYield, MAX_WHOLE) == nil then
-		return "invalid maximum yield"
-	end
-	local extras: { Types.Extra } = row.extras
-	for _, extra in extras do
-		if Value.whole(extra.quantity, 1, MAX_WHOLE) == nil then
-			return "invalid extra quantity"
-		end
-	end
-	return nil
-end
-
 local System = {}
-
-function System.checkNode(nodeKind: NodeKind)
-	local fault = rowFault(nodeKind)
-	if fault ~= nil then
-		error(fault .. ": " .. tostring(nodeKind.id), 2)
-	end
-end
-
-function System.checkSkin(skinRow: SkinRow)
-	local fault = rowFault(skinRow)
-	if fault ~= nil then
-		error(fault .. ": " .. tostring(skinRow.mobId), 2)
-	end
-end
 
 function System.create(config: Config)
 	local Core = config.core

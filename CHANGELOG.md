@@ -14,28 +14,15 @@ What an adopter of 0.41.2 needs first. The [migration notes](#migration-notes) g
 - Accepting a fellowship, charter or warband invitation asks the game's policy again. A refusal keeps the invitation.
 - Several refusals have new reasons that need player text, among them `name_unavailable`, `formation_expired`, `relations_missing`, `invalid_sample` and `not_cast`.
 - Example paths moved: `tools/examples/<name>.luau` is now `examples/<name>/run.luau`.
-- New modules: `roblox.animator`, `roblox.map` and `roblox.world-prompts`.
-
-### New modules
-
-- [`roblox.animator`](docs/api.md#roblox-animator): play `core.motion` gaits and one-shot actions through host operations, with clips the game supplies. It holds no clip catalog, rig or asset id.
-- [`roblox.map`](docs/api.md#roblox-map): diff each composed map sample against what is mounted, so the host receives only the changes. A world-waypoint helper reports arrival.
-- [`roblox.world-prompts`](docs/api.md#roblox-world-prompts): pick one usable nearby interactable by range, facing, priority and distance. Host operations drive show and hide, and press or hold input.
 
 ### Added to existing modules
 
-- [`core.chat.channels.audiences`](docs/api.md#chat): declare a game's own channel names over the six built-in audience checks.
 - [`roblox.remote-admission`](docs/api.md#roblox-remote-admission) `Options.cost`: a lane spends a fixed number of tokens for each request, or the number a `cost(player, ...)` function returns.
-- [`core.motion`](docs/api.md#motion): `locomotion.advance` is the pure form of `settle`. `action.outcomePosition` is the clip position that matches `phase` for an action that waits for its outcome.
 - [`core.effects.timed.advanceTicks`](docs/api.md#effects): advance a periodic effect, count the ticks that came due and carry the overshoot.
-- [`core.combat`](docs/api.md#combat): `hits.exactHash` gives the same value on every machine, and a game opts in with `roll = exactRoll`, as `examples/dungeon-run` does. The family entry gains the `Contact*` type aliases.
-- [`core.loot.roll`](docs/api.md#loot) `receiptSeparator`: an optional string between the receipt prefix and the rest of the id. It defaults to the empty string, so existing ids do not change.
-- [`core.quest.journal`](docs/api.md#quest): `fromStorageQuests` takes a `repair` function that gives the counts of a stored step that lacks them. `storageQuests` takes the optional `knownQuestIds`.
+- [`core.combat`](docs/api.md#combat): `hits.exactHash` gives the same value on every machine, and a game opts in with `roll = exactRoll`, as `examples/dungeon-run` does.
+- [`core.quest.journal`](docs/api.md#quest): `fromStorageQuests` takes a `repair` function that gives the counts of a stored step that lacks them.
 - [`roblox.quest-durability`](docs/api.md#roblox-quest-durability): `admitDirty` and `admitDirtyBatch` are `markDirty` and `markDirtyBatch` with the reason. `repairProgress` lets `attach` repair a stored journal whose step lacks counts.
-- [`core.professions`](docs/api.md#professions): `session.advance` is the form of `check` that returns the session to keep. `harvest.checkNode` and `checkSkin` are optional start-up checks that raise for a row whose yields cannot be granted.
 - [`core.persistence.store_host`](docs/api.md#userids-and-metadata-on-stored-keys) `userIdsOf`: choose the UserIds written for a key on `update`, `updateOutcome` and `set`.
-- [`roblox.profile-sessions`](docs/api.md#roblox-profile-sessions): `scope` is an owner for cancellable work.
-- [`roblox.social-notes`](docs/api.md#roblox-social-notes) `attemptIntervalSec`: the optional wait after a send that delivered nothing. It defaults to `sendIntervalSec`.
 - [`roblox.social-party`](docs/api.md#roblox-social-party) `inviteAllowed(inviterUserId, targetUserId)`: an optional dependency. With it, `partyInvite` and `partyAccept` refuse with `invite_denied` when it returns false.
 - [`core.social.group.subjectAllows(own, candidateUserId, memberUserIds)`](docs/api.md#social): judge an invited user by their own relations alone. The fellowship and formation adapters use it at invitation, accept and consent.
 
@@ -52,7 +39,7 @@ What an adopter of 0.41.2 needs first. The [migration notes](#migration-notes) g
 - Every area of the API reference has a runnable fragment from a file under `examples/snippets`. The new `snippets` Gate producer runs every file and proves that each [documented fragment](docs/validation.md#documented-fragments) ran.
 - The generated signatures moved from `docs/api.md` to [`docs/api-signatures.md`](docs/api-signatures.md), and the API reference opens with its introduction and a task table. The appendix lists each re-exported type on one line, omits private imports and prints the declaration of every exported value.
 - New documentation covers [shared time](docs/api.md#shared-time), the request limits a host owns, [Roblox distribution](docs/adoption.md#distribute-to-roblox) and what the package ships.
-- New sibling specifications cover `core.persistence.record-store`, six `core.map` components, eight `core.professions` components, four `core.identity` components, `kernel.result` and six Roblox adapters. Another asserts that every module table is frozen.
+- Each fix has a specification case that fails on 0.41.2. Another specification asserts that every module table is frozen.
 - This changelog has one section per released version.
 - The development dependencies are pinned to Verify `v0.20.0`, Compose `v0.9.0` and Facet `v0.22.23`. The world example maps Facet's `vendor/compose` to the installed Compose with Facet's `compose_mount`.
 
@@ -82,7 +69,7 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - The same three calls: a negative cost added tokens, and a NaN cost left the bucket with NaN tokens that admitted everything. Both are now refused with the bucket unchanged apart from the refill. Discard any stored bucket whose `tokens` is NaN or above its capacity.
 
-- `chat.channels.allows`: a rule whose audience is not one of the six built-in checks was treated as `whisper`. It now allows nobody. Use one of the six, or declare your names with `audiences`.
+- `chat.channels.allows`: a rule whose audience is not one of the six built-in checks was treated as `whisper`. It now allows nobody. Use one of the six.
 
 - `chat.channels.trim`: a negative limit never returned. It now empties the list and returns the removed lines.
 
@@ -190,8 +177,6 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - `session.check`: a session whose `endsAt`, `startX`, `startZ` or `startHealth` is not finite returned `continue` or skipped a test. It now returns `interrupt, "invalid_session"`.
 
-- `session.Session`: the exported type gained the optional fields `verdict` and `reason`. A hand-written copy of the type needs both fields to match it under the type checker.
-
 - `fishing.create`: a `biteWindow` that is zero, negative or not finite was accepted, and so was a `waitMin` or `waitMax` that is negative or not finite. `create` now raises `invalid bite window`, `invalid minimum wait` or `invalid maximum wait`. Fix the configuration; a `waitMax` below `waitMin` still works.
 
 - `fishing.create`: `waitMin`, `waitMax` and `biteWindow` were read from the configuration table on every cast. They are now read once. Create a new instance to change them.
@@ -286,7 +271,7 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - A type that a family entry re-exports no longer has a heading of its own in the generated signatures. Link to the entry of the module that declares it.
 
-- About 256 numbered heading anchors in `docs/api.md`, such as `#invariants-26`, moved to another number. Update links to them.
+- About 104 numbered heading anchors in `docs/api.md`, such as `#invariants-26`, moved to another number. Update links to them.
 
 - The package now also ships `examples/`. Leave that folder out of a place, as `docs/adoption.md` shows.
 

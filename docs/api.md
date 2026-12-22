@@ -31,9 +31,8 @@ The sections here explain how to use those declarations.
 | Load, lock, commit and drain saved profiles | [Persistence](#persistence), [profile sessions](#roblox-profile-sessions) and [profile transactions](#roblox-profile-transaction) |
 | Admit, bound and rate-limit remote requests | [Net](#net) and [remote admission](#roblox-remote-admission) |
 | Run an instanced party run | [Party run](#roblox-party-run) |
-| Bind input, camera, prompts and name plates on a client | [Input contexts](#roblox-input-contexts), [camera](#roblox-camera), [world prompts](#roblox-world-prompts) and [name plates](#roblox-nameplates) |
-| Play gaits and actions | [Animator](#roblox-animator) |
-| Draw a map and track a waypoint | [Map](#map) and its [adapter](#roblox-map) |
+| Bind input, camera and name plates on a client | [Input contexts](#roblox-input-contexts), [camera](#roblox-camera) and [name plates](#roblox-nameplates) |
+| Draw a map | [Map](#map) |
 
 ## Shared setup
 
@@ -981,36 +980,22 @@ assert((channels.consume(drained, budget, 12)))
 ### State shape
 
 `Member` describes audience admission; `Bucket` and `Budget` track consumption; `Audience` and `Rule` describe channel scope.
-`Audiences` is a set of channel names the game declared, each with its `Rule`.
 
 ### Operations
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [channels](../src/core/chat/channels.luau) | `allows`, `audiences`, `consume`, `pairName`, `parse`, `trim`, `window`; `audiences(rules)` returns `allows`, `names`, `rule` | `Member`, `Audience`, `Rule`, `Audiences`, `Bucket`, `Budget` |
+| [channels](../src/core/chat/channels.luau) | `allows`, `consume`, `pairName`, `parse`, `trim`, `window` | `Member`, `Audience`, `Rule`, `Bucket`, `Budget` |
 
 `Audience` is a fixed union of six built-in checks: `say`, `realm`, `party`, `guild`, `warband` and `whisper`.
-`channels.audiences(rules)` declares the game's own channel names.
-`rules` maps each name to a `Rule`, and the rule's `audience` picks one of the six built-in checks.
-It returns an `Audiences` value with `names`, `rule` and `allows`.
-`names()` lists the declared names in ascending order, frozen.
-`rule(name)` returns the frozen rule for a declared name and nil for any other value, so it also validates a channel a client sent.
-`allows(name, speaker, listener, reachable, pair)` applies `channels.allows` with that name's rule and returns false for an undeclared name.
-An empty name, an unknown audience or a flag that is not a boolean raises.
-The value keeps its own copy of the rules.
+A rule whose `audience` is not one of them allows nobody.
 
 `channels.trim(lines, limit)` bounds a history in place: it removes the oldest lines from the list you pass until `limit` remain and returns the removed lines, oldest first.
 It needs a list it may edit, so clone a frozen or shared list first.
 A `limit` of zero or less empties the list, and a `limit` that is not a number removes nothing. `trim` returns for every `limit`.
-Declare channel names and trim a history to its bound, as in [chat.luau](../examples/snippets/chat.luau):
+Trim a history to its bound, as in [chat.luau](../examples/snippets/chat.luau):
 
 ```luau
-local audiences = Chat.channels.audiences({
-	team = { audience = "party", sameRealm = true, selfDelivery = true },
-	lobby = { audience = "realm", sameRealm = true, selfDelivery = true },
-})
-assert(audiences.rule("team") ~= nil and audiences.rule("spectators") == nil)
-assert(table.concat(audiences.names(), ",") == "lobby,team")
 local history = { "one", "two", "three" }
 local removed = Chat.channels.trim(history, 2)
 assert(#history == 2 and history[1] == "two" and removed[1] == "one")
@@ -1029,7 +1014,7 @@ lute run tools/gate.luau --file src/core/chat/channels.verify.luau --name "membe
 ### Invariants
 
 Private pair identities are deterministic. Realm/group/proximity filters do not leak membership. Rate refusal does not invent budget.
-An undeclared channel name reaches no listener. `window` leaves its input unchanged; `trim` edits the list it is given.
+A rule with an unknown audience reaches no listener. `window` leaves its input unchanged; `trim` edits the list it is given.
 The [example chat specification](../examples/world/chat.verify.luau) covers native filter failures
 and sender/recipient session changes during filtering at the consumer's transport boundary.
 
@@ -1042,14 +1027,11 @@ misses, crits, is dodged, parried or blocked, and whether the attacker's weapon 
 `src/core/combat/contact` and use `configure(config)`, or `src/core/combat/hits` and use `rules(config)`.
 Cast retry windows remain a separate [cast](api.md#cast) concern.
 
-The family entry exports every component type under a prefix. Beside the `Hits*` aliases it exports
-`ContactIdentity`, `ContactPlan<P>`, `ContactState<P>`, `ContactStatus`, `ContactTransition<P>`,
-`ContactConfig<P>` and `ContactAPI<P>`.
-
 [combat.luau](../examples/snippets/combat.luau) begins with its requires:
 
 ```luau
 local Combat = require("@play/src/core/combat")
+local Contact = require("@play/src/core/combat/contact")
 local Result = require("@play/src/kernel/result")
 local Value = require("@play/src/kernel/value")
 ```
@@ -1781,7 +1763,7 @@ local Loot = require("@play/src/core/loot")
 Roll a deterministic drop with its receipt, open a party decision on it and settle the declared choices at the deadline, as in [loot.luau](../examples/snippets/loot.luau):
 
 ```luau
-local roll = Loot.roll.roll({ receiptPrefix = "loot", receiptSeparator = ":" })
+local roll = Loot.roll.roll({ receiptPrefix = "loot:" })
 local drop = assert(roll.dropFor(tables, "mob-a", "player-1", 7))
 local receipt = roll.receiptFor(drop, "mob-a", "player-1", 7)
 local decisions = Loot.decision.decision({ windowSeconds = 30 })
@@ -1805,13 +1787,11 @@ Roll tables produce `Drop` values with receipt identity. A party `Decision` hold
 | [decision](../src/core/loot/decision.luau) | `decision`; `decision(config)` returns `declare`, `due`, `open`, `settle` | `Choice`, `Seat`, `Result`, `Decision`, `Refusal`, `Config` |
 | [roll](../src/core/loot/roll.luau) | `roll`; `roll(config)` returns `dropFor`, `dropsFor`, `receiptFor`, `tableForMob`, `validRoll` | `Roll`, `Table`, `Drop`, `Config` |
 
-`roll(config)` takes `receiptPrefix` and an optional `receiptSeparator`.
-A receipt ID is the prefix, the separator, an `epoch:<n>:` marker when an epoch is given, then `tableId:mobId:actorId:tick`.
+`roll(config)` takes `receiptPrefix`.
+A receipt ID is the prefix, an `epoch:<n>:` marker when an epoch is given, then `tableId:mobId:actorId:tick`.
 It ends with `:p<n>` for each pick after the first.
-The separator defaults to the empty string, so IDs made by earlier releases do not change.
-Without a separator, end the prefix with your own delimiter.
-Choose a one-character separator that no prefix contains, such as `:`, so two prefixes cannot produce the same ID.
-`roll(config)` raises when the prefix followed by the separator contains `epoch:`.
+End the prefix with your own delimiter, such as `:`.
+`roll(config)` raises when the prefix contains `epoch:`.
 Such an ID could be read as carrying an epoch.
 The prefix and the separator are read once, at configuration.
 
@@ -2096,38 +2076,17 @@ assert(position == 0.2 and speed == 2)
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [action](../src/core/motion/action.luau) | `phase`, `position`, `outcomePosition` | `Timing`, `Phase`, `Marks` |
-| [locomotion](../src/core/motion/locomotion.luau) | `advance`, `classify`, `new`, `settle`, `step` | `Gait`, `Config`, `Settle` |
+| [action](../src/core/motion/action.luau) | `phase`, `position` | `Timing`, `Phase`, `Marks` |
+| [locomotion](../src/core/motion/locomotion.luau) | `classify`, `new`, `settle`, `step` | `Gait`, `Config`, `Settle` |
 
 `phase(timing, elapsed, confirmed?, refused?)` names the part of the action.
-`outcomePosition(timing, elapsed, marks, confirmed?, refused?)` returns the clip position in seconds and the playback speed for the same inputs.
-While the outcome is unknown, the position stays at `marks.contact` with speed zero once anticipation ends.
-With `confirmed`, contact and recovery play from the moment of confirmation.
-With `refused` and no `confirmed`, only the recovery part of the clip plays, starting at `elapsed` zero.
-`confirmed` wins when both are given. Pass a `confirmed` of zero or more.
-For a negative one, `phase` reports `anticipation` and `outcomePosition` waits as it does for an unknown outcome.
+`position(timing, elapsed, marks)` returns the clip position in seconds and the playback speed. It treats the outcome as known from the start.
 
-`position(timing, elapsed, marks)` takes three arguments and is unchanged from earlier releases.
-It treats the outcome as known from the start, the same as `outcomePosition` with `elapsed` as `confirmed`.
-It ignores anything passed after `marks`, so the number of arguments never changes its result.
-Hold, strike and refusal appear in [motion.luau](../examples/snippets/motion.luau):
-
-```luau
-local pending: number? = nil
-local heldAt, heldSpeed = Motion.action.outcomePosition(swing, 0.5, marks, pending)
-assert(Motion.action.phase(swing, 0.5, pending) == "hold" and heldAt == 0.4 and heldSpeed == 0)
-local struckAt = Motion.action.outcomePosition(swing, 0.55, marks, 0.05)
-assert(Motion.action.phase(swing, 0.55, 0.05) == "contact" and math.abs(struckAt - 0.45) < 1e-9)
-local refusedAt = Motion.action.outcomePosition(swing, 0.15, marks, nil, true)
-assert(Motion.action.phase(swing, 0.15, nil, true) == "recovery" and math.abs(refusedAt - 0.75) < 1e-9)
-```
-
-`settle` and `step` update the caller-owned `Settle` in place and return the gait shown; use them for a per-frame tracker that one owner holds.
-`advance(config, state, candidate, now)` leaves `state` untouched and returns a new `Settle` with the gait shown, for replicated or replayed state.
+`settle` and `step` update the caller-owned `Settle` in place and return the gait shown.
 
 ### Required host operations
 
-Supply the character's speed and the time each frame, gaits in rising speed with the first one as rest, and any airborne state such as jump or fall as a `settle` candidate. For an action, supply the seconds since it started and, once the outcome is known, the seconds since then; a game whose simulation already decided the outcome passes the elapsed time. Pass the same `confirmed` and `refused` values to `phase` and to `outcomePosition`. The game plays the clips on its own animator at the returned position and speed.
+Supply the character's speed and the time each frame, gaits in rising speed with the first one as rest, and any airborne state such as jump or fall as a `settle` candidate. For an action, supply the seconds since it started and, once the outcome is known, the seconds since then; a game whose simulation already decided the outcome passes the elapsed time. The game plays the clips on its own animator at the returned position and speed.
 
 ### Runnable example
 
@@ -2137,7 +2096,7 @@ lute run tools/gate.luau --file src/core/motion/locomotion.verify.luau --name "h
 
 ### Invariants
 
-A gait changes only after the new one is seen for the settle time, except a return to rest, which is immediate. When several candidates compete, the one seen longest wins, and a tie goes to the first name in order. An action waits in `hold` until its outcome is confirmed, then plays contact and recovery for their full lengths; a refused action plays recovery only. While `phase` reports `hold`, `outcomePosition` with the same inputs stays at the contact mark with speed zero. For the same inputs, whatever `confirmed` is, the position lies in the part of the clip that `phase` names. `position` gives the same result for the same three arguments, however many follow them. A held action stays in contact after recovery. During anticipation the clip reaches its contact mark exactly as anticipation ends, and the clip position never passes its end.
+A gait changes only after the new one is seen for the settle time, except a return to rest, which is immediate. When several candidates compete, the one seen longest wins, and a tie goes to the first name in order. An action waits in `hold` until its outcome is confirmed, then plays contact and recovery for their full lengths; a refused action plays recovery only. A held action stays in contact after recovery. During anticipation the clip reaches its contact mark exactly as anticipation ends, and the clip position never passes its end.
 
 ## market
 
@@ -2518,13 +2477,12 @@ An absent `questInputs` equals only another absent one; it differs from an empty
 
 ### Sessions
 
-Advance a session and keep what it returns, as in [professions.luau](../examples/snippets/professions.luau):
+Check a session against each sample, as in [professions.luau](../examples/snippets/professions.luau):
 
 ```luau
 local started = assert(session.begin("gather", "copper_ore", 2, sampleAt(10, 0)))
-local kept, verdict, interruption = session.advance(started, sampleAt(11, 40))
-assert(verdict == "interrupt" and interruption == "moved" and kept.verdict == "interrupt")
-assert(session.check(kept, sampleAt(12, 0)) == "interrupt")
+local verdict, interruption = session.check(started, sampleAt(11, 40))
+assert(verdict == "interrupt" and interruption == "moved")
 assert(session.check(started, sampleAt(12, 0)) == "complete")
 assert(select(2, session.check(started, sampleAt(math.nan, 0))) == "invalid_sample")
 assert(select(2, session.begin("gather", "copper_ore", math.huge, sampleAt(10, 0))) == "invalid_sample")
@@ -2541,12 +2499,8 @@ It interrupts with `invalid_session` when the session's `endsAt`, `startX`, `sta
 It interrupts with `invalid_sample` when the sample's `now`, `x`, `z` or `health` is not finite.
 Both come before `dead`, the `blocked` reason, `in_combat`, `damaged` and `moved`, and neither asks the `blocked` policy.
 `check` reads only the session and the sample you pass and keeps nothing.
-A host that calls only `check` must drop the session on the first verdict other than `continue`.
+A host must drop the session on the first verdict other than `continue`.
 Checked again with a later sample, a session that was interrupted can still answer `complete`.
-`advance(session, sample)` returns the session to keep, then the same verdict and reason as `check`.
-While the verdict is `continue` it returns the session you passed.
-On `interrupt` or `complete` it returns a frozen copy that records the answer in `verdict` and `reason`.
-`check` and `advance` repeat a recorded answer for every later sample, without reading the sample or asking the `blocked` policy.
 
 ### Fishing
 
@@ -2569,25 +2523,11 @@ A skill roll that is not finite lands the catch without a skill point.
 `canAttempt`, `harvestNode` and `skinCorpse` give the same reason for the same refusal.
 They refuse with `unknown_profession` when the profession is not in the catalogue, then `profession_not_known` when the character has not learned it, then `skill_too_low`.
 None of them checks a row or raises for one, because rows arrive with each call while a player gathers.
-Check the rows once at start-up: `harvest.checkNode(nodeKind)` and `harvest.checkSkin(skinRow)` raise for a row whose yields cannot be granted.
-The message is `invalid minimum yield`, `invalid maximum yield` or `invalid extra quantity`, then a colon and the row's `id` or `mobId`.
-A checked row has a whole `minYield` of at least 0, a whole `maxYield` of at least `minYield`, and a whole `quantity` of at least 1 on every extra.
-A `minYield` of 0 is valid. The roll can then yield a quantity of 0, and that entry stays in `yields`.
-An unchecked row resolves as it did in earlier releases.
 A `maxYield` at or below `minYield` yields `minYield` without a yield roll, and fractional yields give fractional quantities.
-A negative yield or one that is not finite can give a quantity that is negative or not finite, so run the checks.
+A negative yield or one that is not finite can give a quantity that is negative or not finite, so check the rows before you pass them.
 `harvestNode` and `skinCorpse` refuse with `invalid_sample` when a yield or extra roll is not finite, and grant nothing.
 A finite yield or extra roll below 0 counts as 0, so a yield is never below `minYield`.
 A skill roll that is not finite yields without a skill point.
-Check a node row at start-up, as in [professions.luau](../examples/snippets/professions.luau):
-
-```luau
-Professions.harvest.checkNode(vein)
-local reversed = table.clone(vein)
-reversed.minYield = 3
-local checked, fault = pcall(Professions.harvest.checkNode, reversed)
-assert(not checked and string.find(tostring(fault), "invalid maximum yield: vein_a", 1, true) ~= nil)
-```
 
 ### Gathering nodes
 
@@ -2598,7 +2538,6 @@ For any other amount `step` returns nil and records no claim, and `computeYield`
 ### State shape
 
 Skill `State` holds learned professions/recipes. Crafting `Plan` captures reagents/output. Fishing `Line`, session `Session` and gathering `State` carry timing and claim identity.
-A `Session` that `session.advance` returns after it ends also carries `verdict` and `reason`.
 
 ### Operations
 
@@ -2607,10 +2546,10 @@ A `Session` that `session.advance` returns after it ends also carries `verdict` 
 | [crafting](../src/core/professions/crafting.luau) | `create`; `create(config)` returns `craft`, `plan` and the constant `MAX_STACK` | `Plan`, `Outcome`, `Config` |
 | [fishing](../src/core/professions/fishing.luau) | `create`; `create(config)` returns `cast`, `hook`, `idle`, `isJunk`, `observe`, `pick`, `reel` | `Phase`, `Line`, `Catch`, `Config` |
 | [gathering](../src/core/professions/gathering.luau) | `create`; `create(config)` returns `computeYield`, `emptyState`, `projectNode`, `step` and the constants `MAX_YIELD_MULTIPLIER`, `MIN_YIELD_MULTIPLIER` and `REALMS` | `RealmId`, `SpaceKind`, `Phase`, `Node`, `State`, `CommandKind`, `Command`, `Result` |
-| [harvest](../src/core/professions/harvest.luau) | `checkNode`, `checkSkin`, `create`; `create(config)` returns `canAttempt`, `harvestNode`, `skinCorpse` | `Yield`, `Outcome`, `Config` |
+| [harvest](../src/core/professions/harvest.luau) | `create`; `create(config)` returns `canAttempt`, `harvestNode`, `skinCorpse` | `Yield`, `Outcome`, `Config` |
 | [milestones](../src/core/professions/milestones.luau) | `create`; `create(definitions)` returns `normalize`, `receipt` | `Receipt`, `Definition`, `Config`, `State` |
 | [progression](../src/core/professions/progression.luau) | `create` and the constant `MAX_INTEGER`; `create(config)` returns `default`, `milestone`, `normalize`, `tokens` | `Tokens`, `WorkOrder`, `State`, `Config` |
-| [session](../src/core/professions/session.luau) | `create`; `create(config)` returns `advance`, `begin`, `check` and the constant `MOVE_TOLERANCE` | `Kind`, `Session`, `Sample` |
+| [session](../src/core/professions/session.luau) | `create`; `create(config)` returns `begin`, `check` and the constant `MOVE_TOLERANCE` | `Kind`, `Session`, `Sample` |
 | [skills](../src/core/professions/skills.luau) | `create`; `create(config)` returns `canLearn`, `canLearnRecipe`, `colorFor`, `copy`, `default`, `freezeState`, `knownRecipes`, `knows`, `learn`, `learnFromItem`, `learnRecipe`, `normalize`, `primaryCount`, `primarySlotsFree`, `profession`, `rollSkillUp`, `sameState`, `skillOf`, `skillUpChance`, `trainerRoster`, `unlearn`, the tables `catalogue` and `byId` and the constants `PRIMARY_SLOTS`, `SKILL_CAP`, `SKILL_UP_CHANCE` and `START_SKILL` | `Kind`, `Profession`, `State`, `Color`, `Config` |
 | [tokens](../src/core/professions/tokens.luau) | `create`; `create(config)` returns `matches`, `normalize` | `Tokens`, `Config` |
 | [types](../src/core/professions/types.luau) |  | `Sustain`, `Reagent`, `QuestInput`, `Thresholds`, `Source`, `Descriptor`, `Recipe`, `Extra`, `NodeKind`, `SkinRow`, `FishRow` |
@@ -2632,8 +2571,7 @@ lute run tools/gate.luau --file src/core/professions/professions.verify.luau --n
 ### Invariants
 
 Failed crafting spends nothing. Node claims replay safely. Catalogs and game rewards remain caller-owned.
-A session that `session.advance` returned with `interrupt` cannot complete.
-`session.check` alone keeps no state, so drop a session on its first verdict other than `continue`.
+`session.check` keeps no state, so drop a session on its first verdict other than `continue`.
 
 ## progression
 
@@ -2814,11 +2752,11 @@ Journals additionally need the current saved version, bounds, status vocabulary,
 namespace plus semantic-event identity policy. The game owns the known quest catalog, leases, schema migration,
 authoritative installation, storage keys and ordered persistence. Journal parsing does not write storage.
 
-`storageQuests(record, knownQuestIds?)` and `fromStorageQuests(zoneId, characterId, stored, knownQuestIds?, repair?)`
-apply one shared rule set. `storageQuests` refuses every journal that `fromStorageQuests` would refuse, so a
-journal it returns always loads back. Both refuse `quest_progress_counts_missing:<questId>` for a claimable
+`storageQuests(record)` and `fromStorageQuests(zoneId, characterId, stored, knownQuestIds?, repair?)`
+apply one shared rule set. `storageQuests` refuses every journal that `fromStorageQuests` would refuse without
+`knownQuestIds`, so a journal it returns loads back. Both refuse `quest_progress_counts_missing:<questId>` for a claimable
 status at a step above 0 with no counts or with empty counts. `storageQuests` refuses
-`reserved_quest_id:<questId>` for a quest ID that starts with the event prefix. Both refuse
+`reserved_quest_id:<questId>` for a quest ID that starts with the event prefix. `fromStorageQuests` refuses
 `unknown_quest_id:<questId>` when `knownQuestIds` is given and does not hold `true` for the ID. When several
 quests are refused, the reason names the first in ID order.
 
@@ -2888,144 +2826,12 @@ Objective metadata cannot become unintended event targets. Bindings retain autho
 Saved journals refuse unsupported versions, malformed counts, unknown quests and over-budget records.
 Semantic receipts have a separate validated shape. A step above 0 in a claimable status requires objective
 counts, when a journal is stored and when it is loaded. A journal that `storageQuests` returns loads back through
-`fromStorageQuests` with the same `knownQuestIds`. A quest ID never starts with the event prefix in storage.
+`fromStorageQuests` when every ID is known. A quest ID never starts with the event prefix in storage.
 The `counter`, `index` and `lifecycle` module tables and their factory results are frozen.
 `lifecycle(config).catalog` is the caller's own catalog table, returned as supplied and never frozen by Play.
 Quest admission requires known matching realms, current eligibility, satisfied prerequisites, a compatible
 exclusive path and no existing progress. Ordered reconciliation advances only the completed prefix and
 preserves replay identity. Conflicting or incomplete branch metadata fails closed.
-
-## roblox-animator
-
-Play a character's gait and one-shot actions through an animator with clips the game supplies.
-Import [roblox/animator](../src/roblox/animator.luau). It is presentation only: it holds no clip catalog, rig, joint model or asset id, and it never changes simulation.
-
-`create(config)` returns an `Animator` for one character. `config.gaits` maps each gait name and `config.actions` maps each action id to an opaque clip handle; `config.host` turns a clip into a track and drives it. Tracks load the first time they are needed and are cached per clip, so two names that share a clip share a track.
-A clip that fails to load is tried again on the first request that needs it at least `config.retrySeconds` after the failure (default 5).
-A clip is tried at most `config.loadAttempts` times in all (default 3); after the last failure it stays unloaded for that animator.
-`create` raises `animator_fade_must_not_be_negative`, `animator_retry_seconds_must_not_be_negative` or `animator_load_attempts_must_be_positive` for a bad setting.
-
-`locomotion(gait)` shows a gait and reports whether its clip is showing. A change stops the previous gait track and plays the new one, both with `config.fade` seconds (default 0.2); the same gait again, or a gait that shares the showing clip, makes no host call. A gait with no clip, or one whose clip has not loaded, leaves the previous gait playing and returns false.
-When a retry loads the clip, that request cross-fades to it and returns true.
-When `host.load` raises, the error reaches the caller and the previous gait keeps playing; the next request for that gait loads and plays it.
-
-`action(actionId, phase, position, speed?)` drives a one-shot clip from [`motion` action](#motion) and reports whether it is playing. Pass the phase from `phase` and the clip position and speed from `outcomePosition` each frame, both with the same `confirmed` and `refused` values.
-An action that waits for its outcome then holds at its contact mark. The first call with a phase other than `done` plays the clip with `config.actionFade` seconds (default 0.1), sets its speed and sets its time. Later calls set the speed only when it changes.
-They set the time again when the phase or the speed changes or when the position moves back; between those points the track runs at the speed it was given.
-In `hold`, or at speed zero, the track is frozen and its time follows each supplied position.
-When the animator is about to set the time and `host.playing` reports that the track has stopped, it plays the track again first, then sets its speed and time.
-So an action that starts over after its clip ran to the end plays again.
-A running action that asks for the end of a measured clip is never played again, so an ended clip is not restarted on its last frame.
-A position below zero or not a number counts as zero, and positions are kept within the clip's length once the host reports one. Phase `done` stops the clip with the action fade; pass it when the action ends or when the game cuts a refused action short. `done` for an action that is not playing does nothing and loads nothing. A different action id stops the playing action and starts the new one.
-
-A gait and an action may share a clip.
-While the action plays it drives the shared track: a gait change neither stops nor restarts that track.
-When the action ends, a track that the showing gait uses is played again with `config.fade` instead of being stopped.
-`stopAll` and `dispose` stop a shared track once.
-
-`stopAll()` stops the gait and the action with their fades and forgets them, so the next request plays again. `dispose()` stops what is playing without a fade and destroys every loaded track; afterwards every operation is a no-op that returns false. `loaded()` counts the tracks currently held.
-
-`config.report(reason, name)` is optional and is called once per name with `clip_missing` or `load_failed`; a retry that fails is not reported again.
-
-[roblox-animator.luau](../examples/snippets/roblox-animator.luau) begins with its requires:
-
-```luau
-local Animator = require("@play/src/roblox/animator")
-local MotionAction = require("@play/src/core/motion/action")
-```
-
-A binding creates one animator per character, then feeds it the gait and the action each frame.
-The action holds at its contact mark until its outcome is confirmed, as in [roblox-animator.luau](../examples/snippets/roblox-animator.luau):
-
-```luau
-local animator = Animator.create({
-	host = host,
-	gaits = { idle = "clip-idle", run = "clip-run" },
-	actions = { swing = "clip-swing" },
-})
-local timing: MotionAction.Timing = { anticipation = 0.25, contact = 0.125, recovery = 0.5 }
-local marks: MotionAction.Marks = { contact = 0.5, recovery = 0.75, ending = 1.25 }
-local function show(elapsed: number, confirmed: number?): boolean
-	local at, speed = MotionAction.outcomePosition(timing, elapsed, marks, confirmed)
-	return animator.action("swing", MotionAction.phase(timing, elapsed, confirmed), at, speed)
-end
-animator.locomotion("idle")
-animator.locomotion("run")
-local held = show(0.5, nil)
-local struck = show(0.5625, 0.0625)
-```
-
-### State shape
-
-An `Animator` holds the loaded track per clip in load order, and the attempt count and last failure time of each clip that failed to load.
-It also holds the names already reported, the gait requested and its track, and the playing action's id, track, phase, speed and last position.
-
-### Operations
-
-| Component | Operations | Exported types |
-| --- | --- | --- |
-| [animator](../src/roblox/animator.luau) | `create`; `create(config)` returns `locomotion`, `action`, `stopAll`, `dispose`, `loaded` | `Phase`, `Host`, `Config`, `Animator` |
-
-### Required host operations
-
-`Host` supplies `load` (clip to track, or nil when it cannot load), `play` and `stop` (track and fade seconds), `setSpeed`, `setTime`, `length` (seconds, or zero while unknown), `playing`, `destroy` and `clock`.
-`play` starts the track at its normal speed.
-`playing` reports whether the track is still playing; it is false once a clip that does not loop has ended.
-`clock` returns seconds from a steady clock of this client. The value never leaves the animator.
-It is read only when a load fails and while a failed clip waits for its retry.
-A Roblox client binds the operations thinly over one `Animator` instance.
-The engine fragment `animator-track-host` is not run by the snippet check:
-
-```luau
-local host = {
-	load = function(clip: Animation)
-		local loaded, track = pcall(animator.LoadAnimation, animator, clip)
-		return if loaded then track else nil
-	end,
-	play = function(track: AnimationTrack, fade: number)
-		track:Play(fade)
-	end,
-	stop = function(track: AnimationTrack, fade: number)
-		track:Stop(fade)
-	end,
-	setSpeed = function(track: AnimationTrack, speed: number)
-		track:AdjustSpeed(speed)
-	end,
-	setTime = function(track: AnimationTrack, seconds: number)
-		track.TimePosition = seconds
-	end,
-	length = function(track: AnimationTrack)
-		return track.Length
-	end,
-	playing = function(track: AnimationTrack)
-		return track.IsPlaying
-	end,
-	destroy = function(track: AnimationTrack)
-		track:Destroy()
-	end,
-	clock = os.clock,
-}
-```
-
-The game supplies the clips, which gait and action to show, looping and priority on its own clips, and the moment to dispose, such as when the character is removed.
-
-### Runnable example
-
-```sh
-lute run tools/gate.luau --file src/roblox/animator.verify.luau --name "cross-fades from the previous gait track to the new one once and reuses loaded tracks"
-```
-
-### Invariants
-
-- Only the supplied host operations touch tracks; the adapter names no clip, rig or asset.
-- Each clip loads successfully at most once. A failed load is retried only on a request at least `retrySeconds` after the last failure, and at most `loadAttempts` times in all.
-- An action that starts over after its clip ended is played again, and a running clip that rests at its end is not restarted.
-- An action that ends on a clip the showing gait uses leaves that gait playing.
-- A clip that a gait and an action share is stopped once by `stopAll` and by `dispose`.
-- An unchanged gait makes no host call, and a gait change stops one track and plays one track.
-- A missing clip or failed load never raises and is reported once per name.
-- An action that ends or is refused is stopped once, and one that is refused before it plays is never loaded.
-- `dispose` destroys every loaded track exactly once, and no host call follows it.
 
 ## roblox-bank
 
@@ -4027,7 +3833,7 @@ returns can be passed directly.
 ### Runnable example
 
 ```sh
-lute run tools/gate.luau --file src/roblox/conversation-camera.verify.luau --name "snaps the blend to rest and releases the subject on an override"
+lute run tools/gate.luau --file src/roblox/conversation-camera.verify.luau --name "takes the frozen camera dynamics directly as its spring operations"
 ```
 
 ### Invariants
@@ -4899,83 +4705,6 @@ hides mail for another character on the same account, and holds the index cap an
 - A claimed envelope never returns or expires, and a returned envelope never delivers.
 - A panel lists and acts only for the viewer's current character and session.
 
-## roblox-map
-
-Bind the map renderer and viewport to mounted markers, pan, player and waypoint through host operations.
-
-### State shape
-
-The adapter owns the renderer's update state, the last pan, player point, waypoint view and visibility it sent,
-and one entry per mounted marker keyed by zone and point of interest. `Sample<K>` is the renderer input without
-`previousUpdateState`. `MarkerRow` is `zoneId`, `poiId` and the projected `x`, `y`; `WaypointView` adds
-`edgeClamped`; `ScreenPoint` is `x`, `y`. `Waypoint` is one tracked world point in a zone.
-
-### Operations
-
-| Component | Operations | Exported types |
-| --- | --- | --- |
-| [map](../src/roblox/map.luau) | `create`, `waypoint`; `create` returns `dispose`, `mounted`, `sample`, `updateState`; `waypoint` returns `arrived`, `clear`, `get`, `set`, `tracked` | `ScreenPoint`, `MarkerRow`, `WaypointView`, `Host`, `Sample`, `Config`, `WorldPoint`, `Waypoint` |
-
-`create({ compose, host })` takes the `compose` of a configured [map renderer](#map). `sample(input)`
-composes with the adapter's own update state and returns `true`. It returns `false, "sample_refused"` when the
-renderer rejects the input and `false, "disposed"` after disposal; a refusal changes nothing. A composed sample
-sends `setVisible` when the surface's enabled state changes. When the update policy produced a viewport, the
-adapter diffs it against what is mounted. It sends `setPan`, `setPlayer` and `setWaypoint` only when their values
-change. It sends `mountMarker` for a new marker, one `moveMarker` for a marker whose projection changed and one
-`unmountMarker` for a marker that left the viewport. `mounted()` counts markers holding a handle. `updateState()` returns a copy of the policy state.
-
-`waypoint({ radius, normalize })` tracks one world waypoint. `set(zoneId, point)` replaces it and refuses
-`zone_invalid` or `position_invalid`. `clear()` reports whether one was set and `get()` returns it.
-`tracked(zoneId)` returns the renderer's `trackedWaypoint` for that zone through `normalize`, or nil in another
-zone; `arrived(zoneId, point)` is true within `radius` of it in the same zone, edge inclusive.
-
-[roblox-map.luau](../examples/snippets/roblox-map.luau) begins with its requires:
-
-```luau
-local Map = require("@play/src/core/map")
-local MapAdapter = require("@play/src/roblox/map")
-```
-
-The fragment mounts one sample with a tracked waypoint, from [roblox-map.luau](../examples/snippets/roblox-map.luau):
-
-```luau
-local map = MapAdapter.create({ compose = renderer.compose, host = host })
-waypoint.set("hall", { x = 50, z = 62.5 })
-local mounted = map.sample({
-	preferredInput = "touch",
-	sample = { atSeconds = 1, player = { u = 0.5, v = 0.5 }, markerRevision = 0 },
-	zoneId = "hall",
-	markerRows = records,
-	exploredMap = { hall = { gate = true, well = true } },
-	imageScale = 2,
-	trackedWaypoint = waypoint.tracked("hall"),
-})
-```
-
-### Required host operations
-
-Supply `mountMarker(row) -> handle?`, `moveMarker(handle, row)`, `unmountMarker(handle)`, `setPan(pan)`,
-`setPlayer(point)`, `setWaypoint(view?)` and `setVisible(boolean)`. Coordinates are normalized to the map
-window; the host scales them to its frames. A handle is whatever the host mounts. Returning nil from
-`mountMarker` reports a failed mount. The waypoint helper takes `normalize(zoneId, worldPoint)`, usually the
-[map coordinates](#map) projection over the zone's bounds.
-
-### Runnable example
-
-```sh
-lute run tools/gate.luau --file src/roblox/map.verify.luau --name "moves a changed marker once, unmounts a removed one once and mounts an added one"
-```
-
-### Invariants
-
-A quiet sample and a due sample that changes nothing make no host call. An unchanged marker costs nothing, a
-moved one costs one move, a removed one is unmounted once. A failed mount is not retried until its row changes
-or it leaves and returns. A disabled surface is hidden once and keeps its markers. `dispose` unmounts every
-marker, clears the waypoint and hides the surface once; later samples are refused without a host call.
-The pan, the player point, a marker and the waypoint are each sent again when either coordinate changes.
-The waypoint is also sent again when only its `edgeClamped` flag changes.
-`tracked(zoneId)` is nil for a waypoint set in another zone even when `normalize` could place it.
-
 ## roblox-market-profile-wallet
 
 Project a market wallet from an authoritative profile and apply paired writes as deltas.
@@ -5678,10 +5407,8 @@ The update callback must not yield, and the engine may run it more than once.
 ### Runnable example
 
 ```sh
-lute run tools/gate.luau --file src/roblox/persistence/store.verify.luau
+lute run examples/snippets/roblox-persistence-store.luau
 ```
-
-The [executable specification](../src/roblox/persistence/store.verify.luau) covers both operations, each fallback reason and the reason bound.
 
 ### Invariants
 
@@ -5722,12 +5449,11 @@ assert(closed.ok and host.released and not sessions.isAdmitted("profile-1"))
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [profile-sessions](../src/roblox/profile-sessions.luau) | `admit`, `dispose`, `drain`, `isAdmitted`, `new`, `ownedTaskCount`, `requestSave`, `save`, `scope`, `unload` | `Owner`, `Outcome`, `Dependencies` |
+| [profile-sessions](../src/roblox/profile-sessions.luau) | `admit`, `dispose`, `drain`, `isAdmitted`, `new`, `ownedTaskCount`, `requestSave`, `save`, `unload` | `Owner`, `Outcome`, `Dependencies` |
 
 `Sessions.new(owner, dependencies)` returns a frozen table of the other operations.
-`Sessions.scope()` returns a frozen `Owner` for a caller that has none of its own.
 
-`Owner` is the port that holds the cancel functions of scheduled work. Its fields are read-only. A supplied owner keeps the contract of `scope()`:
+`Owner` is the port that holds the cancel functions of scheduled work. Its fields are read-only. A supplied owner keeps this contract:
 
 | Function | Contract |
 | --- | --- |
@@ -6655,16 +6381,10 @@ Stored notes expire against the clock, so it must be wall time comparable across
 
 The cooldown limits attempts, not deliveries.
 It starts when a send passes the `note_cooldown` check, before `send` reads recipients or the sender name and before it calls the contact policy, the filter or the inbox.
-By default `send` refuses with `note_cooldown` within `sendIntervalSec` of the start of that sender's last attempt.
+`send` refuses with `note_cooldown` within `sendIntervalSec` of the start of that sender's last attempt.
 A send that is then refused, that the inbox refuses or whose host operation throws has still spent the interval.
 A send refused for a missing inbox, with `phrase_unknown` or with `note_cooldown` starts no cooldown and calls none of those operations.
-`attemptIntervalSec` is optional and defaults to `sendIntervalSec`. Set it lower to let a sender retry sooner after a send that delivered nothing.
-An attempt that is still running, or that delivered a note, holds the sender for `sendIntervalSec` from its start.
-An attempt that ended without a delivery holds the sender for `attemptIntervalSec` from its start.
-`configure` raises `invalid note attempt interval` unless the value is from 0 to `sendIntervalSec`.
-At 0 a refused send is not limited here, so limit the request before it reaches `send`.
-A note counts as delivered as soon as the inbox stores it, before the cache refresh and the notification run.
-`forget` clears the sender's cooldown. A send still running for a forgotten sender then leaves none.
+`forget` clears the sender's cooldown.
 
 `send` checks in this order and returns the first refusal:
 
@@ -6691,25 +6411,6 @@ host.now = 107
 assert(notes.send(2, 1, "greeting").ok and notes.send(2, 1, "greeting").reason == "note_cooldown")
 notes.forget(2)
 assert(not notes.projection(2).loaded)
-```
-
-A shorter attempt interval lets a refused send retry sooner, while a delivered note still costs the send interval, as in [roblox-social-notes.luau](../examples/snippets/roblox-social-notes.luau):
-
-```luau
-local lenient = SocialNotes.configure({
-	phrases = decoded,
-	live = kept,
-	presetLabel = "Set phrases",
-	sendIntervalSec = 3,
-	attemptIntervalSec = 1,
-}).create(deps, fellowshipOf, nearby, nameFor)
-host.now = 200
-assert(lenient.send(1, 1, "greeting").reason == "recipient_unknown")
-assert(lenient.send(1, 2, "greeting").reason == "note_cooldown")
-host.now = 201
-assert(lenient.send(1, 2, "greeting").ok)
-host.now = 203
-assert(lenient.send(1, 2, "greeting").reason == "note_cooldown")
 ```
 
 ### Runnable example
@@ -7382,182 +7083,6 @@ Placement commits only a clear supported candidate. Search is bounded. An unsafe
 The host supplies a practical nonnegative whole `count`; `2 * count + 1` must fit the safe integer
 range. Both searches capture that count before observations. Invalid counts return nil without
 calling geometry or commit ports; exhausted searches return nil without committing a destination.
-
-## roblox-world-prompts
-
-Choose which nearby interactable an actor can use right now and bind the input that triggers it.
-
-### State shape
-
-A `Prompt` is one registered interactable. It has an `id`, a `position` getter returning plain `Point` numbers
-(or nil while it has no place), an inclusive `range` and an optional `facing` cone in radians.
-`Position` is the type of that getter, `() -> Point?`.
-`Reach` is the `position` and `range` pair, which a `Prompt` and the server's `reach` check both use.
-`facing` is the largest angle between the look direction and the prompt, from 0 to pi; pi admits every direction. It also has a
-`priority` (default 0), an optional `enabled` predicate, optional `holdSeconds`, a `label` key and `onTrigger`. `Actor` is a position and a look
-direction. `View` is what the host presents for the winner: `id`, `label`, the bound `action` and `holdSeconds`.
-The adapter holds the registered prompts, one winner, one optional hold and the pressed flag.
-
-### Operations
-
-| Component | Operations | Exported types |
-| --- | --- | --- |
-| [world-prompts](../src/roblox/world-prompts.luau) | `create`, `facing`, `reach`; `create(config)` returns `dispose`, `holding`, `register`, `release`, `trigger`, `update`, `winner` | `Point`, `Position`, `Reach`, `Actor`, `Prompt`, `View`, `HoldPhase`, `Host`, `Config`, `Outcome` |
-
-`create({ action, margin, host })` binds `action` once and returns the adapter. `register(prompt)` returns its
-unregister.
-It raises `prompt_facing_invalid` for a `facing` below zero, above pi or not a number.
-An unregister removes only the prompt it was returned for; after the same id is registered again, the old one does nothing.
-`update()` reads the actor, keeps every enabled prompt that is placed, within `range` and inside its
-`facing` cone, and picks one winner: highest `priority`, then nearest, then lowest `id`. The current winner keeps
-its place against an equal-priority rival until that rival is nearer by more than `margin`; a higher priority
-always takes over.
-`trigger()` first checks the winner again against the actor as it is at that moment.
-It returns `"triggered"` after calling the winner's `onTrigger`, or `"holding"` when the winner has `holdSeconds`.
-It refuses with `disposed`, `already_pressed`, `no_winner`, `no_actor`, `prompt_disabled`, `out_of_range` or `not_facing`, checked in that order.
-`no_actor` means the host has no actor; `prompt_disabled` means the winner's `enabled` now answers false.
-`out_of_range` means the winner has no position or the actor is beyond its range; `not_facing` means the actor looks outside its cone.
-A refused press fires nothing, starts no hold and does not use up the press; the winner stays shown until the next `update()`.
-A hold completes in
-the first `update()` at or after its seconds and is cancelled by `release()`, by the winner changing or leaving,
-or by its unregister. One press fires at most once; `release()` arms the next press. The bound input calls
-`trigger()` on press and `release()` on release.
-
-`reach(actor, prompt, tolerance)` is the pure range check.
-`prompt` is a `Reach`: any table with the `position` getter and `range` of a `Prompt`, so the server passes the definition the client registers.
-It is true when the prompt has a position and the distance is at most `prompt.range + tolerance`.
-It is false for a negative or non-finite range, tolerance or distance, and while the prompt has no position.
-The range test in `update()` and `trigger()` is `reach` with tolerance zero.
-`facing(actor, target, maxAngle)` is the cone check: true when the angle between the look direction and the target is at most `maxAngle`.
-An angle of pi or more admits every direction, and a negative angle or one that is not a number admits none.
-An actor with no look direction faces only a target it stands on.
-The client adapter only proposes: the server re-validates every interaction request with `reach`
-(and its own rules) against positions it owns before it changes anything.
-
-[roblox-world-prompts.luau](../examples/snippets/roblox-world-prompts.luau) begins with its require:
-
-```luau
-local Prompts = require("@play/src/roblox/world-prompts")
-```
-
-The fragment binds one prompt to a host and triggers it, from [roblox-world-prompts.luau](../examples/snippets/roblox-world-prompts.luau):
-
-```luau
-local crate: Prompts.Reach = { position = cratePosition, range = 6 }
-local prompts = Prompts.create({ action = "interact", margin = 1, host = host })
-local unregister = prompts.register({
-	id = "crate",
-	position = crate.position,
-	range = crate.range,
-	facing = math.rad(60),
-	label = "open_crate",
-	onTrigger = function(id: string)
-		table.insert(opened, id)
-	end,
-})
-local winner = prompts.update()
-local outcome = prompts.trigger()
-```
-
-The server checks the same definition with a tolerance, as in [roblox-world-prompts.luau](../examples/snippets/roblox-world-prompts.luau):
-
-```luau
-local tolerance = 1
-assert(Prompts.reach(actor.position, crate, tolerance))
-assert(not Prompts.reach({ x = -4, y = 0, z = 0 }, crate, tolerance))
-assert(not Prompts.reach(actor.position, crate, -tolerance))
-assert(Prompts.facing(actor, assert(crate.position()), math.rad(60)))
-```
-
-### Required host operations
-
-Supply `actor()` (position and look direction, or nil while there is no body), a `clock()` in seconds,
-`show(promptId, view)`, `hide(promptId)` and `bind(action, callback) -> unbind`, where the callback receives
-true on press and false on release. Optional `hold(promptId, phase)` reports `started`, `completed` and
-`cancelled` for progress feedback. Call `update()` from the frame step or a slower cadence the game chooses.
-`clock()` only times holds on this client, so any steady local clock serves; its value is never stored or sent.
-
-A game can back the host with its input contexts, with custom UI, or with engine prompts.
-`promptFor`, `textFor` and `character` below are the game's.
-This host is backed by engine prompts.
-The engine fragment `world-prompts-proximity-host` is not run by the snippet check:
-
-```luau
-local ProximityPromptService = game:GetService("ProximityPromptService")
-
-local shown: ProximityPrompt? = nil
-local held: ProximityPrompt? = nil
-
-local host = {
-	actor = function()
-		local root = character.PrimaryPart
-		if root == nil then
-			return nil
-		end
-		local at, look = root.Position, root.CFrame.LookVector
-		return { position = { x = at.X, y = at.Y, z = at.Z }, look = { x = look.X, y = look.Y, z = look.Z } }
-	end,
-	clock = os.clock,
-	show = function(promptId, view)
-		local prompt = promptFor(promptId)
-		prompt.ActionText = textFor(view.label)
-		prompt.HoldDuration = 0
-		prompt.Enabled = true
-		shown = prompt
-	end,
-	hide = function(promptId)
-		local prompt = promptFor(promptId)
-		prompt.Enabled = false
-		if shown == prompt then
-			shown = nil
-		end
-	end,
-	bind = function(_action, callback)
-		local pressed = ProximityPromptService.PromptTriggered:Connect(function(prompt)
-			if prompt ~= shown then
-				return
-			end
-			if held ~= nil then
-				callback(false)
-			end
-			held = prompt
-			callback(true)
-		end)
-		local released = ProximityPromptService.PromptTriggerEnded:Connect(function(prompt)
-			if prompt == held then
-				held = nil
-				callback(false)
-			end
-		end)
-		return function()
-			pressed:Disconnect()
-			released:Disconnect()
-		end
-	end,
-}
-```
-
-Each instance starts disabled with a generous `MaxActivationDistance`, so the adapter alone decides range,
-facing and hold time and the engine shows one prompt at a time.
-The service events fire for every engine prompt in the place.
-So the host passes on a press only from the prompt it is showing and a release only for the prompt that was pressed.
-A trigger from any other engine prompt never reaches the winner's handler.
-
-### Runnable example
-
-```sh
-lute run tools/gate.luau --file src/roblox/world-prompts.verify.luau --name "keeps the winner inside the hysteresis margin and yields beyond it or to priority"
-```
-
-### Invariants
-
-At most one prompt is shown. `show` and `hide` run once per winner change, never per update. The range edge is
-inclusive. Equal candidates resolve by id whatever the registration order. A press fires at most once and never
-without a winner. A cancelled hold never fires. `dispose` hides the winner, cancels the hold, unbinds once and
-is idempotent; nothing reaches the host afterwards. The adapter never decides authority.
-A press fires only a winner that is still enabled, in range and faced when the press arrives.
-The client's range test and the server's `reach` read the same position getter and range.
-An old unregister never removes a newer prompt with the same id.
 
 ## route-admission
 

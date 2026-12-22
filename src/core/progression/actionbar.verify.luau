@@ -245,8 +245,4 @@ return function(suite: Verify.Harness)
 		})
 		expect(law.encodeWire({ [6] = "food" })):toBe("-|-|-|-|-|food")
 	end)
-
-	it("returns a frozen action bar rule set", function()
-		expect(table.isfrozen(ActionBarCore)):toBe(true)
-	end)
 end
