@@ -179,6 +179,8 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - `roblox.quest-durability`: when a save took longer than the save delay, the scheduled flush that found it running answered `save_in_progress`, and no later `markDirty` scheduled another. That flush now schedules a new save. No action.
 
+- `roblox.quest-durability`: `configure` accepted `renewSeconds + retrySeconds` at or above `leaseSeconds`, so one failed renewal could let the lease lapse. It now raises `invalid quest renewal cadence`. Lower `renewSeconds` or `retrySeconds`, or raise `leaseSeconds`.
+
 - `roblox.quest-durability`: a failing lease renewal doubled its wait up to `renewSeconds`, which could pass the end of the lease. The wait is now also bounded by the time the lease has left, and is never below `retrySeconds`. No action.
 
 - `roblox.quest-durability`: a failed `overwriteRecord` restored the earlier pending progress, so it dropped progress that `markDirty` accepted while the save ran. That progress now stays queued, and the next `flush` or `detach` stores it. No action.

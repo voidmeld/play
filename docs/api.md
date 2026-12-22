@@ -6319,7 +6319,7 @@ The adapter keeps one live profile per loaded subject. `Loaded<P>` carries a det
 | `commit(subjectId, change)` | A frozen `{ ok, outcome, restoration, reason, saveReason }`. `ok` is true only when `outcome` is `committed`; branch on it. The other fields are the [profile transaction](#roblox-profile-transaction) result: `committed` after the save and a matching readback, `rejected` when `change` refuses or the subject is not loaded, otherwise `rolled_back` or `ambiguous`. |
 | `save(subjectId)` | Writes the live profile and renews the lock now. |
 | `release(subjectId)` | Writes the live profile, frees the lock and forgets the subject. A release that fails keeps the subject loaded and is tried again every `retrySeconds`. |
-| `drain()` | Refuses later loads, releases every loaded subject within `drainSeconds` and returns an outcome per subject. A release still unanswered at the deadline reports `drain_held`. It then waits, until the same deadline, for each load in flight to finish, including the write that frees its lock. |
+| `drain()` | Refuses later loads, releases every loaded subject within `drainSeconds` and returns an outcome per subject. A release still unanswered at the deadline reports `drain_held`. It then waits, until the same deadline, for each load in flight to finish, including the write that frees its lock. It also frees each lock that a failed load could not free, and tries again every `retrySeconds`. When the store never answers before the deadline, such a lock lasts until its lease ends. |
 | `isLoaded(subjectId)`, `revision(subjectId)` | Whether the subject is loaded, and its last committed revision. |
 | `dispose()` | Cancels renewals and forgets every subject without writing. Locks then last until they expire. |
 
@@ -6337,7 +6337,7 @@ The adapter keeps one live profile per loaded subject. `Loaded<P>` carries a det
 | `encode_invalid`, `encode_failed`, `create_failed` | The schema's own output is not storable, has the wrong version or threw. |
 | `revision_max`, `clock_invalid` | The stored revision is at its ceiling, or the clock stepped back further than `clockTolerance`. |
 | `readback_mismatch` | The store did not return the value that was written, or that value does not decode. The lock is freed again when it was taken. |
-| a store reason, `store_failed` or `load_failed` | The store failed. If the lock write landed and its reply was lost, `load` recognises its own lock by a read and succeeds; if that read fails too, retry on the same server. |
+| a store reason, `store_failed` or `load_failed` | The store failed. If the lock write landed and its reply was lost, `load` recognises its own lock by a read and succeeds. If that read fails too, `load` writes the lock free before it answers. |
 | `load_failed` with a `detail` | Admitting the loaded profile raised, for example in a supplied `owner` or in `schedule`. `load` writes the lock free again, and `detail` carries the error. |
 
 Lock loss. A write that finds another session's lock reports `lock_lost` with `lost = true`.
@@ -6754,6 +6754,7 @@ While unsaved work is queued, it also schedules another flush after the save del
 Supply journal and lease rules, lease renewal/release operations, session acquire/save ports, snapshot
 projection, clock, store/key functions and owned scheduling. Configure failure limits, lease duration,
 renewal/retry cadence, default coalescing delay and fence-loss reasons.
+`configure` raises unless `retrySeconds` is at most `renewSeconds` and `renewSeconds + retrySeconds` is below `leaseSeconds`.
 Other servers compare the lease expiry, so the clock must be wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 Lease renewal runs only when the `scheduleLeaseRenewal` dependency is supplied.

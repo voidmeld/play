@@ -52,7 +52,7 @@ local journal = Journal.journal({
 	end,
 })
 local RECOVERY: Host.LapseRecovery = { reasons = { store_unavailable = true }, maxAttempts = 50 }
-local function rig(recovery: Host.LapseRecovery?, repair: Host.RepairProgress?)
+local function rig(recovery: Host.LapseRecovery?, repair: Host.RepairProgress?, renewSeconds: number?)
 	local raw: { [string]: unknown } = {}
 	local snapshots: { [string]: Snapshot } = {}
 	local pending: { () -> () } = {}
@@ -110,7 +110,7 @@ local function rig(recovery: Host.LapseRecovery?, repair: Host.RepairProgress?)
 			return { found = snapshot.exists, revision = snapshot.generation, quests = snapshot.encoded }
 		end,
 		leaseSeconds = 20,
-		renewSeconds = 5,
+		renewSeconds = renewSeconds or 5,
 		retrySeconds = 1,
 		defaultSaveDelay = 2,
 		maxConsecutiveSaveFailures = if recovery ~= nil then 1000 else 2,
@@ -1136,8 +1136,16 @@ return function(suite: Verify.Harness)
 		end)
 		it("rejects an invalid attempt limit", function()
 			for _, maxAttempts in { 0, 1.5, -1 } do
-				expect(pcall(rig, { reasons = {}, maxAttempts = maxAttempts }, nil)):toBe(false)
+				expect(pcall(rig, { reasons = {}, maxAttempts = maxAttempts }, nil, nil)):toBe(false)
 			end
+		end)
+		it("refuses a renewal cadence that leaves no room for one retry inside the lease", function()
+			for _, renewSeconds in { 19, 20 } do
+				expect(function()
+					rig(nil, nil, renewSeconds)
+				end):toThrow("invalid quest renewal cadence")
+			end
+			rig(nil, nil, 18)
 		end)
 	end)
 end

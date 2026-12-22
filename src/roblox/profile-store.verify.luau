@@ -633,7 +633,11 @@ return function(suite: Verify.Harness)
 			expect(store.isLoaded("player-2")):toBe(false)
 			f.scene.heal()
 			expect(f.stored("player-2").data):toEqual({ schemaVersion = 3, coins = 800, bag = {} })
-			expect(Result.reason(f.server("server-b").load("player-2"))):toBe("session_held")
+			expect(f.stored("player-2").lock):toEqual({ lockExpiry = 0 })
+			local other = f.server("server-b")
+			expect(other.load("player-2").ok):toBe(true)
+			expect(Result.reason(store.load("player-2"))):toBe("session_held")
+			expect(other.release("player-2").ok):toBe(true)
 			expect(Result.unwrap(store.load("player-2")).profile.coins):toBe(800)
 
 			f.scene.failUpdate(1, "dropped")
@@ -1464,6 +1468,121 @@ return function(suite: Verify.Harness)
 				coins = assert(store.read("player-1")).coins,
 				bag = {},
 			})
+		end)
+
+		it("frees a lock that a load wrote but could not confirm, and lets the next server in", function()
+			local f = world()
+			local unanswered = 0
+			local store = f.server("server-a", {
+				hook = function(phase: Phase): boolean
+					if phase ~= "sent" and unanswered > 0 then
+						unanswered -= 1
+						return false
+					end
+					return true
+				end,
+			})
+			unanswered = 2
+			expect(Result.reason(store.load("player-1"))):toBe("retry_exhausted")
+			expect(store.isLoaded("player-1")):toBe(false)
+			expect(f.stored("player-1").lock):toEqual({ lockExpiry = 0 })
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 5, bag = {} })
+			local other = f.server("server-b")
+			expect(other.load("player-1").ok):toBe(true)
+			expect(store.drain()):toEqual({})
+			expect(assert(Value.raw(f.stored("player-1").lock)).sessionId):toBe("server-b")
+			expect(f.lost):toEqual({})
+		end)
+
+		it("frees in drain a lock that an outage left behind a failed load", function()
+			local f = world()
+			local down, landing, stuck = false, 0, false
+			local store = f.server("server-a", {
+				before = function(kind: string, key: string)
+					if stuck and kind == "update" and key == "profile:player-2" then
+						f.environment.scheduler.block(function(_pending: thread) end)
+					end
+				end,
+				hook = function(phase: Phase): boolean
+					if phase == "sent" and landing > 0 then
+						landing -= 1
+						return true
+					end
+					return not down
+				end,
+			})
+			assert(store.load("player-2").ok)
+			down, landing = true, 1
+			expect(Result.reason(store.load("player-1"))):toBe("retry_exhausted")
+			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 30 })
+			stuck = true
+			local outcomes: { [string]: ProfileStore.Outcome }? = nil
+			f.environment.scheduler.spawn(function()
+				outcomes = store.drain()
+			end)
+			f.clock.advance(2)
+			expect(outcomes):toBeNil()
+			down = false
+			f.clock.advance(1.5)
+			expect(outcomes):toBeNil()
+			expect(f.stored("player-1").lock):toEqual({ lockExpiry = 0 })
+			expect(f.stored("player-1").revision):toBe(2)
+			expect(f.server("server-b").load("player-1").ok):toBe(true)
+			f.clock.advance(2)
+			expect(assert(outcomes)):toEqual({ ["player-2"] = { ok = false, reason = "drain_held" } })
+		end)
+
+		it("ends drain at its budget when the store never answers, and leaves the lock to its lease", function()
+			local f = world()
+			local down, landing = false, 0
+			local store = f.server("server-a", {
+				hook = function(phase: Phase): boolean
+					if phase == "sent" and landing > 0 then
+						landing -= 1
+						return true
+					end
+					return not down
+				end,
+			})
+			down, landing = true, 1
+			expect(store.load("player-1").ok):toBe(false)
+			local outcomes: { [string]: ProfileStore.Outcome }? = nil
+			f.environment.scheduler.spawn(function()
+				outcomes = store.drain()
+			end)
+			f.clock.advance(4.5)
+			expect(outcomes):toBeNil()
+			f.clock.advance(1)
+			expect(assert(outcomes)):toEqual({})
+			local other = f.server("server-b")
+			expect(Result.reason(other.load("player-1"))):toBe("session_held")
+			f.clock.advance(30)
+			expect(other.load("player-1").ok):toBe(true)
+		end)
+
+		it("keeps the lock of a load that succeeded after a failed one", function()
+			local f = world()
+			local down, landing = false, 0
+			local store = f.server("server-a", {
+				hook = function(phase: Phase): boolean
+					if phase == "sent" and landing > 0 then
+						landing -= 1
+						return true
+					end
+					return not down
+				end,
+			})
+			down, landing = true, 1
+			expect(store.load("player-1").ok):toBe(false)
+			down = false
+			local loaded = Result.unwrap(store.load("player-1"))
+			expect(loaded.revision):toBe(2)
+			f.clock.advance(5)
+			expect(store.commit("player-1", add(1)).ok):toBe(true)
+			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 35 })
+			expect(store.drain()["player-1"].ok):toBe(true)
+			expect(f.stored("player-1").revision):toBe(4)
+			expect(f.stored("player-1").lock):toEqual({ lockExpiry = 0 })
 		end)
 
 		it("waits in drain for a load in flight, and no longer than its budget", function()

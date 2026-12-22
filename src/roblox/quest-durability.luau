@@ -119,7 +119,7 @@ local function configure<Z>(config: Config<Z>): API
 		assert(seconds > 0 and seconds < math.huge, "invalid quest durability interval")
 	end
 	assert(
-		config.retrySeconds <= config.renewSeconds and config.renewSeconds < config.leaseSeconds,
+		config.retrySeconds <= config.renewSeconds and config.renewSeconds + config.retrySeconds < config.leaseSeconds,
 		"invalid quest renewal cadence"
 	)
 	assert(config.defaultSaveDelay >= 0 and config.defaultSaveDelay < math.huge, "invalid quest save delay")

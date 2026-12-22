@@ -131,6 +131,7 @@ local function create<P>(config: Config<P>)
 	local transact = Atomic.transactor(store, clock, tolerance)
 	local entries: { [string]: Entry<P> } = {}
 	local loading: { [string]: boolean } = {}
+	local stranded: { [string]: number } = {}
 	local epoch = 0
 	local draining = false
 	local disposed = false
@@ -347,11 +348,64 @@ local function create<P>(config: Config<P>)
 		return { ok = false, reason = result.reason }
 	end
 
+	local function abandon(subjectId: string)
+		local sealedBefore: unknown = nil
+		local settled = false
+		stranded[subjectId] = math.huge
+		local ran, result = pcall(
+			transact,
+			config.keyFor(subjectId),
+			function(current: unknown, _now: number): (unknown, string?)
+				settled = false
+				if sealedBefore ~= nil and Codec.equalData(current, sealedBefore) then
+					return current, nil
+				end
+				local stored = Layout.open(layout, current)
+				if stored == nil or stored.lock.sessionId ~= sessionId then
+					settled = true
+					return nil, "lock_lost"
+				end
+				local revision = (stored.revision or 0) + 1
+				if revision > MAX_REVISION then
+					settled = true
+					return nil, "revision_max"
+				end
+				local free: SessionLock.LockState = { sessionId = nil, lockExpiry = 0 }
+				local sealed, broken =
+					Layout.seal(layout, { lock = free, revision = revision, data = stored.data, ext = stored.ext })
+				sealedBefore = sealed
+				settled = sealed == nil
+				return sealed, broken
+			end
+		)
+		if settled or (ran and result.ok) then
+			stranded[subjectId] = nil
+		else
+			stranded[subjectId] = clock() + config.retrySeconds
+		end
+	end
+
+	local function freeStranded(now: number)
+		for subjectId, due in table.clone(stranded) do
+			if due <= now and due < math.huge and not loading[subjectId] then
+				stranded[subjectId] = math.huge
+				owner.own(config.spawn(function()
+					abandon(subjectId)
+				end))
+			end
+		end
+	end
+
+	local function pause()
+		freeStranded(clock())
+		config.wait()
+	end
+
 	local dependencies: Sessions.Dependencies<Context, P> = {
 		clock = clock,
 		schedule = config.schedule,
 		spawn = config.spawn,
-		wait = config.wait,
+		wait = pause,
 		report = function(kind: "write" | "drain" | "held", key: string, reason: string?)
 			if config.report ~= nil then
 				config.report(kind, key, reason)
@@ -434,28 +488,6 @@ local function create<P>(config: Config<P>)
 		verify = equal,
 	}
 	local transactions = Transaction.new(transactionDependencies)
-
-	local function abandon(subjectId: string)
-		local sealedBefore: unknown = nil
-		pcall(transact, config.keyFor(subjectId), function(current: unknown, _now: number): (unknown, string?)
-			if sealedBefore ~= nil and Codec.equalData(current, sealedBefore) then
-				return current, nil
-			end
-			local stored = Layout.open(layout, current)
-			if stored == nil or stored.lock.sessionId ~= sessionId then
-				return nil, "lock_lost"
-			end
-			local revision = (stored.revision or 0) + 1
-			if revision > MAX_REVISION then
-				return nil, "revision_max"
-			end
-			local free: SessionLock.LockState = { sessionId = nil, lockExpiry = 0 }
-			local sealed, broken =
-				Layout.seal(layout, { lock = free, revision = revision, data = stored.data, ext = stored.ext })
-			sealedBefore = sealed
-			return sealed, broken
-		end)
-	end
 
 	local function acquire(subjectId: string): Result.Result<Loaded<P>>
 		local key = config.keyFor(subjectId)
@@ -560,6 +592,9 @@ local function create<P>(config: Config<P>)
 				or recovered.lock.sessionId ~= sessionId
 				or not SessionLock.isLocked(recovered.lock, sessionId, clock())
 			then
+				if sealedBefore ~= nil and (not read.ok or recovered ~= nil) then
+					abandon(subjectId)
+				end
 				return Result.fail(failure)
 			end
 			written = read.value
@@ -586,6 +621,7 @@ local function create<P>(config: Config<P>)
 			released = nil,
 		}
 		entries[subjectId] = entry
+		stranded[subjectId] = nil
 		local admitted, raised = pcall(sessions.admit, context, stored.lock.lockExpiry, function(): P?
 			local current = entryOf(context)
 			return if current ~= nil then current.profile else nil
@@ -674,9 +710,10 @@ local function create<P>(config: Config<P>)
 	local function drain(): { [string]: Outcome }
 		draining = true
 		local deadline = clock() + config.drainSeconds
+		freeStranded(math.huge)
 		local outcomes = sessions.drain()
-		while next(loading) ~= nil and clock() < deadline do
-			config.wait()
+		while (next(loading) ~= nil or next(stranded) ~= nil) and clock() < deadline do
+			pause()
 		end
 		return outcomes
 	end
@@ -697,6 +734,7 @@ local function create<P>(config: Config<P>)
 		disposed = true
 		sessions.dispose()
 		table.clear(entries)
+		table.clear(stranded)
 		if scope ~= nil then
 			scope.dispose()
 		end
