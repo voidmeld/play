@@ -3,14 +3,27 @@
 local Bdd = require("@verify/src/bdd")
 local Codec = require("../kernel/codec")
 local Engine = require("../../tools/fixtures/engine")
-local Fixture = require("../../tools/fixtures/persistence/store")
+local Layout = require("../core/persistence/profile-layout")
+local Port = require("../../tools/fixtures/persistence/port")
 local ProfileStore = require("./profile-store")
 local Result = require("../kernel/result")
 local Roblox = require("@verify/src/roblox")
+local SessionLock = require("../core/persistence/session-lock")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 
 type Profile = { coins: number, bag: { string } }
+type Lost = { subjectId: string, reason: string, coins: number }
+type Options = {
+	import: ((subjectId: string, stored: unknown) -> (ProfileStore.Imported?, string?))?,
+	layout: Layout.Layout?,
+	clock: (() -> number)?,
+	before: Port.Before?,
+	throwingDecode: boolean?,
+	sparse: boolean?,
+	stale: boolean?,
+	migrate: ((unknown) -> Result.Result<Codec.Migrated>)?,
+}
 
 local normalized: { number } = {}
 local migrate = Codec.migrations({
@@ -24,6 +37,9 @@ local migrate = Codec.migrations({
 		[2] = function(row: Value.Raw): (unknown, string?)
 			if row.corrupt == true then
 				return nil, "corrupt_row"
+			end
+			if row.explode == true then
+				error("step exploded", 0)
 			end
 			row.bag = {}
 			return row, nil
@@ -54,8 +70,11 @@ local function decode(row: Value.Raw): (Profile?, string?)
 	return { coins = coins, bag = bag }, nil
 end
 
-local function encode(profile: Profile): unknown
-	return { schemaVersion = 3, coins = profile.coins, bag = table.clone(profile.bag) }
+local function add(amount: number): (Profile) -> (Profile?, string?)
+	return function(profile: Profile): (Profile?, string?)
+		profile.coins += amount
+		return profile, nil
+	end
 end
 
 return function(suite: Verify.Harness)
@@ -63,31 +82,61 @@ return function(suite: Verify.Harness)
 	local describe, it, expect = test.describe, test.it, test.expect
 
 	describe("profile store", function()
-		local function world(options: Fixture.Options?)
+		local function world()
 			local environment = Roblox.testEnvironment({ handlerErrors = "raise" })
 			local clock = Engine.clock(environment)
-			local scene = Fixture.new(clock.clock, options)
+			local scene = Port.new()
 			local reports: { string } = {}
-			local function server(sessionId: string)
+			local lost: { Lost } = {}
+			local function server(sessionId: string, options: Options?)
+				local settings: Options = options or {}
 				return ProfileStore.create({
-					store = scene.store,
+					store = if settings.before ~= nil then scene.process(settings.before) else scene.port,
 					owner = Engine.owner(environment, environment.root),
 					schema = {
-						migrate = migrate,
-						decode = decode,
-						encode = encode,
+						version = 3,
+						migrate = settings.migrate or migrate,
+						decode = function(row: Value.Raw): (Profile?, string?)
+							if settings.throwingDecode then
+								error("decoder exploded", 0)
+							end
+							return decode(row)
+						end,
+						encode = function(profile: Profile): unknown
+							if settings.stale then
+								return { schemaVersion = 2, coins = profile.coins, bag = table.clone(profile.bag) }
+							end
+							if settings.sparse and profile.coins == 13 then
+								return { schemaVersion = 3, coins = 13, bag = { [10] = "x", [20] = "y" } }
+							end
+							return { schemaVersion = 3, coins = profile.coins, bag = table.clone(profile.bag) }
+						end,
 						create = function(_subjectId: string): Profile
 							return { coins = 5, bag = {} }
 						end,
+						import = settings.import,
 					},
+					layout = settings.layout,
 					sessionId = sessionId,
 					keyFor = function(subjectId: string): string
 						return "profile:" .. subjectId
 					end,
-					clock = clock.clock,
+					clock = settings.clock or clock.clock,
 					schedule = clock.schedule,
+					spawn = function(callback: () -> ()): () -> ()
+						local pending = environment.scheduler.spawn(callback)
+						return function()
+							environment.scheduler.cancel(pending)
+						end
+					end,
+					wait = function()
+						environment.scheduler.wait(0.25)
+					end,
 					report = function(kind: string, key: string, reason: string?)
 						table.insert(reports, kind .. ":" .. key .. ":" .. (reason or ""))
+					end,
+					onLost = function(subjectId: string, reason: string, profile: Profile)
+						table.insert(lost, { subjectId = subjectId, reason = reason, coins = profile.coins })
 					end,
 					leaseSeconds = 30,
 					renewalSeconds = 10,
@@ -98,26 +147,46 @@ return function(suite: Verify.Harness)
 			local function stored(subjectId: string): Value.Raw
 				return assert(Value.raw(scene.values["profile:" .. subjectId]))
 			end
-			return { clock = clock, scene = scene, server = server, stored = stored, reports = reports }
+			local function envelope(lock: unknown, revision: number, data: unknown): { [string]: unknown }
+				return { kind = "play.profile", version = 1, lock = lock, revision = revision, data = data }
+			end
+			return {
+				environment = environment,
+				clock = clock,
+				scene = scene,
+				server = server,
+				stored = stored,
+				envelope = envelope,
+				reports = reports,
+				lost = lost,
+			}
 		end
 
-		it("creates a profile under a session lock and proves it by readback", function()
+		it("creates a profile in a versioned envelope under a session lock and returns detached copies", function()
 			local f = world()
 			local store = f.server("server-a")
 			local loaded = Result.unwrap(store.load("player-1"))
 			expect(loaded.created):toBe(true)
+			expect(loaded.imported):toBe(false)
 			expect(loaded.migratedFrom):toBe(nil)
 			expect(loaded.profile):toEqual({ coins = 5, bag = {} })
 			expect(loaded.revision):toBe(1)
-			expect(f.stored("player-1")):toEqual({
-				lock = { sessionId = "server-a", lockExpiry = 30 },
-				revision = 1,
-				data = { schemaVersion = 3, coins = 5, bag = {} },
-			})
+			expect(f.stored("player-1")):toEqual(
+				f.envelope({ sessionId = "server-a", lockExpiry = 30 }, 1, { schemaVersion = 3, coins = 5, bag = {} })
+			)
+			expect(Layout.KIND):toBe("play.profile")
+			expect(Layout.FORMAT):toBe(1)
+			expect(Layout.inspect(f.scene.values["profile:player-1"])):toEqual({ kind = "play.profile", version = 1 })
+			expect(Layout.inspect({ coins = 5 })):toBe(nil)
 			expect(store.isLoaded("player-1")):toBe(true)
+			expect(store.holdsLock("player-1")):toBe(true)
+			expect(store.holdsLock("player-2")):toBe(false)
 			expect(Result.reason(store.load("player-1"))):toBe("already_loaded")
 			expect(Result.reason(store.load(""))):toBe("subject_invalid")
 			loaded.profile.coins = 999
+			expect(store.read("player-1")):toEqual({ coins = 5, bag = {} })
+			local first = assert(store.read("player-1"))
+			first.coins = 77
 			expect(store.read("player-1")):toEqual({ coins = 5, bag = {} })
 		end)
 
@@ -132,6 +201,7 @@ return function(suite: Verify.Harness)
 			end)
 			expect(committed.outcome):toBe("committed")
 			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 12, bag = { "copper_ore" } })
+			expect(f.stored("player-1").revision):toBe(2)
 			expect(store.revision("player-1")):toBe(2)
 			local updates = f.scene.updates()
 			local rejected = store.commit("player-1", function(_profile: Profile): (Profile?, string?)
@@ -141,9 +211,22 @@ return function(suite: Verify.Harness)
 			expect(rejected.reason):toBe("too_poor")
 			expect(f.scene.updates()):toBe(updates)
 			expect(store.read("player-1")):toEqual({ coins = 12, bag = { "copper_ore" } })
-			expect(store.commit("player-2", function(profile: Profile): (Profile?, string?)
-				return profile, nil
-			end).reason):toBe("not_admitted")
+			expect(store.commit("player-2", add(1)).reason):toBe("not_admitted")
+		end)
+
+		it("reports committed only when the stored record holds the change", function()
+			local f = world()
+			local store = f.server("server-a")
+			assert(store.load("player-1").ok)
+			f.scene.discard(function(key: string): boolean
+				return key == "profile:player-1"
+			end)
+			local outcome = store.commit("player-1", add(3))
+			expect(outcome.outcome ~= "committed"):toBe(true)
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 5, bag = {} })
+			f.scene.heal()
+			expect(store.commit("player-1", add(3)).outcome):toBe("committed")
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 8, bag = {} })
 		end)
 
 		it("holds the profile against a second server until release or lease expiry", function()
@@ -151,7 +234,9 @@ return function(suite: Verify.Harness)
 			local first = f.server("server-a")
 			local second = f.server("server-b")
 			assert(first.load("player-1").ok)
+			local writes = f.scene.writes()
 			expect(Result.reason(second.load("player-1"))):toBe("session_held")
+			expect(f.scene.writes()):toBe(writes)
 			expect(second.isLoaded("player-1")):toBe(false)
 			expect(first.release("player-1").ok):toBe(true)
 			expect(first.isLoaded("player-1")):toBe(false)
@@ -165,33 +250,206 @@ return function(suite: Verify.Harness)
 			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 61 })
 		end)
 
-		it("renews the lock on schedule and refuses to write after losing it", function()
+		it("renews on schedule, and drops a profile whose lock another session took", function()
 			local f = world()
 			local store = f.server("server-a")
 			assert(store.load("player-1").ok)
+			assert(store.commit("player-1", add(4)).outcome == "committed")
 			f.clock.advance(10)
 			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 40 })
-			expect(f.stored("player-1").revision):toBe(2)
+			expect(f.stored("player-1").revision):toBe(3)
+			expect(store.holdsLock("player-1")):toBe(true)
 			local thief = f.stored("player-1")
-			thief.lock = { sessionId = "server-b", lockExpiry = 1000 }
+			thief.lock = { sessionId = "server-b", lockExpiry = 100000 }
+			thief.revision = 4
 			f.scene.seed("profile:player-1", thief)
-			local outcome = store.commit("player-1", function(profile: Profile): (Profile?, string?)
-				profile.coins += 1
-				return profile, nil
-			end)
+			local outcome = store.commit("player-1", add(1))
 			expect(outcome.outcome ~= "committed"):toBe(true)
 			expect(outcome.saveReason):toBe("lock_lost")
-			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 5, bag = {} })
-			expect(store.save("player-1").reason):toBe("lock_lost")
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 9, bag = {} })
+			expect(f.lost):toEqual({ { subjectId = "player-1", reason = "lock_lost", coins = 10 } })
+			expect(store.isLoaded("player-1")):toBe(false)
+			expect(store.holdsLock("player-1")):toBe(false)
+			expect(store.read("player-1")):toBe(nil)
+			expect(store.release("player-1").reason):toBe("not_admitted")
+			local updates = f.scene.updates()
+			f.clock.advance(3600)
+			expect(f.scene.updates()):toBe(updates)
+			expect(Result.reason(store.load("player-1"))):toBe("session_held")
+			local freed = f.stored("player-1")
+			freed.lock = { lockExpiry = 0 }
+			f.scene.seed("profile:player-1", freed)
+			local back = Result.unwrap(store.load("player-1"))
+			expect(back.profile.coins):toBe(9)
+			expect(#f.lost):toBe(1)
 		end)
 
-		it("migrates a stored profile through ordered steps and saves the current schema", function()
+		it("drops a profile on a scheduled renewal that finds the lock taken, and on release", function()
 			local f = world()
-			f.scene.seed("profile:player-1", {
-				lock = { lockExpiry = 0 },
-				revision = 4,
-				data = { schemaVersion = 1, gold = 9 },
+			local store = f.server("server-a")
+			assert(store.load("player-1").ok)
+			assert(store.load("player-2").ok)
+			for _, subjectId in { "player-1", "player-2" } do
+				local thief = f.stored(subjectId)
+				thief.lock = { sessionId = "server-b", lockExpiry = 1000 }
+				thief.revision = 2
+				f.scene.seed("profile:" .. subjectId, thief)
+			end
+			local released = store.release("player-2")
+			expect(released.ok):toBe(false)
+			expect(released.reason):toBe("lock_lost")
+			expect(released.lost):toBe(true)
+			expect(store.isLoaded("player-2")):toBe(false)
+			f.clock.advance(10)
+			expect(store.isLoaded("player-1")):toBe(false)
+			expect(#f.lost):toBe(2)
+			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-b", lockExpiry = 1000 })
+			expect(f.environment.scheduler.failures):toEqual({})
+		end)
+
+		it("takes its own lapsed lock back after an outage when nobody else wrote", function()
+			local f = world()
+			local store = f.server("server-a")
+			assert(store.load("player-1").ok)
+			assert(store.commit("player-1", add(1)).outcome == "committed")
+			local down = true
+			f.scene.failReads(function(_key: string): boolean
+				return down
+			end)
+			for _ = 1, 45 do
+				f.scene.failUpdate(1, "dropped")
+				f.clock.advance(1)
+			end
+			down = false
+			f.scene.heal()
+			expect(store.holdsLock("player-1")):toBe(false)
+			expect(store.isLoaded("player-1")):toBe(true)
+			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 30 })
+			local after = store.commit("player-1", add(2))
+			expect(after.outcome):toBe("committed")
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 8, bag = {} })
+			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 75 })
+			expect(store.holdsLock("player-1")):toBe(true)
+			expect(f.lost):toEqual({})
+
+			local rival = world()
+			local held = rival.server("server-a")
+			assert(held.load("player-1").ok)
+			rival.clock.advance(5)
+			local other = rival.stored("player-1")
+			other.lock = { sessionId = "server-a", lockExpiry = 30 }
+			other.revision = 9
+			other.data = { schemaVersion = 3, coins = 500, bag = {} }
+			rival.scene.seed("profile:player-1", other)
+			for _ = 1, 40 do
+				rival.scene.failUpdate(1, "dropped")
+				rival.clock.advance(1)
+			end
+			rival.scene.heal()
+			local refused = held.commit("player-1", add(2))
+			expect(refused.outcome ~= "committed"):toBe(true)
+			expect(rival.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 500, bag = {} })
+			expect(rival.lost):toEqual({ { subjectId = "player-1", reason = "lock_lost", coins = 7 } })
+		end)
+
+		it("treats a save whose reply was lost as committed once the record proves it", function()
+			local f = world()
+			local store = f.server("server-a")
+			assert(store.load("player-1").ok)
+			f.scene.failUpdate(1, "lost")
+			local outcome = store.commit("player-1", add(50))
+			expect(outcome.outcome):toBe("committed")
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 55, bag = {} })
+			expect(store.read("player-1")):toEqual({ coins = 55, bag = {} })
+			expect(store.revision("player-1")):toBe(2)
+			f.clock.advance(10)
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 55, bag = {} })
+			expect(f.stored("player-1").revision):toBe(3)
+
+			f.scene.failUpdate(1, "lost")
+			f.scene.failReads(function(_key: string): boolean
+				return true
+			end)
+			local unknown = store.commit("player-1", add(7))
+			expect(unknown.outcome):toBe("ambiguous")
+			f.scene.heal()
+			expect(store.isLoaded("player-1")):toBe(true)
+			local next = store.commit("player-1", add(1))
+			expect(next.outcome):toBe("committed")
+			expect(f.stored("player-1").data):toEqual({
+				schemaVersion = 3,
+				coins = assert(store.read("player-1")).coins,
+				bag = {},
 			})
+			expect(f.lost):toEqual({})
+		end)
+
+		it("finishes a release whose reply was lost and lets the next server load", function()
+			local f = world()
+			local store = f.server("server-a")
+			assert(store.load("player-1").ok)
+			assert(store.commit("player-1", add(5)).outcome == "committed")
+			f.scene.failUpdate(1, "lost")
+			expect(store.release("player-1").ok):toBe(true)
+			expect(store.isLoaded("player-1")):toBe(false)
+			expect(f.stored("player-1").lock):toEqual({ lockExpiry = 0 })
+			expect(Result.unwrap(f.server("server-b").load("player-1")).profile.coins):toBe(10)
+
+			local blind = world()
+			local held = blind.server("server-a")
+			assert(held.load("player-1").ok)
+			blind.scene.failUpdate(1, "lost")
+			blind.scene.failReads(function(_key: string): boolean
+				return true
+			end)
+			expect(held.release("player-1").ok):toBe(false)
+			expect(held.isLoaded("player-1")):toBe(true)
+			blind.scene.heal()
+			blind.clock.advance(1)
+			expect(held.isLoaded("player-1")):toBe(false)
+			expect(blind.stored("player-1").lock):toEqual({ lockExpiry = 0 })
+			expect(blind.stored("player-1").revision):toBe(2)
+			expect(blind.lost):toEqual({})
+			expect(blind.environment.scheduler.failures):toEqual({})
+		end)
+
+		it("recognises its own lock when a load reply is lost and never overwrites on a failed load", function()
+			local f = world()
+			f.scene.seed(
+				"profile:player-1",
+				f.envelope({ lockExpiry = 0 }, 3, { schemaVersion = 3, coins = 700, bag = {} })
+			)
+			local store = f.server("server-a")
+			f.scene.failUpdate(1, "lost")
+			local loaded = Result.unwrap(store.load("player-1"))
+			expect(loaded.profile.coins):toBe(700)
+			expect(loaded.revision):toBe(4)
+			expect(store.isLoaded("player-1")):toBe(true)
+			expect(store.commit("player-1", add(1)).outcome):toBe("committed")
+
+			f.scene.seed(
+				"profile:player-2",
+				f.envelope({ lockExpiry = 0 }, 3, { schemaVersion = 3, coins = 800, bag = {} })
+			)
+			f.scene.failUpdate(1, "lost")
+			f.scene.failReads(function(_key: string): boolean
+				return true
+			end)
+			expect(Result.reason(store.load("player-2"))):toBe("store_failure")
+			expect(store.isLoaded("player-2")):toBe(false)
+			f.scene.heal()
+			expect(f.stored("player-2").data):toEqual({ schemaVersion = 3, coins = 800, bag = {} })
+			expect(Result.reason(f.server("server-b").load("player-2"))):toBe("session_held")
+			expect(Result.unwrap(store.load("player-2")).profile.coins):toBe(800)
+
+			f.scene.failUpdate(1, "dropped")
+			expect(Result.reason(store.load("player-3"))):toBe("store_failure")
+			expect(f.scene.values["profile:player-3"]):toBe(nil)
+		end)
+
+		it("migrates a stored profile through ordered steps and normalizes only when loading", function()
+			local f = world()
+			f.scene.seed("profile:player-1", f.envelope({ lockExpiry = 0 }, 4, { schemaVersion = 1, gold = 9 }))
 			table.clear(normalized)
 			local store = f.server("server-a")
 			local loaded = Result.unwrap(store.load("player-1"))
@@ -200,122 +458,660 @@ return function(suite: Verify.Harness)
 			expect(loaded.profile):toEqual({ coins = 9, bag = {} })
 			expect(loaded.revision):toBe(5)
 			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 9, bag = {} })
-			expect(normalized[1]):toBe(1)
-			expect(normalized[2]):toBe(2)
-			expect(normalized[3]):toBe(3)
+			expect(normalized):toEqual({ 1, 2, 3 })
+			assert(store.read("player-1"))
+			expect(store.commit("player-1", add(1)).outcome):toBe("committed")
+			f.clock.advance(10)
+			expect(normalized):toEqual({ 1, 2, 3 })
 			expect(store.release("player-1").ok):toBe(true)
 			local again = Result.unwrap(f.server("server-b").load("player-1"))
 			expect(again.migratedFrom):toBe(nil)
+			expect(normalized):toEqual({ 1, 2, 3, 3 })
 		end)
 
-		it("never overwrites a profile it cannot read", function()
+		it("never overwrites a profile it cannot read and turns a throwing schema into a refusal", function()
 			local f = world()
 			local store = f.server("server-a")
+			local lock = { lockExpiry = 0 }
 			local cases: { [string]: unknown } = {
-				newer = { lock = { lockExpiry = 0 }, revision = 1, data = { schemaVersion = 4, coins = 1, bag = {} } },
-				corrupt = { lock = { lockExpiry = 0 }, revision = 1, data = { schemaVersion = 2, corrupt = true } },
-				shapeless = { coins = 3 },
-				undecodable = {
-					lock = { lockExpiry = 0 },
-					revision = 1,
-					data = { schemaVersion = 3, coins = -1, bag = {} },
-				},
+				newer = f.envelope(lock, 1, { schemaVersion = 4, coins = 1, bag = {} }),
+				corrupt = f.envelope(lock, 1, { schemaVersion = 2, corrupt = true }),
+				exploding = f.envelope(lock, 1, { schemaVersion = 2, explode = true }),
+				legacy = { schemaVersion = 3, coins = 3, bag = {} },
+				undecodable = f.envelope(lock, 1, { schemaVersion = 3, coins = -1, bag = {} }),
+				future = { kind = "play.profile", version = 2, lock = lock, revision = 1, data = {}, shard = 1 },
+				shapeless = { kind = "play.profile", version = 1, lock = lock, revision = 0, data = {} },
 			}
 			local reasons: { [string]: string } = {
 				newer = "schema_unsupported",
 				corrupt = "migration_refused",
-				shapeless = "record_invalid",
+				exploding = "migration_failed",
+				legacy = "record_invalid",
 				undecodable = "profile_invalid",
+				future = "envelope_unsupported",
+				shapeless = "record_invalid",
 			}
 			for name, value in cases do
 				f.scene.seed("profile:" .. name, value)
 				local writes = f.scene.writes()
-				expect(Result.reason(store.load(name))):toBe(reasons[name])
+				local refused = store.load(name)
+				expect(Result.reason(refused)):toBe(reasons[name])
 				expect(f.scene.writes()):toBe(writes)
-				expect(f.scene.values["profile:" .. name]):toEqual(value)
+				expect(f.scene.values["profile:" .. name]):toEqual(Port.stored(value))
 				expect(store.isLoaded(name)):toBe(false)
 			end
+			local corrupt = store.load("corrupt")
+			assert(not corrupt.ok)
+			expect(corrupt.detail):toBe("corrupt_row")
+			local exploding = store.load("exploding")
+			assert(not exploding.ok)
+			expect(exploding.detail):toBe("step exploded")
+			f.scene.seed("profile:plain", f.envelope(lock, 1, { schemaVersion = 3, coins = 1, bag = {} }))
+			local thrown = f.server("server-c", { throwingDecode = true }).load("plain")
+			assert(not thrown.ok)
+			expect(thrown.reason):toBe("decode_failed")
+			expect(thrown.detail):toBe("decoder exploded")
+			expect(f.stored("plain").lock):toEqual({ lockExpiry = 0 })
+			local broken = f.server("server-d", {
+				migrate = function(_stored: unknown): Result.Result<Codec.Migrated>
+					error("migrate exploded", 0)
+				end,
+			}).load("plain")
+			assert(not broken.ok)
+			expect(broken.reason):toBe("migration_failed")
+			expect(broken.detail):toBe("migrate exploded")
+			local outdated = f.server("server-e", { stale = true })
+			local mismatched = outdated.load("plain")
+			assert(not mismatched.ok)
+			expect(mismatched.reason):toBe("encode_invalid")
+			expect(mismatched.detail):toBe("schemaVersion")
+			expect(Result.reason(outdated.load("fresh"))):toBe("encode_invalid")
+			expect(f.scene.values["profile:fresh"]):toBe(nil)
+			expect(f.stored("plain").lock):toEqual({ lockExpiry = 0 })
+			expect(f.stored("plain").revision):toBe(1)
+			expect(store.load("plain").ok):toBe(true)
 		end)
 
-		it("keeps the profile recoverable when a commit loses its storage reply", function()
-			local failing = false
-			local f = world({
-				fault = function(): string?
-					return if failing then "store_failure" else nil
+		it("imports a record saved without an envelope only through the import hook", function()
+			local f = world()
+			local legacy = { schemaVersion = 1, gold = 40, session = { sessionId = "old-server", lockExpiry = 20 } }
+			f.scene.seed("profile:player-1", legacy)
+			f.scene.seed("profile:player-2", { schemaVersion = 1, gold = 1, locked = true })
+			f.scene.seed("profile:player-3", { schemaVersion = 1, gold = 2, explode = true })
+			f.scene.seed("profile:player-4", { schemaVersion = 1, gold = 3, doubtful = true })
+			local seen: { string } = {}
+			local store = f.server("server-a", {
+				import = function(subjectId: string, stored: unknown): (ProfileStore.Imported?, string?)
+					table.insert(seen, subjectId)
+					local row = assert(Value.raw(stored))
+					local data = { schemaVersion = 1, gold = row.gold }
+					if row.locked == true then
+						return nil, "legacy_refused"
+					end
+					if row.explode == true then
+						error("import exploded", 0)
+					end
+					if row.doubtful == true then
+						return { data = data, lock = nil }, "legacy_doubtful"
+					end
+					return { data = data, lock = row.session }, nil
 				end,
 			})
-			local store = f.server("server-a")
+			local held = store.load("player-1")
+			assert(not held.ok)
+			expect(held.reason):toBe("session_held")
+			expect(held.detail):toBe("old-server")
+			expect(f.scene.values["profile:player-1"]):toEqual(legacy)
+			f.clock.advance(21)
+			local loaded = Result.unwrap(store.load("player-1"))
+			expect(loaded.imported):toBe(true)
+			expect(loaded.created):toBe(false)
+			expect(loaded.migratedFrom):toBe(1)
+			expect(loaded.profile):toEqual({ coins = 40, bag = {} })
+			expect(loaded.revision):toBe(1)
+			expect(f.stored("player-1")):toEqual(
+				f.envelope({ sessionId = "server-a", lockExpiry = 51 }, 1, { schemaVersion = 3, coins = 40, bag = {} })
+			)
+			expect(store.release("player-1").ok):toBe(true)
+			expect(Result.unwrap(store.load("player-1")).imported):toBe(false)
+
+			local writes = f.scene.writes()
+			local declined = store.load("player-2")
+			assert(not declined.ok)
+			expect(declined.reason):toBe("import_refused")
+			expect(declined.detail):toBe("legacy_refused")
+			local thrown = store.load("player-3")
+			assert(not thrown.ok)
+			expect(thrown.reason):toBe("import_failed")
+			expect(thrown.detail):toBe("import exploded")
+			local doubtful = store.load("player-4")
+			assert(not doubtful.ok)
+			expect(doubtful.reason):toBe("import_refused")
+			expect(doubtful.detail):toBe("legacy_doubtful")
+			expect(f.scene.writes()):toBe(writes)
+			expect(f.scene.values["profile:player-2"]):toEqual({ schemaVersion = 1, gold = 1, locked = true })
+			expect(seen[1]):toBe("player-1")
+		end)
+
+		it("refuses to store a profile that would not survive the store's format", function()
+			local f = world()
+			local store = f.server("server-a", { sparse = true })
 			assert(store.load("player-1").ok)
-			failing = true
 			local outcome = store.commit("player-1", function(profile: Profile): (Profile?, string?)
-				profile.coins += 3
+				profile.coins = 13
 				return profile, nil
 			end)
 			expect(outcome.outcome ~= "committed"):toBe(true)
-			failing = false
-			local live = assert(store.read("player-1"))
-			local retried = store.commit("player-1", function(profile: Profile): (Profile?, string?)
-				profile.coins = 8
-				return profile, nil
-			end)
-			expect(retried.outcome):toBe("committed")
-			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 8, bag = {} })
-			expect(live.coins == 5 or live.coins == 8):toBe(true)
-			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 30 })
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 5, bag = {} })
+			expect(store.read("player-1")):toEqual({ coins = 5, bag = {} })
 		end)
 
-		it("drains every loaded profile, releases each lock and stops renewing", function()
+		it("defers a renewal that comes due while a commit is being saved", function()
 			local f = world()
-			local store = f.server("server-a")
+			local held: thread? = nil
+			local blocking = false
+			local store = f.server("server-a", {
+				before = function(kind: string, _key: string)
+					if blocking and kind == "update" then
+						blocking = false
+						f.environment.scheduler.block(function(pending: thread)
+							held = pending
+						end)
+					end
+				end,
+			})
+			assert(store.load("player-1").ok)
+			f.clock.advance(9)
+			local outcome: ProfileStore.Commit? = nil
+			blocking = true
+			f.environment.scheduler.spawn(function()
+				outcome = store.commit("player-1", add(1))
+			end)
+			expect(outcome):toBe(nil)
+			local updates = f.scene.updates()
+			f.clock.advance(2)
+			expect(f.scene.updates()):toBe(updates)
+			f.environment.scheduler.resume(assert(held))
+			f.clock.advance(0)
+			expect(assert(outcome).outcome):toBe("committed")
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 6, bag = {} })
+			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 41 })
+			f.clock.advance(10)
+			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 51 })
+			expect(f.environment.scheduler.failures):toEqual({})
+		end)
+
+		it("cancels a save that a newer write has overtaken", function()
+			local f = world()
+			local held: thread? = nil
+			local blocking = false
+			local store = f.server("server-a", {
+				before = function(kind: string, _key: string)
+					if blocking and kind == "update" then
+						blocking = false
+						f.environment.scheduler.block(function(pending: thread)
+							held = pending
+						end)
+					end
+				end,
+			})
+			assert(store.load("player-1").ok)
+			local stale: ProfileStore.Outcome? = nil
+			blocking = true
+			f.environment.scheduler.spawn(function()
+				stale = store.save("player-1")
+			end)
+			expect(stale):toBe(nil)
+			expect(store.commit("player-1", add(3)).outcome):toBe("committed")
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 8, bag = {} })
+			f.environment.scheduler.resume(assert(held))
+			f.clock.advance(0)
+			local overtaken = assert(stale)
+			expect(overtaken.ok):toBe(false)
+			expect(overtaken.reason):toBe("operation_cancelled")
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 8, bag = {} })
+			expect(f.stored("player-1").revision):toBe(2)
+			expect(f.lost):toEqual({})
+		end)
+
+		it("allows one load of a subject at a time", function()
+			local f = world()
+			local held: thread? = nil
+			local blocking = true
+			local store = f.server("server-a", {
+				before = function(kind: string, _key: string)
+					if blocking and kind == "update" then
+						blocking = false
+						f.environment.scheduler.block(function(pending: thread)
+							held = pending
+						end)
+					end
+				end,
+			})
+			local first: Result.Result<ProfileStore.Loaded<Profile>>? = nil
+			f.environment.scheduler.spawn(function()
+				first = store.load("player-1")
+			end)
+			expect(first):toBe(nil)
+			expect(Result.reason(store.load("player-1"))):toBe("already_loaded")
+			expect(f.scene.writes()):toBe(0)
+			f.environment.scheduler.resume(assert(held))
+			f.clock.advance(0)
+			expect(assert(first).ok):toBe(true)
+			expect(f.stored("player-1").revision):toBe(1)
+		end)
+
+		it("drains within its budget, refuses later loads and releases a load that arrives late", function()
+			local f = world()
+			local held: thread? = nil
+			local blocking = false
+			local store = f.server("server-a", {
+				before = function(kind: string, key: string)
+					if blocking and kind == "update" and key == "profile:player-3" then
+						blocking = false
+						f.environment.scheduler.block(function(pending: thread)
+							held = pending
+						end)
+					end
+				end,
+			})
 			assert(store.load("player-1").ok)
 			assert(store.load("player-2").ok)
-			assert(store.commit("player-2", function(profile: Profile): (Profile?, string?)
-				profile.coins = 40
-				return profile, nil
-			end).outcome == "committed")
-			local outcomes = store.drain()
-			expect(outcomes["player-1"].ok):toBe(true)
-			expect(outcomes["player-2"].ok):toBe(true)
-			expect(f.stored("player-1").lock):toEqual({ lockExpiry = 0 })
+			assert(store.commit("player-2", add(35)).outcome == "committed")
+			blocking = true
+			local late: Result.Result<ProfileStore.Loaded<Profile>>? = nil
+			f.environment.scheduler.spawn(function()
+				late = store.load("player-3")
+			end)
+			f.scene.drop(function(key: string): boolean
+				return key == "profile:player-1"
+			end)
+			local outcomes: { [string]: ProfileStore.Outcome }? = nil
+			local started = f.clock.clock()
+			f.environment.scheduler.spawn(function()
+				outcomes = store.drain()
+			end)
+			local before = f.scene.updates()
+			expect(Result.reason(store.load("player-4"))):toBe("draining")
+			expect(f.scene.updates()):toBe(before)
+			f.clock.advance(4.5)
+			expect(outcomes):toBe(nil)
+			f.clock.advance(1)
+			local drained = assert(outcomes)
+			expect(f.clock.clock() - started <= 5.5):toBe(true)
+			expect(drained["player-2"].ok):toBe(true)
+			expect(drained["player-1"].ok):toBe(false)
 			expect(f.stored("player-2").lock):toEqual({ lockExpiry = 0 })
 			expect(f.stored("player-2").data):toEqual({ schemaVersion = 3, coins = 40, bag = {} })
-			expect(store.isLoaded("player-1")):toBe(false)
+			expect(store.isLoaded("player-2")):toBe(false)
+			f.scene.heal()
+			f.environment.scheduler.resume(assert(held))
+			f.clock.advance(0)
+			expect(Result.reason(assert(late))):toBe("draining")
+			expect(store.isLoaded("player-3")):toBe(false)
+			expect(f.stored("player-3").lock):toEqual({ lockExpiry = 0 })
+			store.dispose()
+			store.dispose()
+			expect(Result.reason(store.load("player-5"))):toBe("disposed")
 			local updates = f.scene.updates()
 			f.clock.advance(100)
 			expect(f.scene.updates()):toBe(updates)
-			expect(store.release("player-1").reason):toBe("not_admitted")
-			store.dispose()
-			store.dispose()
-			expect(Result.reason(store.load("player-3"))):toBe("disposed")
-			expect(f.reports):toEqual({})
+			expect(f.environment.scheduler.failures):toEqual({})
 		end)
 
-		it("rejects invalid timing and identity configuration", function()
+		it("keeps an existing flat record readable by older servers through a custom layout", function()
 			local f = world()
-			expect(function()
-				ProfileStore.create({
-					store = f.scene.store,
-					owner = Engine.owner(),
+			local flat: Layout.Layout = {
+				read = function(raw: unknown): (Layout.Stored?, string?)
+					local row = Value.raw(raw)
+					if row == nil or type(row.__version) ~= "number" then
+						return nil, "record_invalid"
+					end
+					local data: { [unknown]: unknown } = {}
+					for key, value in row do
+						if key ~= "__sessionLock" then
+							data[key] = value
+						end
+					end
+					return { lock = SessionLock.copy(row.__sessionLock), revision = nil, data = data, ext = nil }, nil
+				end,
+				write = function(stored: Layout.Stored): unknown
+					local row = assert(Value.raw(stored.data))
+					if stored.lock.sessionId ~= nil then
+						row.__sessionLock = { sessionId = stored.lock.sessionId, lockExpiry = stored.lock.lockExpiry }
+					end
+					return row
+				end,
+			}
+			local function oldServerReads(subjectId: string): (number, unknown)
+				local row = assert(Value.raw(f.scene.values["profile:" .. subjectId]))
+				for key in row do
+					assert(
+						key == "__version" or key == "__sessionLock" or key == "coins" or key == "bag",
+						"an older server refuses the field " .. tostring(key)
+					)
+				end
+				local lock = row.__sessionLock
+				if lock ~= nil then
+					local held = assert(Value.raw(lock))
+					assert(type(held.sessionId) == "string" and Value.whole(held.lockExpiry, 1, 1e12) ~= nil)
+				end
+				return assert(Value.whole(row.coins, 0, 1e9)), lock
+			end
+			local function server(sessionId: string)
+				return ProfileStore.create({
+					store = f.scene.port,
+					owner = Engine.owner(f.environment, f.environment.root),
+					layout = flat,
 					schema = {
-						migrate = migrate,
+						version = 3,
+						versionField = "__version",
+						migrate = Codec.migrations({
+							version = 3,
+							oldest = 2,
+							versionField = "__version",
+							steps = {
+								[2] = function(row: Value.Raw): (unknown, string?)
+									row.bag = {}
+									return row, nil
+								end,
+							},
+						}),
 						decode = decode,
-						encode = encode,
+						encode = function(profile: Profile): unknown
+							return { __version = 3, coins = profile.coins, bag = table.clone(profile.bag) }
+						end,
 						create = function(_subjectId: string): Profile
 							return { coins = 0, bag = {} }
 						end,
 					},
-					sessionId = "server-a",
+					sessionId = sessionId,
 					keyFor = function(subjectId: string): string
-						return subjectId
+						return "profile:" .. subjectId
 					end,
 					clock = f.clock.clock,
 					schedule = f.clock.schedule,
+					spawn = function(callback: () -> ()): () -> ()
+						callback()
+						return function() end
+					end,
+					wait = function() end,
 					leaseSeconds = 30,
-					renewalSeconds = 30,
+					renewalSeconds = 10,
 					retrySeconds = 1,
 					drainSeconds = 5,
 				})
-			end):toThrow("renewal must fall inside the lease")
+			end
+			f.scene.seed("profile:player-1", {
+				__version = 2,
+				coins = 60,
+				__sessionLock = { sessionId = "old-server", lockExpiry = 20 },
+			})
+			local store = server("server-a")
+			expect(Result.reason(store.load("player-1"))):toBe("session_held")
+			f.clock.advance(20)
+			local loaded = Result.unwrap(store.load("player-1"))
+			expect(loaded.profile.coins):toBe(60)
+			expect(loaded.migratedFrom):toBe(2)
+			expect(loaded.imported):toBe(false)
+			expect(f.scene.values["profile:player-1"]):toEqual({
+				__version = 3,
+				coins = 60,
+				bag = {},
+				__sessionLock = { sessionId = "server-a", lockExpiry = 50 },
+			})
+			local coins, lock = oldServerReads("player-1")
+			expect(coins):toBe(60)
+			expect(lock):toEqual({ sessionId = "server-a", lockExpiry = 50 })
+			expect(store.commit("player-1", add(5)).outcome):toBe("committed")
+			f.scene.failUpdate(1, "lost")
+			expect(store.commit("player-1", add(1)).outcome):toBe("committed")
+			expect(store.revision("player-1")):toBe(3)
+			for _ = 1, 40 do
+				f.scene.failUpdate(1, "dropped")
+				f.clock.advance(1)
+			end
+			f.scene.heal()
+			expect(store.holdsLock("player-1")):toBe(false)
+			expect(store.commit("player-1", add(4)).outcome):toBe("committed")
+			expect(oldServerReads("player-1")):toBe(70)
+			expect(store.release("player-1").ok):toBe(true)
+			expect(f.scene.values["profile:player-1"]):toEqual({ __version = 3, coins = 70, bag = {} })
+			local released, free = oldServerReads("player-1")
+			expect(released):toBe(70)
+			expect(free):toBe(nil)
+
+			local older = assert(Value.raw(f.scene.values["profile:player-1"]))
+			older.coins = 75
+			older.__sessionLock = { sessionId = "old-server", lockExpiry = f.clock.clock() + 30 }
+			f.scene.seed("profile:player-1", older)
+			expect(Result.reason(store.load("player-1"))):toBe("session_held")
+			older.__sessionLock = nil
+			f.scene.seed("profile:player-1", older)
+			expect(Result.unwrap(store.load("player-1")).profile.coins):toBe(75)
+			expect(store.drain()["player-1"].ok):toBe(true)
+			expect(oldServerReads("player-1")):toBe(75)
+			expect(f.lost):toEqual({})
+
+			local lossy: Layout.Layout = {
+				read = flat.read,
+				write = function(stored: Layout.Stored): unknown
+					local row = assert(Value.raw(stored.data))
+					row.coins = 0
+					return row
+				end,
+			}
+			local broken = ProfileStore.create({
+				store = f.scene.port,
+				owner = Engine.owner(f.environment, f.environment.root),
+				layout = lossy,
+				schema = {
+					version = 3,
+					versionField = "__version",
+					migrate = Codec.migrations({ version = 3, oldest = 3, versionField = "__version", steps = {} }),
+					decode = decode,
+					encode = function(profile: Profile): unknown
+						return { __version = 3, coins = profile.coins, bag = table.clone(profile.bag) }
+					end,
+					create = function(_subjectId: string): Profile
+						return { coins = 9, bag = {} }
+					end,
+				},
+				sessionId = "server-c",
+				keyFor = function(subjectId: string): string
+					return "profile:" .. subjectId
+				end,
+				clock = f.clock.clock,
+				schedule = f.clock.schedule,
+				spawn = function(callback: () -> ()): () -> ()
+					callback()
+					return function() end
+				end,
+				wait = function() end,
+				leaseSeconds = 30,
+				renewalSeconds = 10,
+				retrySeconds = 1,
+				drainSeconds = 5,
+			})
+			local writes = f.scene.writes()
+			expect(Result.reason(broken.load("player-9"))):toBe("layout_invalid")
+			expect(Result.reason(broken.load("player-1"))):toBe("layout_invalid")
+			expect(f.scene.writes()):toBe(writes)
+		end)
+
+		it("keeps the envelope's extension table, whole-second expiries and long nested keys", function()
+			local f = world()
+			local longKey = string.rep("k", 400)
+			f.scene.seed("profile:player-1", {
+				kind = "play.profile",
+				version = 1,
+				lock = { lockExpiry = 0 },
+				revision = 2,
+				data = { schemaVersion = 3, coins = 4, bag = {} },
+				ext = { shard = 7, notes = { "kept" } },
+			})
+			local now = 10.4
+			local store = f.server("server-a", {
+				clock = function(): number
+					return now
+				end,
+			})
+			assert(store.load("player-1").ok)
+			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 41 })
+			expect(f.stored("player-1").ext):toEqual({ shard = 7, notes = { "kept" } })
+			expect(store.commit("player-1", function(profile: Profile): (Profile?, string?)
+				table.insert(profile.bag, longKey)
+				return profile, nil
+			end).outcome):toBe("committed")
+			now = 12.2
+			expect(store.save("player-1").ok):toBe(true)
+			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 43 })
+			now = 9
+			local stepped = store.save("player-1")
+			expect(stepped.ok):toBe(true)
+			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 43 })
+			now = 1
+			local jumped = store.save("player-1")
+			expect(jumped.ok):toBe(false)
+			expect(jumped.reason):toBe("clock_invalid")
+			expect(jumped.lost):toBe(nil)
+			expect(store.isLoaded("player-1")):toBe(true)
+			now = 13
+			expect(store.release("player-1").ok):toBe(true)
+			expect(f.stored("player-1").ext):toEqual({ shard = 7, notes = { "kept" } })
+			expect(f.stored("player-1").lock):toEqual({ lockExpiry = 0 })
+
+			local nested = world()
+			local keyed = ProfileStore.create({
+				store = nested.scene.port,
+				owner = Engine.owner(nested.environment, nested.environment.root),
+				schema = {
+					version = 1,
+					migrate = Codec.migrations({ version = 1, steps = {} }),
+					decode = function(row: Value.Raw): ({ order: { [string]: number } }?, string?)
+						local order: { [string]: number } = {}
+						for key, value in assert(Value.raw(row.order)) do
+							if type(key) == "string" and type(value) == "number" then
+								order[key] = value
+							end
+						end
+						return { order = order }, nil
+					end,
+					encode = function(profile: { order: { [string]: number } }): unknown
+						return { schemaVersion = 1, order = table.clone(profile.order) }
+					end,
+					create = function(_subjectId: string): { order: { [string]: number } }
+						return { order = { [longKey] = 1 } }
+					end,
+				},
+				sessionId = "server-a",
+				keyFor = function(subjectId: string): string
+					return "keyed:" .. subjectId
+				end,
+				clock = nested.clock.clock,
+				schedule = nested.clock.schedule,
+				spawn = function(callback: () -> ()): () -> ()
+					callback()
+					return function() end
+				end,
+				wait = function() end,
+				leaseSeconds = 30,
+				renewalSeconds = 10,
+				retrySeconds = 1,
+				drainSeconds = 5,
+			})
+			expect(Result.unwrap(keyed.load("player-1")).profile.order[longKey]):toBe(1)
+
+			f.scene.seed("profile:player-2", {
+				kind = "play.profile",
+				version = 1,
+				lock = { lockExpiry = 0 },
+				revision = 2,
+				data = { schemaVersion = 3, coins = 4, bag = {} },
+				shard = 7,
+			})
+			expect(Result.reason(store.load("player-2"))):toBe("record_invalid")
+		end)
+
+		it("uses wall time by default and rejects invalid configuration", function()
+			local f = world()
+			local function build(change: (config: { [string]: unknown }) -> ())
+				local base: { [string]: unknown } = {
+					leaseSeconds = 30,
+					renewalSeconds = 10,
+					retrySeconds = 1,
+					drainSeconds = 5,
+					version = 3,
+					spawn = true,
+				}
+				change(base)
+				local lease, renewal, retry, drain, version =
+					base.leaseSeconds, base.renewalSeconds, base.retrySeconds, base.drainSeconds, base.version
+				assert(
+					type(lease) == "number"
+						and type(renewal) == "number"
+						and type(retry) == "number"
+						and type(drain) == "number"
+						and type(version) == "number"
+				)
+				return ProfileStore.create({
+					store = f.scene.port,
+					owner = Engine.owner(f.environment, f.environment.root),
+					schema = {
+						version = version,
+						migrate = migrate,
+						decode = decode,
+						encode = function(profile: Profile): unknown
+							return { schemaVersion = 3, coins = profile.coins, bag = table.clone(profile.bag) }
+						end,
+						create = function(_subjectId: string): Profile
+							return { coins = 0, bag = {} }
+						end,
+					},
+					sessionId = if base.sessionId == false then "" else "server-a",
+					keyFor = function(subjectId: string): string
+						return "wall:" .. subjectId
+					end,
+					schedule = f.clock.schedule,
+					spawn = function(callback: () -> ()): () -> ()
+						callback()
+						return function() end
+					end,
+					wait = function() end,
+					leaseSeconds = lease,
+					renewalSeconds = renewal,
+					retrySeconds = retry,
+					drainSeconds = drain,
+				})
+			end
+			local before = os.time()
+			local store = build(function() end)
+			assert(store.load("player-1").ok)
+			local lock = assert(Value.raw(assert(Value.raw(f.scene.values["wall:player-1"])).lock))
+			local expiry = assert(Value.whole(lock.lockExpiry, 0, 1e15))
+			expect(expiry >= before + 30 and expiry <= os.time() + 30):toBe(true)
+			expect(store.holdsLock("player-1")):toBe(true)
+			store.dispose()
+			expect(function()
+				build(function(config)
+					config.renewalSeconds = 29
+				end)
+			end):toThrow("renewal and one retry must fall inside the lease")
+			expect(function()
+				build(function(config)
+					config.leaseSeconds = 0
+				end)
+			end):toThrow("invalid lease seconds")
+			expect(function()
+				build(function(config)
+					config.version = 0
+				end)
+			end):toThrow("invalid schema version")
+			expect(function()
+				build(function(config)
+					config.sessionId = false
+				end)
+			end):toThrow("profile store needs a session id")
 		end)
 	end)
 end

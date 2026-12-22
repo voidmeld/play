@@ -120,6 +120,18 @@ local function new<C, P>(deps: Dependencies<C, P>)
 			then
 				return { outcome = "committed", restoration = "not_applied" }
 			end
+			if
+				refusedSave
+				and not writeSuperseded
+				and read
+				and stored ~= nil
+				and admitted
+				and current ~= nil
+				and deps.verify(expected, current)
+				and deps.verify(expected, stored)
+			then
+				return { outcome = "committed", restoration = "not_applied", saveReason = saveReason }
+			end
 			local restoration = restore()
 			local durableBefore = read and stored ~= nil and deps.equal(before, stored)
 			local reason: string = if not admitted

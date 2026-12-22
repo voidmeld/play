@@ -6,7 +6,7 @@ export type Owner = {
 	dispose: () -> (),
 	size: () -> number,
 }
-export type Outcome = { ok: boolean, reason: string?, expiresAt: number? }
+export type Outcome = { ok: boolean, reason: string?, expiresAt: number?, lost: boolean? }
 type Entry<C, P> = {
 	context: C,
 	profile: () -> P?,
@@ -14,6 +14,9 @@ type Entry<C, P> = {
 	unloading: boolean,
 	scheduleGeneration: number,
 	writeGeneration: number,
+	writing: number,
+	requested: boolean,
+	deferred: boolean,
 	leaseExpiresAt: number,
 	owner: Owner,
 	scheduledDetach: (() -> ())?,
@@ -32,6 +35,8 @@ export type Dependencies<C, P> = {
 	keyFor: (C) -> string,
 	same: (C, C) -> boolean,
 	write: (P, C, number, () -> boolean, boolean, number) -> Outcome,
+	lost: ((C, string?) -> ())?,
+	writeAfterExpiry: boolean?,
 }
 
 local Sessions = {}
@@ -51,7 +56,7 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 		if profile == nil then
 			return { ok = false, reason = "profile_missing" }
 		end
-		if deps.clock() >= entry.leaseExpiresAt then
+		if deps.writeAfterExpiry ~= true and deps.clock() >= entry.leaseExpiresAt then
 			return { ok = false, reason = "lock_lost" }
 		end
 		local ran, outcome = pcall(function(): Outcome
@@ -85,12 +90,24 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 	local function attempt(owner: string, entry: Entry<C, P>): Outcome
 		entry.writeGeneration += 1
 		local generation = entry.writeGeneration
+		entry.deferred = false
+		entry.writing += 1
 		local written = write(owner, entry, generation, entry.unloading)
+		entry.writing -= 1
 		if not current(owner, entry, generation) then
 			return { ok = false, reason = "operation_cancelled" }
 		end
 		if written.ok then
 			entry.leaseExpiresAt = assert(written.expiresAt)
+		elseif written.lost == true then
+			entries[owner] = nil
+			entry.scheduleGeneration += 1
+			detachScheduled(entry)
+			entry.owner.dispose()
+			if deps.lost ~= nil then
+				deps.lost(entry.context, written.reason)
+			end
+			return { ok = false, reason = written.reason, lost = true }
 		end
 		local outcome: Outcome = { ok = written.ok, reason = written.reason }
 		if outcome.ok and entry.unloading then
@@ -105,7 +122,13 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 			if entry.unloading and drainDeadline ~= nil and deps.clock() >= drainDeadline then
 				return outcome
 			end
-			scheduleEntry(owner, entry, jittered(if outcome.ok then deps.renewalDelay else deps.retryDelay))
+			local requested = entry.requested
+			entry.requested = false
+			scheduleEntry(
+				owner,
+				entry,
+				if requested then 0 else jittered(if outcome.ok then deps.renewalDelay else deps.retryDelay)
+			)
 		end
 		return outcome
 	end
@@ -119,6 +142,12 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 				return
 			end
 			detachScheduled(entry)
+			if entry.writing > 0 and not entry.deferred then
+				entry.deferred = true
+				entry.requested = entry.requested or delaySeconds == 0
+				scheduleEntry(owner, entry, deps.retryDelay)
+				return
+			end
 			attempt(owner, entry)
 		end)
 		local detach = entry.owner.own(cancel)
@@ -143,6 +172,9 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 			unloading = false,
 			scheduleGeneration = 0,
 			writeGeneration = 0,
+			writing = 0,
+			requested = false,
+			deferred = false,
 			leaseExpiresAt = leaseExpiresAt,
 			owner = owner.createChild(),
 			scheduledDetach = nil,
@@ -177,6 +209,10 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 		local entry = entries[deps.keyFor(context)]
 		if entry == nil or entry.unloading or not deps.same(entry.context, context) then
 			return false
+		end
+		if entry.writing > 0 then
+			entry.requested = true
+			return true
 		end
 		scheduleEntry(deps.keyFor(context), entry, 0)
 		return true

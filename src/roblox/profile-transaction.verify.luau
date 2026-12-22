@@ -260,16 +260,42 @@ return function(suite: Verify.Harness)
 			f.state.failSave = false
 			expect(f.service.commit("profile", change).outcome):toBe("committed")
 		end)
-		it("reports uncertainty when storage may contain the candidate or cannot be read", function()
+		it(
+			"commits when storage proves the candidate after a refused save and stays uncertain when it cannot be read",
+			function()
+				local f = fixture()
+				f.state.failSave, f.state.writeBeforeFailure = true, true
+				local proved = f.service.commit("profile", change)
+				expect(proved.outcome):toBe("committed")
+				expect(proved.restoration):toBe("not_applied")
+				expect(proved.saveReason):toBe("offline")
+				expect(f.state.live.balance):toBe(2)
+				expect(f.state.stored.balance):toBe(2)
+				f.state.throwRead = true
+				local unread = f.service.commit("profile", change)
+				expect(unread.outcome):toBe("ambiguous")
+				expect(unread.restoration):toBe("restored")
+				expect(f.state.live.balance):toBe(2)
+				expect(f.state.stored.balance):toBe(4)
+				f.state.failSave = false
+				expect(f.service.commit("profile", change).outcome):toBe("ambiguous")
+			end
+		)
+		it("stays uncertain when its save was overtaken, even if storage holds the candidate", function()
 			local f = fixture()
-			f.state.failSave, f.state.writeBeforeFailure = true, true
-			local uncertain = f.service.commit("profile", change)
-			expect(uncertain.outcome):toBe("ambiguous")
-			expect(uncertain.restoration):toBe("restored")
-			expect(f.state.live.balance):toBe(0)
+			local nested = false
+			f.state.duringSave = function()
+				if not nested then
+					nested = true
+					expect(f.sessions.save("profile").ok):toBe(true)
+				end
+			end
+			local overtaken = f.service.commit("profile", change)
+			expect(overtaken.outcome):toBe("ambiguous")
+			expect(overtaken.saveReason):toBe("operation_cancelled")
+			expect(overtaken.restoration):toBe("superseded")
+			expect(f.state.live.balance):toBe(2)
 			expect(f.state.stored.balance):toBe(2)
-			f.state.throwRead, f.state.failSave = true, false
-			expect(f.service.commit("profile", change).outcome):toBe("ambiguous")
 		end)
 		it("preserves interleaved live edits and session replacement during save or readback", function()
 			for _, phase in { "save", "read" } do
@@ -306,7 +332,10 @@ return function(suite: Verify.Harness)
 				expect(f.service.commit("profile", change).reason):toBe("transaction_busy")
 			end
 			f.state.throwSave = true
-			expect(f.service.commit("profile", change).outcome):toBe("ambiguous")
+			local thrown = f.service.commit("profile", change)
+			expect(thrown.outcome):toBe("committed")
+			expect(thrown.saveReason):toBe("save_failed")
+			expect(f.state.stored.balance):toBe(f.state.live.balance)
 			f.state.throwSave = false
 			f.state.duringSave = function() end
 			expect(f.service.commit("profile", change).outcome):toBe("committed")

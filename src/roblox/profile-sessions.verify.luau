@@ -411,5 +411,184 @@ return function(suite: Verify.Harness)
 			expect(f.sessions.drain().profile.ok):toBe(true)
 			expect(f.state.releases):toBe(1)
 		end)
+
+		it("drops an entry whose write reports the lock lost and tells the host once", function()
+			local environment = Roblox.testEnvironment({ handlerErrors = "raise" })
+			local clock = Engine.clock(environment)
+			local writes, released = 0, 0
+			local lost: { string } = {}
+			local gone = false
+			local sessions = Sessions.new(Engine.owner(environment, environment.root), {
+				clock = clock.clock,
+				schedule = clock.schedule,
+				report = function(_kind: string, _key: string, _reason: string?) end,
+				renewalDelay = 5,
+				retryDelay = 1,
+				drainBudget = 3,
+				jitter = function(): number
+					return 0
+				end,
+				jitterFraction = 0,
+				keyFor = function(context: string): string
+					return context
+				end,
+				same = function(a: string, b: string): boolean
+					return a == b
+				end,
+				write = function(
+					_profile: number,
+					_context: string,
+					_expiry: number,
+					_current: () -> boolean,
+					_release: boolean,
+					_generation: number
+				): Sessions.Outcome
+					writes += 1
+					if gone then
+						return { ok = false, reason = "lock_lost", lost = true }
+					end
+					return { ok = true, expiresAt = clock.clock() + 10 }
+				end,
+				lost = function(context: string, reason: string?)
+					table.insert(lost, context .. ":" .. (reason or ""))
+				end,
+			})
+			sessions.admit("profile", 10, function(): number?
+				return 1
+			end, function()
+				released += 1
+			end)
+			clock.advance(5)
+			expect(writes):toBe(1)
+			gone = true
+			clock.advance(5)
+			expect(writes):toBe(2)
+			expect(lost):toEqual({ "profile:lock_lost" })
+			expect(sessions.isAdmitted("profile")):toBe(false)
+			expect(released):toBe(0)
+			clock.advance(100)
+			expect(writes):toBe(2)
+			expect(sessions.save("profile").reason):toBe("not_admitted")
+			expect(sessions.unload("profile").reason):toBe("not_admitted")
+			expect(environment.scheduler.failures):toEqual({})
+			sessions.dispose()
+		end)
+
+		it("defers a scheduled write while another is in flight and honours a request made meanwhile", function()
+			local f = fixture(true)
+			local held: thread? = nil
+			f.state.beforeReply = function(generation: number)
+				if generation == 1 then
+					f.environment.scheduler.block(function(pending: thread)
+						held = pending
+					end)
+				end
+			end
+			local outcome: Sessions.Outcome? = nil
+			f.clock.advance(4)
+			f.environment.scheduler.spawn(function()
+				outcome = f.sessions.save("profile")
+			end)
+			expect(#f.writes):toBe(1)
+			f.clock.advance(2)
+			expect(#f.writes):toBe(1)
+			expect(f.sessions.requestSave("profile")):toBe(true)
+			f.clock.advance(0)
+			expect(#f.writes):toBe(1)
+			f.environment.scheduler.resume(assert(held))
+			f.clock.advance(0)
+			expect(assert(outcome).ok):toBe(true)
+			expect(#f.writes):toBe(1)
+			f.clock.advance(0)
+			expect(#f.writes):toBe(2)
+			expect(f.writes[2].generation):toBe(2)
+			f.clock.advance(4.5)
+			expect(#f.writes):toBe(2)
+			f.clock.advance(1)
+			expect(#f.writes):toBe(3)
+			expect(f.state.warnings):toBe(0)
+			expect(f.environment.scheduler.failures):toEqual({})
+			f.sessions.dispose()
+		end)
+
+		it("stops waiting for a slow write one retry delay after a renewal came due", function()
+			local f = fixture(true)
+			local held: thread? = nil
+			f.state.beforeReply = function(generation: number)
+				if generation == 1 then
+					f.environment.scheduler.block(function(pending: thread)
+						held = pending
+					end)
+				end
+			end
+			local outcome: Sessions.Outcome? = nil
+			f.clock.advance(4)
+			f.environment.scheduler.spawn(function()
+				outcome = f.sessions.save("profile")
+			end)
+			f.clock.advance(1)
+			expect(#f.writes):toBe(1)
+			f.clock.advance(0.9)
+			expect(#f.writes):toBe(1)
+			f.clock.advance(0.1)
+			expect(#f.writes):toBe(2)
+			expect(f.writes[2].generation):toBe(2)
+			f.environment.scheduler.resume(assert(held))
+			f.clock.advance(0)
+			expect(assert(outcome).reason):toBe("operation_cancelled")
+			f.clock.advance(5)
+			expect(#f.writes):toBe(3)
+			expect(f.environment.scheduler.failures):toEqual({})
+			f.sessions.dispose()
+		end)
+
+		it("lets the store decide after local expiry only when asked to", function()
+			for _, ask in { false, true } do
+				local environment = Roblox.testEnvironment({ handlerErrors = "raise" })
+				local clock = Engine.clock(environment)
+				local writes = 0
+				local sessions = Sessions.new(Engine.owner(environment, environment.root), {
+					clock = clock.clock,
+					schedule = clock.schedule,
+					report = function(_kind: string, _key: string, _reason: string?) end,
+					renewalDelay = 50,
+					retryDelay = 50,
+					drainBudget = 3,
+					jitter = function(): number
+						return 0
+					end,
+					jitterFraction = 0,
+					keyFor = function(context: string): string
+						return context
+					end,
+					same = function(a: string, b: string): boolean
+						return a == b
+					end,
+					write = function(
+						_profile: number,
+						_context: string,
+						_expiry: number,
+						_current: () -> boolean,
+						_release: boolean,
+						_generation: number
+					): Sessions.Outcome
+						writes += 1
+						return { ok = true, expiresAt = clock.clock() + 10 }
+					end,
+					writeAfterExpiry = ask,
+				})
+				sessions.admit("profile", 10, function(): number?
+					return 1
+				end, function() end)
+				clock.advance(20)
+				local saved = sessions.save("profile")
+				expect(saved.ok):toBe(ask)
+				expect(writes):toBe(if ask then 1 else 0)
+				if not ask then
+					expect(saved.reason):toBe("lock_lost")
+				end
+				sessions.dispose()
+			end
+		end)
 	end)
 end

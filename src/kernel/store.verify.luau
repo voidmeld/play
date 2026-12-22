@@ -140,6 +140,31 @@ return function(suite: Verify.Harness)
 			end
 			expect(scene.writes()):toBe(writes)
 		end)
+		it("holds time still through a clock step back within its tolerance and refuses a larger one", function()
+			local now = 100
+			local scene = Scene.new(clock)
+			local transact = Store.transactor(scene.store, function(): number
+				return now
+			end, 2)
+			local seen: { number } = {}
+			local function stamp(_current: unknown, at: number): (unknown, string?)
+				table.insert(seen, at)
+				return { revision = #seen, payload = "p" }, nil
+			end
+			assert(transact("record", stamp).ok)
+			now = 98
+			assert(transact("record", stamp).ok)
+			now = 99
+			assert(transact("record", stamp).ok)
+			now = 97
+			expect(Result.reason(transact("record", stamp))):toBe("clock_invalid")
+			now = 101
+			assert(transact("record", stamp).ok)
+			expect(seen):toEqual({ 100, 100, 100, 101 })
+			expect(function()
+				Store.transactor(scene.store, nil, -1)
+			end):toThrow("invalid clock tolerance")
+		end)
 		it("prefers the final change refusal, passes backend reasons and refuses divergent readback", function()
 			local attempts = 0
 			local scene = Scene.new(clock, { rerun = true })

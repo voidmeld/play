@@ -201,5 +201,56 @@ return function(suite: Verify.Harness)
 				})
 			end):toThrow("migration step outside the supported versions")
 		end)
+
+		it("turns a throwing migration step or normalizer into a refusal with its message", function()
+			local migrate = Codec.migrations({
+				version = 2,
+				steps = {
+					[1] = function(row)
+						if row.explode == true then
+							error("step exploded", 0)
+						end
+						return row, nil
+					end,
+				},
+				normalize = function(version, row)
+					if version == 2 and row.shatter == true then
+						error("normalizer exploded", 0)
+					end
+					return row, nil
+				end,
+			})
+			local stepped = migrate({ schemaVersion = 1, explode = true })
+			assert(not stepped.ok)
+			expect(stepped.reason):toBe("migration_failed")
+			expect(stepped.detail):toBe("step exploded")
+			local shattered = migrate({ schemaVersion = 1, shatter = true })
+			assert(not shattered.ok)
+			expect(shattered.reason):toBe("normalize_failed")
+			expect(shattered.detail):toBe("normalizer exploded")
+			expect(migrate({ schemaVersion = 1 }).ok):toBe(true)
+		end)
+
+		it("reads and writes the version under a configured field name", function()
+			local migrate = Codec.migrations({
+				version = 3,
+				oldest = 2,
+				versionField = "__version",
+				steps = {
+					[2] = function(row)
+						row.coins = 0
+						return row, nil
+					end,
+				},
+			})
+			local moved = migrate({ __version = 2, name = "ash" })
+			assert(moved.ok)
+			expect(moved.value.value):toEqual({ __version = 3, name = "ash", coins = 0 })
+			expect(moved.value.from):toBe(2)
+			expect(Result.reason(migrate({ schemaVersion = 2 }))):toBe("record_invalid")
+			expect(function()
+				Codec.migrations({ version = 1, steps = {}, versionField = "" })
+			end):toThrow("invalid version field")
+		end)
 	end)
 end

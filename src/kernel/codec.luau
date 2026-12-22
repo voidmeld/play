@@ -94,6 +94,7 @@ export type Migrations = {
 	read steps: { [number]: Step },
 	read normalize: ((number, Value.Raw) -> (unknown, string?))?,
 	read oldest: number?,
+	read versionField: string?,
 }
 export type Migrated = { read value: Value.Raw, read from: number, read to: number }
 
@@ -109,6 +110,11 @@ local function migrations(config: Migrations): (unknown) -> Result.Result<Migrat
 	for from = oldest, config.version - 1 do
 		assert(steps[from] ~= nil, "missing migration step from version " .. tostring(from))
 	end
+	local field = config.versionField or "schemaVersion"
+	assert(Value.nonempty(field), "invalid version field")
+	local function versionOf(row: Value.Raw): unknown
+		return row[field]
+	end
 	local supplied = config.normalize
 	local function normalize(version: number, row: Value.Raw): (unknown, string?)
 		if supplied == nil then
@@ -122,7 +128,7 @@ local function migrations(config: Migrations): (unknown) -> Result.Result<Migrat
 		if current == nil then
 			return Result.fail("record_invalid")
 		end
-		local from = Value.whole(current.schemaVersion, 1, 9007199254740991)
+		local from = Value.whole(versionOf(current), 1, 9007199254740991)
 		if from == nil then
 			return Result.fail("record_invalid")
 		end
@@ -131,7 +137,10 @@ local function migrations(config: Migrations): (unknown) -> Result.Result<Migrat
 		end
 		local version = from
 		while true do
-			local normalized, normalizeRefusal = normalize(version, current)
+			local normalizeRan, normalized, normalizeRefusal = pcall(normalize, version, current)
+			if not normalizeRan then
+				return Result.fail("normalize_failed", tostring(normalized))
+			end
 			local kept = Value.raw(normalized)
 			if normalizeRefusal ~= nil or kept == nil then
 				return Result.fail("normalize_refused", normalizeRefusal or tostring(version))
@@ -140,16 +149,19 @@ local function migrations(config: Migrations): (unknown) -> Result.Result<Migrat
 			if version == config.version then
 				break
 			end
-			local stepped, refusal = steps[version](current)
+			local stepRan, stepped, refusal = pcall(steps[version], current)
+			if not stepRan then
+				return Result.fail("migration_failed", tostring(stepped))
+			end
 			local row = Value.raw(stepped)
 			if refusal ~= nil or row == nil then
 				return Result.fail("migration_refused", refusal or tostring(version))
 			end
 			version += 1
-			row.schemaVersion = version
+			row[field] = version
 			current = row
 		end
-		if current.schemaVersion ~= config.version then
+		if versionOf(current) ~= config.version then
 			return Result.fail("normalize_refused", tostring(config.version))
 		end
 		return Result.ok({ value = current, from = from, to = config.version })

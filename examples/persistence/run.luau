@@ -148,12 +148,28 @@ local function profiles(sessionId: string)
 		end,
 		clock = clock,
 		schedule = schedule,
+		spawn = function(run: () -> ()): () -> ()
+			run()
+			return function() end
+		end,
+		wait = function()
+			advance(0.25)
+		end,
 		leaseSeconds = 30,
 		renewalSeconds = 10,
 		retrySeconds = 1,
 		drainSeconds = 5,
 		schema = {
+			version = 2,
 			migrate = migrate,
+			import = function(_subjectId: string, stored: unknown): (ProfileStore.Imported?, string?)
+				local row = Value.raw(stored)
+				if row == nil or row.legacy ~= true then
+					return nil, "not_a_legacy_save"
+				end
+				local data = { schemaVersion = row.schemaVersion, name = row.name, gold = row.gold }
+				return { data = data, lock = row.lock }, nil
+			end,
 			create = function(subjectId: string): Profile
 				return { name = subjectId, coins = 0, revision = 0 }
 			end,
@@ -204,7 +220,11 @@ local names = Persistence.indexed_write.configure({
 	end,
 	maxIndexes = 4,
 	maxIdBytes = 64,
+	maxHistory = 8,
 })
+local function holdsFirst(): boolean
+	return serverA.holdsLock("player-1")
+end
 local function rename(id: string, revision: number, from: string?, to: string): Persistence.IndexedWriteTransaction
 	return {
 		id = id,
@@ -217,48 +237,88 @@ local function rename(id: string, revision: number, from: string?, to: string): 
 		clear = if from ~= nil then { "name:" .. from } else nil,
 	}
 end
-assert(names.commit(rename("rename-1", 0, nil, "ash")).ok)
+assert(names.commit(rename("rename-1", 0, nil, "ash"), holdsFirst).ok)
 
 loseReplyIn = 3
-local stranded = names.commit(rename("rename-2", 1, "ash", "birch"))
+local stranded = names.commit(rename("rename-2", 1, "ash", "birch"), holdsFirst)
 assert(not stranded.ok and stranded.pending)
 assert(Result.unwrap(names.pending("card:player-1")) == "rename-2")
 local visible = assert(Result.unwrap(names.lookup("name:ash")))
 assert(visible.owner == "player-1")
 assert(Result.unwrap(names.lookup("name:birch")) == nil)
 
-local mended = names.repair("card:player-1")
+local mended = names.repair("card:player-1", holdsFirst)
 assert(mended.ok and mended.repaired and mended.outcome == "committed")
 assert(Result.unwrap(names.lookup("name:ash")) == nil)
 assert(assert(Result.unwrap(names.lookup("name:birch"))).value == "player-1")
-local replay = names.commit(rename("rename-2", 1, "ash", "birch"))
+local replay = names.commit(rename("rename-2", 1, "ash", "birch"), holdsFirst)
 assert(replay.ok and replay.replayed)
 
-local rival: Persistence.IndexedWriteTransaction = {
-	id = "rename-9",
-	owner = "player-2",
-	recordKey = "card:player-2",
-	found = false,
-	expected = nil,
-	desired = { name = "birch", revision = 1 },
-	set = { { key = "name:birch", value = "player-2" } },
-}
-local taken = names.commit(rival)
+assert(Result.unwrap(serverA.load("player-2")).created)
+local function holdsSecond(): boolean
+	return serverA.holdsLock("player-2")
+end
+local function claim(id: string): Persistence.IndexedWriteTransaction
+	return {
+		id = id,
+		owner = "player-2",
+		recordKey = "card:player-2",
+		found = false,
+		expected = nil,
+		desired = { name = "birch", revision = 1 },
+		set = { { key = "name:birch", value = "player-2" } },
+	}
+end
+local taken = names.commit(claim("claim-1"), holdsSecond)
 assert(not taken.ok and taken.reason == "index_taken" and not taken.pending)
-assert(values["card:player-2"] == nil)
+assert(Result.unwrap(names.record("card:player-2")) == nil)
+
+local removed = names.commit({
+	id = "remove-1",
+	owner = "player-1",
+	recordKey = "card:player-1",
+	found = true,
+	expected = { name = "birch", revision = 2 },
+	desired = nil,
+	clear = { "name:birch" },
+}, holdsFirst)
+assert(removed.ok and removed.record == nil)
+assert(Persistence.indexed_write.deleted(values["card:player-1"]))
+assert(Result.unwrap(names.record("card:player-1")) == nil)
+assert(names.commit(claim("claim-2"), holdsSecond).ok)
+assert(assert(Result.unwrap(names.lookup("name:birch"))).owner == "player-2")
+
+local lapsed = names.commit(rename("rename-3", 0, nil, "cedar"), function(): boolean
+	return false
+end)
+assert(not lapsed.ok and lapsed.reason == "fence_lost")
 
 local drained = serverA.drain()
-assert(drained["player-1"].ok)
+assert(drained["player-1"].ok and drained["player-2"].ok)
+assert(Result.reason(serverA.load("player-9")) == "draining")
 local moved = Result.unwrap(serverB.load("player-1"))
 assert(not moved.created and moved.profile.coins == 25)
 assert(serverB.release("player-1").ok)
 
-values["profile:player-3"] =
-	{ lock = { lockExpiry = 0 }, revision = 7, data = { schemaVersion = 1, name = "player-3", gold = 12 } }
+values["profile:player-3"] = {
+	legacy = true,
+	schemaVersion = 1,
+	name = "player-3",
+	gold = 12,
+	lock = { sessionId = "old-server", lockExpiry = now + 20 },
+}
+local heldByOld = serverB.load("player-3")
+assert(not heldByOld.ok and heldByOld.reason == "session_held" and heldByOld.detail == "old-server")
+advance(20)
 local upgraded = Result.unwrap(serverB.load("player-3"))
-assert(upgraded.migratedFrom == 1 and upgraded.profile.coins == 12 and upgraded.revision == 8)
+assert(upgraded.imported and upgraded.migratedFrom == 1 and upgraded.profile.coins == 12 and upgraded.revision == 1)
+values["profile:player-4"] = { name = "player-4" }
+local foreign = serverB.load("player-4")
+assert(not foreign.ok and foreign.reason == "import_refused" and foreign.detail == "not_a_legacy_save")
 assert(serverB.drain()["player-3"].ok)
 serverA.dispose()
 serverB.dispose()
 
-print("Persistence: locked load, committed and refused changes, renewal, a repaired rename, drain and migration passed")
+print(
+	"Persistence: locked load, commits, renewal, a fenced and repaired rename, a delete, drain, import and migration passed"
+)

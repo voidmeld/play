@@ -2,45 +2,71 @@
 
 local Atomic = require("../kernel/store")
 local Codec = require("../kernel/codec")
+local Layout = require("../core/persistence/profile-layout")
 local Result = require("../kernel/result")
 local SessionLock = require("../core/persistence/session-lock")
 local Sessions = require("./profile-sessions")
 local Transaction = require("./profile-transaction")
 local Value = require("../kernel/value")
 
+export type Imported = { read data: unknown, read lock: unknown }
 export type Schema<P> = {
+	read version: number,
+	read versionField: string?,
 	read migrate: (unknown) -> Result.Result<Codec.Migrated>,
 	read decode: (Value.Raw) -> (P?, string?),
 	read encode: (P) -> unknown,
 	read create: (subjectId: string) -> P,
+	read import: ((subjectId: string, stored: unknown) -> (Imported?, string?))?,
 }
 export type Config<P> = {
 	read store: Atomic.Port,
 	read owner: Sessions.Owner,
 	read schema: Schema<P>,
+	read layout: Layout.Layout?,
 	read sessionId: string,
 	read keyFor: (subjectId: string) -> string,
-	read clock: () -> number,
+	read clock: (() -> number)?,
+	read clockTolerance: number?,
 	read schedule: (number, () -> ()) -> () -> (),
-	read spawn: ((() -> ()) -> () -> ())?,
-	read wait: (() -> ())?,
+	read spawn: (() -> ()) -> () -> (),
+	read wait: () -> (),
 	read report: ((kind: "write" | "drain" | "held", key: string, reason: string?) -> ())?,
+	read onLost: ((subjectId: string, reason: string, profile: P) -> ())?,
 	read leaseSeconds: number,
 	read renewalSeconds: number,
 	read retrySeconds: number,
 	read drainSeconds: number,
 	read jitter: (() -> number)?,
 	read jitterFraction: number?,
+	read limits: Codec.Limits?,
 }
-export type Loaded<P> = { read profile: P, read created: boolean, read migratedFrom: number?, read revision: number }
+export type Loaded<P> = {
+	read profile: P,
+	read created: boolean,
+	read imported: boolean,
+	read migratedFrom: number?,
+	read revision: number,
+}
 export type Outcome = Sessions.Outcome
 export type Commit = Transaction.Result
 
 type Context = { read subjectId: string, read epoch: number }
-type Entry<P> = { context: Context, profile: P, revision: number }
+type Entry<P> = { context: Context, profile: P, revision: number, expiresAt: number, uncertain: unknown }
 
-local ENVELOPE: { [string]: boolean } = { lock = true, revision = true, data = true }
-table.freeze(ENVELOPE)
+local MAX_REVISION = 9007199254740991
+local DEFAULT_TOLERANCE = 5
+local DEFAULT_LIMITS: Codec.Limits = {
+	maxEntries = 200000,
+	maxDepth = 32,
+	maxString = 3500000,
+	maxKey = 3500000,
+	maxBytes = 3500000,
+}
+
+local function wallClock(): number
+	return os.time()
+end
 
 local function create<P>(config: Config<P>)
 	config = table.freeze(table.clone(config))
@@ -49,59 +75,118 @@ local function create<P>(config: Config<P>)
 	assert(
 		Value.finite(config.renewalSeconds)
 			and config.renewalSeconds > 0
-			and config.renewalSeconds < config.leaseSeconds,
-		"renewal must fall inside the lease"
+			and config.renewalSeconds + config.retrySeconds < config.leaseSeconds,
+		"renewal and one retry must fall inside the lease"
 	)
 	assert(Value.finite(config.retrySeconds) and config.retrySeconds >= 0, "invalid retry seconds")
 	assert(Value.finite(config.drainSeconds) and config.drainSeconds >= 0, "invalid drain seconds")
+	assert(type(config.spawn) == "function" and type(config.wait) == "function", "profile store needs spawn and wait")
 	local schema = config.schema
+	assert(Value.whole(schema.version, 1, MAX_REVISION) ~= nil, "invalid schema version")
+	local versionField = schema.versionField or "schemaVersion"
+	assert(Value.nonempty(versionField), "invalid version field")
+	local tolerance = config.clockTolerance or DEFAULT_TOLERANCE
+	assert(Value.finite(tolerance) and tolerance >= 0, "invalid clock tolerance")
 	local sessionId = config.sessionId
-	local transact = Atomic.transactor(config.store, config.clock)
+	local layout: Layout.Layout = config.layout or Layout.envelope
+	local source: () -> number = config.clock or wallClock
+	local latest = -math.huge
+	local function clock(): number
+		local reading = source()
+		if reading < latest and latest - reading <= tolerance then
+			return latest
+		end
+		if reading > latest then
+			latest = reading
+		end
+		return reading
+	end
+	local store = config.store
+	local storable = Codec.storable(config.limits or DEFAULT_LIMITS)
+	local transact = Atomic.transactor(store, clock, tolerance)
 	local entries: { [string]: Entry<P> } = {}
 	local loading: { [string]: boolean } = {}
 	local epoch = 0
+	local draining = false
 	local disposed = false
 
-	local function decoded(data: unknown): (P?, string?, number?)
-		local migrated = schema.migrate(data)
-		if not migrated.ok then
-			return nil, migrated.reason, nil
+	local function expiry(now: number): number
+		return math.ceil(now + config.leaseSeconds)
+	end
+
+	local function versionOf(row: Value.Raw): unknown
+		return row[versionField]
+	end
+
+	local function decodeCurrent(row: Value.Raw): (P?, string?, string?)
+		local ran, profile, refusal = pcall(schema.decode, row)
+		if not ran then
+			return nil, "decode_failed", tostring(profile)
 		end
-		local profile, refusal = schema.decode(migrated.value.value)
 		if profile == nil then
 			return nil, refusal or "record_invalid", nil
 		end
-		return profile, nil, if migrated.value.from ~= migrated.value.to then migrated.value.from else nil
+		return profile, nil, nil
 	end
 
-	local function encoded(profile: P): (unknown, string?)
-		local data = schema.encode(profile)
-		local checked = schema.migrate(data)
-		if not checked.ok or checked.value.from ~= checked.value.to then
-			return nil, "encode_invalid"
+	local function fromCurrent(data: unknown): (P?, string?, string?)
+		local copied = Codec.copyData(data)
+		local row = if copied.ok then Value.raw(copied.value) else nil
+		if row == nil or versionOf(row) ~= schema.version then
+			return nil, "record_invalid", nil
 		end
-		return data, nil
+		return decodeCurrent(row)
+	end
+
+	local function fromStored(data: unknown): (P?, string?, string?, number?)
+		local ran, migrated = pcall(schema.migrate, data)
+		if not ran then
+			return nil, "migration_failed", tostring(migrated), nil
+		end
+		if not migrated.ok then
+			return nil, migrated.reason, migrated.detail, nil
+		end
+		local moved = migrated.value
+		if moved.to ~= schema.version then
+			return nil, "migration_failed", "migrate stopped at version " .. tostring(moved.to), nil
+		end
+		local profile, refusal, detail = decodeCurrent(moved.value)
+		if profile == nil then
+			return nil, refusal, detail, nil
+		end
+		return profile, nil, nil, if moved.from ~= moved.to then moved.from else nil
+	end
+
+	local function encoded(profile: P): (unknown, string?, string?)
+		local ran, data = pcall(schema.encode, profile)
+		if not ran then
+			return nil, "encode_failed", tostring(data)
+		end
+		local kept = storable(data)
+		if not kept.ok then
+			return nil, "encode_invalid", kept.reason
+		end
+		local row = Value.raw(kept.value)
+		if row == nil or versionOf(row) ~= schema.version then
+			return nil, "encode_invalid", versionField
+		end
+		return kept.value, nil, nil
 	end
 
 	local function copy(profile: P): P
-		local data = assert((encoded(profile)), "encode_invalid")
-		return assert((decoded(data)), "encode_invalid")
+		local data, invalid = encoded(profile)
+		assert(data ~= nil, invalid or "encode_invalid")
+		local copied, refusal = fromCurrent(data)
+		return assert(copied, refusal or "record_invalid")
 	end
 
 	local function equal(left: P, right: P): boolean
-		return Codec.equalData(schema.encode(left), schema.encode(right))
+		local first, second = encoded(left), encoded(right)
+		return first ~= nil and second ~= nil and Codec.equalData(first, second)
 	end
 
-	local function envelope(raw: unknown): (SessionLock.LockState?, number?, unknown)
-		local row = Value.record(raw, ENVELOPE, true)
-		if row == nil then
-			return nil, nil, nil
-		end
-		local revision = Value.whole(row.revision, 1, 9007199254740991)
-		if revision == nil then
-			return nil, nil, nil
-		end
-		return SessionLock.copy(row.lock), revision, row.data
+	local function unreadable(reason: string?): string
+		return if reason == "envelope_unsupported" or reason == "layout_failed" then reason else "record_invalid"
 	end
 
 	local function entryOf(context: Context): Entry<P>?
@@ -125,47 +210,108 @@ local function create<P>(config: Config<P>)
 		if data == nil then
 			return { ok = false, reason = invalid }
 		end
+		local key = config.keyFor(context.subjectId)
 		local expiresAt = 0
-		local result = transact(
-			config.keyFor(context.subjectId),
-			function(current: unknown, now: number): (unknown, string?)
-				local lock, revision = envelope(current)
-				if lock == nil or revision == nil then
-					return nil, "record_invalid"
-				end
-				if not SessionLock.isLocked(lock, sessionId, now) then
-					return nil, "lock_lost"
-				end
-				if not stillCurrent() then
-					return nil, "operation_cancelled"
-				end
-				if revision >= 9007199254740991 then
-					return nil, "revision_max"
-				end
-				local nextLock: SessionLock.LockState?
-				if releaseAfterSave then
-					nextLock = SessionLock.release(lock, sessionId)
-					expiresAt = now
-				else
-					nextLock = SessionLock.tryAcquire(lock, sessionId, now, config.leaseSeconds).newState
-					expiresAt = now + config.leaseSeconds
-				end
-				if nextLock == nil then
-					return nil, "lock_lost"
-				end
-				return { lock = nextLock, revision = revision + 1, data = data }, nil
+		local refused: string? = nil
+		local ran = false
+		local base: number? = nil
+		local wrote = 0
+		local result = transact(key, function(current: unknown, now: number): (unknown, string?)
+			refused, base, ran, wrote = nil, nil, true, 0
+			local stored, bad = Layout.open(layout, current)
+			if stored == nil then
+				refused = unreadable(bad)
+				return nil, refused
 			end
-		)
-		if not result.ok then
+			local known = stored.revision
+			base = known
+			local lock = stored.lock
+			local landed = entry.uncertain ~= nil
+				and Codec.equalData(stored.data, entry.uncertain)
+				and (known == nil or known == entry.revision + 1)
+			if lock.sessionId ~= sessionId then
+				if releaseAfterSave and lock.sessionId == nil and landed and Codec.equalData(stored.data, data) then
+					expiresAt = now
+					refused = "already_released"
+				else
+					refused = "lock_lost"
+				end
+				return nil, refused
+			end
+			if lock.lockExpiry <= now and known ~= nil and known ~= entry.revision and not landed then
+				refused = "lock_lost"
+				return nil, refused
+			end
+			if not stillCurrent() then
+				refused = "operation_cancelled"
+				return nil, refused
+			end
+			local revision = (known or entry.revision) + 1
+			if revision > MAX_REVISION then
+				refused = "revision_max"
+				return nil, refused
+			end
+			local nextLock: SessionLock.LockState = { sessionId = nil, lockExpiry = 0 }
+			expiresAt = now
+			if not releaseAfterSave then
+				expiresAt = expiry(now)
+				local held: SessionLock.LockState = { sessionId = sessionId, lockExpiry = expiresAt }
+				nextLock = held
+			end
+			local sealed, broken =
+				Layout.seal(layout, { lock = nextLock, revision = revision, data = data, ext = stored.ext })
+			if sealed == nil then
+				refused = broken or "layout_invalid"
+				return nil, refused
+			end
+			wrote = revision
+			return sealed, nil
+		end)
+		local decided = refused
+		if result.ok then
+			entry.revision = wrote
+			entry.uncertain = nil
+			entry.expiresAt = expiresAt
+			return { ok = true, expiresAt = expiresAt }
+		end
+		if decided == "already_released" then
+			return { ok = true, expiresAt = expiresAt }
+		end
+		if decided == "lock_lost" or decided == "record_invalid" or decided == "envelope_unsupported" then
+			return { ok = false, reason = decided, lost = true }
+		end
+		if decided ~= nil then
+			return { ok = false, reason = decided }
+		end
+		if not ran then
 			return { ok = false, reason = result.reason }
 		end
-		local _, revision = envelope(result.value)
-		entry.revision = revision or entry.revision
-		return { ok = true, expiresAt = expiresAt }
+		local seen = base
+		entry.revision = seen or entry.revision
+		entry.uncertain = data
+		local read = store.read(key)
+		local stored = if read.ok then Layout.open(layout, read.value) else nil
+		if stored ~= nil then
+			local holder = stored.lock.sessionId
+			local expected = if releaseAfterSave
+				then holder == nil
+				else holder == sessionId and stored.lock.lockExpiry == expiresAt
+			local advanced = stored.revision == nil or seen == nil or stored.revision == seen + 1
+			if advanced and expected and Codec.equalData(stored.data, data) then
+				entry.revision = wrote
+				entry.uncertain = nil
+				entry.expiresAt = if releaseAfterSave then clock() else expiresAt
+				return { ok = true, expiresAt = entry.expiresAt }
+			end
+			if seen ~= nil and stored.revision == seen and holder == sessionId then
+				entry.uncertain = nil
+			end
+		end
+		return { ok = false, reason = result.reason }
 	end
 
 	local dependencies: Sessions.Dependencies<Context, P> = {
-		clock = config.clock,
+		clock = clock,
 		schedule = config.schedule,
 		spawn = config.spawn,
 		wait = config.wait,
@@ -188,19 +334,30 @@ local function create<P>(config: Config<P>)
 			return left == right
 		end,
 		write = write,
+		writeAfterExpiry = true,
+		lost = function(context: Context, reason: string?)
+			local entry = entryOf(context)
+			if entry == nil then
+				return
+			end
+			entries[context.subjectId] = nil
+			if config.onLost ~= nil then
+				config.onLost(context.subjectId, reason or "lock_lost", entry.profile)
+			end
+		end,
 	}
 	local sessions = Sessions.new(config.owner, dependencies)
 
 	local function readback(context: Context): (P?, string?)
-		local read = config.store.read(config.keyFor(context.subjectId))
+		local read = store.read(config.keyFor(context.subjectId))
 		if not read.ok then
 			return nil, read.reason
 		end
-		local lock, _, data = envelope(read.value)
-		if lock == nil then
-			return nil, "record_invalid"
+		local stored, bad = Layout.open(layout, read.value)
+		if stored == nil then
+			return nil, unreadable(bad)
 		end
-		local profile, refusal = decoded(data)
+		local profile, refusal = fromCurrent(stored.data)
 		return profile, refusal
 	end
 
@@ -235,9 +392,29 @@ local function create<P>(config: Config<P>)
 	}
 	local transactions = Transaction.new(transactionDependencies)
 
+	local function abandon(subjectId: string)
+		pcall(transact, config.keyFor(subjectId), function(current: unknown, _now: number): (unknown, string?)
+			local stored = Layout.open(layout, current)
+			if stored == nil or stored.lock.sessionId ~= sessionId then
+				return nil, "lock_lost"
+			end
+			local revision = (stored.revision or 0) + 1
+			if revision > MAX_REVISION then
+				return nil, "revision_max"
+			end
+			local free: SessionLock.LockState = { sessionId = nil, lockExpiry = 0 }
+			local sealed, broken =
+				Layout.seal(layout, { lock = free, revision = revision, data = stored.data, ext = stored.ext })
+			return sealed, broken
+		end)
+	end
+
 	local function load(subjectId: string): Result.Result<Loaded<P>>
 		if disposed then
 			return Result.fail("disposed")
+		end
+		if draining then
+			return Result.fail("draining")
 		end
 		if not Value.nonempty(subjectId) then
 			return Result.fail("subject_invalid")
@@ -246,65 +423,127 @@ local function create<P>(config: Config<P>)
 			return Result.fail("already_loaded")
 		end
 		loading[subjectId] = true
-		local created = false
+		local key = config.keyFor(subjectId)
+		local created, imported = false, false
 		local migratedFrom: number? = nil
-		local expiresAt = 0
-		local ran, result = pcall(
-			transact,
-			config.keyFor(subjectId),
-			function(current: unknown, now: number): (unknown, string?)
-				created, migratedFrom = false, nil
-				local lock: SessionLock.LockState = { sessionId = nil, lockExpiry = 0 }
-				local revision = 0
-				local data: unknown, invalid: string? = nil, nil
-				if current == nil then
-					created = true
-					data, invalid = encoded(schema.create(subjectId))
-				else
-					local storedLock, storedRevision, storedData = envelope(current)
-					if storedLock == nil or storedRevision == nil then
-						return nil, "record_invalid"
-					end
-					lock, revision = storedLock, storedRevision
-					local stored, refusal, from = decoded(storedData)
-					if stored == nil then
-						return nil, refusal or "record_invalid"
-					end
-					data, invalid = encoded(assert(stored))
-					migratedFrom = from
-				end
-				local acquired = SessionLock.tryAcquire(lock, sessionId, now, config.leaseSeconds)
-				if not acquired.granted or acquired.newState == nil then
-					return nil, "session_held"
-				end
-				if revision >= 9007199254740991 then
-					return nil, "revision_max"
-				end
-				if data == nil then
-					return nil, invalid or "encode_invalid"
-				end
-				expiresAt = now + config.leaseSeconds
-				return { lock = acquired.newState, revision = revision + 1, data = data }, nil
+		local refused: string? = nil
+		local detail: string? = nil
+		local ran, result = pcall(transact, key, function(current: unknown, now: number): (unknown, string?)
+			created, imported, migratedFrom, refused, detail = false, false, nil, nil, nil
+			local function refuse(reason: string, why: string?): (unknown, string?)
+				refused, detail = reason, why
+				return nil, reason
 			end
-		)
+			local lock: SessionLock.LockState = { sessionId = nil, lockExpiry = 0 }
+			local revision = 0
+			local ext: unknown = nil
+			local data: unknown, invalid: string?, why: string? = nil, nil, nil
+			if current == nil then
+				created = true
+				local made, profile = pcall(schema.create, subjectId)
+				if not made then
+					return refuse("create_failed", tostring(profile))
+				end
+				data, invalid, why = encoded(profile)
+			else
+				local origin: unknown = nil
+				local stored, bad = Layout.open(layout, current)
+				if stored ~= nil then
+					lock = stored.lock
+					revision = stored.revision or 0
+					origin = stored.data
+					ext = stored.ext
+				elseif bad ~= "record_foreign" then
+					return refuse(unreadable(bad), nil)
+				else
+					local import = schema.import
+					if import == nil then
+						return refuse("record_invalid", nil)
+					end
+					local brought, legacy, declined = pcall(import, subjectId, current)
+					if not brought then
+						return refuse("import_failed", tostring(legacy))
+					end
+					if legacy == nil or declined ~= nil then
+						return refuse("import_refused", declined)
+					end
+					imported = true
+					origin = legacy.data
+					lock = SessionLock.copy(legacy.lock)
+				end
+				local profile, refusal, cause, from = fromStored(origin)
+				if profile == nil then
+					return refuse(refusal or "record_invalid", cause)
+				end
+				migratedFrom = from
+				data, invalid, why = encoded(assert(profile))
+			end
+			if data == nil then
+				return refuse(invalid or "encode_invalid", why)
+			end
+			local acquired = SessionLock.tryAcquire(lock, sessionId, now, config.leaseSeconds)
+			if not acquired.granted then
+				return refuse("session_held", lock.sessionId)
+			end
+			if revision >= MAX_REVISION then
+				return refuse("revision_max", nil)
+			end
+			local held: SessionLock.LockState = { sessionId = sessionId, lockExpiry = expiry(now) }
+			local sealed, broken = Layout.seal(layout, { lock = held, revision = revision + 1, data = data, ext = ext })
+			if sealed == nil then
+				return refuse(broken or "layout_invalid", nil)
+			end
+			return sealed, nil
+		end)
 		loading[subjectId] = nil
-		if not ran then
-			return Result.fail("load_failed")
+		local decided = refused
+		if decided ~= nil then
+			return Result.fail(decided, detail)
 		end
-		if not result.ok then
-			return result
+		local written: unknown = nil
+		local failure = "load_failed"
+		if ran then
+			if result.ok then
+				written = result.value
+			else
+				failure = result.reason
+			end
 		end
-		local lock, revision, data = envelope(result.value)
-		local stored = if lock ~= nil then decoded(data) else nil
-		if stored == nil or revision == nil or disposed then
+		if written == nil then
+			local read = store.read(key)
+			local recovered = if read.ok then Layout.open(layout, read.value) else nil
+			if
+				not read.ok
+				or recovered == nil
+				or recovered.lock.sessionId ~= sessionId
+				or not SessionLock.isLocked(recovered.lock, sessionId, clock())
+			then
+				return Result.fail(failure)
+			end
+			written = read.value
+		end
+		local stored = Layout.open(layout, written)
+		local profile = if stored ~= nil then fromCurrent(stored.data) else nil
+		if stored == nil or profile == nil then
+			abandon(subjectId)
 			return Result.fail("readback_mismatch")
 		end
-		local profile: P = assert(stored)
+		if draining or disposed then
+			abandon(subjectId)
+			return Result.fail("draining")
+		end
+		local kept: P = assert(profile)
 		epoch += 1
 		local context: Context = table.freeze({ subjectId = subjectId, epoch = epoch })
-		local entry: Entry<P> = { context = context, profile = profile, revision = revision }
+		local entry: Entry<P> = {
+			context = context,
+			profile = kept,
+			revision = stored.revision or 1,
+			expiresAt = stored.lock.lockExpiry,
+			uncertain = nil,
+		}
 		entries[subjectId] = entry
-		sessions.admit(context, expiresAt, function(): P?
+		sessions.admit(context, stored.lock.lockExpiry, function(): P?
 			local current = entryOf(context)
 			return if current ~= nil then current.profile else nil
 		end, function()
@@ -313,10 +552,11 @@ local function create<P>(config: Config<P>)
 			end
 		end)
 		return Result.ok({
-			profile = copy(profile),
+			profile = copy(kept),
 			created = created,
+			imported = imported,
 			migratedFrom = migratedFrom,
-			revision = revision,
+			revision = entry.revision,
 		})
 	end
 
@@ -350,11 +590,17 @@ local function create<P>(config: Config<P>)
 	end
 
 	local function drain(): { [string]: Outcome }
+		draining = true
 		return sessions.drain()
 	end
 
 	local function isLoaded(subjectId: string): boolean
 		return entries[subjectId] ~= nil
+	end
+
+	local function holdsLock(subjectId: string): boolean
+		local entry = entries[subjectId]
+		return entry ~= nil and clock() < entry.expiresAt
 	end
 
 	local function revisionOf(subjectId: string): number?
@@ -379,6 +625,7 @@ local function create<P>(config: Config<P>)
 		release = release,
 		drain = drain,
 		isLoaded = isLoaded,
+		holdsLock = holdsLock,
 		revision = revisionOf,
 		dispose = dispose,
 	})

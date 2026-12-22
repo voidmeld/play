@@ -1,6 +1,7 @@
 --!strict
 
 local IndexedWrite = require("./persistence/indexed-write")
+local ProfileLayout = require("./persistence/profile-layout")
 local ProfileSession = require("./persistence/profile-session")
 local RecordStore = require("./persistence/record-store")
 local SessionLock = require("./persistence/session-lock")
@@ -46,6 +47,12 @@ export type IndexedWriteRepair = IndexedWrite.Repair
 export type IndexedWriteHolder = IndexedWrite.Holder
 export type IndexedWriteConfig = IndexedWrite.Config
 export type IndexedWriteAPI = IndexedWrite.API
+export type IndexedWriteRemove = IndexedWrite.Remove
+export type IndexedWriteInspection = IndexedWrite.Inspection
+export type ProfileLayoutStored = ProfileLayout.Stored
+export type ProfileLayoutLayout = ProfileLayout.Layout
+export type ProfileLayoutInspection = ProfileLayout.Inspection
+export type ProfileLayoutAPI = ProfileLayout.API
 
 export type API = {
 	read profile_session: typeof(ProfileSession),
@@ -53,6 +60,7 @@ export type API = {
 	read store_host: typeof(StoreHost),
 	read record_store: typeof(RecordStore),
 	read indexed_write: typeof(IndexedWrite),
+	read profile_layout: typeof(ProfileLayout),
 }
 
 local api: API = {
@@ -61,6 +69,7 @@ local api: API = {
 	store_host = StoreHost,
 	record_store = RecordStore,
 	indexed_write = IndexedWrite,
+	profile_layout = ProfileLayout,
 }
 
 return table.freeze(api)
