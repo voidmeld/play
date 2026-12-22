@@ -52,7 +52,7 @@ function Homes.guildhome(config: Config)
 		end
 		return nil
 	end
-	return Core
+	return table.freeze(Core)
 end
 
-return Homes
+return table.freeze(Homes)

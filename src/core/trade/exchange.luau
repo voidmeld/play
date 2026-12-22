@@ -157,7 +157,7 @@ function Trade.exchange(config: Config)
 		return nextState
 	end
 
-	return Core
+	return table.freeze(Core)
 end
 
-return Trade
+return table.freeze(Trade)

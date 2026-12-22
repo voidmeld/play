@@ -41,6 +41,31 @@ function Timed.advance(effect: Entry, dt: number): Entry
 	return updated
 end
 
+function Timed.advanceTicks(effect: Entry, dt: number, intervalSec: number, epsilon: number?): (Entry, number)
+	assert(intervalSec > 0 and intervalSec < math.huge, "tick interval must be positive and finite")
+	local updated = table.clone(effect)
+	if not (dt > -math.huge and dt < math.huge) then
+		return updated, 0
+	end
+	updated.remainingSec = math.max(0, effect.remainingSec - dt)
+	local due = effect.tickInSec
+	if due == nil then
+		return updated, 0
+	end
+	local slack = if epsilon ~= nil and epsilon > 0 and epsilon < math.huge then epsilon else 0
+	local lived = if dt > effect.remainingSec then effect.remainingSec else dt
+	local reach = lived + slack
+	if not (lived >= 0 and reach >= due and reach < math.huge) then
+		if lived > -math.huge and lived < math.huge then
+			updated.tickInSec = due - lived
+		end
+		return updated, 0
+	end
+	local ticks = math.floor((reach - due) / intervalSec) + 1
+	updated.tickInSec = due + ticks * intervalSec - lived
+	return updated, ticks
+end
+
 function Timed.expired(effect: Entry, epsilon: number): boolean
 	return effect.remainingSec <= epsilon
 end

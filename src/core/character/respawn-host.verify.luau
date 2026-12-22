@@ -361,4 +361,9 @@ return function(suite: Verify.Harness)
 			lifecycle.dispose()
 		end)
 	end)
+
+	it("returns a frozen respawn host", function()
+		local _, lifecycle = fixture()
+		expect(table.isfrozen(lifecycle)):toBe(true)
+	end)
 end

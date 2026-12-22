@@ -18,6 +18,10 @@ export type Rule = {
 export type Bucket = Rate.Bucket
 export type Budget = Rate.Config
 
+local AUDIENCES: { [string]: boolean } =
+	{ say = true, realm = true, party = true, guild = true, warband = true, whisper = true }
+table.freeze(AUDIENCES)
+
 local Channels = {}
 
 local function same(first: unknown, second: unknown): boolean
@@ -25,6 +29,9 @@ local function same(first: unknown, second: unknown): boolean
 end
 
 function Channels.allows(rule: Rule, speaker: Member, listener: Member, reachable: boolean, pair: { number }?): boolean
+	if AUDIENCES[rule.audience] ~= true then
+		return false
+	end
 	if rule.selfDelivery and speaker.id == listener.id then
 		return true
 	end
@@ -51,7 +58,7 @@ end
 
 function Channels.trim<T>(lines: { T }, limit: number): { T }
 	local dropped: { T } = {}
-	while #lines > limit do
+	while #lines > 0 and #lines > limit do
 		local oldest = table.remove(lines, 1)
 		if oldest ~= nil then
 			table.insert(dropped, oldest)

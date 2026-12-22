@@ -35,6 +35,7 @@ export type SessionPort<Z> = {
 }
 export type SnapshotView = { read found: boolean, read revision: number, read quests: unknown }
 export type LapseRecovery = { read reasons: { [string]: boolean }, read maxAttempts: number }
+export type RepairProgress = (string, string, string, Journal.QuestProgress) -> { [string]: number }?
 export type Config<Z> = {
 	read journal: Journal.API,
 	read copyLease: index<LeaseRecordTypes.API, "copy">,
@@ -49,6 +50,7 @@ export type Config<Z> = {
 	read maxConsecutiveSaveFailures: number,
 	read fenceLossReasons: { [string]: boolean },
 	read lapseRecovery: LapseRecovery?,
+	read repairProgress: RepairProgress?,
 }
 export type AttachAccepted = {
 	ok: true,
@@ -57,6 +59,7 @@ export type AttachAccepted = {
 	quests: Quests,
 	semanticEventIds: { [string]: boolean },
 	record: QuestRecord,
+	repaired: { string }?,
 }
 export type AttachRefused = {
 	ok: false,
@@ -65,14 +68,20 @@ export type AttachRefused = {
 	quests: nil?,
 	semanticEventIds: nil?,
 	record: nil?,
+	repaired: nil?,
 }
 export type AttachOutcome = AttachAccepted | AttachRefused
 export type Result = { ok: boolean, reason: string?, skipped: boolean? }
+export type DirtyResult = { read ok: boolean, read reason: string? }
+export type DirtyRefusal = { read index: number, read characterId: string?, read reason: string }
+export type DirtyBatchResult = { read ok: boolean, read refused: { DirtyRefusal } }
 export type Handle = {
 	read attach: (string, string, string, string) -> AttachOutcome,
 	read flush: (string) -> Result,
 	read markDirty: (string, unknown) -> boolean,
 	read markDirtyBatch: ({ unknown }) -> boolean,
+	read admitDirty: (string, unknown) -> DirtyResult,
+	read admitDirtyBatch: ({ unknown }) -> DirtyBatchResult,
 	read stopWrites: (string) -> boolean,
 	read overwriteRecord: (string, unknown) -> Result,
 	read detach: (string) -> { ok: boolean, reason: string? },
@@ -110,7 +119,7 @@ local function configure<Z>(config: Config<Z>): API
 		assert(seconds > 0 and seconds < math.huge, "invalid quest durability interval")
 	end
 	assert(
-		config.retrySeconds <= config.renewSeconds and config.renewSeconds < config.leaseSeconds,
+		config.retrySeconds <= config.renewSeconds and config.renewSeconds + config.retrySeconds < config.leaseSeconds,
 		"invalid quest renewal cadence"
 	)
 	assert(config.defaultSaveDelay >= 0 and config.defaultSaveDelay < math.huge, "invalid quest save delay")
@@ -138,6 +147,24 @@ local function configure<Z>(config: Config<Z>): API
 	local LEASE_RENEW_SECONDS = config.renewSeconds
 	local LEASE_RETRY_SECONDS = config.retrySeconds
 	local FENCE_LOSS_REASONS = table.freeze(table.clone(config.fenceLossReasons))
+	local repairProgress = config.repairProgress
+	local function repairWith(
+		hook: RepairProgress,
+		zoneId: string,
+		characterId: string,
+		repaired: { string },
+		failed: { string }
+	): (string, Journal.QuestProgress) -> { [string]: number }?
+		return function(questId: string, progress: Journal.QuestProgress): { [string]: number }?
+			local called, counts = pcall(hook, zoneId, characterId, questId, progress)
+			if not called then
+				table.insert(failed, questId)
+				return nil
+			end
+			table.insert(repaired, questId)
+			return counts
+		end
+	end
 
 	local function newerOwnedLease(candidate: Lease?, entry: Entry<Z>): boolean
 		return candidate ~= nil
@@ -305,13 +332,91 @@ local function configure<Z>(config: Config<Z>): API
 						then LEASE_RETRY_SECONDS
 						else math.min(entry.renewBackoff * 2, LEASE_RENEW_SECONDS)
 					entry.renewBackoff = backoff
-					delay = backoff
+					local remaining = entry.lease.expiresAt - deps.clock() - LEASE_RETRY_SECONDS
+					delay = math.max(LEASE_RETRY_SECONDS, math.min(backoff, remaining))
 				end
 			end
 			if deps.scheduleLeaseRenewal ~= nil then
 				pcall(deps.scheduleLeaseRenewal, delay, function()
 					keepLeaseAlive(characterId, entry)
 				end)
+			end
+		end
+
+		local function unwritable(characterId: string, entry: Entry<Z>): string?
+			if entries[characterId] ~= entry then
+				return "not_attached"
+			end
+			if entry.phase ~= "active" then
+				return entry.reason or "writes_stopped"
+			end
+			return nil
+		end
+
+		local function admitRecord(
+			characterId: string,
+			entry: Entry<Z>,
+			rawRecord: unknown,
+			draft: boolean
+		): (PreparedDirty<Z>?, string?)
+			local fields = if type(rawRecord) == "table" and getmetatable(rawRecord) == nil
+				then Value.raw(rawRecord)
+				else nil
+			if fields == nil then
+				return nil, "record_invalid"
+			end
+			local decoded: QuestRecord?, reason: string? = nil, nil
+			if draft and fields.version == nil then
+				decoded, reason =
+					ZoneQuestRecord.create(entry.zoneId, characterId, fields.quests, fields.semanticEventIds)
+			else
+				decoded, reason = ZoneQuestRecord.decode(rawRecord)
+			end
+			if decoded == nil then
+				return nil, reason or "record_invalid"
+			end
+			if decoded.characterId ~= characterId or decoded.zoneId ~= entry.zoneId then
+				return nil, "identity_mismatch"
+			end
+			local stored, storedReason = ZoneQuestRecord.storageQuests(decoded)
+			if stored == nil then
+				return nil, storedReason or "record_invalid"
+			end
+			return { characterId = characterId, entry = entry, stored = stored, record = decoded }, nil
+		end
+
+		local function prepareDirty(characterId: string, rawRecord: unknown): (PreparedDirty<Z>?, string?)
+			local entry = entries[characterId]
+			if entry == nil then
+				return nil, "not_attached"
+			end
+			if entry.phase ~= "active" then
+				return nil, entry.reason or "writes_stopped"
+			end
+			if leaseLapsed(characterId, entry) then
+				return nil, if entry.reacquiring then "lease_reacquiring" else entry.reason or "lease_lost"
+			end
+			local stopped = unwritable(characterId, entry)
+			if stopped ~= nil then
+				return nil, stopped
+			end
+			return admitRecord(characterId, entry, rawRecord, true)
+		end
+
+		local function applyDirty(prepared: PreparedDirty<Z>)
+			prepared.entry.dirty = prepared.stored
+			prepared.entry.dirtyRecord = prepared.record
+			if not prepared.entry.flushScheduled then
+				prepared.entry.flushScheduled = true
+				local characterId = prepared.characterId
+				local scheduled = pcall(deps.schedule, saveDelay, function()
+					if entries[characterId] == prepared.entry then
+						handle.flush(characterId)
+					end
+				end)
+				if not scheduled then
+					prepared.entry.flushScheduled = false
+				end
 			end
 		end
 
@@ -339,7 +444,7 @@ local function configure<Z>(config: Config<Z>): API
 			if not outcome.ok then
 				return { ok = false, reason = outcome.reason }
 			end
-			entries[characterId] = {
+			local attached: Entry<Z> = {
 				zoneId = zoneId,
 				sessionId = sessionId,
 				acquisitionId = acquisitionId,
@@ -350,14 +455,35 @@ local function configure<Z>(config: Config<Z>): API
 				reacquireFailures = 0,
 				phase = "active",
 			}
-			local record, recordReason =
-				ZoneQuestRecord.fromStorageQuests(zoneId, characterId, config.snapshot(outcome.zoneSnapshot).quests)
+			entries[characterId] = attached
+			local repaired: { string } = {}
+			local failed: { string } = {}
+			local record, recordReason = ZoneQuestRecord.fromStorageQuests(
+				zoneId,
+				characterId,
+				config.snapshot(outcome.zoneSnapshot).quests,
+				nil,
+				if repairProgress ~= nil then repairWith(repairProgress, zoneId, characterId, repaired, failed) else nil
+			)
+			if entries[characterId] ~= attached then
+				return { ok = false, reason = "not_attached" }
+			end
 			if record == nil then
 				handle.detach(characterId)
-				return { ok = false, reason = recordReason or "quest_record_invalid" }
+				return {
+					ok = false,
+					reason = if failed[1] ~= nil
+						then "quest_progress_repair_failed:" .. failed[1]
+						else recordReason or "quest_record_invalid",
+				}
 			end
-			entries[characterId].record = record
-			local attached = entries[characterId]
+			attached.record = record
+			if #repaired > 0 then
+				local stored = ZoneQuestRecord.storageQuests(record)
+				if stored ~= nil then
+					applyDirty({ characterId = characterId, entry = attached, stored = stored, record = record })
+				end
+			end
 			if deps.scheduleLeaseRenewal ~= nil then
 				pcall(deps.scheduleLeaseRenewal, LEASE_RENEW_SECONDS, function()
 					keepLeaseAlive(characterId, attached)
@@ -369,6 +495,7 @@ local function configure<Z>(config: Config<Z>): API
 				quests = record.quests,
 				semanticEventIds = record.semanticEventIds,
 				record = record,
+				repaired = if #repaired > 0 then table.freeze(repaired) else nil,
 			}
 		end
 
@@ -381,6 +508,10 @@ local function configure<Z>(config: Config<Z>): API
 				return { ok = false, reason = entry.reason or "writes_stopped" }
 			end
 			if entry.flushing then
+				entry.flushScheduled = false
+				if entry.dirty ~= nil then
+					retryFlush(characterId, entry, nil)
+				end
 				return { ok = false, reason = "save_in_progress" }
 			end
 			local quests = entry.dirty
@@ -402,7 +533,11 @@ local function configure<Z>(config: Config<Z>): API
 						return { ok = false, reason = entry.reason or "lease_lost" }
 					end
 				end
-				if entries[characterId] ~= entry or entry.flushing then
+				if entries[characterId] ~= entry then
+					return { ok = false, reason = "save_in_progress" }
+				end
+				if entry.flushing then
+					retryFlush(characterId, entry, quests)
 					return { ok = false, reason = "save_in_progress" }
 				end
 				quests = entry.dirty or quests
@@ -466,89 +601,80 @@ local function configure<Z>(config: Config<Z>): API
 			return flush(characterId, false)
 		end
 
-		local function prepareDirty(characterId: string, rawRecord: unknown): PreparedDirty<Z>?
-			local entry = entries[characterId]
-			if entry == nil or entry.phase ~= "active" or leaseLapsed(characterId, entry) then
-				return nil
-			end
-			if type(rawRecord) ~= "table" or getmetatable(rawRecord) ~= nil then
-				return nil
-			end
-			local decoded: QuestRecord? = nil
-			local record = Value.raw(rawRecord)
-			if record ~= nil then
-				decoded = if record.version ~= nil
-					then ZoneQuestRecord.decode(rawRecord)
-					else ZoneQuestRecord.create(entry.zoneId, characterId, record.quests, record.semanticEventIds)
-			end
-			local stored = if decoded ~= nil then ZoneQuestRecord.storageQuests(decoded) else nil
-			if
-				decoded == nil
-				or stored == nil
-				or decoded.characterId ~= characterId
-				or decoded.zoneId ~= entry.zoneId
-			then
-				return nil
-			end
-			return {
-				characterId = characterId,
-				entry = entry,
-				stored = stored,
-				record = decoded,
-			}
-		end
-
-		local function applyDirty(prepared: PreparedDirty<Z>)
-			prepared.entry.dirty = prepared.stored
-			prepared.entry.dirtyRecord = prepared.record
-			if not prepared.entry.flushScheduled then
-				prepared.entry.flushScheduled = true
-				local characterId = prepared.characterId
-				local scheduled = pcall(deps.schedule, saveDelay, function()
-					if entries[characterId] == prepared.entry then
-						handle.flush(characterId)
-					end
-				end)
-				if not scheduled then
-					prepared.entry.flushScheduled = false
-				end
-			end
-		end
-
-		function handle.markDirty(characterId: string, record: unknown): boolean
-			local prepared = prepareDirty(characterId, record)
+		local function admitDirty(characterId: string, record: unknown): string?
+			local prepared, reason = prepareDirty(characterId, record)
 			if prepared == nil then
-				return false
+				return reason or "record_invalid"
 			end
 			applyDirty(prepared)
-			return true
+			return nil
 		end
 
-		function handle.markDirtyBatch(updates: { unknown }): boolean
-			local prepared = {}
+		local function admitDirtyBatch(updates: { unknown }): { DirtyRefusal }
+			local prepared: { PreparedDirty<Z> } = {}
+			local indexes: { number } = {}
+			local refused: { DirtyRefusal } = {}
 			local seen: { [string]: boolean } = {}
-			for _, rawUpdate in updates do
-				if type(rawUpdate) ~= "table" or getmetatable(rawUpdate) ~= nil then
-					return false
+			for index, rawUpdate in updates do
+				local update = if type(rawUpdate) == "table" and getmetatable(rawUpdate) == nil
+					then Value.raw(rawUpdate)
+					else nil
+				local characterId = if update ~= nil then update.characterId else nil
+				if update == nil or type(characterId) ~= "string" then
+					table.insert(refused, { index = index, reason = "update_invalid" })
+				elseif seen[characterId] then
+					table.insert(refused, { index = index, characterId = characterId, reason = "character_duplicate" })
+				else
+					seen[characterId] = true
+					local nextDirty, reason = prepareDirty(characterId, update.record)
+					if nextDirty == nil then
+						table.insert(
+							refused,
+							{ index = index, characterId = characterId, reason = reason or "record_invalid" }
+						)
+					else
+						table.insert(prepared, nextDirty)
+						table.insert(indexes, index)
+					end
 				end
-				local update = Value.raw(rawUpdate)
-				if update == nil then
-					return false
+			end
+			for position, nextDirty in prepared do
+				local reason = unwritable(nextDirty.characterId, nextDirty.entry)
+				if reason ~= nil then
+					table.insert(
+						refused,
+						{ index = indexes[position], characterId = nextDirty.characterId, reason = reason }
+					)
 				end
-				if type(update.characterId) ~= "string" or seen[update.characterId] then
-					return false
-				end
-				seen[update.characterId] = true
-				local nextDirty = prepareDirty(update.characterId, update.record)
-				if nextDirty == nil then
-					return false
-				end
-				table.insert(prepared, nextDirty)
+			end
+			if #refused > 0 then
+				table.sort(refused, function(left: DirtyRefusal, right: DirtyRefusal): boolean
+					return left.index < right.index
+				end)
+				return refused
 			end
 			for _, nextDirty in prepared do
 				applyDirty(nextDirty)
 			end
-			return true
+			return refused
+		end
+
+		function handle.markDirty(characterId: string, record: unknown): boolean
+			return admitDirty(characterId, record) == nil
+		end
+
+		function handle.markDirtyBatch(updates: { unknown }): boolean
+			return #admitDirtyBatch(updates) == 0
+		end
+
+		function handle.admitDirty(characterId: string, record: unknown): DirtyResult
+			local reason = admitDirty(characterId, record)
+			return table.freeze({ ok = reason == nil, reason = reason })
+		end
+
+		function handle.admitDirtyBatch(updates: { unknown }): DirtyBatchResult
+			local refused = admitDirtyBatch(updates)
+			return Value.freezeDeep({ ok = #refused == 0, refused = refused })
 		end
 
 		function handle.stopWrites(characterId: string): boolean
@@ -570,24 +696,18 @@ local function configure<Z>(config: Config<Z>): API
 			if entry == nil or entry.phase ~= "active" then
 				return { ok = false, reason = "not_attached" }
 			end
-			local decoded = ZoneQuestRecord.decode(record)
-			local stored = if decoded ~= nil then ZoneQuestRecord.storageQuests(decoded) else nil
-			if
-				decoded == nil
-				or stored == nil
-				or decoded.characterId ~= characterId
-				or decoded.zoneId ~= entry.zoneId
-			then
-				return { ok = false, reason = "not_attached" }
+			local prepared, reason = admitRecord(characterId, entry, record, false)
+			if prepared == nil then
+				return { ok = false, reason = reason or "record_invalid" }
 			end
 			local priorDirty = entry.dirty
 			local priorDirtyRecord = entry.dirtyRecord
 			local priorScheduled = entry.flushScheduled
-			entry.dirty = stored
-			entry.dirtyRecord = decoded
+			entry.dirty = prepared.stored
+			entry.dirtyRecord = prepared.record
 			entry.flushScheduled = false
 			local result = handle.flush(characterId)
-			if not result.ok then
+			if not result.ok and entry.dirty == prepared.stored then
 				entry.dirty = priorDirty
 				entry.dirtyRecord = priorDirtyRecord
 				entry.flushScheduled = priorScheduled

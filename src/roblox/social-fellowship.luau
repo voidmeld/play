@@ -147,6 +147,76 @@ local function configure(config: Config): API
 			return deps.relationsFor(userId, others, nowSec)
 		end
 
+		local function admission(
+			state: FellowshipState,
+			inviterUserId: number,
+			candidateUserId: number,
+			nowSec: number,
+			accepting: boolean
+		): GroupCoreTypes.Decision
+			local memberRelations: { GroupCoreTypes.Relations } = {}
+			local memberIds: { number } = {}
+			local named: number? = nil
+			for _, member in state.members do
+				memberIds[#memberIds + 1] = member.userId
+				local relations = relationsFor(member.userId, { candidateUserId }, nowSec)
+				if relations ~= nil then
+					memberRelations[#memberRelations + 1] = relations
+					if member.userId == inviterUserId or named == nil then
+						named = member.userId
+					end
+				end
+			end
+			local own = relationsFor(candidateUserId, memberIds, nowSec)
+			if accepting and named == nil then
+				if deps.relationsFor == nil then
+					return { ok = true, reason = nil }
+				end
+				if own == nil then
+					return { ok = false, reason = "relations_missing" }
+				end
+				return GroupCoreTypes.subjectAllows(own, candidateUserId, memberIds)
+			end
+			local decision = GroupCore.admit(
+				{
+					members = memberRelations,
+					subject = own,
+				},
+				{
+					groupId = state.fellowshipId,
+					inviterUserId = if accepting and named ~= nil then named else inviterUserId,
+					candidateUserId = candidateUserId,
+				},
+				nowSec,
+				{
+					validate = function(
+						groupId: string,
+						operation: string,
+						inviter: number,
+						candidate: number,
+						_at: number
+					): boolean
+						if
+							groupId ~= state.fellowshipId
+							or operation ~= "admit"
+							or deps.realmFor(candidate) ~= state.realmId
+						then
+							return false
+						end
+						if accepting then
+							return true
+						end
+						return (inviter == state.stewardUserId or table.find(state.officers, inviter) ~= nil)
+							and deps.realmFor(inviter) == state.realmId
+					end,
+				}
+			)
+			if decision.ok and own ~= nil then
+				return GroupCoreTypes.subjectAllows(own, candidateUserId, memberIds)
+			end
+			return decision
+		end
+
 		local function fellowshipInvite(actorUserId: number, targetUserId: number): FellowshipResponse
 			if deps.fellowshipRecords == nil then
 				return unavailable()
@@ -165,42 +235,7 @@ local function configure(config: Config): API
 					return { ok = false, state = state, replayed = false, reason = "realm_mismatch" }
 				end
 				local nowSec = deps.clock()
-				local memberRelations: { GroupCoreTypes.Relations } = {}
-				local memberIds: { number } = {}
-				for _, member in state.members do
-					memberIds[#memberIds + 1] = member.userId
-					local relations = relationsFor(member.userId, { targetUserId }, nowSec)
-					if relations ~= nil then
-						memberRelations[#memberRelations + 1] = relations
-					end
-				end
-				local decision = GroupCore.admit(
-					{
-						members = memberRelations,
-						subject = relationsFor(targetUserId, memberIds, nowSec),
-					},
-					{
-						groupId = state.fellowshipId,
-						inviterUserId = actorUserId,
-						candidateUserId = targetUserId,
-					},
-					nowSec,
-					{
-						validate = function(
-							groupId: string,
-							operation: string,
-							inviter: number,
-							candidate: number,
-							_at: number
-						): boolean
-							return groupId == state.fellowshipId
-								and operation == "admit"
-								and (inviter == state.stewardUserId or table.find(state.officers, inviter) ~= nil)
-								and deps.realmFor(inviter) == state.realmId
-								and deps.realmFor(candidate) == state.realmId
-						end,
-					}
-				)
+				local decision = admission(state, actorUserId, targetUserId, nowSec, false)
 				if not decision.ok then
 					local refused: FellowshipResponse = {
 						ok = false,
@@ -251,6 +286,15 @@ local function configure(config: Config): API
 			return table.freeze(view)
 		end
 
+		local function inviterOf(state: FellowshipState, userId: number): number?
+			for _, invite in state.invites do
+				if invite.userId == userId then
+					return invite.invitedByUserId
+				end
+			end
+			return nil
+		end
+
 		local function answerFellowshipInvite(actorUserId: number, accept: boolean): FellowshipResponse
 			if deps.fellowshipRecords == nil then
 				return unavailable()
@@ -267,8 +311,21 @@ local function configure(config: Config): API
 				local result: FellowshipResponse
 				if accept then
 					local name = memberNameFor(actorUserId)
-					if name == nil or settle(actorUserId) ~= nil then
+					if name == nil then
+						return { ok = false, state = outcome.state, replayed = false, reason = "name_unavailable" }
+					end
+					if settle(actorUserId) ~= nil then
 						return { ok = false, state = outcome.state, replayed = false, reason = "already_member" }
+					end
+					local realmId = deps.realmFor(actorUserId)
+					local invitedBy = if realmId == outcome.state.realmId
+						then inviterOf(outcome.state, actorUserId)
+						else nil
+					if invitedBy ~= nil then
+						local decision = admission(outcome.state, invitedBy, actorUserId, deps.clock(), true)
+						if not decision.ok then
+							return { ok = false, state = outcome.state, replayed = false, reason = decision.reason }
+						end
 					end
 					result = claimThenCommit(actorUserId, pending.fellowshipId, function()
 						return commitRecord(pending.fellowshipId, {
@@ -276,7 +333,7 @@ local function configure(config: Config): API
 							eventId = newEventId(),
 							expectedRevision = outcome.state.revision,
 							actorUserId = actorUserId,
-							actorRealmId = deps.realmFor(actorUserId),
+							actorRealmId = realmId,
 							actorName = name,
 						})
 					end)
@@ -288,7 +345,10 @@ local function configure(config: Config): API
 						actorUserId = actorUserId,
 					})
 				end
-				if result.ok or result.reason == "invite_unknown" then
+				if
+					(result.ok or result.reason == "invite_unknown")
+					and pendingGuildInviteByUser[actorUserId] == pending
+				then
 					pendingGuildInviteByUser[actorUserId] = nil
 				end
 				if result.ok then

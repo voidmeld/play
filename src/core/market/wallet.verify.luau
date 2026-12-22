@@ -452,4 +452,9 @@ return function(suite: Verify.Harness)
 			expect(wallet.npcTrade(state, "sell", "ab", 1, 1).reason):toBe("coin_overflow")
 		end)
 	end)
+
+	it("returns a frozen wallet without freezing its configuration", function()
+		expect(table.isfrozen(Wallet)):toBe(true)
+		expect(table.isfrozen(settings)):toBe(false)
+	end)
 end

@@ -382,9 +382,18 @@ return function(suite: Verify.Harness)
 				local foreign = assert(Value.raw(claim(3)))
 				foreign[field] = if field == "revision" then 5 else "other"
 				expect(select(2, record.arrive(owned(), foreign))):toBe(
-					if field == "characterId" then "identity_mismatch" else "lease_not_owned"
+					if field == "characterId"
+						then "identity_mismatch"
+						elseif field == "revision" then "lease_stale"
+						else "lease_not_owned"
 				)
 			end
+			local behind = claim(3)
+			behind.revision = 2
+			expect(select(2, record.arrive(owned(), behind))):toBe("lease_stale")
+			local foreignBehind = claim(3)
+			foreignBehind.revision, foreignBehind.sessionId = 2, "other"
+			expect(select(2, record.arrive(owned(), foreignBehind))):toBe("lease_not_owned")
 			expect(select(2, record.arrive(nil, claim(3)))):toBe("lease_not_owned")
 			local first = assert((record.arrive(owned(), claim(3))))
 			local nextOwner = assert((record.copy(first)))

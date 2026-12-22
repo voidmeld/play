@@ -167,4 +167,8 @@ return function(suite: Verify.Harness)
 		expect(law.colorForState(palette, "turnIn")):toBe(4)
 		expect(law.colorForState(palette, nil)):toBe(1)
 	end)
+
+	it("returns a frozen marker rule set", function()
+		expect(table.isfrozen(QuestMarkerState)):toBe(true)
+	end)
 end

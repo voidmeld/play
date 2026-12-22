@@ -384,4 +384,8 @@ return function(suite: Verify.Harness)
 		end)
 		expect(rejected.reason):toBe("effect_rejected")
 	end)
+
+	it("returns a frozen transaction ledger", function()
+		expect(table.isfrozen(Ledger)):toBe(true)
+	end)
 end

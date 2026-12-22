@@ -1,5 +1,7 @@
 --!strict
 
+local Value = require("../../kernel/value")
+
 export type Inventory = { [unknown]: unknown }
 export type Account = { coin: number, inventory: Inventory }
 export type Stack = { itemId: string, count: number }
@@ -43,57 +45,27 @@ export type Config<T> = {
 	entries: (Inventory) -> number,
 }
 export type Mailbox<T> = {
-	attachments: (unknown) -> Attachments?,
-	id: (number, unknown) -> string?,
-	prepare: (string, number, number, unknown, number, number) -> Envelope?,
-	read: (unknown) -> Envelope?,
-	valid: (unknown) -> boolean,
-	pointers: (unknown) -> { [string]: Pointer }?,
-	sameRequest: (unknown, unknown) -> boolean,
-	advance: (unknown, string, number?) -> Envelope?,
-	debit: (T, Attachments) -> (T?, string?),
-	credit: (T, Attachments) -> (T?, string?),
+	read attachments: (unknown) -> Attachments?,
+	read id: (number, unknown) -> string?,
+	read prepare: (string, number, number, unknown, number, number) -> Envelope?,
+	read read: (unknown) -> Envelope?,
+	read valid: (unknown) -> boolean,
+	read pointers: (unknown) -> { [string]: Pointer }?,
+	read sameRequest: (unknown, unknown) -> boolean,
+	read advance: (unknown, string, number?) -> Envelope?,
+	read debit: (T, Attachments) -> (T?, string?),
+	read credit: (T, Attachments) -> (T?, string?),
 }
+
+local identifier = Value.identifier
+local raw = Value.raw
+local exact = Value.record
 
 local function whole(value: unknown, low: number, high: number): number?
 	if type(value) == "number" and value == math.floor(value) and value >= low and value <= high then
 		return value
 	end
 	return nil
-end
-
-local function identifier(value: unknown, limit: number): string?
-	if type(value) == "string" and #value > 0 and #value <= limit and string.match(value, "^[%w%.%-_:]+$") ~= nil then
-		return value
-	end
-	return nil
-end
-
-local function raw(value: unknown): Inventory?
-	if type(value) == "table" then
-		local out: Inventory = {}
-		for key, entry in value do
-			out[key] = entry
-		end
-		return out
-	end
-	return nil
-end
-
-local function exact(value: unknown, fields: { [string]: boolean }): Inventory?
-	if type(value) ~= "table" or getmetatable(value) ~= nil then
-		return nil
-	end
-	local found = raw(value)
-	if found == nil then
-		return nil
-	end
-	for key in found do
-		if type(key) ~= "string" or fields[key] ~= true then
-			return nil
-		end
-	end
-	return found
 end
 
 local function phase(value: unknown): Phase?
@@ -244,7 +216,7 @@ function Mail.mailbox<T>(config: Config<T>): Mailbox<T>
 		return { coin = coin, inventory = inventory }
 	end
 
-	return {
+	return table.freeze({
 		attachments = attachments,
 		read = envelope,
 		id = id,
@@ -405,7 +377,7 @@ function Mail.mailbox<T>(config: Config<T>): Mailbox<T>
 			end
 			return config.writeAccount(profile, { coin = before.coin + value.coin, inventory = inventory }), nil
 		end,
-	}
+	})
 end
 
-return Mail
+return table.freeze(Mail)

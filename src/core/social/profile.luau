@@ -73,7 +73,7 @@ function Profiles.profile(config: Config)
 	local function frozen(value: State): State
 		return Shape.freezeDeep(value)
 	end
-	return {
+	return table.freeze({
 		default = function(userId: unknown, characterId: unknown): State?
 			local recent, chronicle = config.emptyAllies(userId), config.emptyChronicle(characterId)
 			if recent == nil or chronicle == nil then
@@ -102,7 +102,7 @@ function Profiles.profile(config: Config)
 			end
 			return frozen({ fellowship = fellowship, recentAllies = recent, vowChronicle = chronicle })
 		end,
-	}
+	})
 end
 
-return Profiles
+return table.freeze(Profiles)

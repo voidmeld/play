@@ -21,12 +21,13 @@ RateLimit.newBucket = rl_newBucket
 
 local function rl_tryConsume(bucket: Bucket, cfg: Config, now: number, n: number?): (boolean, Bucket)
 	local cost = if n ~= nil then n else 1
-	local elapsed = math.max(0, now - bucket.lastRefill)
-	local refilled = math.min(cfg.capacity, bucket.tokens + elapsed * cfg.refillPerSec)
-	if refilled < cost then
-		return false, { tokens = refilled, lastRefill = now }
+	local advanced = now == now and now ~= math.huge and now > bucket.lastRefill
+	local at = if advanced then now else bucket.lastRefill
+	local refilled = math.min(cfg.capacity, bucket.tokens + (at - bucket.lastRefill) * cfg.refillPerSec)
+	if cost ~= cost or cost < 0 or refilled < cost then
+		return false, { tokens = refilled, lastRefill = at }
 	end
-	return true, { tokens = refilled - cost, lastRefill = now }
+	return true, { tokens = refilled - cost, lastRefill = at }
 end
 RateLimit.tryConsume = rl_tryConsume
 

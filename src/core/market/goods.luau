@@ -146,7 +146,7 @@ function Goods.catalog<T>(config: Config<T>)
 		end
 		return true
 	end
-	return catalog
+	return table.freeze(catalog)
 end
 
-return Goods
+return table.freeze(Goods)

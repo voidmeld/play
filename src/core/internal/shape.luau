@@ -112,4 +112,4 @@ function Shape.map<K, V>(value: unknown, keyOf: (unknown) -> K?, valueOf: (unkno
 	return out
 end
 
-return Shape
+return table.freeze(Shape)

@@ -6,7 +6,7 @@ local Finish = require("./lib/check-result")
 local fs = require("@std/fs")
 
 local findings = Checks.publicSurface(Config.publicSurface)
-local docs = fs.readFileToString(Config.publicSurface.docs)
+local docs = fs.readFileToString(Config.signatures)
 for _, package in Config.publicSurface.packages do
 	for name in string.gmatch(fs.readFileToString(package.entry), "export%s+type%s+([%w_]+)") do
 		local qualified = package.prefix .. "." .. name

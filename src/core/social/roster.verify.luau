@@ -176,4 +176,10 @@ return function(suite: Verify.Harness)
 			expect(actors.seat.partyId):toBeNil()
 		end)
 	end)
+
+	it("returns a frozen roster reducer without freezing its configuration", function()
+		local config = settings()
+		expect(table.isfrozen(Roster.roster(config))):toBe(true)
+		expect(table.isfrozen(config)):toBe(false)
+	end)
 end

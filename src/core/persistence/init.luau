@@ -33,6 +33,8 @@ export type RecordStoreConfig<R> = RecordStore.Config<R>
 export type RecordStoreAPI<R> = RecordStore.API<R>
 export type RecordStoreStore = RecordStore.Store
 export type RecordStoreStoreOutcome = RecordStore.StoreOutcome
+export type StoreHostRawKeyInfo = StoreHost.RawKeyInfo
+export type StoreHostRawTransform = StoreHost.RawTransform
 
 export type API = {
 	read profile_session: typeof(ProfileSession),

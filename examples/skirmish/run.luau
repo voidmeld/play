@@ -25,3 +25,4 @@ local count = Engagement.step(groups, {
 	end,
 })
 assert(count == 1 and groups[1].strength == 2 and groups[2].strength == 2)
+print("Skirmish: two squads closed to range and each lost one strength in one clash")

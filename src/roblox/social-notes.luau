@@ -36,6 +36,7 @@ export type Service = {
 	read forget: (number) -> (),
 }
 
+type NoteRow = { read id: string, read fromName: string, read text: string, read read: boolean }
 export type Config = {
 	read phrases: (unknown) -> { PhraseNoteCore.Phrase }?,
 	read live: ({ PhraseNoteCore.Note }, number) -> { PhraseNoteCore.Note },
@@ -62,6 +63,8 @@ local function configure(config: Config): API
 		memberNameFor: (number) -> string?
 	): Service
 		local lastNoteSentAtByUser: { [number]: number } = {}
+		local noNotes: { NoteRow } = {}
+		table.freeze(noNotes)
 		local inboxCache: { [number]: { PhraseNoteCore.Note } } = {}
 		local function phraseCatalog(): { PhraseNoteCore.Phrase }
 			if deps.phraseCatalog == nil then
@@ -148,7 +151,7 @@ local function configure(config: Config): API
 			end
 			local senderName = memberNameFor(actorUserId)
 			if senderName == nil then
-				return { ok = false, reason = "notes_unavailable" }
+				return { ok = false, reason = "name_unavailable" }
 			end
 			if deps.notePermitted ~= nil then
 				local refusal = deps.notePermitted(actorUserId, targetUserId)
@@ -203,11 +206,24 @@ local function configure(config: Config): API
 
 		local function notesProjection(userId: number): Projection
 			if deps.phraseNotes == nil then
-				return table.freeze({ available = false, hidden = false, loaded = false, notes = {}, phrases = {} })
+				return table.freeze({
+					available = false,
+					hidden = false,
+					loaded = false,
+					notes = noNotes,
+					phrases = {},
+				})
 			end
 			local phrases = phraseCatalog()
 			if deps.canReadNotes ~= nil and not deps.canReadNotes(userId) then
-				return table.freeze({ available = true, hidden = true, loaded = false, notes = {}, phrases = phrases })
+				return table.freeze({
+					available = true,
+					hidden = true,
+					loaded = false,
+					notes = noNotes,
+					phrases = phrases,
+					label = config.presetLabel,
+				})
 			end
 			local cached = inboxCache[userId]
 			local stored: { PhraseNoteCore.Note } = if cached ~= nil then config.live(cached, deps.clock()) else {}

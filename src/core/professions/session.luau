@@ -28,20 +28,28 @@ local System = {}
 function System.create(config: { moveTolerance: number, blocked: (Kind, Sample) -> string? })
 	local Session = {}
 	local MOVE_TOLERANCE = config.moveTolerance
+	assert(type(MOVE_TOLERANCE) == "number" and MOVE_TOLERANCE >= 0, "invalid move tolerance")
 
-	local function finite(value: unknown): boolean
-		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+	local function measured(sample: Sample): boolean
+		return Value.finite(sample.now)
+			and Value.finite(sample.x)
+			and Value.finite(sample.z)
+			and Value.finite(sample.health)
+	end
+
+	local function timed(session: Session): boolean
+		return Value.finite(session.endsAt)
+			and Value.finite(session.startX)
+			and Value.finite(session.startZ)
+			and Value.finite(session.startHealth)
 	end
 
 	function Session.begin(kind: Kind, key: string, durationSec: number, sample: Sample): (Session?, string?)
-		if
-			not finite(durationSec)
-			or durationSec <= 0
-			or not finite(sample.now)
-			or not finite(sample.x)
-			or not finite(sample.z)
-			or not finite(sample.health)
-		then
+		if not Value.finite(durationSec) or durationSec <= 0 or not measured(sample) then
+			return nil, "invalid_sample"
+		end
+		local endsAt = sample.now + durationSec
+		if not Value.finite(endsAt) then
 			return nil, "invalid_sample"
 		end
 		if not sample.alive then
@@ -58,7 +66,7 @@ function System.create(config: { moveTolerance: number, blocked: (Kind, Sample) 
 			kind = kind,
 			key = key,
 			startedAt = sample.now,
-			endsAt = sample.now + durationSec,
+			endsAt = endsAt,
 			startX = sample.x,
 			startZ = sample.z,
 			startHealth = sample.health,
@@ -67,6 +75,12 @@ function System.create(config: { moveTolerance: number, blocked: (Kind, Sample) 
 	end
 
 	function Session.check(session: Session, sample: Sample): (string, string?)
+		if not timed(session) then
+			return "interrupt", "invalid_session"
+		end
+		if not measured(sample) then
+			return "interrupt", "invalid_sample"
+		end
 		if not sample.alive then
 			return "interrupt", "dead"
 		end

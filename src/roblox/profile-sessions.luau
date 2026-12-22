@@ -1,10 +1,10 @@
 --!strict
 
 export type Owner = {
-	own: (() -> ()) -> () -> (),
-	createChild: () -> Owner,
-	dispose: () -> (),
-	size: () -> number,
+	read own: (() -> ()) -> () -> (),
+	read createChild: () -> Owner,
+	read dispose: () -> (),
+	read size: () -> number,
 }
 export type Outcome = { ok: boolean, reason: string?, expiresAt: number? }
 type Entry<C, P> = {
@@ -14,6 +14,9 @@ type Entry<C, P> = {
 	unloading: boolean,
 	scheduleGeneration: number,
 	writeGeneration: number,
+	writing: number,
+	requested: boolean,
+	deferred: boolean,
 	leaseExpiresAt: number,
 	owner: Owner,
 	scheduledDetach: (() -> ())?,
@@ -85,7 +88,10 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 	local function attempt(owner: string, entry: Entry<C, P>): Outcome
 		entry.writeGeneration += 1
 		local generation = entry.writeGeneration
+		entry.deferred = false
+		entry.writing += 1
 		local written = write(owner, entry, generation, entry.unloading)
+		entry.writing -= 1
 		if not current(owner, entry, generation) then
 			return { ok = false, reason = "operation_cancelled" }
 		end
@@ -105,7 +111,13 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 			if entry.unloading and drainDeadline ~= nil and deps.clock() >= drainDeadline then
 				return outcome
 			end
-			scheduleEntry(owner, entry, jittered(if outcome.ok then deps.renewalDelay else deps.retryDelay))
+			local requested = entry.requested
+			entry.requested = false
+			scheduleEntry(
+				owner,
+				entry,
+				if requested then 0 else jittered(if outcome.ok then deps.renewalDelay else deps.retryDelay)
+			)
 		end
 		return outcome
 	end
@@ -119,6 +131,12 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 				return
 			end
 			detachScheduled(entry)
+			if entry.writing > 0 and not entry.deferred then
+				entry.deferred = true
+				entry.requested = entry.requested or delaySeconds == 0
+				scheduleEntry(owner, entry, deps.retryDelay)
+				return
+			end
 			attempt(owner, entry)
 		end)
 		local detach = entry.owner.own(cancel)
@@ -143,6 +161,9 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 			unloading = false,
 			scheduleGeneration = 0,
 			writeGeneration = 0,
+			writing = 0,
+			requested = false,
+			deferred = false,
 			leaseExpiresAt = leaseExpiresAt,
 			owner = owner.createChild(),
 			scheduledDetach = nil,
@@ -177,6 +198,10 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 		local entry = entries[deps.keyFor(context)]
 		if entry == nil or entry.unloading or not deps.same(entry.context, context) then
 			return false
+		end
+		if entry.writing > 0 then
+			entry.requested = true
+			return true
 		end
 		scheduleEntry(deps.keyFor(context), entry, 0)
 		return true
@@ -283,7 +308,7 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 		table.clear(released)
 	end
 
-	return {
+	return table.freeze({
 		admit = admit,
 		save = save,
 		requestSave = requestSave,
@@ -292,7 +317,7 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 		isAdmitted = isAdmitted,
 		ownedTaskCount = ownedTaskCount,
 		dispose = dispose,
-	}
+	})
 end
 
 return table.freeze(Sessions)

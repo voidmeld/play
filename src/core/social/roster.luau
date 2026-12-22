@@ -90,7 +90,7 @@ function System.roster<S, A>(config: Config<S, A>)
 		end
 		return { parties = nextParties, actors = nextActors }
 	end
-	return { reduce = reduce, subject = config.subject }
+	return table.freeze({ reduce = reduce, subject = config.subject })
 end
 
 local POINT = { x = true, y = true, z = true }
@@ -283,4 +283,4 @@ function System.sharing<K>(config: SharingConfig<K>): Sharing<K>
 		splitContribution = splitContribution,
 	})
 end
-return System
+return table.freeze(System)

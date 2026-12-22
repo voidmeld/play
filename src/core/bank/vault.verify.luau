@@ -375,5 +375,55 @@ return function(suite: Verify.Harness)
 			expect(reason):toBe("inventory_full")
 			expect(source):toEqual({ ore = 2 })
 		end)
+
+		it(
+			"refuses fractional counts, identifiers outside the allowed characters and stray receipt order keys",
+			function()
+				expect(vault.request(request("deposit", "ore", 1.5, "d"))):toBeNil()
+				expect(vault.project({ items = { ore = 1.5 }, receipts = {} })):toBeNil()
+				for _, id in { "ore dust", "ore/dust", "" } do
+					expect(vault.request(request("deposit", id, 1, "d"))):toBeNil()
+					expect(vault.request(request("deposit", "ore", 1, id))):toBeNil()
+					expect(
+						vault.request({ kind = "deposit", itemId = "ore", count = 1, bankerId = id, requestId = "d" })
+					):toBeNil()
+					expect(vault.project({ items = { [id] = 1 }, receipts = {} })):toBeNil()
+				end
+				expect(assert(vault.request(request("deposit", "ore.dust-1_a:b", 1, "d.e-1_a:b"))).itemId):toBe(
+					"ore.dust-1_a:b"
+				)
+				local receipts: { [string]: Bank.Request } = {}
+				for _, id in { "d", "e", "f" } do
+					receipts[id] = assert(vault.request(request("deposit", "ore", 1, id)))
+				end
+				expect(
+					assert(vault.project({ items = {}, receipts = receipts, receiptOrder = { "d", "e", "f" } })).receiptOrder
+				):toEqual({
+					"d",
+					"e",
+					"f",
+				})
+				local strays: { unknown } = {
+					{ "d", "e", nil, "f", extra = "g" },
+					{ "d", "e", nil, "f", [9] = "g" },
+					{ [0] = "g", "d", "e", nil, "f" },
+				}
+				for _, order in strays do
+					expect(vault.project({ items = {}, receipts = receipts, receiptOrder = order })):toBeNil()
+				end
+			end
+		)
+
+		it("keeps an infinite stack readable only when the configured maximum stack is infinite", function()
+			local settings = config()
+			settings.maxStack = math.huge
+			local unbounded = Bank.vault(settings)
+			expect(assert(unbounded.project({ items = { ore = math.huge }, receipts = {} })).items.ore):toBe(math.huge)
+			expect(assert(unbounded.request(request("deposit", "ore", math.huge, "d"))).count):toBe(math.huge)
+			expect(unbounded.request(request("deposit", "ore", -math.huge, "d"))):toBeNil()
+			expect(unbounded.request(request("deposit", "ore", math.nan, "d"))):toBeNil()
+			expect(vault.project({ items = { ore = math.huge }, receipts = {} })):toBeNil()
+			expect(vault.request(request("deposit", "ore", math.huge, "d"))):toBeNil()
+		end)
 	end)
 end

@@ -351,9 +351,9 @@ local function readState(value: unknown): State?
 	}
 end
 
-return {
+return table.freeze({
 	readDefinition = readDefinition,
 	readActiveVow = readActiveVow,
 	readDeed = readDeed,
 	readState = readState,
-}
+})

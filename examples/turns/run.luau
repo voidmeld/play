@@ -276,3 +276,6 @@ for seat, player in second.players do
 end
 local top = weekly.page(standings, 22, 0, 1, start, nil)
 assert(top.rows[1].userId == 11 and assert(Leaderboard.pinned(top)).rank == 2)
+print(
+	"Turns: a move admitted once, a timeout, inbox limits, ratings, a widened search, a recovered pairing, a rematch and a leaderboard passed"
+)

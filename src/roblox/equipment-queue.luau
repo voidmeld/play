@@ -9,12 +9,12 @@ export type Deps<P, C> = {
 }
 
 export type Queue<P, C> = {
-	request: (P, C) -> (),
-	invalidate: (P) -> (),
-	forget: (P) -> (),
-	generation: (P) -> number?,
-	running: (P) -> boolean,
-	dispose: () -> (),
+	read request: (P, C) -> (),
+	read invalidate: (P) -> (),
+	read forget: (P) -> (),
+	read generation: (P) -> number?,
+	read running: (P) -> boolean,
+	read dispose: () -> (),
 }
 
 type Request<C> = {
@@ -93,7 +93,7 @@ function EquipmentApplyQueue.create<P, C>(deps: Deps<P, C>): Queue<P, C>
 		table.clear(running)
 	end
 
-	return queue
+	return table.freeze(queue)
 end
 
-return EquipmentApplyQueue
+return table.freeze(EquipmentApplyQueue)

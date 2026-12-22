@@ -47,23 +47,28 @@ export type ModelConfig = {
 	decorate: ((meta: Meta) -> string?)?,
 }
 export type Model = {
-	maxVisibleDistance: number,
-	style: (tone: string) -> ToneStyle,
-	meta: (displayName: unknown, tone: unknown, displayLevel: unknown, secondaryLine: unknown) -> Meta?,
-	viewForDistance: (tone: string, distanceStuds: number, focused: boolean?, returning: boolean?) -> DistanceView,
-	beyondEveryRange: (distanceStuds: number) -> boolean,
-	shouldShowHealth: (tone: string, currentHp: number, maxHp: number, hasThreat: boolean) -> boolean,
-	nameplateHeightPx: (tone: string, showingHealth: boolean) -> number,
-	screenHeightPx: (layout: Layout, tone: string) -> number,
-	layoutFor: (meta: Meta, viewportWidthPx: number?, measure: Measure?, barLabel: string?) -> Layout,
+	read maxVisibleDistance: number,
+	read style: (tone: string) -> ToneStyle,
+	read meta: (displayName: unknown, tone: unknown, displayLevel: unknown, secondaryLine: unknown) -> Meta?,
+	read viewForDistance: (
+		tone: string,
+		distanceStuds: number,
+		focused: boolean?,
+		returning: boolean?
+	) -> DistanceView,
+	read beyondEveryRange: (distanceStuds: number) -> boolean,
+	read shouldShowHealth: (tone: string, currentHp: number, maxHp: number, hasThreat: boolean) -> boolean,
+	read nameplateHeightPx: (tone: string, showingHealth: boolean) -> number,
+	read screenHeightPx: (layout: Layout, tone: string) -> number,
+	read layoutFor: (meta: Meta, viewportWidthPx: number?, measure: Measure?, barLabel: string?) -> Layout,
 }
 export type Sight = { occluded: boolean }
 export type SightCache = {
-	read: (id: string, probed: boolean, now: number, measure: () -> Sight) -> Sight,
-	prune: (seen: { [string]: boolean }) -> (),
-	size: () -> number,
+	read read: (id: string, probed: boolean, now: number, measure: () -> Sight) -> Sight,
+	read prune: (seen: { [string]: boolean }) -> (),
+	read size: () -> number,
 }
-export type PassGate = { due: (now: number, key: { number }, forced: boolean) -> boolean }
+export type PassGate = { read due: (now: number, key: { number }, forced: boolean) -> boolean }
 export type Admission = { visibleAtDistance: boolean, occluded: boolean, focused: boolean }
 export type ScreenConfig = {
 	maximum: number,
@@ -73,7 +78,7 @@ export type ScreenConfig = {
 	defaultPriority: number,
 }
 export type Screen = {
-	placementForScreen: (
+	read placementForScreen: (
 		plates: { ScreenPlate },
 		hudReserves: { ScreenRect }?,
 		topbarFloorY: number?,
@@ -164,7 +169,7 @@ function Nameplates.model(config: ModelConfig): Model
 	local function screenHeight(layout: Layout, tone: string): number
 		return if style(tone).showsHealth == true then layout.heightPx + bar.gapPx + bar.heightPx else layout.heightPx
 	end
-	return {
+	return table.freeze({
 		maxVisibleDistance = maxVisible,
 		style = style,
 		meta = function(displayName: unknown, tone: unknown, displayLevel: unknown, secondaryLine: unknown): Meta?
@@ -298,7 +303,7 @@ function Nameplates.model(config: ModelConfig): Model
 				secondaryLine = secondaryLine,
 			}
 		end,
-	}
+	})
 end
 
 function Nameplates.admitsToScreen(admission: Admission): boolean
@@ -307,7 +312,7 @@ end
 
 function Nameplates.screen(config: ScreenConfig): Screen
 	local place = Labels.create(config).placementForScreen
-	return {
+	return table.freeze({
 		placementForScreen = function(
 			plates: { ScreenPlate },
 			hudReserves: { ScreenRect }?,
@@ -335,14 +340,14 @@ function Nameplates.screen(config: ScreenConfig): Screen
 			end
 			return result
 		end,
-	}
+	})
 end
 
 function Nameplates.sightCache(refreshSeconds: number?): SightCache
 	local interval = refreshSeconds or Nameplates.SIGHT_REFRESH_SECONDS
 	local entries: { [string]: { at: number, probed: boolean, sight: Sight } } = {}
 	local count = 0
-	return {
+	return table.freeze({
 		read = function(id: string, probed: boolean, now: number, measure: () -> Sight): Sight
 			local entry = entries[id]
 			if entry == nil or entry.probed ~= probed or now - entry.at >= interval then
@@ -366,7 +371,7 @@ function Nameplates.sightCache(refreshSeconds: number?): SightCache
 		size = function(): number
 			return count
 		end,
-	}
+	})
 end
 
 local function sameKey(left: { number }, right: { number }): boolean
@@ -386,7 +391,7 @@ function Nameplates.passGate(movingInterval: number?, stillInterval: number?): P
 	local still = stillInterval or Nameplates.STILL_INTERVAL_SECONDS
 	local lastAt: number? = nil
 	local lastKey: { number } = {}
-	return {
+	return table.freeze({
 		due = function(now: number, key: { number }, forced: boolean): boolean
 			local previous = lastAt
 			if forced or previous == nil or now - previous >= (if sameKey(lastKey, key) then still else moving) then
@@ -395,7 +400,7 @@ function Nameplates.passGate(movingInterval: number?, stillInterval: number?): P
 			end
 			return false
 		end,
-	}
+	})
 end
 
 return table.freeze(Nameplates)

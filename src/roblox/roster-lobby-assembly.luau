@@ -82,8 +82,8 @@ export type Listed = {
 }
 export type Deleting = {
 	read recent: (number) -> { unknown }?,
-	read delete: (number, string) -> unknown,
-	read restore: (number, string) -> unknown,
+	read delete: (number, string) -> Deletion.SubmitResult,
+	read restore: (number, string) -> Deletion.RestoreResult,
 }
 export type Assembly<E, S, F> = {
 	read accounts: Lobby.Accounts<Account.Account<E>>,
@@ -447,7 +447,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 	end
 
 	local assembly: Assembly<E, S, F> = {
-		accounts = {
+		accounts = table.freeze({
 			load = loadAccount,
 			validate = roster.validate,
 			releaseLease = releaseLease,
@@ -463,8 +463,8 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 			end,
 			accountLimit = roster.ACCOUNT_LIMIT,
 			realmLimit = roster.REALM_LIMIT,
-		},
-		admission = {
+		}),
+		admission = table.freeze({
 			admit = admit,
 			leaseHeldSeconds = function(characterId: string): number?
 				local held = store.read(keys.lease(characterId))
@@ -474,17 +474,17 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 				end
 				return math.max(0, math.floor(lease.expiresAt - clock()))
 			end,
-		},
+		}),
 		submit = creation.submit,
-		deletion = {
+		deletion = table.freeze({
 			recent = listed,
-			delete = function(userId: number, characterId: string): unknown
+			delete = function(userId: number, characterId: string): Deletion.SubmitResult
 				return deletion.submit(userId, { characterId = characterId })
 			end,
-			restore = function(userId: number, characterId: string): unknown
+			restore = function(userId: number, characterId: string): Deletion.RestoreResult
 				return deletion.restore(userId, { characterId = characterId })
 			end,
-		},
+		}),
 		admit = admit,
 		persistence = persistence,
 		loadAccount = loadAccount,

@@ -829,4 +829,4 @@ function System.chronicle(config: Config)
 	return SocialShape.freezeDeep(VowChronicleCore)
 end
 
-return System
+return table.freeze(System)

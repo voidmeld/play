@@ -62,7 +62,7 @@ function Module.create(options: { radiusPx: number, deadZone: number, zoneWidth:
 		return vec2(0, 0)
 	end
 
-	return {
+	return table.freeze({
 		DEAD_ZONE = options.deadZone,
 		RADIUS_PX = options.radiusPx,
 		ZONE_WIDTH_SCALE = options.zoneWidth,
@@ -72,7 +72,7 @@ function Module.create(options: { radiusPx: number, deadZone: number, zoneWidth:
 		release = release,
 		vectorFor = vectorFor,
 		knobFor = knobFor,
-	}
+	})
 end
 
 return table.freeze(Module)

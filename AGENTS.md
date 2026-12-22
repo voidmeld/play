@@ -11,6 +11,7 @@ Play supplies typed state transitions, recovery protocols and host coordinators 
 | [Assemble a game from an example](docs/spine.md) · [MMORPG](docs/examples/mmorpg.md), [source](examples/world/run.luau), [check](tools/gate.luau) | `ls examples` |
 | Add or change a family · [API](docs/api.md), [architecture](docs/architecture.md), [example](src/core/threat/table.luau), [its specification](src/core/threat/table.verify.luau) | `ls src/core` |
 | Add or change an engine adapter · [host operations](docs/api.md#host-operations), [specifications](docs/validation.md) | `ls src/roblox` |
+| Show a call in the API with a runnable fragment · [API](docs/api.md#shared-setup), [checker](tools/check-snippets.luau) | `ls examples/snippets` |
 | Adopt the library · [quickstart](docs/quickstart.md), [consumer skill](.agents/skills/play/SKILL.md), [task index](README.md) | `ls examples` |
 | Change contributor instructions · [policy](tools/agentic.policy), [checker](tools/check-agentic.luau) | `lute run tools/check-agentic.luau tools/agentic.policy` |
 | Validate a change · [Gate](tools/gate.luau) | `lute run tools/gate.luau` |

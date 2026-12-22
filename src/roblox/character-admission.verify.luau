@@ -31,32 +31,34 @@ local function rig()
 		table.insert(trace, name)
 		return true
 	end
-	local config: Host.Config<Profile> = {
-		profileFacts = function(model: Profile): Host.ProfileFacts
-			return { userId = model.account, characterId = model.subject, version = model.generation }
-		end,
-		projectProfile = function(_subject: Host.Subject, _model: Profile, _name: string?)
-			mark("project")
-		end,
-		sameIdentity = function(a: unknown, b: unknown): boolean
-			local left = Value.raw(a)
-			local right = Value.raw(b)
-			return left ~= nil and right ~= nil and left.identity == right.identity
-		end,
-		leaseFailure = function()
-			control.failures += 1
-		end,
-		idLimit = 32,
-		timingRecordLimit = 500,
-		timingOperationLimit = 8,
-		timingReasonLimit = 32,
-		reclaimReason = "held",
-		actorRetryReasons = { busy = true },
-		cleanupSeconds = 2,
-		retrySeconds = 1,
-		renewSeconds = 5,
-		leaseSeconds = 20,
-	}
+	local function configure(renewSeconds: number, retrySeconds: number, leaseSeconds: number): Host.Config<Profile>
+		return {
+			profileFacts = function(model: Profile): Host.ProfileFacts
+				return { userId = model.account, characterId = model.subject, version = model.generation }
+			end,
+			projectProfile = function(_subject: Host.Subject, _model: Profile, _name: string?)
+				mark("project")
+			end,
+			sameIdentity = function(a: unknown, b: unknown): boolean
+				local left = Value.raw(a)
+				local right = Value.raw(b)
+				return left ~= nil and right ~= nil and left.identity == right.identity
+			end,
+			leaseFailure = function()
+				control.failures += 1
+			end,
+			idLimit = 32,
+			timingRecordLimit = 500,
+			timingOperationLimit = 8,
+			timingReasonLimit = 32,
+			reclaimReason = "held",
+			actorRetryReasons = { busy = true },
+			cleanupSeconds = 2,
+			retrySeconds = retrySeconds,
+			renewSeconds = renewSeconds,
+			leaseSeconds = leaseSeconds,
+		}
+	end
 	local policy: Routing.Policy = table.freeze({
 		binding = table.freeze({
 			channel = "alpha",
@@ -272,9 +274,20 @@ local function rig()
 		end,
 	}
 	local function start(): Host.Runtime<Host.Subject> | Host.Refused
-		return Host.start(config, deps)
+		return Host.start(configure(5, 1, 20), deps)
 	end
-	return { start = start, subject = subject, control = control, trace = trace, pending = pending, deps = deps }
+	local function startWith(renewSeconds: number, retrySeconds: number, leaseSeconds: number)
+		return Host.start(configure(renewSeconds, retrySeconds, leaseSeconds), deps)
+	end
+	return {
+		start = start,
+		startWith = startWith,
+		subject = subject,
+		control = control,
+		trace = trace,
+		pending = pending,
+		deps = deps,
+	}
 end
 
 local function refusals(r: typeof(rig())): { string }
@@ -801,6 +814,15 @@ return function(suite: Verify.Harness)
 			join(r.subject)
 			expect(admits):toBe(1)
 			expect(runtime.isAdmitted(r.subject)):toBe(true)
+		end)
+		it("refuses a renewal cadence that leaves no room for one retry inside the lease", function()
+			local cadence = "invalid admission renewal cadence"
+			for _, seconds in { { 18, 2, 20 }, { 19, 2, 20 }, { 20, 1, 20 }, { 1, 2, 20 } } do
+				expect(function()
+					rig().startWith(seconds[1], seconds[2], seconds[3])
+				end):toThrow(cadence)
+			end
+			expect(rig().startWith(17, 2, 20).phase):toBe("character_admission_started")
 		end)
 	end)
 end

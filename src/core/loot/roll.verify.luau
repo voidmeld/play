@@ -152,6 +152,24 @@ return function(suite: Verify.Harness)
 		expect(law.receiptFor(drop, "mob", "actor", 42, 3, 1)):toBe("drop:epoch:3:table:mob:actor:42")
 		expect(law.receiptFor(drop, "mob", "actor", 42, 3, 2)):toBe("drop:epoch:3:table:mob:actor:42:p2")
 	end)
+	it("refuses a prefix that could be read as the epoch marker", function()
+		local function accepts(prefix: string): boolean
+			return (pcall(Module.roll, { receiptPrefix = prefix }))
+		end
+		for _, prefix in { "epoch:", "loot:epoch:3:", "epoch:loot:" } do
+			expect(accepts(prefix)):toBe(false)
+		end
+		for _, prefix in { "epoch", "epochal:", "Epoch:", "" } do
+			expect(accepts(prefix)):toBe(true)
+		end
+	end)
+	it("reads the receipt prefix once, so a later edit to the configuration changes nothing", function()
+		local config = { receiptPrefix = "drop:" }
+		local law = Module.roll(config)
+		config.receiptPrefix = "epoch:"
+		local drop = { tableId = "table", itemId = "item", count = 1 }
+		expect(law.receiptFor(drop, "mob", "actor", 42, 3)):toBe("drop:epoch:3:table:mob:actor:42")
+	end)
 	it("ignores invalid rows and falls back to one pick for invalid pick counts", function()
 		local tables = {
 			{

@@ -164,4 +164,9 @@ return function(suite: Verify.Harness)
 			expect(api.get(2, "a").code):toBe("OPEN")
 		end)
 	end)
+
+	it("returns a frozen pairing API", function()
+		local api = fixture()
+		expect(table.isfrozen(api)):toBe(true)
+	end)
 end

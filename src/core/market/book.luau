@@ -804,7 +804,7 @@ function Market.book(config: Config)
 	end
 
 	Book.feeFor = feeFor
-	return Book
+	return table.freeze(Book)
 end
 
-return Market
+return table.freeze(Market)

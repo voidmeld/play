@@ -105,10 +105,6 @@ function Renderer.new<K>(deps: {
 			return nil
 		end
 
-		local update = MinimapUpdateCore.transition(source.previousUpdateState, source.sample)
-		if update == nil then
-			return nil
-		end
 		if not surface.enabled then
 			local prior = copyState(source.previousUpdateState)
 			if prior == nil then
@@ -119,6 +115,10 @@ function Renderer.new<K>(deps: {
 				updateState = prior,
 				viewportUpdate = nil,
 			}
+		end
+		local update = MinimapUpdateCore.transition(source.previousUpdateState, source.sample)
+		if update == nil then
+			return nil
 		end
 		if update.output.pan == nil and update.output.markers == nil then
 			return {

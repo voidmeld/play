@@ -127,4 +127,9 @@ return function(suite: Verify.Harness)
 			expect(receipts.pointers({ ab = { tradeId = "ab", receipt = first, extra = true } })):toBeNil()
 		end)
 	end)
+
+	it("returns a frozen receipt rule set without freezing its configuration", function()
+		expect(table.isfrozen(receipts)):toBe(true)
+		expect(table.isfrozen(settings)):toBe(false)
+	end)
 end

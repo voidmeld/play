@@ -138,7 +138,7 @@ function Conservation.conservation(config: Config)
 		"a-receipt-counts-once:-in-the-book-until-its-owner-claims-it,-in-the-wallet-after",
 	}, ";")
 
-	return Audit
+	return table.freeze(Audit)
 end
 
-return Conservation
+return table.freeze(Conservation)

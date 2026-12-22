@@ -362,8 +362,8 @@ local function readFormationRequest(value: unknown): FormationRequest?
 	}
 end
 
-return {
+return table.freeze({
 	readState = readState,
 	readFoundRequest = readFoundRequest,
 	readFormationRequest = readFormationRequest,
-}
+})

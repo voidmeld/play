@@ -54,6 +54,6 @@ function System.counter(config: Config)
 		return string.format(config.labelFormat, counts.completed, counts.eligible)
 	end
 
-	return QuestCompletionCounter
+	return table.freeze(QuestCompletionCounter)
 end
-return System
+return table.freeze(System)

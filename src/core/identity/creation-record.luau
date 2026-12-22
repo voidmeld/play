@@ -300,9 +300,11 @@ local function create(policy: Policy.Policy)
 
 	function Record.matchesTransaction(seedRaw: unknown, candidate: unknown, stored: boolean?): boolean
 		local seed = validate(seedRaw, stored)
-		local state = Value.raw(candidate)
-		return seed ~= nil
-			and state ~= nil
+		if seed == nil or type(candidate) ~= "table" or HasMetatable.hasMetatable(candidate) then
+			return false
+		end
+		local state = if stored == true then creation.validateStored(candidate) else creation.validate(candidate)
+		return state ~= nil
 			and seed.userId == state.userId
 			and seed.operationId == state.operationId
 			and seed.fingerprint == state.fingerprint

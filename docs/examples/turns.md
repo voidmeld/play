@@ -3,6 +3,7 @@
 An async turn-based game saves each match between moves, lets each player move on their own schedule, and keeps a list of every player's matches.
 This example plays a counting game with the Play families that carry that load, with no engine and no content of its own.
 Run it with `lute run examples/turns/run.luau`; the source is [examples/turns/run.luau](../../examples/turns/run.luau).
+On success it prints `Turns: a move admitted once, a timeout, inbox limits, ratings, a widened search, a recovered pairing, a rematch and a leaderboard passed`.
 
 ## What it shows
 

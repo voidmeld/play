@@ -124,13 +124,13 @@ local function create(policy: Policy.Policy)
 		return "taken"
 	end
 
-	return {
+	return table.freeze({
 		validate = validate,
 		claim = claim,
 		release = release,
 		availability = availability,
 		SCHEMA_VERSION = SCHEMA_VERSION,
-	}
+	})
 end
 
 return table.freeze({ create = create })

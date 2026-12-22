@@ -13,6 +13,8 @@ doc docs/spine.md
 doc docs/examples/mmorpg.md
 doc docs/examples/rts.md
 doc docs/examples/turns.md
+doc docs/examples/client-presentation.md
+doc docs/examples/dungeon-run.md
 doc docs/validation.md
 target CONTRIBUTING.md
 target docs/adoption.md
@@ -23,6 +25,9 @@ target docs/spine.md
 target docs/examples/mmorpg.md
 target docs/examples/rts.md
 target docs/examples/turns.md
+target docs/examples/client-presentation.md
+target docs/examples/dungeon-run.md
+target tools/check-snippets.luau
 target docs/validation.md
 target tools/check-agentic.luau
 target tools/gate.luau
@@ -36,3 +41,4 @@ target src/roblox/input-contexts.verify.luau
 target examples/world/run.luau
 doc .github/pull_request_template.md
 exclude CHANGELOG.md
+exclude docs/api-signatures.md

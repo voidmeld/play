@@ -506,4 +506,8 @@ return function(suite: Verify.Harness)
 			},
 		}, { "custom" }).ok):toBe(true)
 	end)
+
+	it("returns a frozen grant rule set", function()
+		expect(table.isfrozen(AbilityGrants)):toBe(true)
+	end)
 end

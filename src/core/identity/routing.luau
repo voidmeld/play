@@ -575,6 +575,12 @@ local function create(config: Config): API
 		then
 			return nil
 		end
+		for _, reason in REASON_IDS do
+			local row = refusals[reason]
+			if row == nil or row.id ~= reason then
+				return nil
+			end
+		end
 		local channel = Shape.string(binding.channel)
 		local universeId = Shape.number(binding.universeId)
 		local sourcePlaceId = Shape.number(binding.sourcePlaceId)

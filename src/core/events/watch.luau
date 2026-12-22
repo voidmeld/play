@@ -635,6 +635,6 @@ function System.watch(config: Config)
 		return accepted
 	end
 
-	return PublicWatchCore
+	return table.freeze(PublicWatchCore)
 end
-return System
+return table.freeze(System)

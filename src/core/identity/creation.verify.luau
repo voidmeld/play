@@ -382,4 +382,8 @@ return function(suite: Verify.Harness)
 			expect(creation.validate(stateOf(taken))).never:toBeNil()
 		end)
 	end)
+
+	it("returns a frozen creation rule set", function()
+		expect(table.isfrozen(creation)):toBe(true)
+	end)
 end

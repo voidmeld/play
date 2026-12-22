@@ -52,6 +52,15 @@ export type Rules = {
 
 local finite = Value.finite
 
+local WORD = 4294967296
+local HALF = 65536
+
+local function multiply(left: number, right: number): number
+	local low = left % HALF
+	local high = (left - low) / HALF
+	return (low * right + (high * right % HALF) * HALF) % WORD
+end
+
 local System = {}
 
 function System.hash(key: string): number
@@ -61,6 +70,20 @@ function System.hash(key: string): number
 	end
 	local mixed = math.sin(hash * 12.9898) * 43758.5453
 	return mixed - math.floor(mixed)
+end
+
+function System.exactHash(key: string): number
+	local hash = 2166136261
+	for index = 1, #key do
+		hash = multiply(bit32.bxor(hash, string.byte(key, index)), 16777619)
+	end
+	hash = multiply(bit32.bxor(hash, bit32.rshift(hash, 16)), 2246822507)
+	hash = multiply(bit32.bxor(hash, bit32.rshift(hash, 13)), 3266489909)
+	return bit32.bxor(hash, bit32.rshift(hash, 16)) / WORD
+end
+
+function System.exactRoll(stream: Stream, key: string): number
+	return System.exactHash(stream .. ":" .. key)
 end
 
 local function defaultRoll(stream: Stream, key: string): number

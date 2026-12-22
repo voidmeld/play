@@ -52,7 +52,7 @@ local journal = Journal.journal({
 	end,
 })
 local RECOVERY: Host.LapseRecovery = { reasons = { store_unavailable = true }, maxAttempts = 50 }
-local function rig(recovery: Host.LapseRecovery?)
+local function rig(recovery: Host.LapseRecovery?, repair: Host.RepairProgress?, renewSeconds: number?)
 	local raw: { [string]: unknown } = {}
 	local snapshots: { [string]: Snapshot } = {}
 	local pending: { () -> () } = {}
@@ -74,6 +74,8 @@ local function rig(recovery: Host.LapseRecovery?)
 		acquireCalls = 0,
 		acquireCommits = false,
 		scheduleUnavailable = false,
+		interrupt = function() end,
+		saving = function() end,
 	}
 	local handle: Host.Handle? = nil
 	local store: Host.OutcomeStore = {
@@ -108,12 +110,13 @@ local function rig(recovery: Host.LapseRecovery?)
 			return { found = snapshot.exists, revision = snapshot.generation, quests = snapshot.encoded }
 		end,
 		leaseSeconds = 20,
-		renewSeconds = 5,
+		renewSeconds = renewSeconds or 5,
 		retrySeconds = 1,
 		defaultSaveDelay = 2,
 		maxConsecutiveSaveFailures = if recovery ~= nil then 1000 else 2,
 		fenceLossReasons = { lease_stale = true, lease_lost = true, lease_expired = true, lease_not_owned = true },
 		lapseRecovery = recovery,
+		repairProgress = repair,
 		session = {
 			acquireAndHydrate = function(
 				deps: Host.SessionDependencies,
@@ -123,6 +126,7 @@ local function rig(recovery: Host.LapseRecovery?)
 				acquisition: string
 			): Host.Acquisition<Snapshot>
 				control.acquireCalls += 1
+				control.interrupt()
 				if control.acquireReason ~= "" then
 					if control.acquireCommits then
 						control.acquireCommits = false
@@ -176,6 +180,7 @@ local function rig(recovery: Host.LapseRecovery?)
 				quests: Host.Quests
 			): Host.SaveOutcome<Snapshot>
 				attempts[held.characterId] = (attempts[held.characterId] or 0) + 1
+				control.saving()
 				if
 					control.failures > 0 and (control.failedSubject == "" or control.failedSubject == held.characterId)
 				then
@@ -338,6 +343,7 @@ return function(suite: Verify.Harness)
 			end
 			expect(r.handle.canWrite("c")):toBe(false)
 			expect(r.handle.markDirty("c", r.record("c", "q"))):toBe(false)
+			expect(r.handle.admitDirty("c", r.record("c", "q"))):toEqual({ ok = false, reason = "lease_pending" })
 			expect(r.handle.flush("c").ok):toBe(false)
 			expect(r.handle.detach("c").reason):toBe("lease_pending")
 			expect(r.snapshots["zone:c"]):toBe(nil)
@@ -508,6 +514,348 @@ return function(suite: Verify.Harness)
 			expect(r.control.saves):toBe(0)
 			local wrapped = setmetatable({ quests = {} }, {})
 			expect(r.handle.markDirty("a", wrapped)):toBe(false)
+			expect(r.handle.admitDirty("a", wrapped)):toEqual({ ok = false, reason = "record_invalid" })
+			expect(r.handle.overwriteRecord("a", setmetatable(r.record("a", "q"), {}))):toEqual({
+				ok = false,
+				reason = "record_invalid",
+			})
+			expect(r.handle.flush("a").skipped):toBe(true)
+		end)
+		it("names every refused entry of a batch and installs none of it", function()
+			local r = rig()
+			for _, id in { "a", "b", "c" } do
+				assert(r.handle.attach("zone", id, "session", id).ok)
+			end
+			assert(r.handle.stopWrites("c"))
+			local stuck = assert(journal.create("zone", "b", { q = { status = "active", step = 2 } }))
+			local updates: { unknown } = {
+				{ characterId = "a", record = r.record("a", "q") },
+				{ characterId = "b", record = stuck },
+				{ characterId = "ghost", record = r.record("ghost", "q") },
+				{ characterId = "a", record = r.record("a", "later") },
+				7,
+				{ record = r.record("a", "q") },
+				setmetatable({ characterId = "a", record = r.record("a", "q") }, {}),
+				{ characterId = "c", record = r.record("c", "q") },
+			}
+			local outcome = r.handle.admitDirtyBatch(updates)
+			expect(outcome):toEqual({
+				ok = false,
+				refused = {
+					{ index = 2, characterId = "b", reason = "quest_progress_counts_missing:q" },
+					{ index = 3, characterId = "ghost", reason = "not_attached" },
+					{ index = 4, characterId = "a", reason = "character_duplicate" },
+					{ index = 5, reason = "update_invalid" },
+					{ index = 6, reason = "update_invalid" },
+					{ index = 7, reason = "update_invalid" },
+					{ index = 8, characterId = "c", reason = "writes_stopped" },
+				},
+			})
+			expect(table.isfrozen(outcome) and table.isfrozen(outcome.refused) and table.isfrozen(outcome.refused[1])):toBe(
+				true
+			)
+			expect(r.handle.markDirtyBatch(updates)):toBe(false)
+			for _, id in { "a", "b" } do
+				expect(r.handle.flush(id).skipped):toBe(true)
+			end
+			expect(#r.pending):toBe(0)
+			expect(r.control.saves):toBe(0)
+
+			local kept: { unknown } = { updates[1] }
+			local admitted = r.handle.admitDirtyBatch(kept)
+			expect(admitted):toEqual({ ok = true, refused = {} })
+			expect(table.isfrozen(admitted) and table.isfrozen(admitted.refused)):toBe(true)
+			expect(#r.pending):toBe(1)
+			assert(r.handle.flush("a").ok)
+			expect(r.snapshots["zone:a"].encoded.q.status):toBe("active")
+			expect(r.snapshots["zone:b"]):toBe(nil)
+			expect(r.handle.admitDirtyBatch({})):toEqual({ ok = true, refused = {} })
+		end)
+		it("refuses a journal it could not hydrate before it is saved", function()
+			local r = rig()
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			local stuck = assert(journal.create("zone", "c", { q = { status = "active", step = 1 } }))
+			expect(r.handle.markDirty("c", stuck)):toBe(false)
+			expect(r.handle.admitDirty("c", stuck)):toEqual({ ok = false, reason = "quest_progress_counts_missing:q" })
+			expect(r.handle.admitDirty("c", { quests = { q = { status = "active", step = 3, counts = {} } } })):toEqual({
+				ok = false,
+				reason = "quest_progress_counts_missing:q",
+			})
+			expect(r.handle.admitDirty("c", { quests = { ["receipt:e"] = { status = "active", step = 0 } } })):toEqual({
+				ok = false,
+				reason = "reserved_quest_id:receipt:e",
+			})
+			expect(r.handle.markDirtyBatch({ { characterId = "c", record = stuck } })):toBe(false)
+			expect(r.handle.overwriteRecord("c", stuck)):toEqual({
+				ok = false,
+				reason = "quest_progress_counts_missing:q",
+			})
+			expect(r.handle.flush("c").skipped):toBe(true)
+			expect(#r.pending):toBe(0)
+			expect(r.control.saves):toBe(0)
+			assert(r.handle.detach("c").ok)
+			expect(r.snapshots["zone:c"]):toBe(nil)
+			local rejoined = r.handle.attach("zone", "c", "next", "next-acquisition")
+			assert(rejoined.ok)
+			expect(rejoined.found):toBe(false)
+
+			local sound = { quests = { q = { status = "active", step = 1, counts = { found = 0 } } } }
+			expect(r.handle.admitDirty("c", sound)):toEqual({ ok = true })
+			expect(r.handle.admitDirty("c", { quests = { q = { status = "claimed", step = 4 } } }).ok):toBe(true)
+			assert(r.handle.detach("c").ok)
+			local returned = r.handle.attach("zone", "c", "last", "last-acquisition")
+			assert(returned.ok)
+			expect(returned.quests):toEqual({ q = { status = "claimed", step = 4 } })
+			expect(returned.repaired):toBe(nil)
+		end)
+		it("stores progress marked while a failing overwrite was saving on the next flush or detach", function()
+			for _, finish in { "flush", "detach" } do
+				for _, earlier in { true, false } do
+					local r = rig()
+					assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+					if earlier then
+						assert(r.handle.markDirty("c", r.record("c", "older")))
+					end
+					local marked = false
+					r.control.failures = 1
+					r.control.saving = function()
+						r.control.saving = function() end
+						marked = r.handle.markDirty("c", r.record("c", "newer"))
+					end
+					expect(r.handle.overwriteRecord("c", r.record("c", "replacement"))):toEqual({
+						ok = false,
+						reason = "write_pending",
+					})
+					expect(marked):toBe(true)
+					expect(r.snapshots["zone:c"]):toBe(nil)
+					if finish == "flush" then
+						expect(r.handle.flush("c")):toEqual({ ok = true })
+					else
+						expect(r.handle.detach("c")):toEqual({ ok = true })
+					end
+					local stored: { string } = {}
+					for questId in r.snapshots["zone:c"].encoded do
+						table.insert(stored, questId)
+					end
+					expect(stored):toEqual({ "newer" })
+				end
+			end
+		end)
+		it("restores the earlier unsaved progress when a failing overwrite saw nothing newer marked", function()
+			local r = rig()
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			assert(r.handle.markDirty("c", r.record("c", "older")))
+			r.control.failures = 1
+			expect(r.handle.overwriteRecord("c", r.record("c", "replacement")).reason):toBe("write_pending")
+			expect(r.handle.detach("c")):toEqual({ ok = true })
+			local stored: { string } = {}
+			for questId in r.snapshots["zone:c"].encoded do
+				table.insert(stored, questId)
+			end
+			expect(stored):toEqual({ "older" })
+			local bare = rig()
+			assert(bare.handle.attach("zone", "c", "session", "acquisition").ok)
+			bare.control.failures = 1
+			expect(bare.handle.overwriteRecord("c", bare.record("c", "replacement")).reason):toBe("write_pending")
+			expect(bare.handle.flush("c").skipped):toBe(true)
+			expect(bare.handle.detach("c")):toEqual({ ok = true })
+			expect(bare.snapshots["zone:c"]):toBe(nil)
+		end)
+		it("says why it refuses a single journal", function()
+			local r = rig()
+			expect(r.handle.admitDirty("c", r.record("c", "q"))):toEqual({ ok = false, reason = "not_attached" })
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			local function reason(record: unknown): string?
+				local outcome = r.handle.admitDirty("c", record)
+				expect(outcome.ok):toBe(false)
+				expect(table.isfrozen(outcome)):toBe(true)
+				expect(r.handle.markDirty("c", record)):toBe(false)
+				return outcome.reason
+			end
+			expect(reason(nil)):toBe("record_invalid")
+			expect(reason(7)):toBe("record_invalid")
+			expect(reason(r.record("other", "q"))):toBe("identity_mismatch")
+			expect(reason(assert(journal.create("elsewhere", "c", {})))):toBe("identity_mismatch")
+			expect(reason({ version = 8, zoneId = "zone", characterId = "c", quests = {} })):toBe(
+				"unsupported_version:8"
+			)
+			expect(reason({ quests = { q = { status = "lost", step = 0 } } })):toBe("invalid_quest_progress:q")
+			expect(reason({ quests = 7 })):toBe("quests_not_a_table")
+			expect(r.handle.flush("c").skipped):toBe(true)
+			local admitted = r.handle.admitDirty("c", r.record("c", "q"))
+			expect(admitted):toEqual({ ok = true })
+			expect(table.isfrozen(admitted)):toBe(true)
+			expect(r.handle.overwriteRecord("c", r.record("other", "q")).reason):toBe("identity_mismatch")
+			expect(r.handle.overwriteRecord("c", { quests = {} }).reason):toBe("unsupported_version:nil")
+			assert(r.handle.stopWrites("c"))
+			r.control.clock = 21
+			expect(reason(r.record("c", "later"))):toBe("writes_stopped")
+			expect(r.control.acquireCalls):toBe(1)
+			r.control.clock = 0
+			assert(r.handle.detach("c").ok)
+			expect(r.snapshots["zone:c"].encoded.q.status):toBe("active")
+			expect(r.snapshots["zone:c"].encoded.later):toBe(nil)
+
+			local failing = rig()
+			assert(failing.handle.attach("zone", "c", "session", "acquisition").ok)
+			assert(failing.handle.markDirty("c", failing.record("c", "q")))
+			failing.control.failures = 2
+			expect(failing.handle.flush("c").ok):toBe(false)
+			expect(failing.handle.flush("c").ok):toBe(false)
+			expect(failing.handle.admitDirty("c", failing.record("c", "later"))):toEqual({
+				ok = false,
+				reason = "write_pending",
+			})
+
+			local waiting = rig(RECOVERY)
+			assert(waiting.handle.attach("zone", "c", "session", "acquisition").ok)
+			waiting.outage("store_unavailable")
+			waiting.advance(40)
+			expect(waiting.handle.phase("c")):toBe("active")
+			expect(waiting.handle.admitDirty("c", waiting.record("c", "q"))):toEqual({
+				ok = false,
+				reason = "store_unavailable",
+			})
+
+			local saving = rig()
+			assert(saving.handle.attach("zone", "c", "session", "acquisition").ok)
+			assert(saving.handle.markDirty("c", saving.record("c", "q")))
+			saving.control.clock = 21
+			local during: { Host.DirtyResult } = {}
+			saving.control.saving = function()
+				table.insert(during, saving.handle.admitDirty("c", saving.record("c", "later")))
+			end
+			saving.handle.flush("c")
+			expect(during):toEqual({ { ok = false, reason = "lease_lost" } })
+		end)
+		it("checks the attachment again after a lease recovery that let other work run", function()
+			local r = rig()
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			r.control.clock = 21
+			local during: { Host.DirtyResult } = {}
+			r.control.interrupt = function()
+				table.insert(during, r.handle.admitDirty("c", r.record("c", "nested")))
+				r.handle.stopWrites("c")
+			end
+			expect(r.handle.admitDirty("c", r.record("c", "q"))):toEqual({ ok = false, reason = "writes_stopped" })
+			expect(during):toEqual({ { ok = false, reason = "lease_reacquiring" } })
+			expect(r.control.acquireCalls):toBe(2)
+			expect(r.handle.phase("c")):toBe("stopping")
+			assert(r.handle.detach("c").ok)
+			expect(r.snapshots["zone:c"]):toBe(nil)
+
+			local batch = rig()
+			for _, id in { "a", "b" } do
+				assert(batch.handle.attach("zone", id, "session", id).ok)
+			end
+			batch.control.clock = 5
+			batch.renewals[1]()
+			batch.control.clock = 21
+			batch.control.interrupt = function()
+				batch.handle.stopWrites("a")
+			end
+			local updates: { unknown } = {
+				{ characterId = "ghost", record = batch.record("ghost", "q") },
+				{ characterId = "a", record = batch.record("a", "q") },
+				{ characterId = "shade", record = batch.record("shade", "q") },
+				{ characterId = "b", record = batch.record("b", "q") },
+			}
+			expect(batch.handle.admitDirtyBatch(updates)):toEqual({
+				ok = false,
+				refused = {
+					{ index = 1, characterId = "ghost", reason = "not_attached" },
+					{ index = 2, characterId = "a", reason = "writes_stopped" },
+					{ index = 3, characterId = "shade", reason = "not_attached" },
+				},
+			})
+			expect(batch.control.acquireCalls):toBe(3)
+			expect(batch.handle.phase("b")):toBe("active")
+			expect(batch.handle.flush("b").skipped):toBe(true)
+			expect(#batch.pending):toBe(0)
+			batch.control.interrupt = function() end
+			expect(batch.handle.admitDirtyBatch({ updates[4] })):toEqual({ ok = true, refused = {} })
+
+			local departed = rig()
+			for _, id in { "a", "b" } do
+				assert(departed.handle.attach("zone", id, "session", id).ok)
+			end
+			departed.control.clock = 5
+			departed.renewals[1]()
+			departed.control.clock = 21
+			departed.control.interrupt = function()
+				assert(departed.handle.detach("a").ok)
+			end
+			expect(departed.handle.admitDirtyBatch({
+				{ characterId = "a", record = departed.record("a", "q") },
+				{ characterId = "b", record = departed.record("b", "q") },
+			})):toEqual({ ok = false, refused = { { index = 1, characterId = "a", reason = "not_attached" } } })
+			expect(departed.control.acquireCalls):toBe(3)
+			expect(departed.handle.flush("b").skipped):toBe(true)
+			expect(departed.snapshots["zone:a"]):toBe(nil)
+		end)
+		it("repairs a stored step without counts only from counts the game supplies", function()
+			local asked: { { unknown } } = {}
+			local answer: { [string]: number }? = { found = 2 }
+			local r = rig(nil, function(zone, character, quest, progress): { [string]: number }?
+				table.insert(asked, { zone, character, quest, progress })
+				return answer
+			end)
+			local function strand(generation: number)
+				r.snapshots["zone:c"] = {
+					exists = true,
+					generation = generation,
+					encoded = {
+						q = { status = "active", step = 2 },
+						sound = { status = "active", step = 1, counts = { seen = 1 } },
+						done = { status = "claimed", step = 3 },
+						["receipt:e"] = { status = "claimed", step = 0 },
+					},
+					private = "opaque",
+				}
+			end
+			strand(3)
+			local attached = r.handle.attach("zone", "c", "session", "acquisition")
+			assert(attached.ok)
+			expect(attached.repaired):toEqual({ "q" })
+			expect(table.isfrozen(assert(attached.repaired))):toBe(true)
+			expect(asked):toEqual({ { "zone", "c", "q", { status = "active", step = 2 } } })
+			expect(attached.quests):toEqual({
+				q = { status = "active", step = 2, counts = { found = 2 } },
+				sound = { status = "active", step = 1, counts = { seen = 1 } },
+				done = { status = "claimed", step = 3 },
+			})
+			expect(attached.semanticEventIds):toEqual({ e = true })
+			expect(r.snapshots["zone:c"].encoded.q.counts):toBe(nil)
+			expect(#r.pending):toBe(1)
+			r.pending[1]()
+			expect(r.control.saves):toBe(1)
+			expect(r.snapshots["zone:c"].generation):toBe(4)
+			expect(r.snapshots["zone:c"].encoded.q):toEqual({ status = "active", step = 2, counts = { found = 2 } })
+			expect(r.snapshots["zone:c"].encoded["receipt:e"]):toEqual({ status = "claimed", step = 0 })
+			assert(r.handle.detach("c").ok)
+			expect(r.control.saves):toBe(1)
+
+			answer = nil
+			local returned = r.handle.attach("zone", "c", "next", "next-acquisition")
+			assert(returned.ok)
+			expect(returned.repaired):toBe(nil)
+			expect(#asked):toBe(1)
+			expect(returned.quests.q.counts):toEqual({ found = 2 })
+			expect(#r.pending):toBe(1)
+			assert(r.handle.detach("c").ok)
+			expect(r.control.saves):toBe(1)
+
+			answer = { found = 5 }
+			strand(9)
+			r.control.scheduleUnavailable = true
+			local again = r.handle.attach("zone", "c", "third", "third-acquisition")
+			assert(again.ok)
+			expect(again.repaired):toEqual({ "q" })
+			expect(#r.pending):toBe(1)
+			assert(r.handle.detach("c").ok)
+			expect(r.control.saves):toBe(2)
+			expect(r.snapshots["zone:c"].generation):toBe(10)
+			expect(r.snapshots["zone:c"].encoded.q.counts):toEqual({ found = 5 })
 		end)
 		it("stops admitting writes after repeated failures while retaining a drainable record", function()
 			local r = rig()
@@ -547,6 +895,63 @@ return function(suite: Verify.Harness)
 			expect(r.snapshots["zone:c"].encoded.first ~= nil):toBe(true)
 			assert(r.handle.flush("c").ok)
 			expect(r.snapshots["zone:c"].encoded.later ~= nil):toBe(true)
+		end)
+		it("keeps saving after a save that outlasted the save delay", function()
+			local r = rig()
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			assert(r.handle.markDirty("c", r.record("c", "first")))
+			expect(#r.pending):toBe(1)
+			local overlapped: Host.Result? = nil
+			r.control.saving = function()
+				r.control.saving = function() end
+				assert(r.handle.markDirty("c", r.record("c", "second")))
+				expect(#r.pending):toBe(2)
+				overlapped = r.handle.flush("c")
+			end
+			r.pending[1]()
+			expect(assert(overlapped).reason):toBe("save_in_progress")
+			expect(r.snapshots["zone:c"].encoded.first ~= nil):toBe(true)
+			expect(#r.pending):toBe(3)
+			assert(r.handle.markDirty("c", r.record("c", "third")))
+			expect(#r.pending):toBe(3)
+			r.pending[3]()
+			expect(r.snapshots["zone:c"].encoded.third ~= nil):toBe(true)
+			assert(r.handle.markDirty("c", r.record("c", "fourth")))
+			expect(#r.pending):toBe(4)
+			r.pending[2]()
+			expect(r.snapshots["zone:c"].encoded.fourth ~= nil):toBe(true)
+			expect(r.control.saves):toBe(3)
+
+			local idle = rig()
+			assert(idle.handle.attach("zone", "c", "session", "acquisition").ok)
+			assert(idle.handle.markDirty("c", idle.record("c", "only")))
+			local again: Host.Result? = nil
+			idle.control.saving = function()
+				idle.control.saving = function() end
+				again = idle.handle.flush("c")
+			end
+			idle.pending[1]()
+			expect(assert(again).reason):toBe("save_in_progress")
+			expect(#idle.pending):toBe(1)
+		end)
+		it("tries a failing renewal again before the lease ends, however long it has backed off", function()
+			local r = rig()
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			expect(assert(lease.copy(r.raw["lease:c"])).expiresAt):toBe(20)
+			r.control.leaseFailures = 1000
+			r.advance(17.5)
+			r.control.leaseFailures = 0
+			expect(assert(lease.copy(r.raw["lease:c"])).expiresAt):toBe(20)
+			r.advance(18.5)
+			expect(assert(lease.copy(r.raw["lease:c"])).expiresAt):toBe(20)
+			r.advance(19.5)
+			expect(assert(lease.copy(r.raw["lease:c"])).expiresAt):toBe(39)
+			expect(r.handle.canWrite("c")):toBe(true)
+			r.advance(21)
+			expect(r.handle.markDirty("c", r.record("c", "kept"))):toBe(true)
+			r.advance(30)
+			expect(r.snapshots["zone:c"].encoded.kept ~= nil):toBe(true)
+			expect(r.handle.phase("c")):toBe("active")
 		end)
 		it("renews ownership and fences reacquisition against a divergent snapshot", function()
 			local r = rig()
@@ -677,8 +1082,16 @@ return function(suite: Verify.Harness)
 		end)
 		it("rejects an invalid attempt limit", function()
 			for _, maxAttempts in { 0, 1.5, -1 } do
-				expect(pcall(rig, { reasons = {}, maxAttempts = maxAttempts })):toBe(false)
+				expect(pcall(rig, { reasons = {}, maxAttempts = maxAttempts }, nil, nil)):toBe(false)
 			end
+		end)
+		it("refuses a renewal cadence that leaves no room for one retry inside the lease", function()
+			for _, renewSeconds in { 19, 20 } do
+				expect(function()
+					rig(nil, nil, renewSeconds)
+				end):toThrow("invalid quest renewal cadence")
+			end
+			rig(nil, nil, 18)
 		end)
 	end)
 end

@@ -32,12 +32,57 @@ return function(suite: Verify.Harness)
 	describe("keyed rolls", function()
 		it("replays the same roll for the same key so servers, replays and tests agree", function()
 			for index = 1, 200 do
-				local value = Module.hash("probe:" .. index)
+				local value = Module.exactHash("probe:" .. index)
 				expect(value >= 0 and value < 1):toBe(true)
-				expect(Module.hash("probe:" .. index)):toBe(value)
+				expect(Module.exactHash("probe:" .. index)):toBe(value)
+				local earlier = Module.hash("probe:" .. index)
+				expect(earlier >= 0 and earlier < 1):toBe(true)
+				expect(Module.hash("probe:" .. index)):toBe(earlier)
 			end
 			expect(Hits.roll("miss", "a") ~= Hits.roll("crit", "a")):toBe(true)
+		end)
+
+		it("hashes a key to the same whole 32-bit value on every host", function()
+			local golden: { [string]: number } = {
+				[""] = 2872998923,
+				["a"] = 444641715,
+				["miss:a"] = 1311518357,
+				["crit:a"] = 3070285809,
+				["crit:swing-1"] = 1693591750,
+				["probe:200"] = 3943825075,
+				["skill:train-1"] = 1486224097,
+				["flat:\255\0\128 wide key with spaces and a long tail 0123456789"] = 2632898574,
+			}
+			for key, whole in golden do
+				expect(Module.exactHash(key) * 4294967296):toBe(whole)
+			end
+		end)
+
+		it("draws the default roll from the sine hash of the stream, a colon and the key", function()
 			expect(Hits.roll("miss", "a")):toBe(Module.hash("miss:a"))
+			expect(Hits.roll("crit", "swing-1")):toBe(Module.hash("crit:swing-1"))
+			expect(Hits.roll("miss", "a") == Module.exactHash("miss:a")):toBe(false)
+			expect(Module.rules(config(nil)).roll("flat", "swing-1")):toBe(Module.hash("flat:swing-1"))
+		end)
+
+		it("rolls from the exact hash when a game passes the exact roll", function()
+			local exact = Module.rules(config(Module.exactRoll))
+			expect(exact.roll == Module.exactRoll):toBe(true)
+			expect(Module.exactRoll("miss", "a")):toBe(Module.exactHash("miss:a"))
+			expect(exact.roll("miss", "a")):toBe(1311518357 / 4294967296)
+			expect(exact.roll("crit", "a")):toBe(3070285809 / 4294967296)
+			expect(exact.roll("crit", "swing-1")):toBe(1693591750 / 4294967296)
+			expect(exact.roll("miss", "a") == Hits.roll("miss", "a")):toBe(false)
+			expect(exact.strike({ damage = 10, kind = "physical", keys = { crit = "swing-13" } })):toEqual({
+				outcome = "crit",
+				damage = 20,
+			})
+			expect(exact.strike({ damage = 10, kind = "physical", keys = { crit = "swing-18" } })):toEqual({
+				outcome = "hit",
+				damage = 10,
+			})
+			expect(Hits.strike({ damage = 10, kind = "physical", keys = { crit = "swing-13" } }).outcome):toBe("hit")
+			expect(Hits.strike({ damage = 10, kind = "physical", keys = { crit = "swing-18" } }).outcome):toBe("crit")
 		end)
 	end)
 
@@ -69,17 +114,17 @@ return function(suite: Verify.Harness)
 
 	describe("miss chance", function()
 		it("grows with the defender's level lead and the attacker's missing skill", function()
-			expect(Hits.missChance(1, 1, 5, 5)):toBeCloseTo(0.05, 6)
-			expect(Hits.missChance(1, 3, 5, 5)):toBeCloseTo(0.07, 6)
-			expect(Hits.missChance(5, 1, 1, 25)):toBeCloseTo(0.05 + 24 * 0.004, 6)
-			expect(Hits.missChance(10, 1, 50, 50)):toBeCloseTo(0.05, 6)
+			expect(Hits.missChance(1, 1, 5, 5)):toBeCloseTo(0.05)
+			expect(Hits.missChance(1, 3, 5, 5)):toBeCloseTo(0.07)
+			expect(Hits.missChance(5, 1, 1, 25)):toBeCloseTo(0.05 + 24 * 0.004)
+			expect(Hits.missChance(10, 1, 50, 50)):toBeCloseTo(0.05)
 			expect(Hits.missChance(1, 400, 1, 5)):toBe(0.95)
 		end)
 
 		it("subtracts hit bonus after the ceiling and never goes below zero", function()
-			expect(Hits.missChance(1, 400, 1, 5, 0.1)):toBeCloseTo(0.85, 6)
+			expect(Hits.missChance(1, 400, 1, 5, 0.1)):toBeCloseTo(0.85)
 			expect(Hits.missChance(1, 1, 5, 5, 0.2)):toBe(0)
-			expect(Hits.missChance(1, 1, 5, 5, math.huge)):toBeCloseTo(0.05, 6)
+			expect(Hits.missChance(1, 1, 5, 5, math.huge)):toBeCloseTo(0.05)
 		end)
 	end)
 

@@ -314,8 +314,8 @@ local function readEvent(value: unknown): Event?
 	return { eventId = eventId, kind = kind, units = units, atSec = atSec, scope = scope, contested = contested }
 end
 
-return {
+return table.freeze({
 	readState = readState,
 	readAuthoredDefinition = readAuthoredDefinition,
 	readEvent = readEvent,
-}
+})

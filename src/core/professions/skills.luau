@@ -42,9 +42,13 @@ local Skills = {}
 
 function Skills.create(config: Config)
 	local SKILL_CAP, PRIMARY_SLOTS, START_SKILL = config.skillCap, config.primarySlots, config.startSkill
-	local CATALOGUE, SKILL_UP_CHANCE, Recipes = config.catalogue, config.skillUpChance, config.recipes
+	local Recipes = config.recipes
+	local SKILL_UP_CHANCE = table.clone(config.skillUpChance)
+	local CATALOGUE: { Profession } = {}
 	local byId: { [string]: Profession } = {}
-	for _, row in CATALOGUE do
+	for index, source in config.catalogue do
+		local row = table.clone(source)
+		CATALOGUE[index] = row
 		byId[row.id] = row
 	end
 	local COLORS: { [string]: Color } = { orange = "orange", yellow = "yellow", green = "green", grey = "grey" }
@@ -66,14 +70,6 @@ function Skills.create(config: Config)
 		return { skills = {}, recipes = {} }
 	end
 
-	local function whole(value: unknown, low: number, high: number): boolean
-		return type(value) == "number"
-			and value == value
-			and value >= low
-			and value <= high
-			and value == math.floor(value)
-	end
-
 	function Core.normalize(raw: unknown): State
 		local out = Core.default()
 		local fields = Value.raw(raw)
@@ -85,11 +81,9 @@ function Skills.create(config: Config)
 			local primaries = 0
 			for _, row in CATALOGUE do
 				local value = (rawSkills)[row.id]
-				if
-					(type(value) == "number" and whole(value, START_SKILL, SKILL_CAP))
-					and (not row.primary or primaries < PRIMARY_SLOTS)
-				then
-					out.skills[row.id] = value
+				local skill = Value.whole(value, START_SKILL, SKILL_CAP)
+				if skill ~= nil and (not row.primary or primaries < PRIMARY_SLOTS) then
+					out.skills[row.id] = skill
 					if row.primary then
 						primaries += 1
 					end
@@ -302,33 +296,34 @@ function Skills.create(config: Config)
 		return out
 	end
 
-	function Core.sameState(left: State, right: State): boolean
-		for key, value in left.skills do
-			if right.skills[key] ~= value then
+	local function sameEntries<V>(left: { [string]: V }, right: { [string]: V }): boolean
+		for key, value in left do
+			if right[key] ~= value then
 				return false
 			end
 		end
-		for key in right.skills do
-			if left.skills[key] == nil then
-				return false
-			end
-		end
-		for key in left.recipes do
-			if right.recipes[key] ~= true then
-				return false
-			end
-		end
-		for key in right.recipes do
-			if left.recipes[key] ~= true then
+		for key in right do
+			if left[key] == nil then
 				return false
 			end
 		end
 		return true
 	end
 
+	function Core.sameState(left: State, right: State): boolean
+		local leftInputs, rightInputs = left.questInputs, right.questInputs
+		if leftInputs == nil or rightInputs == nil then
+			if leftInputs ~= rightInputs then
+				return false
+			end
+		elseif not sameEntries(leftInputs, rightInputs) then
+			return false
+		end
+		return sameEntries(left.skills, right.skills) and sameEntries(left.recipes, right.recipes)
+	end
+
 	function Core.freezeState(state: State): State
-		local out: State = { skills = table.clone(state.skills), recipes = table.clone(state.recipes) }
-		return Value.freezeDeep(out)
+		return Value.freezeDeep(Core.copy(state))
 	end
 
 	return Value.freezeDeep(Core)

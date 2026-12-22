@@ -135,7 +135,7 @@ function System.levels(config: Config)
 		return { level = levelForXp(xp), experience = xp }
 	end
 
-	return {
+	return table.freeze({
 		levelForXp = levelForXp,
 		xpForLevel = thresholdForLevel,
 		resolveLevel = resolveLevel,
@@ -145,6 +145,6 @@ function System.levels(config: Config)
 		rewardProjection = rewardProjection,
 		snapshotFromValues = snapshotFromValues,
 		MAX_LEVEL = MAX_LEVEL,
-	}
+	})
 end
-return System
+return table.freeze(System)

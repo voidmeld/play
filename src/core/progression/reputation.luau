@@ -84,8 +84,8 @@ function Reputation.create(config: Config)
 		"rank_name_invalid",
 	}
 
-	local KINDS = config.kinds
-	local REALMS = config.realms
+	local KINDS = table.freeze(table.clone(config.kinds))
+	local REALMS = table.freeze(table.clone(config.realms))
 
 	local EVENT_FIELDS: { [string]: boolean } = {
 		eventId = true,

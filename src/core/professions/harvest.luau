@@ -41,29 +41,41 @@ function System.create(config: Config)
 		return { ok = false, reason = reason, state = state, yields = {}, skillUp = false, color = nil, skill = 0 }
 	end
 
-	local function rollCount(minYield: number, maxYield: number, rng: () -> number): number
-		if maxYield <= minYield then
-			return minYield
+	local function refusal(state: State, professionId: string, row: NodeKind | SkinRow): string?
+		if Core.profession(professionId) == nil then
+			return "unknown_profession"
 		end
-		return minYield + math.min(maxYield - minYield, math.floor(rng() * (maxYield - minYield + 1)))
+		if not Core.knows(state, professionId) then
+			return "profession_not_known"
+		end
+		if Core.skillOf(state, professionId) < row.requiredSkill then
+			return "skill_too_low"
+		end
+		return nil
 	end
 
 	local function resolve(state: State, professionId: string, row: NodeKind | SkinRow, rng: () -> number): Outcome
-		if Core.profession(professionId) == nil then
-			return refuse(state, "unknown_profession")
+		local reason = refusal(state, professionId, row)
+		if reason ~= nil then
+			return refuse(state, reason)
 		end
-		if not Core.knows(state, professionId) then
-			return refuse(state, "profession_not_known")
+		local quantity = row.minYield
+		local span = row.maxYield - row.minYield
+		if span > 0 then
+			local roll = rng()
+			if not Value.finite(roll) then
+				return refuse(state, "invalid_sample")
+			end
+			quantity += math.clamp(math.floor(roll * (span + 1)), 0, span)
 		end
-		local skill = Core.skillOf(state, professionId)
-		if skill < row.requiredSkill then
-			return refuse(state, "skill_too_low")
-		end
-		local yields: { Yield } = {}
-		table.insert(yields, { itemId = row.itemId, quantity = rollCount(row.minYield, row.maxYield, rng) })
+		local yields: { Yield } = { { itemId = row.itemId, quantity = quantity } }
 		local extras: { Types.Extra } = row.extras
 		for _, extra in extras do
-			if rng() < extra.chance then
+			local roll = rng()
+			if not Value.finite(roll) then
+				return refuse(state, "invalid_sample")
+			end
+			if math.max(roll, 0) < extra.chance then
 				table.insert(yields, { itemId = extra.itemId, quantity = extra.quantity })
 			end
 		end
@@ -80,13 +92,8 @@ function System.create(config: Config)
 	end
 
 	function Gather.canAttempt(state: State, professionId: string, row: NodeKind | SkinRow): (boolean, string?)
-		if not Core.knows(state, professionId) then
-			return false, "profession_not_known"
-		end
-		if Core.skillOf(state, professionId) < row.requiredSkill then
-			return false, "skill_too_low"
-		end
-		return true, nil
+		local reason = refusal(state, professionId, row)
+		return reason == nil, reason
 	end
 
 	function Gather.harvestNode(state: State, nodeKind: NodeKind, rng: () -> number): Outcome

@@ -158,4 +158,4 @@ function System.recovery(config: Config)
 		anchorPosition = anchorPosition,
 	})
 end
-return System
+return table.freeze(System)

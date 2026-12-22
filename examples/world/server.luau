@@ -14,6 +14,7 @@ local Sessions = require("../../src/roblox/profile-sessions")
 local State = require("./state")
 local Threat = require("../../src/core/threat/table")
 local Trade = require("../../src/core/trade/exchange")
+local Transfer = require("../../src/roblox/profile-transfer")
 local Value = require("../../src/kernel/value")
 
 export type ContactEvidence = { distance: number, clear: boolean, bodyEpoch: number, alive: boolean }
@@ -69,6 +70,7 @@ local function new(ports: Ports)
 	local held = false
 	local stopped = false
 	local buckets: Net.KeyedState = {}
+	local requesting: { [number]: boolean } = {}
 	local chatBuckets: { [number]: Chat.Bucket } = {}
 	local exchange: Trade.State? = nil
 	local enemy = { health = 30, threat = Threat.empty(), defeatId = ports.newId() }
@@ -505,9 +507,6 @@ local function new(ports: Ports)
 		then
 			return false, "attack_unavailable"
 		end
-		if attacks[userId] then
-			return false, "recovering"
-		end
 		attackSerial += 1
 		local sequence = attackSerial
 		local elapsed = ports.elapsed or ports.clock
@@ -583,12 +582,7 @@ local function new(ports: Ports)
 		end)
 		return true, nil
 	end
-	local function request(userId: number, raw: unknown): Protocol.Response
-		local permitted
-		permitted, buckets = Net.consume(buckets, tostring(userId), budget, ports.clock())
-		if not permitted then
-			return { ok = false, reason = "rate_limited" }
-		end
+	local function handle(userId: number, raw: unknown): Protocol.Response
 		if busy then
 			return { ok = false, reason = "busy" }
 		end
@@ -852,6 +846,17 @@ local function new(ports: Ports)
 			publish()
 		end
 		return response(userId, ok, reason)
+	end
+	local function request(userId: number, raw: unknown): Protocol.Response
+		local permitted
+		permitted, buckets = Net.consume(buckets, tostring(userId), budget, ports.clock())
+		if not permitted then
+			return { ok = false, reason = "rate_limited" }
+		end
+		local overlapped: Protocol.Response = { ok = false, reason = "busy" }
+		return Transfer.exclusive(requesting, userId, overlapped, function(): Protocol.Response
+			return handle(userId, raw)
+		end)
 	end
 	return table.freeze({
 		create = create,

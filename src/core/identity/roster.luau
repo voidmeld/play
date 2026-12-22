@@ -289,7 +289,7 @@ local function create(policy: Policy.Policy)
 
 	local profilePartitionKey = policy.profilePartitionKey
 
-	return {
+	return table.freeze({
 		validate = function(candidate: unknown): Roster
 			return validate(candidate)
 		end,
@@ -315,7 +315,7 @@ local function create(policy: Policy.Policy)
 		MAX_LEVEL = MAX_LEVEL,
 		NEVER_DEPARTED = NEVER_DEPARTED,
 		REALMS = REALMS,
-	}
+	})
 end
 
 return table.freeze({ create = create })

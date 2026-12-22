@@ -173,7 +173,8 @@ function Updates.new(updateHz: number)
 					and sample.atSeconds >= dueAtSeconds
 				)
 		end
-		local markersDue = first or sample.markerRevision ~= state.markerRevision
+		local shownRevision = state.markerRevision
+		local markersDue = shownRevision == nil or sample.markerRevision > shownRevision
 
 		local pan = nil
 		if panDue then
@@ -196,7 +197,7 @@ function Updates.new(updateHz: number)
 			state = {
 				lastSampleAtSeconds = sample.atSeconds,
 				lastPanAtSeconds = if panDue then sample.atSeconds else state.lastPanAtSeconds,
-				markerRevision = if markersDue then sample.markerRevision else state.markerRevision,
+				markerRevision = if markersDue then sample.markerRevision else shownRevision,
 			},
 			output = {
 				pan = pan,

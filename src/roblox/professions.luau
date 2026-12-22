@@ -137,11 +137,11 @@ export type Message<X> =
 	| { kind: "cast", action: WorkKind | "fish", key: string, duration: number, endsAt: number }
 	| { kind: "bite" }
 export type Handle<P> = {
-	handle: (P, unknown, unknown, unknown) -> (),
-	interrupt: (P, string) -> (),
-	step: () -> (),
-	forget: (P) -> (),
-	harvestedSlots: () -> { [string]: number },
+	read handle: (P, unknown, unknown, unknown) -> (),
+	read interrupt: (P, string) -> (),
+	read step: () -> (),
+	read forget: (P) -> (),
+	read harvestedSlots: () -> { [string]: number },
 }
 
 export type CorePort = {
@@ -1431,11 +1431,10 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 			if sample == nil or not sample.alive or sample.inCombat then
 				cancelFishing(player)
 			else
-				local origin = entry.origin
-				local moved = origin ~= nil and select(1, Session.check(origin, sample)) == "interrupt"
-				if moved then
+				local verdict, interruption = Session.check(entry.origin, sample)
+				if verdict == "interrupt" then
 					cancelFishing(player)
-					result(player, "fish", false, "moved", nil)
+					result(player, "fish", false, interruption, nil)
 				else
 					local seen = Fishing.observe(entry.line, now())
 					if seen.phase == "idle" then
@@ -1461,7 +1460,7 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 		return harvested
 	end
 
-	return service
+	return table.freeze(service)
 end
 
-return Service
+return table.freeze(Service)

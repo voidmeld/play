@@ -7,6 +7,6 @@ function System.tracking(config: Config)
 		local raw = Value.raw(progress)
 		return raw ~= nil and type(raw.status) == "string" and config.statuses[raw.status] == true
 	end
-	return { canTrack = canTrack }
+	return table.freeze({ canTrack = canTrack })
 end
-return System
+return table.freeze(System)

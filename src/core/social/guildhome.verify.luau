@@ -153,4 +153,9 @@ return function(suite: Verify.Harness)
 			expect(Module.guildhome(cfg).slots(ZONES[1].banners)):toBeNil()
 		end
 	end)
+
+	it("returns a frozen guild home rule set without freezing its configuration", function()
+		expect(table.isfrozen(GuildHomeCore)):toBe(true)
+		expect(table.isfrozen(settings)):toBe(false)
+	end)
 end

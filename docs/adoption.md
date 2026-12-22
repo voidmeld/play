@@ -22,6 +22,60 @@ inventory, migration receipts and acceptance evidence in that adopter's reposito
 Use the selected [API area](api.md#task-table) for its current public entry, required ports, runnable
 example and invariants. The API owns signatures, returns, failures and import paths.
 
+## Distribute to Roblox
+
+Install Play as a package; do not copy modules by hand. [Install](../README.md#install) pins the commit and
+`lute pkg install --vendor` writes `.lpm/play@<commit>`. Map that folder into the place with
+[Rojo](https://rojo.space/):
+
+```json
+{
+  "name": "game",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Packages": {
+        "$className": "Folder",
+        "Play": {
+          "$className": "Folder",
+          "kernel": { "$path": ".lpm/play@<commit>/src/kernel" },
+          "core": { "$path": ".lpm/play@<commit>/src/core" },
+          "roblox": { "$path": ".lpm/play@<commit>/src/roblox" }
+        }
+      }
+    }
+  }
+}
+```
+
+- Keep `kernel`, `core` and `roblox` as siblings under one parent. Play's modules require each other by
+  relative path, so the three folders move together.
+- Leave `src/checks` out, as the mapping above does. Its lint rules require `@std` and run only in Lute.
+  A project that maps all of `src` with one `$path` excludes it with `"globIgnorePaths": ["**/src/checks/**"]`.
+- Leave `tools/fixtures` out. It serves verification and requires Verify.
+- Leave `examples` out. The examples run under Lute, and [three of them](../README.md#install) need development dependencies.
+- Keep the `"name"` field in the project file. Rojo 7.7.1 crashed on a non-default project file without it.
+- The package ships no `*.verify.luau` files, so the mapped tree holds runtime modules only.
+- Map the parent under a replicated container when client scripts bind input, camera or nameplate adapters.
+  Server authority stays in the game's server scripts wherever the modules replicate.
+- A pin change replaces the folder name. Update the three paths and the `.config.luau` alias together.
+
+## Require Play
+
+Use one form in each context:
+
+| Context | Form | Example |
+| --- | --- | --- |
+| Lute tools, specifications and headless runs in a game | The `@play` alias from `.config.luau` | `require("@play/src/core/threat")` |
+| Scripts running in Roblox | The mapped instance path | `require(ReplicatedStorage.Packages.Play.core.threat)` |
+| Documentation and the consumer skill | The `@play` alias | `require("@play/src/roblox/remote-admission")` |
+| Files inside this repository | A relative path | `require("../../src/kernel/value")` |
+
+The engine resolves only `./`, `../`, `@self/` and `@game/` string paths, so the `@play` alias does not load in a
+running place. A game that shares one source file between Lute and Roblox requires Play in a small module of its
+own and passes the result on. An adapter whose name has a hyphen needs brackets in an instance path,
+`Play.roblox["remote-admission"]`, or the string form `require("@game/ReplicatedStorage/Packages/Play/roblox/remote-admission")`.
+
 ## Cut over one consumer
 
 1. Pin a merged library commit in the game's `pkg.luau` and run `lute pkg install --vendor`.

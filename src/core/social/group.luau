@@ -64,6 +64,36 @@ export type Config = {
 
 local System = {}
 
+local function answer(ok: boolean, reason: string?): Decision
+	local decision: Decision = { ok = ok, reason = reason }
+	return SocialShape.freezeDeep(decision)
+end
+
+function System.subjectAllows(own: Relations, candidateUserId: number, memberUserIds: { number }): Decision
+	if own.memberUserId ~= candidateUserId then
+		return answer(false, "relations_conflict")
+	end
+	for _, memberUserId in memberUserIds do
+		if table.find(own.blockedUserIds, memberUserId) ~= nil then
+			return answer(false, "blocked")
+		end
+	end
+	if not own.moderationEligible then
+		return answer(false, "moderation_denied")
+	end
+	for _, memberUserId in memberUserIds do
+		if table.find(own.moderationDeniedUserIds, memberUserId) ~= nil then
+			return answer(false, "moderation_denied")
+		end
+	end
+	for _, memberUserId in memberUserIds do
+		if table.find(own.optedOutUserIds, memberUserId) ~= nil then
+			return answer(false, "privacy_denied")
+		end
+	end
+	return answer(true, nil)
+end
+
 function System.group(config: Config)
 	local function readRelations(value: unknown): Relations?
 		local raw = SocialShape.raw(value)
@@ -920,4 +950,4 @@ function System.group(config: Config)
 	return SocialShape.freezeDeep(GroupCore)
 end
 
-return System
+return table.freeze(System)

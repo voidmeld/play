@@ -135,7 +135,7 @@ function System.stacks(config: Config)
 		return table.clone(bag)
 	end
 
-	return {
+	return table.freeze({
 		isValidCount = isValidCount,
 		addToBag = addToBag,
 		removeFromBag = removeFromBag,
@@ -149,6 +149,6 @@ function System.stacks(config: Config)
 		fits = fits,
 		normalizeBindings = normalizeBindings,
 		unboundCount = unboundCount,
-	}
+	})
 end
-return System
+return table.freeze(System)

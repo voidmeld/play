@@ -389,4 +389,4 @@ function System.patron(config: Config)
 	return SocialShape.freezeDeep(PatronOrderCore)
 end
 
-return System
+return table.freeze(System)

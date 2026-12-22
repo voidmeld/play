@@ -75,5 +75,40 @@ return function(suite: Verify.Harness)
 			expect(projected):toBeNil()
 			expect(ladderReason):toBe("curve_not_front_loaded")
 		end)
+		it("copies the configured kinds and realms, so a later edit of the supplied tables changes nothing", function()
+			local config: Reputation.Config = {
+				maxText = 80,
+				maxAt = 10000,
+				maxUnits = 100,
+				maxPointsPerUnit = 100,
+				maxThreshold = 10000,
+				kinds = { supply = true },
+				realms = { west = true },
+				increasingIncrements = true,
+				firstGrantReachesRank = true,
+			}
+			local copied = Reputation.create(config)
+			expect(table.isfrozen(config.kinds)):toBe(false)
+			expect(table.isfrozen(config.realms)):toBe(false)
+			config.kinds.objective = true
+			config.kinds.supply = nil
+			config.realms.east = true
+			config.realms.west = nil
+			expect(table.isfrozen(copied.KINDS)):toBe(true)
+			expect(table.isfrozen(copied.REALMS)):toBe(true)
+			expect(copied.KINDS):toEqual({ supply = true })
+			expect(copied.REALMS):toEqual({ west = true })
+			expect(copied.projectEvent(event("kept", "one", 1))):toEqual(event("kept", "one", 1))
+			local added = event("added", "one", 1)
+			added.kind = "objective"
+			local unlisted, kindReason = copied.projectEvent(added)
+			expect(unlisted):toBeNil()
+			expect(kindReason):toBe("event_kind_invalid")
+			local moved = event("moved", "one", 1)
+			moved.realmId = "east"
+			local elsewhere, realmReason = copied.projectEvent(moved)
+			expect(elsewhere):toBeNil()
+			expect(realmReason):toBe("realm_unknown")
+		end)
 	end)
 end

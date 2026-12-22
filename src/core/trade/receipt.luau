@@ -168,7 +168,7 @@ function Receipts.receipts(config: Config)
 		end
 		return out
 	end
-	return Receipt
+	return table.freeze(Receipt)
 end
 
-return Receipts
+return table.freeze(Receipts)

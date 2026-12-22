@@ -23,8 +23,13 @@ export type Drop = {
 }
 
 export type Config = { receiptPrefix: string }
+
+local EPOCH_MARKER = "epoch:"
+
 local System = {}
 function System.roll(config: Config)
+	local receiptPrefix = config.receiptPrefix
+	assert(string.find(receiptPrefix, EPOCH_MARKER, 1, true) == nil, "receiptPrefix must not contain the epoch marker")
 	local HASH_PRIME_A = 2654435761
 	local HASH_PRIME_B = 40503
 	local HASH_MODULUS = 2147483647
@@ -227,8 +232,8 @@ function System.roll(config: Config)
 		epoch: number?,
 		pick: number?
 	): string
-		local origin = if epoch ~= nil then ("epoch:%d:"):format(epoch) else ""
-		local base = ("%s%s%s:%s:%s:%d"):format(config.receiptPrefix, origin, drop.tableId, mobId, actorId, tickIndex)
+		local origin = if epoch ~= nil then ("%s%d:"):format(EPOCH_MARKER, epoch) else ""
+		local base = ("%s%s%s:%s:%s:%d"):format(receiptPrefix, origin, drop.tableId, mobId, actorId, tickIndex)
 		if pick ~= nil and pick > 1 then
 			return ("%s:p%d"):format(base, pick)
 		end
@@ -243,4 +248,4 @@ function System.roll(config: Config)
 		receiptFor = receiptFor,
 	})
 end
-return System
+return table.freeze(System)

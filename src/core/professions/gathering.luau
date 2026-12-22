@@ -58,7 +58,7 @@ function System.create(config: {
 })
 	local MIN_YIELD_MULTIPLIER = config.minYieldMultiplier
 	local MAX_YIELD_MULTIPLIER = config.maxYieldMultiplier
-	local REALMS = config.realms
+	local REALMS = table.clone(config.realms)
 	local resolveYield = config.resolveYield
 
 	local NODE_FIELDS: { [string]: boolean } = {
@@ -260,6 +260,11 @@ function System.create(config: {
 		}
 	end
 
+	local function admittedYield(node: Node, realmId: unknown, multiplier: unknown): number?
+		local amount = resolveYield(node, realmId, multiplier)
+		return if (type(amount) == "number" and integral(amount)) and amount >= 1 then amount else nil
+	end
+
 	local function baseResult(state: State): Result
 		return {
 			state = state,
@@ -300,7 +305,7 @@ function System.create(config: {
 		if node == nil then
 			return nil
 		end
-		return resolveYield(node, gatheringRealmIdValue, populationMultiplierValue)
+		return admittedYield(node, gatheringRealmIdValue, populationMultiplierValue)
 	end
 
 	function GatheringCore.step(
@@ -390,7 +395,7 @@ function System.create(config: {
 			return result
 		end
 
-		local yield = resolveYield(node, command.gatheringRealmId, command.populationMultiplier)
+		local yield = admittedYield(node, command.gatheringRealmId, command.populationMultiplier)
 		if yield == nil then
 			return nil
 		end

@@ -5,8 +5,21 @@ local Surface = require("@verify/src/checks/surface")
 local Syntax = require("@std/syntax/types")
 local fs = require("@std/fs")
 
+export type Reader = (path: string) -> string?
+
 type Functions = { [string]: Syntax.CstExprFunction }
+type Values = { [string]: Syntax.CstExpr }
 type Location = { read beginLine: number, read beginColumn: number, read endLine: number, read endColumn: number }
+type Module = {
+	read source: string,
+	read entry: string,
+	read block: Syntax.CstStatBlock,
+	read functions: Functions,
+	read requires: { [string]: string },
+	read locals: Values,
+	read members: Values,
+	read through: string?,
+}
 
 local function slice(source: string, location: Location): string
 	local lines = string.split(source, "\n")
@@ -105,55 +118,198 @@ local function returns(source: string, func: Syntax.CstExprFunction, outer: Func
 	return out
 end
 
-local function renderSource(input: string, prefix: string, entry: string, exported: { string }): string
+local function required(source: string, expr: Syntax.CstExpr): string?
+	if expr.tag ~= "call" or slice(source, expr.func.location) ~= "require" then
+		return nil
+	end
+	local path = expr.arguments[1]
+	return if path ~= nil and path.tag == "string" then path.value.text else nil
+end
+
+local function analyse(input: string, entry: string): Module
 	local source = string.gsub(input, "\r\n", "\n")
 	local block = Parser.parseBlock(source)
 	local declared = functions(source, block)
+	local requires: { [string]: string } = {}
+	local locals: Values = {}
+	local assigned: { [string]: Values } = {}
 	for _, stat in block.statements do
-		if stat.tag == "return" then
-			for _, expr in stat.expressions do
-				local record = returnedTable(expr)
-				if record ~= nil then
-					for _, item in record.entries do
-						if item.kind == "record" then
-							if item.value.tag == "local" then
-								declared[item.key.text] = declared[item.value["local"].name.text]
-							elseif item.value.tag == "function" then
-								declared[item.key.text] = item.value
-							end
-						end
+		if stat.tag == "local" and #stat.variables == 1 and #stat.values == 1 then
+			local name = stat.variables[1].name.text
+			locals[name] = stat.values[1]
+			requires[name] = required(source, stat.values[1])
+		elseif stat.tag == "assign" and #stat.variables == 1 and #stat.values == 1 then
+			local target = stat.variables[1]
+			if target.tag == "indexname" and target.expression.tag == "local" then
+				local owner = target.expression.token.text
+				local held = assigned[owner] or {}
+				held[target.index.text] = stat.values[1]
+				assigned[owner] = held
+			end
+		end
+	end
+	local members: Values = {}
+	local through: string? = nil
+	for _, stat in block.statements do
+		if stat.tag ~= "return" then
+			continue
+		end
+		for _, expr in stat.expressions do
+			local record = returnedTable(expr)
+			local returned = unwrapped(expr)
+			if returned.tag == "local" then
+				local name = returned.token.text
+				local bound = locals[name]
+				through = requires[name]
+				record = if bound ~= nil then returnedTable(bound) else nil
+				for key, value in assigned[name] or {} do
+					members[key] = value
+				end
+			end
+			if record ~= nil then
+				for _, item in record.entries do
+					if item.kind == "record" and members[item.key.text] == nil then
+						members[item.key.text] = item.value
 					end
 				end
 			end
 		end
 	end
-	local out = { "## `" .. prefix .. "`", "", "[Source](../" .. entry .. ")", "" }
-	for _, stat in block.statements do
-		if stat.tag == "local" then
-			for _, value in stat.values do
-				if value.tag == "call" and slice(source, value.func.location) == "require" then
-					table.insert(out, "```luau\n" .. slice(source, stat.location) .. "\n```\n")
-				end
-			end
-		elseif stat.tag == "typealias" and stat.isExported then
-			table.insert(out, "### `" .. prefix .. "." .. stat.name.text .. "`\n")
-			table.insert(out, "```luau\n" .. slice(source, stat.location) .. "\n```\n")
+	for key, value in members do
+		if value.tag == "function" then
+			declared[key] = value
+		elseif value.tag == "local" and declared[value.token.text] ~= nil then
+			declared[key] = declared[value.token.text]
 		end
 	end
+	return {
+		source = source,
+		entry = entry,
+		block = block,
+		functions = declared,
+		requires = requires,
+		locals = locals,
+		members = members,
+		through = through,
+	}
+end
+
+local function located(entry: string, path: string): string?
+	if string.sub(path, 1, 1) ~= "." then
+		return nil
+	end
+	local parts: { string } = string.split(entry, "/")
+	if table.remove(parts) == "init.luau" then
+		table.remove(parts)
+	end
+	for _, part in string.split(path, "/") do
+		if part == ".." then
+			if #parts == 0 then
+				return nil
+			end
+			table.remove(parts)
+		elseif part ~= "." and part ~= "" then
+			table.insert(parts, part)
+		end
+	end
+	return table.concat(parts, "/")
+end
+
+local function component(entry: string, path: string): string
+	local file = located(entry, path)
+	if file == nil then
+		return path
+	end
+	return (string.gsub(string.gsub(file, "^src/", ""), "/", "."))
+end
+
+local function find(module: Module, name: string, load: Reader): (Module, Syntax.CstExprFunction?, string?)
+	local func = module.functions[name]
+	if func ~= nil then
+		return module, func, nil
+	end
+	local value = module.members[name]
+	if value ~= nil then
+		local bound = if value.tag == "local" then module.locals[value.token.text] else value
+		return module, nil, if bound ~= nil then name .. " = " .. slice(module.source, bound.location) else nil
+	end
+	local through = module.through
+	if through == nil then
+		return module, nil, nil
+	end
+	local file = located(module.entry, through)
+	if file == nil then
+		return module, nil, nil
+	end
+	for _, candidate in { file .. ".luau", file .. "/init.luau" } do
+		local input = load(candidate)
+		if input ~= nil then
+			return find(analyse(input, candidate), name, load)
+		end
+	end
+	return module, nil, nil
+end
+
+local function renderSource(input: string, prefix: string, entry: string, exported: { string }, load: Reader?): string
+	local module = analyse(input, entry)
+	local source = module.source
+	local out = { "## `" .. prefix .. "`", "", "[Source](../" .. entry .. ")", "" }
+	local aliases: { string } = {}
+	local declarations: { string } = {}
+	for _, stat in module.block.statements do
+		if stat.tag ~= "typealias" or not stat.isExported then
+			continue
+		end
+		local target = stat.type
+		local path = if target.tag == "reference" and target.prefix ~= nil
+			then module.requires[target.prefix.text]
+			else nil
+		if target.tag == "reference" and target.prefix ~= nil and path ~= nil then
+			table.insert(
+				aliases,
+				"- `"
+					.. prefix
+					.. "."
+					.. stat.name.text
+					.. "` = `"
+					.. component(entry, path)
+					.. string.sub(slice(source, target.location), #target.prefix.text + 1)
+					.. "`"
+			)
+		else
+			table.insert(declarations, "### `" .. prefix .. "." .. stat.name.text .. "`\n")
+			table.insert(declarations, "```luau\n" .. slice(source, stat.location) .. "\n```\n")
+		end
+	end
+	if #aliases > 0 then
+		table.insert(out, "Types declared in another module, as `alias` = `declaration`:\n")
+		table.insert(out, table.concat(aliases, "\n") .. "\n")
+	end
+	table.move(declarations, 1, #declarations, #out + 1, out)
 	local names = table.clone(exported)
 	table.sort(names)
+	local function absent(_path: string): string?
+		return nil
+	end
 	for _, name in names do
 		table.insert(out, "### `" .. prefix .. "." .. name .. "`\n")
-		local func = declared[name]
+		local home, func, text = find(module, name, load or absent)
 		if func ~= nil then
-			table.insert(out, "```luau\n" .. signature(source, func) .. "\n```\n")
-			local fields = returns(source, func, declared)
+			table.insert(out, "```luau\n" .. signature(home.source, func) .. "\n```\n")
+			local fields = returns(home.source, func, home.functions)
 			if #fields > 0 then
 				table.insert(out, "Returned operations and values (declarations; unannotated results are inferred):\n")
 				table.insert(out, "```luau\n" .. table.concat(fields, "\n") .. "\n```\n")
 			end
 		else
-			table.insert(out, "Exported value; see its declaration in [source](../" .. entry .. ").\n")
+			assert(
+				text ~= nil,
+				entry
+					.. " exports "
+					.. name
+					.. " in a form the signature generator cannot read; return a table constructor, a local bound to one, or a required module"
+			)
+			table.insert(out, "```luau\n" .. text .. "\n```\n")
 		end
 	end
 	return table.concat(out, "\n")
@@ -163,14 +319,17 @@ local function render(packages: { Surface.Package }): string
 	local out = {
 		"## Signature appendix",
 		"",
-		"Declarations below are generated. Edit the contracts above by hand.",
-		"Refresh only this appendix with `lute run tools/generate-api.luau --write`.",
+		"Declarations below are generated. Edit the contracts in the [API reference](api.md) by hand.",
+		"Refresh this page with `lute run tools/generate-api.luau --write`.",
 		"The gate checks exact declarations and factory return operations against source.",
 		"",
 		"<details>",
 		"<summary>Exact declarations and factory returns</summary>",
 		"",
 	}
+	local function load(path: string): string?
+		return if fs.exists(path) and fs.type(path) == "file" then fs.readFileToString(path) else nil
+	end
 	for _, package in packages do
 		local value = package.load()
 		assert(type(value) == "table", package.entry .. " must return a table")
@@ -179,7 +338,7 @@ local function render(packages: { Surface.Package }): string
 			assert(type(key) == "string", package.entry .. " exports a non-string key")
 			table.insert(names, key)
 		end
-		table.insert(out, renderSource(fs.readFileToString(package.entry), package.prefix, package.entry, names))
+		table.insert(out, renderSource(fs.readFileToString(package.entry), package.prefix, package.entry, names, load))
 	end
 	table.insert(out, "\n</details>\n")
 	return table.concat(out, "\n")

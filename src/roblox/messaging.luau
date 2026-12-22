@@ -37,6 +37,7 @@ end
 function Messaging.bind<T>(host: Host<T>, topic: string, decode: (unknown) -> T?)
 	local function publish(payload: T)
 		if not host.available() then
+			host.warn("publish", "messaging_unavailable")
 			return
 		end
 		host.spawn(function()
@@ -48,6 +49,7 @@ function Messaging.bind<T>(host: Host<T>, topic: string, decode: (unknown) -> T?
 	end
 	local function subscribe(onNotice: (T) -> ()): (() -> ())?
 		if not host.available() then
+			host.warn("subscribe", "messaging_unavailable")
 			return nil
 		end
 		local ok, disconnect = pcall(host.subscribe, topic, function(message: unknown)

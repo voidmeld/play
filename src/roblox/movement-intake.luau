@@ -45,13 +45,13 @@ export type Dependencies<P, B> = {
 	mark: (string, string?) -> (),
 }
 
-export type StopResult = { phase: string }
+export type StopResult = { read phase: string }
 export type Started<P> = {
-	phase: "movement_authority_started",
-	admitPlayer: (P) -> boolean,
-	removePlayer: (P) -> boolean,
-	stop: () -> StopResult,
-	dispose: () -> StopResult,
+	read phase: "movement_authority_started",
+	read admitPlayer: (P) -> boolean,
+	read removePlayer: (P) -> boolean,
+	read stop: () -> StopResult,
+	read dispose: () -> StopResult,
 }
 export type Refused = { read phase: "movement_authority_refused", read reason: string }
 type Live = { hp: number, facing: Point, movement: Point?, movementEpoch: number, movementSequence: number? }
@@ -144,7 +144,7 @@ end
 
 local function refusal(reason: string): Refused
 	local result: Refused = { phase = "movement_authority_refused", reason = reason }
-	return result
+	return table.freeze(result)
 end
 
 function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P> | Refused
@@ -599,7 +599,7 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 			clean = pcall(closeDispose) and clean
 		end
 		local result: StopResult =
-			{ phase = if clean then "movement_authority_stopped" else "movement_authority_stop_failed" }
+			table.freeze({ phase = if clean then "movement_authority_stopped" else "movement_authority_stop_failed" })
 		stoppedResult = result
 		return result
 	end
@@ -612,7 +612,7 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 		stop = stopAll,
 		dispose = stopAll,
 	}
-	return started
+	return table.freeze(started)
 end
 
 return table.freeze(MovementIntake)

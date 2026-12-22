@@ -468,12 +468,11 @@ local function create(config: Config): API
 		if record.retirement ~= false then
 			return nil, "character_retired"
 		end
-		if
-			record.sessionId ~= claim.sessionId
-			or record.acquisitionId ~= claim.acquisitionId
-			or record.revision ~= claim.revision
-		then
+		if record.sessionId ~= claim.sessionId or record.acquisitionId ~= claim.acquisitionId then
 			return nil, "lease_not_owned"
+		end
+		if record.revision ~= claim.revision then
+			return nil, "lease_stale"
 		end
 		if claim.fence >= record.revision then
 			return nil, "fence_unacquired"

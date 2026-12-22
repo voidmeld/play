@@ -563,7 +563,7 @@ local function create(policy: Policy.Policy)
 		return accepted(value, false)
 	end
 
-	return {
+	return table.freeze({
 		prepare = prepare,
 		plan = plan,
 		observeRoster = observeRoster,
@@ -579,7 +579,7 @@ local function create(policy: Policy.Policy)
 		MAX_REVISION = MAX_REVISION,
 		MAX_FENCE = MAX_FENCE,
 		MAX_SAFE_INTEGER = MAX_SAFE_INTEGER,
-	}
+	})
 end
 
 return table.freeze({ create = create })

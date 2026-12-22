@@ -517,4 +517,69 @@ return function(suite: Verify.Harness)
 		expect(#state.audit):toBe(1)
 		expect(state.audit[1].userId):toBe(13)
 	end)
+
+	it(
+		"copies the configured realms, names and creed choices, so a later edit of the supplied tables changes nothing",
+		function()
+			local config: Module.Config = {
+				inviteTtlSec = 300,
+				maxMembers = 5,
+				maxOfficers = 2,
+				maxAudit = 8,
+				stewardAbsenceSec = 60,
+				maxInvites = 4,
+				maxReceipts = 8,
+				maxTime = 1000000,
+				maxNameLength = 64,
+				realms = { north = true },
+				nameIds = { sentry = true },
+				pursuits = { dungeons = true },
+				paces = { steady = true },
+				welcomes = { all_levels = true },
+				maxId = 128,
+				maxRevision = 1000,
+				maxFingerprint = 1024,
+				maxPursuits = 3,
+				requiredFounders = 5,
+			}
+			local copied = Module.fellowship(config)
+			for _, supplied in { config.realms, config.nameIds, config.pursuits, config.paces, config.welcomes } do
+				expect(table.isfrozen(supplied)):toBe(false)
+			end
+			config.realms.south, config.realms.north = true, nil
+			config.nameIds.beacon, config.nameIds.sentry = true, nil
+			config.pursuits.questing, config.pursuits.dungeons = true, nil
+			config.paces.dedicated, config.paces.steady = true, nil
+			config.welcomes.experienced, config.welcomes.all_levels = true, nil
+			expect(copied.REALMS):toEqual({ north = true })
+			expect(copied.NAME_IDS):toEqual({ sentry = true })
+			expect(copied.PURSUITS):toEqual({ dungeons = true })
+			expect(copied.PACES):toEqual({ steady = true })
+			expect(copied.WELCOMES):toEqual({ all_levels = true })
+			for _, kept in { copied.REALMS, copied.NAME_IDS, copied.PURSUITS, copied.PACES, copied.WELCOMES } do
+				expect(table.isfrozen(kept)):toBe(true)
+			end
+			local function found(nameId: string, realmId: string): Module.Result
+				return copied.create({
+					fellowshipId = "fellowship:" .. nameId,
+					nameId = nameId,
+					realmId = realmId,
+					homeSlotId = "slot",
+					stewardUserId = 11,
+					stewardName = "Alden",
+				}, 100)
+			end
+			expect(found("sentry", "north").ok):toBe(true)
+			expect(found("beacon", "north").reason):toBe("invalid_request")
+			expect(found("sentry", "south").reason):toBe("invalid_request")
+			expect(copied.validCreed({ "dungeons" }, "steady", "all_levels")):toEqual({
+				pursuits = { "dungeons" },
+				pace = "steady",
+				welcome = "all_levels",
+			})
+			expect(copied.validCreed({ "questing" }, "steady", "all_levels")):toBeNil()
+			expect(copied.validCreed({ "dungeons" }, "dedicated", "all_levels")):toBeNil()
+			expect(copied.validCreed({ "dungeons" }, "steady", "experienced")):toBeNil()
+		end
+	)
 end

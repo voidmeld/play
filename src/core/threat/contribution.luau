@@ -70,7 +70,7 @@ export type Config = {
 local System = {}
 function System.create(config: Config)
 	local CombatContribution = {}
-	local CATEGORY_BY_KIND = config.categories
+	local CATEGORY_BY_KIND = table.freeze(table.clone(config.categories))
 	local function finite(value: number): boolean
 		return value == value and value ~= math.huge and value ~= -math.huge
 	end
@@ -250,6 +250,6 @@ function System.create(config: Config)
 	CombatContribution.CATEGORY_BY_KIND = CATEGORY_BY_KIND
 	CombatContribution.creditFor = creditFor
 
-	return CombatContribution
+	return table.freeze(CombatContribution)
 end
 return table.freeze(System)

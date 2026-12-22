@@ -411,5 +411,79 @@ return function(suite: Verify.Harness)
 			expect(f.sessions.drain().profile.ok):toBe(true)
 			expect(f.state.releases):toBe(1)
 		end)
+
+		it("defers a scheduled write while another is in flight and honours a request made meanwhile", function()
+			local f = fixture(true)
+			local held: thread? = nil
+			f.state.beforeReply = function(generation: number)
+				if generation == 1 then
+					f.environment.scheduler.block(function(pending: thread)
+						held = pending
+					end)
+				end
+			end
+			local outcome: Sessions.Outcome? = nil
+			f.clock.advance(4)
+			f.environment.scheduler.spawn(function()
+				outcome = f.sessions.save("profile")
+			end)
+			expect(#f.writes):toBe(1)
+			f.clock.advance(2)
+			expect(#f.writes):toBe(1)
+			expect(f.sessions.requestSave("profile")):toBe(true)
+			f.clock.advance(0)
+			expect(#f.writes):toBe(1)
+			f.environment.scheduler.resume(assert(held))
+			f.clock.advance(0)
+			expect(assert(outcome).ok):toBe(true)
+			expect(#f.writes):toBe(1)
+			f.clock.advance(0)
+			expect(#f.writes):toBe(2)
+			expect(f.writes[2].generation):toBe(2)
+			f.clock.advance(4.5)
+			expect(#f.writes):toBe(2)
+			f.clock.advance(1)
+			expect(#f.writes):toBe(3)
+			expect(f.state.warnings):toBe(0)
+			expect(f.environment.scheduler.failures):toEqual({})
+			f.sessions.dispose()
+		end)
+
+		it("stops waiting for a slow write one retry delay after a renewal came due", function()
+			local f = fixture(true)
+			local held: thread? = nil
+			f.state.beforeReply = function(generation: number)
+				if generation == 1 then
+					f.environment.scheduler.block(function(pending: thread)
+						held = pending
+					end)
+				end
+			end
+			local outcome: Sessions.Outcome? = nil
+			f.clock.advance(4)
+			f.environment.scheduler.spawn(function()
+				outcome = f.sessions.save("profile")
+			end)
+			f.clock.advance(1)
+			expect(#f.writes):toBe(1)
+			f.clock.advance(0.9)
+			expect(#f.writes):toBe(1)
+			f.clock.advance(0.1)
+			expect(#f.writes):toBe(2)
+			expect(f.writes[2].generation):toBe(2)
+			f.environment.scheduler.resume(assert(held))
+			f.clock.advance(0)
+			expect(assert(outcome).reason):toBe("operation_cancelled")
+			f.clock.advance(5)
+			expect(#f.writes):toBe(3)
+			expect(f.environment.scheduler.failures):toEqual({})
+			f.sessions.dispose()
+		end)
+
+		it("returns a frozen set of operations", function()
+			local f = fixture()
+			expect(table.isfrozen(f.sessions)):toBe(true)
+			f.sessions.dispose()
+		end)
 	end)
 end
