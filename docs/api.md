@@ -2671,8 +2671,8 @@ Malformed definitions refuse. Progress follows declared steps. Claims replay wit
 
 ## persistence
 
-Provide session exclusion, profile save lifetime, ordered stores, bounded shutdown, writes that claim index keys with a record, and shared rows derived from a record.
-The [persistence example](examples/persistence.md) and the [shared inbox example](examples/async-inbox.md) run the family end to end.
+Provide session exclusion, profile save lifetime, ordered stores, bounded shutdown and writes that claim index keys with a record.
+The [persistence example](examples/persistence.md) runs the family end to end.
 
 [persistence.luau](../examples/snippets/persistence.luau) begins with its requires:
 
@@ -2724,9 +2724,16 @@ A damaged lock lets the next session take over instead of holding the profile fo
 | [session-lock](../src/core/persistence/session-lock.luau) | `copy`, `isLocked`, `release`, `tryAcquire` | `LockState`, `AcquireResult` |
 | [record-store](../src/core/persistence/record-store.luau) | `configure`, `read`, `update` | `Accepted<R>`, `Refused`, `Outcome<R>`, `View`, `Config<R>`, `API<R>`, `Store`, `StoreOutcome` |
 | [indexed-write](../src/core/persistence/indexed-write.luau) | `configure`, `deleted`, `inspect`; `configure` returns `commit`, `repair`, `lookup`, `pending`, `record`, `erase` | `Store`, `Entry`, `Transaction`, `Fence`, `Committed`, `Refused`, `Outcome`, `Repair`, `Holder`, `Remove`, `Inspection`, `Config`, `API` |
-| [projected-write](../src/core/persistence/projected-write.luau) | `configure`; it returns `commit`, `repair` | `Store`, `Change<R>`, `Outcome<R>`, `Config<R>`, `API<R>` |
-| [profile-layout](../src/core/persistence/profile-layout.luau) | `KIND`, `FORMAT`, `envelope`, `inspect`, `open`, `seal` | `Stored`, `Layout`, `Inspection`, `API` |
+| [profile-layout](../src/core/persistence/profile-layout.luau) | `KIND`, `FORMAT`, `REFUSALS`, `envelope`, `inspect`, `open`, `seal`, `stored`, `fresh`, `held` | `Stored`, `Layout`, `Inspection`, `API` |
 | [store-host](../src/core/persistence/store-host.luau) | `create`, `drain`, `memory`, `real` | `Outcome`, `DrainOutcome`, `Operation`, `Observation`, `Observer`, `BudgetKind`, `QueuedWrite`, `Circuit`, `RawKeyInfo`, `RawTransform`, `RawStore`, `RealDependencies`, `MemoryStore`, `TestOptions`, `Store`, `Config` |
+
+[Character profile admission](#roblox-character-profile-admission) and the [lobby assembly](#roblox-roster-lobby-assembly) read and create profiles through `profile_layout.stored`, `fresh` and `held`.
+`stored(layout, raw)` opens a stored value and returns `{ lock, revision, data, ext }`, or nil and a reason in `REFUSALS`.
+An absent value opens with a free lock and nil `data`.
+Without a layout, `stored` returns the value itself as `data` under a free lock. It then refuses a value whose `kind` is `play.profile` with `layout_required`.
+`fresh(layout, data)` seals new profile data with a free lock and `revision = 1`, or returns nil with `layout_failed` or `layout_invalid`. Without a layout it returns `data` unchanged.
+`held(stored, now)` tells whether the lock names a session and expires after `now`.
+`REFUSALS` is the frozen set of reasons that `stored` and `fresh` answer: `record_foreign`, `record_invalid`, `envelope_unsupported`, `layout_failed`, `layout_invalid` and `layout_required`.
 
 ### Required host operations
 
@@ -2739,10 +2746,9 @@ checks the exact captured record inside every atomic callback and verifies the c
 Configure the revision ceiling. Record layouts, migrations, payload validation and partition namespaces
 remain in the adopter. Codec functions must reject invalid records and never mutate input or perform effects.
 
-`indexed_write.configure` and `projected_write.configure` take kernel store ports.
+`indexed_write.configure` takes kernel store ports.
 Build them with [`persistence/store.new`](#roblox-persistence-store) over a budgeted store host, so every step inherits its budget, retry and circuit.
 Each port's `update` must be atomic for its key and return the stored value.
-For a projected write the game owns the record and row formats, their decoders, the key names, the token and its receipt, and when a reader repairs a mark.
 
 ### Store host dependencies
 
@@ -2827,11 +2833,6 @@ checkpoints into isolated stores and checks value and receipt replay. It uses ex
 snapshots; native backup history and production restore policy remain with the host.
 
 An indexed write never replaces a record that differs from `expected`, and never overwrites an index or intent value that is not its own format.
-A projected write never saves a record that names a row its `mark` did not accept.
-It never overwrites a concurrent writer's record with a stale one: the save always runs `change` on the stored value.
-It never overwrites a record it cannot decode, and never writes a value the game's rules did not return.
-Stopping after any store call leaves the record as the truth and marks on every row that may be behind.
-Replaying the commit, or repairing the marks, ends in the state of an unbroken run.
 
 A store host update never drops a key's UserIds or metadata. A cancelled transform writes nothing and changes no tags.
 The [store host specification](../src/core/persistence/store-host.verify.luau) records the values the update callback returns to a fake data store.
@@ -2844,8 +2845,9 @@ Run it with `lute run tools/gate.luau --file src/core/persistence/store-host.ver
 | --- | --- | --- |
 | One player's own data, loaded on one server at a time | [`ProfileStore`](#roblox-profile-store) | A session lock, migrations, committed readback, renewal and drain |
 | A record that claims keys nobody else may hold, such as a unique name | [`indexed_write`](#writes-across-keys) | Exclusive claims with an intent, rollback and repair |
-| A record several servers write, with a row per participant, such as a match and each player's inbox | [`projected_write`](#shared-rows-derived-from-a-record) | The record is the truth; rows are re-derived; no lock, intent or rollback |
 
+Play has no tool for one record that several servers write at the same time.
+Both tools assume one writer per record at a time: the session that holds the profile's lock, or the caller that holds the fence of an indexed write.
 `indexed_write` compares a whole record, so it cannot cover a key that `ProfileStore` renews.
 
 ### Writes across keys
@@ -2868,7 +2870,7 @@ An index key is an exclusive claim: one key, one owner, one value.
 | `limits` | Optional `Codec.Limits` for record and index values. The default bounds total bytes, not nested key length. |
 | `unfenced` | `true` allows calls without a fence. See the condition below. |
 | `applied(record, id)` | Optional proof that the stored record already contains transaction `id`. |
-| `remove`, `removeIntent` | Optional key removal, used only by `erase`. `removeIntent` defaults to `remove` when `intents` is unset. |
+| `remove(key)` | Optional removal of one key of `store`, used only by `erase`. It answers a kernel result. |
 
 `store`, `intentKey`, `maxIndexes`, `maxIdBytes` and `maxHistory` are required. A limit outside its range raises.
 
@@ -2883,15 +2885,18 @@ Give the record a revision so that it never returns to an earlier value. The com
 1. It writes the transaction as an intent under `intentKey(recordKey)`.
 2. It reads the record. A record that is neither `expected` nor already the result ends the transaction with `expected_mismatch`.
 3. It reserves each `set` key for the owner. A reserved value stays hidden from `lookup`.
-4. It replaces the record only while the record still equals `expected`. This write is the commit point.
-5. It frees each `clear` key that the owner holds, settles the reserved keys and closes the intent with the outcome.
+4. It writes `ready = true` into the intent. The intent now records that every `set` key is reserved.
+5. It replaces the record only while the record still equals `expected`. This write is the commit point.
+6. It frees each `clear` key that the owner holds, settles the reserved keys and closes the intent with the outcome.
 
-Every write checks its own readback. The returned `record` is a copy of `desired`, which the record write proved; no further read is needed.
+A transaction whose `desired` equals `expected` changes index keys only. Its record is not written at all, and step 4 is its commit point.
+Every write checks its own readback. The returned `record` is a copy of `desired`, the value this transaction committed.
+When `indexed_write` is the record's only writer, a commit that is not `superseded` needs no further read.
 
 | Result | Meaning |
 | --- | --- |
 | `ok = true` | The record and every index key are committed. `replayed` reports a repeat of an `id`. `repaired` reports that another stranded transaction was finished first. `superseded` reports that a later transaction has closed since. |
-| `ok = false`, `pending = false` | This call applied nothing and left no intent of its own. |
+| `ok = false`, `pending = false` | This call left no intent of its own pending. After a rollback, every reservation the transaction made is undone. |
 | `ok = false`, `pending = true` | The intent is, or may be, stored. Call `commit` with the same transaction, or `repair(recordKey)`. |
 
 Refusals with `pending = false`:
@@ -2909,9 +2914,23 @@ Refusals with `pending = false`:
 | `sequence_exhausted` | The record's transaction counter reached its ceiling. |
 | `index_invalid`, `index_unsupported`, `intent_invalid`, `intent_unsupported`, `record_invalid`, `record_unsupported` | A key holds a value that is not this format, or a newer version of it. The value is never overwritten. |
 
+Before the intent is `ready`, a record or `set` key that refuses rolls the transaction back.
+Every reservation it made is undone, the intent is closed with the reason, and the answer has `pending = false`.
+`index_taken` and `index_reserved` in this table arise there, as do `index_invalid` and `index_unsupported` on a `set` key.
+The same holds for a transaction whose `desired` equals `expected`; its record was never written.
+If a step of the rollback fails, the answer is that step's reason with `pending = true`, and `repair` decides again.
+
 Refusals with `pending = true` are `store_failed`, `readback_mismatch`, `fence_lost` and a read failure's own reason.
-After the commit point they also include `index_taken`, `index_reserved`, `index_invalid`, `index_unsupported` and `index_unsettled` with the `key`.
-The record is then saved, and that key must be put right before `repair` can close the transaction.
+Once the intent is `ready`, they also include `index_taken`, `index_reserved`, `index_invalid`, `index_unsupported` and `index_unsettled` with the `key`.
+On a `set` key these mean that the key no longer holds this transaction's reservation or its settled entry.
+`indexed_write` never removes another transaction's reservation.
+A write outside `indexed_write` causes this, and so does another record of the same owner that sets or clears the same key.
+The transaction stays pending, and that key must be put right before `repair` can finish it.
+
+A `clear` key is freed only while it holds an index entry of this owner.
+A key that holds nothing, another owner's entry or a value that is not an index entry of this format is left untouched, and the transaction still commits.
+A key that holds a newer version of the format answers `index_unsupported` and keeps the transaction pending.
+A rollback and a clear write nothing to a key that holds nothing of the transaction.
 
 Replays are answered from the intent's history. The record is read first only when `applied` is configured.
 A repeat of a committed `id` returns `ok = true, replayed = true` with the record that transaction wrote.
@@ -2919,7 +2938,13 @@ A repeat of a rolled-back `id` returns the recorded refusal; use a new `id` to t
 An `id` that has left the history is a new transaction, and usually refuses `expected_mismatch`.
 With `applied`, a record that proves the `id` answers `ok = true, replayed = true, superseded = true` for the life of the record.
 
-`repair(recordKey, fence)` finishes a stranded transaction: forward when the record still equals `expected`, already equals `desired`, or proves the `id` through `applied`; back otherwise.
+`repair(recordKey, fence)` finishes a stranded transaction, forward or back.
+Before the intent is `ready`, it goes forward while the record equals `expected` or `desired`, or proves the `id` through `applied`.
+It then reserves the `set` keys again, and goes back when the record or one of those keys refuses.
+Once the intent is `ready`, it goes forward when the record equals `desired` or `expected`, or proves the `id` through `applied`.
+It also goes forward when the transaction leaves the record unchanged. Otherwise it goes back with `expected_mismatch`.
+At either stage it goes back with `record_invalid` or `record_unsupported` when the record key holds a deletion marker it cannot read.
+Going back undoes every reservation of the transaction and closes the intent with the refusal.
 It reports `repaired`, the `outcome` (`committed` or `rolled_back`), and `pending` when a step failed again.
 A `commit` that finds another transaction pending repairs it first.
 
@@ -2931,136 +2956,29 @@ A `commit` that finds another transaction pending repairs it first.
 Rules for callers:
 
 - **Fence.** `commit`, `repair` and `erase` raise unless they get a fence or the configuration says `unfenced = true`. A fence is a function that returns whether the caller still holds its authority, for example one that returns `profiles.holdsLock(subjectId)`. It is read before every write and again inside the store's transform, so it must not yield.
-- **Unfenced mode.** It is supported when the record never returns to an earlier value and processes that share a record only ever finish the same pending transaction. A step that arrives after a later transaction of the same record is refused.
+- **Unfenced mode.** It is supported when the record never returns to an earlier value and processes that share a record only ever finish the same pending transaction. A step that arrives after a later transaction of the same record is refused. The record must not return to an earlier value across a delete and a later creation either. An unfenced delete followed by a creation with the old content is not covered: a late step from before the delete cannot tell the new record from the old one.
 - **Outside writers.** Never write a record outside `indexed_write` while its intent is pending. Supply `applied` when other writers exist, so a stranded transaction they overtook still rolls forward.
-- **Shared keys.** Reservation applies to these claim rows only. When two records of one owner set the same key, the transaction that settles last owns it, and a stranded transaction that had not reserved the key yet takes it when repaired. Write a shared key from one record, or use [`projected_write`](#shared-rows-derived-from-a-record).
-- **Size and writes.** While an intent is pending it holds both `expected` and `desired`. A record must therefore fit twice, with its index entries, inside the store's size limit for one key. One transaction costs one read of the record, one write per `set` key twice, one per `clear` key, one for the record and two for the intent. Count those against the store's write budget.
+- **Shared keys.** Reservation applies to these claim rows only. When two records of one owner set the same key, the transaction that settles last owns it, and a stranded transaction that had not reserved the key yet takes it when repaired. Write a shared key from one record.
+- **Size and writes.** While an intent is pending it holds both `expected` and `desired`. A record must therefore fit twice, with its index entries, inside the store's size limit for one key. One transaction costs one read of the record, one write per `set` key twice, one per `clear` key, one for the record and three for the intent: open, ready and close. Count those against the store's write budget.
 
 Deleting. `desired = nil` writes `{ kind = "play.deleted", version = 1, id, seq }` at the record key and frees the `clear` keys in the same transaction.
 A later transaction with `found = false` treats that value as absent, and `indexed_write.deleted(value)` tells a reader the same.
 This is one deletion format, not the only one: a game may instead commit its own tombstone as `desired`.
 The kernel port cannot remove a key conditionally, so true removal is a separate step.
-`erase(recordKey, indexKeys, fence)` removes the deleted record, each listed index key that is free, and the intent key, through `Config.remove`.
-It refuses `record_present`, `index_held`, `intent_pending` or `remove_unavailable` before removing anything, with the key as `detail`.
-It returns the keys it removed. A removal that fails answers `store_failed` or `fence_lost` with the key; call `erase` again.
+`erase(recordKey, indexKeys, fence)` removes the deleted record and each listed index key that is free, through `Config.remove`.
+It refuses `record_present`, `index_held` or `intent_pending` before removing anything, with the key as `detail`.
+A key it cannot read or decode refuses in the same way, and a configuration without `remove` refuses `remove_unavailable`.
+It answers a kernel result whose value lists the keys it removed. A listed key that held nothing is not in that list.
+`erase` does not remove the intent key. It rewrites the stored intent to `{ kind = "play.intent", version = 1, state = "closed", seq, recent = {} }`.
+So one small key remains for each erased record, under the key that `intentKey(recordKey)` names.
+It holds the record's sequence number and no transaction id, owner, record content or index key name.
+A record created again under the same key continues the sequence from it. Play has no call that removes that key.
+A step that fails answers `store_failed`, `readback_mismatch` or `fence_lost` with the key; call `erase` again.
 Run it under the subject's fence or with writers stopped.
 
 Run `lute run tools/gate.luau --file src/core/persistence/indexed-write.verify.luau`.
 The [executable specification](../src/core/persistence/indexed-write.verify.luau) fails each write of a rename and of a delete in turn, dropped and with a lost reply, then replays or repairs and compares the store with a clean run.
 It also interleaves two processes over a yielding store at every step, with and without a fence.
-
-### Shared rows derived from a record
-
-`projected_write.configure(config)` saves one record and derives any number of shared rows from it over kernel store ports.
-The record is the truth. A row is a view of it, for example each participant's inbox, and can always be derived again.
-There is no owner, lock, intent row or rollback, so servers that share no lock can write the same record.
-Use it for records with several participants written from different servers: asynchronous two-player matches, shared houses and group orders.
-It returns `commit(id, token, change)` and `repair(id, token?, keys?)`.
-This fragment is from [persistence-projected-write.luau](../examples/snippets/persistence-projected-write.luau):
-
-```luau
-local writes = Persistence.projected_write.configure({
-	records = store,
-	views = store,
-	recordKey = function(id: string): string
-		return "house:" .. id
-	end,
-	decode = decode,
-	encode = encode,
-	viewKeys = viewKeys,
-	mark = mark,
-	project = project,
-})
-local outcome = writes.commit("oak", "admit-1", admit("admit-1", "ash"))
-assert(outcome.ok and outcome.saved and outcome.projected)
-```
-
-The game supplies every rule in `Config<R>`, where `R` is its own record type:
-
-| Field | What it returns |
-| --- | --- |
-| `records`, `views` | The kernel store ports for records and for rows. They may be the same port. |
-| `recordKey(id)` | The key of the record. |
-| `decode(raw)` | The record held in a stored value, or nil and a reason. It never receives nil. |
-| `encode(record)` | The value to store for a record. It never returns nil. |
-| `viewKeys(record)` | The key of every row derived from this record. Order and repeats do not matter. |
-| `mark(raw, key, id, token, record)` | The row with a mark for `id` and `token` added, or nil and a reason to refuse. |
-| `project(raw, key, id, record, token)` | The row derived from `record`, with the mark of `token` cleared. |
-
-`change(current)` returns the next record, or nil and a reason to refuse. `current` is nil when no record exists.
-`mark` and `project` receive the row as stored now, or nil, and return the whole new row.
-`project` receives a nil `record` when no record exists. The game's rule then removes the row for `id`.
-`project` clears a mark only for the `token` it receives. A repair that names no token passes nil.
-Returning nil with no reason keeps the stored value as it is. This holds for `change`, `mark` and `project`.
-`change`, `mark` and `project` run inside the store's transform. They must be pure, and the store may run them again.
-The module calls them only there, plus one call of `change` on the record it read, to learn the view keys.
-`decode` and `encode` must agree: decoding a stored record and encoding it again gives the value `encode` gave.
-
-`commit` works in this order:
-
-1. It reads the record and runs `change` on it. A refusal returns that reason and writes nothing.
-2. It collects the view keys of the proposed record and of the current record, and sorts them.
-3. It marks each key in sorted order. A mark that refuses saves nothing.
-4. It saves the record. The transform decodes the stored value, runs `change` on it and encodes the result.
-5. It projects the saved record into every marked key and every key the record names, in sorted order.
-
-Step 4 is where two servers meet. The second writer's `change` runs on the first writer's record.
-The game's own rule merges it, or refuses it, and a refusal there writes no record.
-Step 5 passes the token, so each row clears its mark.
-A commit of a record with `n` rows costs one read and `2n + 1` updates.
-
-These rules hold:
-
-- `change` is idempotent by its own receipt. When the record already holds `token`, it returns the record unchanged.
-- A repeated token changes nothing. `commit` reads the record, sees no change, projects it into its rows and answers `ok`.
-- A mark is a hint, not a lock. It says a commit for `id` with `token` may be unfinished.
-- A mark can also reserve room. A `mark` that refuses, for example on a full inbox, is definite: nothing is saved.
-- The record is saved only when every view key of the stored record and of its replacement carries this commit's mark.
-- When another writer changes those keys before the save, `commit` marks the new keys and tries the save again.
-- After four save attempts that each found new keys, `commit` refuses with `views_changed` and saves nothing.
-- After a definite refusal, `commit` reads the record again and projects it into the keys it marked, to clear its marks.
-- That clearing is best effort. A mark it could not clear stays as a hint.
-- A row never goes back to an older revision. `project` receives the stored row, so it is where the game keeps the newer one.
-- The module adds no field, envelope or metadata to any stored value. Stored bytes belong to the game.
-- It compares records only through `decode` and `encode`, never as raw stored values.
-- A stored record that `decode` refuses is never overwritten. The result carries the decoder's reason.
-- The module never deletes a key and needs no clock.
-
-`commit` and `repair` return an `Outcome<R>`:
-
-| Result | Meaning |
-| --- | --- |
-| `ok = true`, `saved = true`, `projected = true` | The record is stored and every row is derived. `record` is the stored record. |
-| `ok = true`, `saved = true`, `projected = false` | The record is stored and a row is behind. `key` names the first such row and `reason` says why. |
-| `ok = true`, `saved = false` | No record exists. For `commit`, `change` asked for none. `projected` reports the rows of `keys`. |
-| `ok = false`, reason `store_failed` or `readback_mismatch` | Uncertain. The record may or may not be saved. `key` names the key that failed. |
-| `ok = false`, any other reason | Definite. Nothing was saved. `key` names the record key, or the row whose mark refused. |
-
-When `ok` is false, `saved` and `projected` are false and `record` is nil.
-After an uncertain result, call `commit` again with the same `id` and `token`. The game's receipt makes the repeat safe.
-An uncertain result leaves this commit's marks in place, because the record may be saved.
-The module's own reasons are `store_failed`, `readback_mismatch`, `views_changed` and `record_invalid`.
-`record_invalid` means `decode` refused with no reason, or `encode` returned nil. Every other reason is the game's.
-
-`repair(id, token?, keys?)` reads the record and projects it into every key it names, plus `keys`.
-Without a record it projects nil into `keys`, so the game's rule clears those rows and the marks of `token`.
-Call it after `projected = false`, with the commit's token and the `key` the result named.
-Call it when a reader finds a mark in its row, with the mark's `id` and token and the reader's own key.
-A row the record no longer names is reached only through `keys`.
-
-Three limits follow from having no lock:
-
-- A repair that runs while the marked commit is still in flight clears its hint early. Give a mark time before repairing it. The game can keep the time in the mark.
-- A row that two writers can mark at once should hold one mark per token, so one commit cannot erase another's hint.
-- A change that removes a view key leaves that row to this commit alone. If the writer stops after the save, the mark stays until that row's reader repairs it.
-
-The [`match` inbox](#match) rules fit these hooks. Decode the row, call `reserve` in `mark` and `project` in `project`, then encode it.
-
-Run `lute run tools/gate.luau --file src/core/persistence/projected-write.verify.luau`.
-The [executable specification](../src/core/persistence/projected-write.verify.luau) drops and loses each write in turn and replays the commit.
-It runs two commits of one record through every interleaving of their store calls, and checks that no row moves back.
-It also lets a writer that uses no marks change the record and a row at every step.
-The [shared inbox example](examples/async-inbox.md) plays one match from two servers with `lute run examples/async-inbox/run.luau`.
 
 ### Stored formats and rolling releases
 
@@ -3071,9 +2989,11 @@ Every value Play writes on its own account carries a `kind` and a `version`. A r
 | Profile key, default layout | `{ kind = "play.profile", version = 1, lock, revision, data, ext }`. `ext` is an optional table that this version keeps unchanged. |
 | Profile key, custom layout | The game's own bytes; see the [profile store](#roblox-profile-store). |
 | `indexed_write` record key | The game's own bytes, or `{ kind = "play.deleted", version = 1, id, seq }` after a delete. |
-| `indexed_write` intent key | `{ kind = "play.intent", version = 1, state, seq, recent, … }`. |
+| `indexed_write` intent key | `{ kind = "play.intent", version = 1, state, seq, recent, … }`. A pending intent also holds its transaction, and `ready = true` once every `set` key is reserved. |
 | `indexed_write` index key | `{ kind = "play.index", version = 1, owner, value, record, seq, reserve }`. |
-| `projected_write` record and view keys | The game's own bytes. |
+
+`indexed_write` has not been part of any release.
+An intent that an earlier build stored without `ready` is read as not ready, and `repair` finishes it by the rule for that stage.
 
 `indexed_write.inspect(value)` and `profile_layout.inspect(value)` classify a stored value for an audit or erasure tool.
 Each returns the `kind` and `version` of a value in its own formats, and nil for any other value.
@@ -3081,7 +3001,7 @@ Each returns the `kind` and `version` of a value in its own formats, and nil for
 
 A rolling release is safe only when Play's own metadata is absent from every key that older servers also read.
 Older code reads an envelope, an index entry or a deletion marker as corrupt, and may drop fields it does not know when it saves.
-For a key that older servers share, use a custom profile layout or `projected_write`, which store only the game's bytes, and add Play's formats only on keys that are new.
+For a key that older servers share, use a custom profile layout, which stores only the game's bytes, and add Play's formats only on keys that are new.
 
 ## professions
 
@@ -4462,7 +4382,9 @@ The family keeps no state. Each admission reads the account (or uses one the cal
 lease record under `leaseKey(characterId)` and the profile record under `profiles.key(characterId)`.
 With a `layout`, the binding opens and writes that record through the profile layout, and your hooks receive
 only the layout's `data`.
-Without a `layout`, the record is the bare profile, as before. An admitted
+Without a `layout`, the record is the bare profile, as before.
+A binding without a `layout` refuses a stored envelope with `layout_required` instead of reading it as profile data.
+An admitted
 outcome carries the profile, the exact lease `{ characterId, sessionId, acquisitionId, revision }` and the frozen
 context `{ userId, characterId, key, sessionId, acquisitionId, leaseRevision }` that profile sessions bind.
 
@@ -4485,7 +4407,7 @@ still belong to this seed). Profile ports supply `key`, `context` (accept or ref
   `profile_mismatch`, `profile_projection_failed`, `profile_create_failed` and `profile_collision`. Only
   `not_found` seeds a profile; any other read refusal never becomes a create.
   A profile port may answer a layout refusal: `record_foreign`, `record_invalid`, `envelope_unsupported`,
-  `layout_failed` or `layout_invalid`.
+  `layout_failed`, `layout_invalid` or `layout_required`.
   Admission then refuses with that same reason instead of `profile_read_failed`, `profile_create_failed` or
   `profile_collision`, and releases the lease once. A create that answers
   `already_exists` rereads the winner and admits it.
@@ -4498,7 +4420,9 @@ still belong to this seed). Profile ports supply `key`, `context` (accept or ref
   `already_exists` when a concurrent writer won.
 - `layout` is optional. It is the profile layout (`core.persistence.profile_layout`) that
   [profile store](#roblox-profile-store) saves through; pass both the same layout.
-  Without it the binding stores the bare profile.
+  Without it the binding reads and creates the bare profile.
+  It then takes a stored value whose `kind` is `play.profile` for an envelope it cannot open.
+  Admission refuses `layout_required`, the value is never overwritten, and it keeps a lapsed lease.
   With it, a read opens the stored value and hands `normalize` and `liveHolder` only its `data`.
   A stored value the layout cannot open refuses admission with the layout's reason: `record_foreign`,
   `envelope_unsupported`, `layout_failed` or `record_invalid`.
@@ -4797,6 +4721,9 @@ catalog retirement.
   `envelope_unsupported`, `layout_failed` or `record_invalid`.
   The [profile admission](#roblox-character-profile-admission) admitter refuses admission with that reason.
   That value is never seeded over, counts as a live session and never counts as an arrival.
+  Without a `layout`, the assembly reads and creates the bare profile.
+  It then answers `layout_required` from `readProfile` for a stored value whose `kind` is `play.profile`.
+  That envelope is treated like any value a layout cannot open: never seeded over, live, and never an arrival.
   `createProfile` seals the new profile with a free lock and `revision = 1` and writes nothing when sealing
   fails, answering `layout_invalid` or `layout_failed`.
   A stored `lock` that names a session and whose `lockExpiry` is later than `clock()` is a live profile session.
@@ -6724,7 +6651,14 @@ A `gather` or `skin` request for a row whose profession is not in the catalogue 
 ## roblox-persistence-store
 
 Turn a data store backend into the kernel store port that the persistence family writes through.
-Import [roblox/persistence/store](../src/roblox/persistence/store.luau).
+Import [roblox/persistence/store](../src/roblox/persistence/store.luau), as the bootstrap in [server.luau](../examples/datastore-bootstrap/server.luau) does:
+
+```luau
+local Codec = require("../../src/kernel/codec")
+local Engine = require("./engine")
+local PersistenceStore = require("../../src/roblox/persistence/store")
+local ProfileStore = require("../../src/roblox/profile-store")
+```
 
 ### State shape
 
@@ -6868,7 +6802,7 @@ The lines are the body of `start` in [server.luau](../examples/datastore-bootstr
 			profile.coins += amount
 			return profile, nil
 		end)
-		return result.outcome == "committed"
+		return result.ok
 	end
 
 	Players.PlayerAdded:Connect(arrive)
@@ -6889,7 +6823,7 @@ The bootstrap passes no `owner`. The profile store then keeps its own, which can
 `schedule` cancels by a flag, so a timer that has already started is never stopped half way through a save.
 This backend has no retry and no request budget. Build it over `store_host.real` to add them.
 After a crash the lock lasts until `leaseSeconds` pass. A player who rejoins sooner gets `session_held`.
-`addCoins` shows a change. Treat it as saved only when `commit` answers `committed`.
+`addCoins` shows a change. Treat it as saved only when `commit` answers `ok = true`.
 Pass `function() return profiles.holdsLock(subjectId) end` as the fence of an [indexed write](#writes-across-keys) for the same player.
 
 ### Runnable example
@@ -6917,7 +6851,6 @@ The [server bootstrap](#roblox-persistence-store) binds it to a real data store.
 local Codec = require("@play/src/kernel/codec")
 local ProfileStore = require("@play/src/roblox/profile-store")
 local Result = require("@play/src/kernel/result")
-local Sessions = require("@play/src/roblox/profile-sessions")
 local Store = require("@play/src/kernel/store")
 local Value = require("@play/src/kernel/value")
 ```
@@ -6932,7 +6865,6 @@ end
 
 local profiles = ProfileStore.create({
 	store = store,
-	owner = owner(),
 	sessionId = "server-a",
 	keyFor = function(subjectId: string): string
 		return "profile:" .. subjectId
@@ -6977,7 +6909,7 @@ local paid = profiles.commit("player-1", function(profile: Profile): (Profile?, 
 	profile.coins += 25
 	return profile, nil
 end)
-assert(loaded.created and paid.outcome == "committed")
+assert(loaded.created and paid.ok and paid.outcome == "committed")
 assert(profiles.holdsLock("player-1"))
 assert(profiles.drain()["player-1"].ok)
 ```
@@ -7000,10 +6932,10 @@ The adapter keeps one live profile per loaded subject. `Loaded<P>` carries a det
 | --- | --- |
 | `load(subjectId)` | A kernel result with `Loaded<P>`. One atomic write takes the lock, migrates the stored record and saves it; the profile comes from the committed readback. |
 | `read(subjectId)` | A detached copy of the live profile, or nil. |
-| `commit(subjectId, change)` | The [profile transaction](#roblox-profile-transaction) result: `committed` after the save and a matching readback, `rejected` when `change` refuses or the subject is not loaded, otherwise `rolled_back` or `ambiguous`. |
+| `commit(subjectId, change)` | A frozen `{ ok, outcome, restoration, reason, saveReason }`. `ok` is true only when `outcome` is `committed`; branch on it. The other fields are the [profile transaction](#roblox-profile-transaction) result: `committed` after the save and a matching readback, `rejected` when `change` refuses or the subject is not loaded, otherwise `rolled_back` or `ambiguous`. |
 | `save(subjectId)` | Writes the live profile and renews the lock now. |
 | `release(subjectId)` | Writes the live profile, frees the lock and forgets the subject. A release that fails keeps the subject loaded and is tried again every `retrySeconds`. |
-| `drain()` | Refuses later loads, releases every loaded subject within `drainSeconds` and returns an outcome per subject. A release still unanswered at the deadline reports `drain_held`. |
+| `drain()` | Refuses later loads, releases every loaded subject within `drainSeconds` and returns an outcome per subject. A release still unanswered at the deadline reports `drain_held`. It then waits, until the same deadline, for each load in flight to finish, including the write that frees its lock. |
 | `holdsLock(subjectId)` | Whether this server's last confirmed lock on the subject has not expired. It does not yield, so it serves as a fence. |
 | `isLoaded(subjectId)`, `revision(subjectId)` | Whether the subject is loaded, and its last committed revision. |
 | `dispose()` | Cancels renewals and forgets every subject without writing. Locks then last until they expire. |
@@ -7015,7 +6947,7 @@ The adapter keeps one live profile per loaded subject. `Loaded<P>` carries a det
 | Reason | Meaning |
 | --- | --- |
 | `session_held` | Another session holds a live lock. `detail` is its session id. |
-| `already_loaded`, `subject_invalid`, `draining`, `disposed` | The call was not admitted. A load that was already writing when `drain` began frees its lock again and answers `draining`. |
+| `already_loaded`, `subject_invalid`, `draining`, `disposed` | The call was not admitted. A load that was already writing when `drain` began writes its lock free again and answers `draining`. `drain` waits for both writes, until its deadline. |
 | `record_invalid`, `envelope_unsupported`, `layout_failed`, `layout_invalid` | The stored value is not this layout, is a newer envelope, or the layout does not round trip. |
 | `import_refused`, `import_failed` | `schema.import` declined or threw; `detail` carries its reason. |
 | `schema_unsupported`, `migration_refused`, `normalize_refused`, `migration_failed`, `normalize_failed`, `decode_failed`, the decoder's own reason | The record could not be brought to the current schema; `detail` carries the cause. |
@@ -7023,12 +6955,16 @@ The adapter keeps one live profile per loaded subject. `Loaded<P>` carries a det
 | `revision_max`, `clock_invalid` | The stored revision is at its ceiling, or the clock stepped back further than `clockTolerance`. |
 | `readback_mismatch` | The store did not return the value that was written, or that value does not decode. The lock is freed again when it was taken. |
 | a store reason, `store_failed` or `load_failed` | The store failed. If the lock write landed and its reply was lost, `load` recognises its own lock by a read and succeeds; if that read fails too, retry on the same server. |
+| `load_failed` with a `detail` | Admitting the loaded profile raised, for example in a supplied `owner` or in `schedule`. `load` writes the lock free again, and `detail` carries the error. |
 
 Lock loss. A write that finds another session's lock, or its own expired lock under a changed revision, reports `lock_lost` with `lost = true`.
 A stored value that has become unreadable reports `record_invalid` or `envelope_unsupported` with `lost = true` in the same way.
 The subject is dropped at once, `onLost(subjectId, reason, profile)` runs with the live in-memory profile, and `load` can be called again.
 After a store outage longer than the lease, a write takes the lock back when the stored lock is still this session's and nobody else wrote.
 A save or release whose reply was lost is confirmed by one read; a save that the record proves is `committed`, and the old value is not restored.
+A store may run a transform again after its own write has landed, as a store host does when it retries.
+The second run finds the value the first run wrote and keeps it.
+`load` then answers the `created`, `imported`, `migratedFrom` and `revision` of the first run, and a save, `release` or `drain` reports no `lock_lost` for it.
 
 Renewal. The lock is renewed every `renewalSeconds`. A renewal that comes due while a save is in flight waits for it, for at most `retrySeconds`; then it runs and the slower save reports `operation_cancelled`.
 So a renewal starts no later than `renewalSeconds + retrySeconds` after the last successful write, and configuration requires that sum to be below `leaseSeconds`.
@@ -7045,14 +6981,16 @@ It returns `{ data, lock }` or `nil, reason`. A live `lock` from the old format 
 Without `schema.import` such a value refuses `record_invalid` and is left as it is.
 Give [character profile admission](#roblox-character-profile-admission) and the [lobby assembly](#roblox-roster-lobby-assembly) the same `layout`, so a profile saved here loads there.
 When this store uses the default, pass them `profile_layout.envelope`.
+Built without a layout, they refuse a stored envelope with `layout_required` instead of reading it as profile data.
 
 ### Required host operations
 
 Supply `store`, a kernel store port from [`persistence/store.new`](#roblox-persistence-store).
-Supply `owner`, `schedule`, `spawn` and `wait`; all four are required. `spawn` and `wait` let `drain` keep to `drainSeconds`.
-`owner` holds the cancel function of each scheduled renewal. `own(cleanup)` returns a function that runs `cleanup` once and forgets it.
-`createChild()` returns an owner for one subject, `dispose()` runs every cleanup the owner still holds, and `size()` counts them.
+Supply `schedule`, `spawn` and `wait`; all three are required. `spawn` and `wait` let `drain` keep to `drainSeconds`.
 `schedule(seconds, run)` and `spawn(run)` each return a cancel function. `wait()` yields for a short time.
+`owner` is optional. It holds the cancel function of each scheduled renewal, under the [`Owner` contract](#roblox-profile-sessions).
+Without one, the store builds its own with `Sessions.scope()` and disposes it in `dispose()`.
+A supplied owner is checked at `create`: a value without the four functions raises `invalid owner`. `dispose()` leaves a supplied owner to the game.
 Supply a `sessionId` unique to this server process, `keyFor`, `leaseSeconds`, `renewalSeconds`, `retrySeconds` and `drainSeconds`.
 `clock` is optional and defaults to `os.time()`. A supplied clock must be [shared time](#shared-time); `clockTolerance` (default 5 seconds) is how far it may step back before writes refuse `clock_invalid`.
 `schema.version` is the current version, `schema.versionField` names the field that holds it (default `schemaVersion`), `schema.migrate` is a `Codec.migrations` function, `schema.decode` admits the current record, `schema.encode` writes it and `schema.create` builds a new profile.
@@ -7078,9 +7016,9 @@ The [persistence example](examples/persistence.md) runs two servers over one sto
 A profile is live on one session at a time: a second session gets `session_held` until release or lease expiry.
 Every write checks the lock inside the atomic callback.
 A profile that cannot be read, migrated or decoded is never overwritten.
-A commit reports `committed` only after the stored record matches the change.
+A commit answers `ok = true` only after the stored record matches the change.
 A subject whose lock is lost is dropped and reported once; it is never retried forever.
-A drain returns within `drainSeconds`, and a load that was in flight when it began frees its lock.
+A drain returns within `drainSeconds`. A load that was in flight when it began does not stay loaded: it writes its lock free and answers `draining`.
 
 ## roblox-profile-sessions
 
@@ -7117,7 +7055,23 @@ assert(closed.ok and host.released and not sessions.isAdmitted("profile-1"))
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [profile-sessions](../src/roblox/profile-sessions.luau) | `admit`, `dispose`, `drain`, `isAdmitted`, `new`, `ownedTaskCount`, `requestSave`, `save`, `unload` | `Owner`, `Outcome`, `Dependencies` |
+| [profile-sessions](../src/roblox/profile-sessions.luau) | `admit`, `dispose`, `drain`, `isAdmitted`, `new`, `ownedTaskCount`, `requestSave`, `save`, `scope`, `unload` | `Owner`, `Outcome`, `Dependencies` |
+
+`Sessions.new(owner, dependencies)` returns a frozen table of the other operations.
+`Sessions.scope()` returns a frozen `Owner` for a caller that has none of its own. [Profile store](#roblox-profile-store) builds one when its `owner` is unset.
+
+`Owner` is the port that holds the cancel functions of scheduled work. Its fields are read-only. A supplied owner keeps the contract of `scope()`:
+
+| Function | Contract |
+| --- | --- |
+| `own(cancel)` | Holds `cancel` and returns a function that forgets it and calls it, once. An owner that is already disposed calls `cancel` at once instead. |
+| `createChild()` | Returns an owner for one admitted context. Disposing the parent disposes the child, and disposing the child removes it from the parent. |
+| `dispose()` | Calls every cancel function the owner still holds. A second call does nothing. |
+| `size()` | The number of cancel functions held. A live child counts as one in its parent. |
+
+`own` receives the cancel function that `schedule` or `spawn` returned.
+The sessions call the function `own` returned when scheduled work is replaced and when it starts to run.
+A cancel function is therefore also called from inside its own work, and must then do nothing.
 
 ### Required host operations
 
@@ -7174,6 +7128,9 @@ This is virtual-time integrity coverage, not a native storage-budget or populati
 `isAdmitted` operations of `profile-sessions`, the existing live profile authority and a fresh durable
 readback. This coordinator adds no store. Supply owned `copy`, complete-profile `equal`, and `verify`
 for the action's exact expected fields, including revision and receipts where used.
+
+`SessionPort<C>` has two read-only fields, `isAdmitted` and `save`. The frozen table that `Sessions.new` returns can be passed as `sessions`.
+`Result` is `{ outcome, restoration, reason, saveReason }` and has no `ok` field. The [profile store](#roblox-profile-store) adds `ok` to the result of its own `commit`.
 
 `replace(context, expected, candidate)` must atomically compare the complete live state by value
 against `expected`, check the current session, and install `candidate` only on equality. It must not
@@ -7405,6 +7362,8 @@ retains work accepted during the operation and handles renewal/readback uncertai
 requires a validated full journal in a plain table and reports why it refuses one.
 An `overwriteRecord` whose save fails puts back the unsaved progress it replaced, so the failed journal is not stored later.
 Progress that `markDirty` accepted while that save ran is newer, so it stays queued instead, and the next `flush` or `detach` stores it.
+A `flush` that finds a save in flight answers `save_in_progress`.
+While unsaved work is queued, it also schedules another flush after the save delay. A save slower than that delay therefore does not stop later saves.
 `stopWrites`, `detach` and `drain` stop admission, flush and release.
 `isAttached`, `canWrite` and `phase` expose bounded lifecycle observations.
 
@@ -7412,6 +7371,11 @@ Supply journal and lease rules, lease renewal/release operations, session acquir
 projection, clock, store/key functions and owned scheduling. Configure failure limits, lease duration,
 renewal/retry cadence, default coalescing delay and fence-loss reasons.
 Other servers compare the lease expiry, so the clock must be wall time comparable across servers and restarts; see [shared time](#shared-time).
+
+Lease renewal runs only when the `scheduleLeaseRenewal` dependency is supplied.
+A renewal that fails while the lease is still live is tried again after `retrySeconds`. The wait doubles on each further failure, up to `renewSeconds`.
+However far it has grown, the wait is cut so that the next try comes no later than `retrySeconds` before the lease ends.
+It is never cut below `retrySeconds`.
 
 Without `lapseRecovery`, any refused reacquisition of an expired lease fences the attachment. Supply
 `lapseRecovery = { reasons, maxAttempts }` to keep it through a store outage longer than the lease: a refusal

@@ -439,20 +439,7 @@ local function create<P>(config: Config<P>)
 		end)
 	end
 
-	local function load(subjectId: string): Result.Result<Loaded<P>>
-		if disposed then
-			return Result.fail("disposed")
-		end
-		if draining then
-			return Result.fail("draining")
-		end
-		if not Value.nonempty(subjectId) then
-			return Result.fail("subject_invalid")
-		end
-		if entries[subjectId] ~= nil or loading[subjectId] then
-			return Result.fail("already_loaded")
-		end
-		loading[subjectId] = true
+	local function acquire(subjectId: string): Result.Result<Loaded<P>>
 		local key = config.keyFor(subjectId)
 		local created, imported = false, false
 		local migratedFrom: number? = nil
@@ -533,7 +520,6 @@ local function create<P>(config: Config<P>)
 			sealedBefore, createdBefore, importedBefore, migratedBefore = sealed, created, imported, migratedFrom
 			return sealed, nil
 		end)
-		loading[subjectId] = nil
 		local decided = refused
 		if decided ~= nil then
 			return Result.fail(decided, detail)
@@ -603,6 +589,28 @@ local function create<P>(config: Config<P>)
 			migratedFrom = migratedFrom,
 			revision = entry.revision,
 		})
+	end
+
+	local function load(subjectId: string): Result.Result<Loaded<P>>
+		if disposed then
+			return Result.fail("disposed")
+		end
+		if draining then
+			return Result.fail("draining")
+		end
+		if not Value.nonempty(subjectId) then
+			return Result.fail("subject_invalid")
+		end
+		if entries[subjectId] ~= nil or loading[subjectId] then
+			return Result.fail("already_loaded")
+		end
+		loading[subjectId] = true
+		local finished, result = pcall(acquire, subjectId)
+		loading[subjectId] = nil
+		if not finished then
+			return Result.fail("load_failed", tostring(result))
+		end
+		return result
 	end
 
 	local function read(subjectId: string): P?

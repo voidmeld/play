@@ -1493,6 +1493,87 @@ return function(suite: Verify.Harness)
 			expect(mended > 10):toBe(true)
 		end)
 
+		it("clears a transaction stranded by an earlier format that recorded no progress", function()
+			local scene = Port.new()
+			local writes = configure(scene.port, true)
+			assert(writes.commit(renameFor("actor-b", "tx-1", 0, nil, "ash")).ok)
+			local record = { name = "ash", revision = 4 }
+			scene.seed("record:actor-a", record)
+			scene.seed("intent:record:actor-a", {
+				kind = "play.intent",
+				version = 1,
+				state = "pending",
+				seq = 1,
+				recent = {},
+				id = "tx-old",
+				digest = "0000000000000000",
+				owner = "actor-a",
+				recordKey = "record:actor-a",
+				found = true,
+				expected = record,
+				desired = record,
+				delete = false,
+				set = { { key = "name:ash", value = "actor-a" } },
+				clear = {},
+			})
+			expect(Result.unwrap(writes.pending("record:actor-a"))):toBe("tx-old")
+			local repaired = writes.repair("record:actor-a")
+			expect(repaired.ok):toBe(true)
+			expect(repaired.repaired):toBe(true)
+			expect(repaired.outcome):toBe("rolled_back")
+			expect(repaired.reason):toBe("index_taken")
+			expect(repaired.pending):toBe(false)
+			expect(Result.unwrap(writes.pending("record:actor-a"))):toBeNil()
+			expect(Result.unwrap(writes.lookup("name:ash"))):toEqual({ owner = "actor-b", value = "actor-b" })
+			assert(writes.commit({
+				id = "tx-2",
+				owner = "actor-a",
+				recordKey = "record:actor-a",
+				found = true,
+				expected = record,
+				desired = { name = "birch", revision = 5 },
+				set = { { key = "name:birch", value = "actor-a" } },
+			}).ok)
+
+			local landed = Port.new()
+			local later = configure(landed.port, true)
+			landed.seed("record:actor-a", { name = "cedar", revision = 2 })
+			landed.seed("name:cedar", {
+				kind = "play.index",
+				version = 1,
+				reserve = {
+					intent = "tx-old",
+					owner = "actor-a",
+					record = "record:actor-a",
+					seq = 3,
+					value = "actor-a",
+				},
+			})
+			landed.seed("intent:record:actor-a", {
+				kind = "play.intent",
+				version = 1,
+				state = "pending",
+				seq = 3,
+				recent = {},
+				id = "tx-old",
+				digest = "0000000000000000",
+				owner = "actor-a",
+				recordKey = "record:actor-a",
+				found = true,
+				expected = { name = "ash", revision = 1 },
+				desired = { name = "cedar", revision = 2 },
+				delete = false,
+				set = { { key = "name:cedar", value = "actor-a" } },
+				clear = {},
+			})
+			local finished = later.repair("record:actor-a")
+			expect(finished.ok):toBe(true)
+			expect(finished.outcome):toBe("committed")
+			expect(Result.unwrap(later.lookup("name:cedar"))):toEqual({ owner = "actor-a", value = "actor-a" })
+			expect(field(landed.values["name:cedar"], "reserve")):toBeNil()
+			expect(landed.values["record:actor-a"]):toEqual({ name = "cedar", revision = 2 })
+		end)
+
 		it("refuses malformed transactions and unreadable stores without writing", function()
 			local scene = Port.new()
 			local writes = IndexedWrite.configure({

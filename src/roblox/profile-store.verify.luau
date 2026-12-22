@@ -1348,6 +1348,42 @@ return function(suite: Verify.Harness)
 			expect(ended):toBeNil()
 			slow.clock.advance(1)
 			expect(assert(ended)):toEqual({})
+
+			local third = world()
+			local parked: thread? = nil
+			local seen = 0
+			local careful = third.server("server-a", {
+				before = function(kind: string, key: string)
+					if kind == "update" and key == "profile:player-1" then
+						seen += 1
+						if seen <= 2 then
+							third.environment.scheduler.block(function(pending: thread)
+								parked = pending
+							end)
+						end
+					end
+				end,
+			})
+			local refused: Result.Result<ProfileStore.Loaded<Profile>>? = nil
+			third.environment.scheduler.spawn(function()
+				refused = careful.load("player-1")
+			end)
+			local finished: { [string]: ProfileStore.Outcome }? = nil
+			third.environment.scheduler.spawn(function()
+				finished = careful.drain()
+			end)
+			third.clock.advance(1)
+			third.environment.scheduler.resume(assert(parked))
+			third.clock.advance(1)
+			expect(seen):toBe(2)
+			expect(finished):toBeNil()
+			expect(refused):toBeNil()
+			expect(assert(Value.raw(third.stored("player-1").lock)).sessionId):toBe("server-a")
+			third.environment.scheduler.resume(assert(parked))
+			third.clock.advance(0.5)
+			expect(Result.reason(assert(refused))):toBe("draining")
+			expect(assert(finished)):toEqual({})
+			expect(third.stored("player-1").lock):toEqual({ lockExpiry = 0 })
 		end)
 
 		it(

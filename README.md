@@ -89,7 +89,7 @@ Rules take state and return new state. Nothing touches the engine, and an imposs
 comes back as a refusal rather than a crash. Most operations leave the state you pass unchanged.
 A few edit a table their caller owns in place, such as `chat.channels.trim`, the `match.inbox`
 operations `reserve` and `project`, and the per-frame tracker `motion.locomotion` `settle` and `step`.
-`chat.channels.keep` and `motion.locomotion` `advance` are the pure forms of the first and the last. The
+`motion.locomotion` `advance` is the pure form of the last. The
 [API reference](docs/api.md) shows the same pattern for every family, with the returns and
 refusals of each call.
 

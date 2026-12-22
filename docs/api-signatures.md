@@ -8007,7 +8007,6 @@ export type Config = {
 	read unfenced: boolean?,
 	read applied: ((record: unknown, id: string) -> boolean)?,
 	read remove: Remove?,
-	read removeIntent: Remove?,
 }
 ```
 
@@ -8113,11 +8112,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.persistence.ProfileLayoutLayout` = `core.persistence.profile-layout.Layout`
 - `core.persistence.ProfileLayoutInspection` = `core.persistence.profile-layout.Inspection`
 - `core.persistence.ProfileLayoutAPI` = `core.persistence.profile-layout.API`
-- `core.persistence.ProjectedWriteStore` = `core.persistence.projected-write.Store`
-- `core.persistence.ProjectedWriteChange` = `core.persistence.projected-write.Change<R>`
-- `core.persistence.ProjectedWriteOutcome` = `core.persistence.projected-write.Outcome<R>`
-- `core.persistence.ProjectedWriteConfig` = `core.persistence.projected-write.Config<R>`
-- `core.persistence.ProjectedWriteAPI` = `core.persistence.projected-write.API<R>`
 - `core.persistence.StoreHostRawKeyInfo` = `core.persistence.store-host.RawKeyInfo`
 - `core.persistence.StoreHostRawTransform` = `core.persistence.store-host.RawTransform`
 
@@ -8131,7 +8125,6 @@ export type API = {
 	read record_store: typeof(RecordStore),
 	read indexed_write: typeof(IndexedWrite),
 	read profile_layout: typeof(ProfileLayout),
-	read projected_write: typeof(ProjectedWrite),
 }
 ```
 
@@ -8151,12 +8144,6 @@ profile_layout = require("./persistence/profile-layout")
 
 ```luau
 profile_session = require("./persistence/profile-session")
-```
-
-### `core.persistence.projected_write`
-
-```luau
-projected_write = require("./persistence/projected-write")
 ```
 
 ### `core.persistence.record_store`
@@ -8213,10 +8200,14 @@ export type Inspection = { read kind: string, read version: number }
 export type API = {
 	read KIND: string,
 	read FORMAT: number,
+	read REFUSALS: { [string]: boolean },
 	read envelope: Layout,
 	read inspect: typeof(inspect),
 	read open: typeof(open),
 	read seal: typeof(seal),
+	read stored: typeof(stored),
+	read fresh: typeof(fresh),
+	read held: typeof(held),
 }
 ```
 
@@ -8232,10 +8223,35 @@ FORMAT = 1
 KIND = "play.profile"
 ```
 
+### `core.persistence.profile-layout.REFUSALS`
+
+```luau
+REFUSALS = {
+	record_foreign = true,
+	record_invalid = true,
+	envelope_unsupported = true,
+	layout_failed = true,
+	layout_invalid = true,
+	layout_required = true,
+}
+```
+
 ### `core.persistence.profile-layout.envelope`
 
 ```luau
 envelope = table.freeze({ read = readEnvelope, write = writeEnvelope })
+```
+
+### `core.persistence.profile-layout.fresh`
+
+```luau
+function fresh(layout: Layout?, data: unknown): (unknown, string?)
+```
+
+### `core.persistence.profile-layout.held`
+
+```luau
+function held(record: Stored, now: number): boolean
 ```
 
 ### `core.persistence.profile-layout.inspect`
@@ -8270,6 +8286,12 @@ ext = stored.ext
 
 ```luau
 function seal(layout: Layout, stored: Stored): (unknown, string?)
+```
+
+### `core.persistence.profile-layout.stored`
+
+```luau
+function stored(layout: Layout?, raw: unknown): (Stored?, string?)
 ```
 
 ## `core.persistence.profile-session`
@@ -8335,70 +8357,6 @@ due = function M.due(s: State, now: number): boolean
 begin = function M.begin(s: State, now: number): Outcome
 finish = function M.finish(s: State, now: number, ok: boolean): Outcome
 close = function M.close(s: State, now: number): Outcome
-```
-
-## `core.persistence.projected-write`
-
-[Source](../src/core/persistence/projected-write.luau)
-
-Types declared in another module, as `alias` = `declaration`:
-
-- `core.persistence.projected-write.Store` = `kernel.store.Port`
-
-### `core.persistence.projected-write.Change`
-
-```luau
-export type Change<R> = (current: R?) -> (R?, string?)
-```
-
-### `core.persistence.projected-write.Outcome`
-
-```luau
-export type Outcome<R> = {
-	ok: boolean,
-	reason: string?,
-	key: string?,
-	record: R?,
-	projected: boolean,
-	saved: boolean,
-}
-```
-
-### `core.persistence.projected-write.Config`
-
-```luau
-export type Config<R> = {
-	read records: Store,
-	read views: Store,
-	read recordKey: (id: string) -> string,
-	read decode: (raw: unknown) -> (R?, string?),
-	read encode: (record: R) -> unknown,
-	read viewKeys: (record: R) -> { string },
-	read mark: (raw: unknown, key: string, id: string, token: string, record: R) -> (unknown, string?),
-	read project: (raw: unknown, key: string, id: string, record: R?, token: string?) -> (unknown, string?),
-}
-```
-
-### `core.persistence.projected-write.API`
-
-```luau
-export type API<R> = {
-	read commit: (id: string, token: string, change: Change<R>) -> Outcome<R>,
-	read repair: (id: string, token: string?, keys: { string }?) -> Outcome<R>,
-}
-```
-
-### `core.persistence.projected-write.configure`
-
-```luau
-function configure<R>(config: Config<R>): API<R>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-commit = function commit(id: string, token: string, change: Change<R>): Outcome<R>
-repair = function repair(id: string, token: string?, keys: { string }?): Outcome<R>
 ```
 
 ## `core.persistence.record-store`
@@ -20697,7 +20655,6 @@ size = function size(): number
 Types declared in another module, as `alias` = `declaration`:
 
 - `roblox.profile-store.Outcome` = `roblox.profile-sessions.Outcome`
-- `roblox.profile-store.Commit` = `roblox.profile-transaction.Result`
 
 ### `roblox.profile-store.Imported`
 
@@ -20755,6 +20712,18 @@ export type Loaded<P> = {
 	read imported: boolean,
 	read migratedFrom: number?,
 	read revision: number,
+}
+```
+
+### `roblox.profile-store.Commit`
+
+```luau
+export type Commit = {
+	read ok: boolean,
+	read outcome: Transaction.Outcome,
+	read restoration: Transaction.Restoration,
+	read reason: string?,
+	read saveReason: string?,
 }
 ```
 

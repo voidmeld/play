@@ -5,13 +5,11 @@ release may change a public contract.
 
 ## Unreleased
 
-- Add `core.persistence.indexed_write`: write one record and the index keys it claims as one transaction over a kernel store port. `commit` records an intent, reserves the keys, replaces the record by compare and swap, frees cleared keys and closes the intent. Every write proves its own readback. A failed or lost write leaves the intent pending, and the same `commit` or `repair` finishes it forward or back. Replays are answered from a bounded history, and a fence is required and checked inside every write. `desired = nil` deletes the record with its keys, `erase` removes what a delete left, and every stored value carries a `kind` and `version`.
+- Add `core.persistence.indexed_write`: write one record and the index keys it claims as one transaction over a kernel store port. `commit` records an intent, reserves the keys, marks the intent `ready`, replaces the record by compare and swap, frees cleared keys and closes the intent. Every write proves its own readback. A refusal before the intent is `ready` rolls the transaction back and frees its reservations. A failed or lost write leaves the intent pending, and the same `commit` or `repair` finishes it forward or back. Replays are answered from a bounded history. A fence is required and checked inside every write, unless the configuration sets `unfenced = true`. A `clear` key that another owner holds, or whose value is not an index row, is left alone. `desired = nil` deletes the record with its keys. `erase` removes what a delete left and keeps an intent that holds only its sequence number. The intent, each index row and the deletion marker carry a `kind` and `version`.
 
-- Add `core.persistence.projected_write`: save one record that several servers write and derive a row per participant from it, with no lock, intent or rollback. `commit(id, token, change)` runs the game's `change` on the stored value and projects the saved record into each row. `repair` derives every row again from the record. Stored values hold only the game's fields.
+- Add `core.persistence.profile_layout`: the versioned profile envelope with an extension table, shared by the profile store, character admission and the roster lobby. `envelope` is the built-in layout, `inspect` reads an envelope's kind and version, and `open` and `seal` read and write through any layout. `stored` opens a stored value with or without a layout, `fresh` seals a new profile and `held` tests for a live lock. `REFUSALS` is the set of reasons they answer, with `layout_required` for an envelope read without a layout.
 
-- Add `core.persistence.profile_layout`: the versioned profile envelope with an extension table, shared by the profile store, character admission and the roster lobby.
-
-- Add `roblox.profile-store`: one assembly for saved profiles. `create` wires the session lock, profile sessions and profile transactions over one store port. It returns `load`, `read`, `commit`, `save`, `release`, `drain`, `holdsLock`, `isLoaded`, `revision` and `dispose`. A custom layout keeps an existing stored shape through a rolling release, and `import` brings in records saved without a layout and honours their lock. A lost lock drops the profile and calls `onLost`, an expired lock is taken back when nobody else wrote, and `drain` is bounded.
+- Add `roblox.profile-store`: one assembly for saved profiles. `create` wires the session lock, profile sessions and profile transactions over one store port. It returns `load`, `read`, `commit`, `save`, `release`, `drain`, `holdsLock`, `isLoaded`, `revision` and `dispose`. `owner` is optional, and without it the store keeps and disposes its own `profile-sessions.scope()`. A `commit` result carries `ok`, which is true only for `committed`. A custom `layout` keeps an existing stored shape through a rolling release, and `import` brings in records saved without a layout and honours their lock. A lost lock drops the profile and calls `onLost`, and an expired lock is taken back when nobody else wrote. A write that the store port runs again after it landed is recognised as the store's own. A `load` whose session admission fails frees the lock and answers `load_failed`. `drain` is bounded, and inside `drainSeconds` it also waits for loads in flight.
 
 - Add `kernel.codec.migrations`: ordered upgrade steps from each stored version to the next, with a normalization hook at every version and a configurable version field. A refusing or throwing step becomes a refusal with its reason.
 
@@ -19,37 +17,35 @@ release may change a public contract.
 
 - Add `core.match.port`: one adapter between a kernel store port and the match stores. `fromKernel` returns the `get` and `update` store the leaderboard takes and reads a cancelled transform as unchanged. `pairing` and `invitations` add typed rows and mailbox records over your decoder, and `toKernel` returns a kernel port over a match store.
 
-- Add `core.match.lobby` for an unrated gathering place before a match. Members join up to a capacity in join order, and the host passes to the next member when they leave. A host-opened ready check with a deadline launches a frozen roster once everyone accepts, with balanced deterministic teams when configured. The lobby numbers each check from `state.sequence`, and a check launches at most once. A decline names the decliner, and an expiry names the members who did not answer and clears their ready flags. A launch stays until `clearLaunch`, and `begin` refuses with `LAUNCH_PENDING` until then. Refusal reasons are upper-case codes, every returned table is frozen, and `copy` decodes stored state or returns a reason. The game supplies the limits, the clock and what a launch starts.
+- Add `core.match.lobby` for an unrated gathering place before a match. Members join up to a capacity in join order, and the host passes to the next member when they leave. A host-opened ready check with a deadline launches a frozen roster once everyone accepts, with balanced deterministic teams when configured. The lobby numbers each check from `state.sequence`, and a check launches at most once. A decline names the decliner, and an expiry names the members who did not answer and clears their ready flags. A launch stays until `clearLaunch`, and `begin` refuses with `LAUNCH_PENDING` until then. An optional `checkGapSeconds` sets the least time from one `begin` to the next, refused with `CHECK_COOLDOWN`, and the state records `beganAt`. Refusal reasons are upper-case codes, every returned table is frozen, and `copy` decodes stored state or returns a reason. The game supplies the limits, the clock and what a launch starts.
 
-- Add `core.chat.phrases` for preset quick phrases: the game supplies a bounded list with optional categories and allowed channels. `admit` returns the listed phrase for a requested id and channel, or refuses with `phrase_unknown`, `channel_invalid`, `channel_not_allowed` or `rate_limited`. Phrases spend the same sender bucket as free text through `channels.consume`. `catalog` lists the phrases in the supplied order for a client menu.
+- Add `core.chat.phrases` for preset quick phrases: the game supplies a bounded list with optional categories and allowed channels. `admit` returns the listed phrase for a requested id and channel, or refuses with `phrase_unknown`, `channel_invalid`, `channel_not_allowed` or `rate_limited`. Phrases spend the same sender bucket as free text through `channels.consume`. `catalog` lists the phrases in the supplied order for a client menu, and `rules(config)` returns both operations.
 
 - Add `core.chat.channels.audiences` and the `Audiences` type: declare a game's own channel names over the six built-in audience checks. `rule(name)` validates a channel a client supplied and `allows(name, ...)` tests delivery. `Audience` and `Rule` are unchanged.
 
-- Add `core.chat.channels.keep`, the pure form of `trim`: it returns the kept lines and the dropped lines as new lists and never changes the list it is given.
+- Add `core.net.messages`: declare named messages once with a decoder, bounds, direction and cost. A cost is at least 1, the same rule as a lane cost. Both ends encode and decode through the same registry and refuse unknown or misdirected messages with distinct reasons. They compare a fingerprint at connect that covers every bound and cost. An `atom` predicate admits native values, and `describe` takes a name or a numeric id.
 
-- Add `core.net.messages`: declare named messages once with a decoder, bounds, direction and cost. Both ends encode and decode through the same registry and refuse unknown or misdirected messages with distinct reasons. They compare a fingerprint at connect that covers every bound and cost. An `atom` predicate admits native values, and `describe` takes a name or a numeric id.
-
-- Add `Options.cost` to `roblox.remote-admission`: a lane spends a fixed number of tokens for each request, or the number a `cost(player, ...)` function returns. A cost outside one to the lane capacity refuses with `cost_invalid` without spending or running the handler.
+- Add `Options.cost` to `roblox.remote-admission`: a lane spends a fixed number of tokens for each request, or the number a `cost(player, ...)` function returns. A valid cost is from 1 to the lane capacity, and a fixed cost outside that range raises `cost_invalid` at registration. A computed cost outside it, or a cost function that raises, refuses with `cost_invalid`, spends one token and does not run the handler.
 
 - Add `core.motion.pose`: a compact pose-sync codec for showing other players' characters. `codec` takes the game's ordered gait names and action ids. It packs gait, action, quantized action time, quantized facing yaw and a wrapping sequence number into a fixed five- or six-byte string. `decode` refuses any malformed, truncated, oversize or out-of-range value with a reason, never raises and returns a frozen sample. `newer` drops a repeated pose and the 7 sent before it, and `changed` lets a sender skip poses that quantize the same.
 
 - Add `core.motion.locomotion.advance`, the pure form of `settle`: it returns a new state with the gait shown and leaves the supplied state unchanged.
 
-- Add optional `confirmed` and `refused` arguments to `core.motion.action.position`, the same inputs `phase` takes. An action that waits for its outcome stays at its contact mark with speed zero. A late confirmation plays contact and recovery in full, and a refusal plays recovery only.
+- Add `core.motion.action.outcomePosition(timing, elapsed, marks, confirmed, refused)`: the position that matches `phase` for an action that waits for its outcome. The action stays at its contact mark with speed zero while it waits. A late confirmation plays contact and recovery in full, and a refusal plays recovery only. `position` keeps its three arguments and its values.
 
-- Add `core.effects.timed.advanceTicks`: advance a periodic effect, count the ticks that came due and rearm its tick timer with the overshoot carried. It counts every tick in a long step and none after the effect ends.
+- Add `core.effects.timed.advanceTicks`: advance a periodic effect, count the ticks that came due and rearm its tick timer with the overshoot carried. It counts every tick in a long step and none after the effect ends. A step that is not finite changes nothing and counts no tick.
 
-- Add `core.combat.hits.exactHash`: a keyed hash in exact 32-bit integer arithmetic that gives the same value on every machine. `hash` keeps its name and its values.
+- Add `core.combat.hits.exactHash`: a keyed hash in exact 32-bit integer arithmetic that gives the same value on every machine. `exactRoll` is a ready `Roll` over it, and a game opts in with `roll = exactRoll`. `hash` keeps its name and its values, and the default roll still draws from it.
 
 - Add the `Contact*` type aliases to the `core.combat` family entry: `ContactIdentity`, `ContactPlan`, `ContactState`, `ContactStatus`, `ContactTransition`, `ContactConfig` and `ContactAPI`.
 
 - Add `receiptSeparator` to the `core.loot.roll` configuration: an optional string placed between the receipt prefix and the rest of the id. It defaults to the empty string, so existing ids do not change.
 
-- Add `core.progression.achievements` for counter-based achievements: `rules` takes a catalog of criteria with thresholds, optional points, prerequisites and a `hidden` flag. `record` adds to a counter once per receipt ID within a bounded receipt window and returns the achievements that event unlocked in catalog order. `set` raises an absolute stat and never lowers it. Counters stop at a configured maximum, and unknown keys are refused or ignored by a flag. `project` returns UI rows with progress per criterion and masks hidden achievements until they unlock, and `points` totals unlocked points. `copy` admits stored records and keeps counters and unlocks the catalog does not know, and `prune` drops them. An unknown prerequisite or a prerequisite cycle raises at configuration.
+- Add `core.progression.achievements` for counter-based achievements: `rules` takes a catalog of criteria with thresholds, optional points, prerequisites and a `hidden` flag. `record` adds to a counter once per receipt ID within a bounded receipt window and returns the achievements that event unlocked in catalog order. `set` raises an absolute stat and never lowers it. Counters stop at a configured maximum, and unknown keys are refused or ignored by a flag. `project` returns UI rows with progress per criterion and masks hidden achievements until they unlock, and `points` totals unlocked points. `copy` admits stored records and keeps counters and unlocks the catalog does not know. It never refuses or trims a record for them, and `prune` drops them. An unknown prerequisite or a prerequisite cycle raises at configuration.
 
 - Add `core.quest.lockout` for entry limits on instanced runs that reset on a schedule. `rules` takes activities with a limit of distinct runs per period, an optional party limit, and a fixed period or a calendar function. `admit` checks a roster in order and refuses with the reason, the first refused subject and that subject's reset time. Each stored entry carries its own `periodStart` and `resetsAt`, so a moved or shortened schedule never reopens a live entry. A clock earlier than a stored period is refused with `period_ahead`. A subject that already holds the run re-enters without spending. `commit` and `release` return new records and are safe to replay, `copy` admits stored records, and `prune` drops lapsed entries.
 
-- Add `core.quest.rotation` for daily, weekly or calendar quest rotations. `rules` takes a seed, a lockout schedule and pools with a count to offer per period. `offers` returns the period window and a selection that is the same on every server. Each pool is dealt like a deck, so a pool with at least twice the count never repeats a quest in the next period. The default hash is integer-exact and a `pick` hook replaces it. `roll`, `accept`, `complete` and `claim` return new records keyed by period number and refuse a clock earlier than the stored period with `period_ahead`. An optional cap limits completions, `roll` reports unclaimed completions when a period ends, and `copy` admits stored records.
+- Add `core.quest.rotation` for daily, weekly or calendar quest rotations. `rules` takes a seed, a lockout schedule and pools with a count to offer per period. `offers` returns the period window and a selection that is the same on every server. Each pool is dealt like a deck, so a pool with at least twice the count never repeats a quest in the next period. The default hash is integer-exact and a `pick` hook replaces it. `roll`, `accept`, `complete` and `claim` return new records keyed by period number and refuse a clock earlier than the stored period with `period_ahead`. Only `accept` checks the offer and refuses with `not_offered`, so a quest accepted earlier in the period can still be completed and claimed. An optional cap limits completions, `roll` reports unclaimed completions when a period ends, and `copy` admits stored records.
 
 - Add `repair` to `core.quest.journal.fromStorageQuests`: a function the caller supplies gives the counts of a stored step that lacks them. `storageQuests` takes the optional `knownQuestIds` that `fromStorageQuests` takes.
 
@@ -59,21 +55,25 @@ release may change a public contract.
 
 - Add `core.professions.session.advance`, the form of `check` that carries the answer: it returns the session to keep. Once that session records `interrupt` or `complete`, `check` and `advance` repeat it for every later sample.
 
+- Add `checkNode` and `checkSkin` to `core.professions.harvest`: start-up checks that raise for a row whose yields cannot be granted and name that row. They are optional, and `harvestNode`, `skinCorpse` and `canAttempt` never raise for a row.
+
 - Add `userIdsOf` to `core.persistence.store_host` `RealDependencies`: choose the UserIds written for a key on `update`, `updateOutcome` and `set`. `RawStore` gains the `RawKeyInfo` and `RawTransform` types and an optional UserIds argument on `SetAsync`.
 
-- Add an optional `layout` to `roblox.character-profile-admission` `binding` and `roblox.roster-lobby-assembly` `assemble`: the profile layout `roblox.profile-store` saves through. With it they open the stored value, hand every hook only its `data`, seal a new profile and treat a live lock in the stored profile as a live session.
+- Add an optional `layout` to `roblox.character-profile-admission` `binding` and `roblox.roster-lobby-assembly` `assemble`: the profile layout `roblox.profile-store` saves through. With it they open the stored value, hand every hook only its `data`, seal a new profile and treat a live lock in the stored profile as a live session. Without it, a stored value that is a profile envelope refuses with `layout_required`.
 
 - Add `roblox.profile-sessions.scope`, an owner for cancellable work. `Dependencies` gains the optional `lost` callback and `writeAfterExpiry` flag, and a write outcome with `lost = true` drops the session and tells the host once.
 
-- Add `MAX_ROSTER_ID_BYTES` (64) to `core.identity.creation-record`: the bound of `characterId`, `realmId`, `peopleId`, `classId` and `appearancePresetId`. `MAX_ID_BYTES` (128) now describes `operationId` only.
+- Add the optional `attemptIntervalSec` to `roblox.social-notes`: the wait after a send that delivered nothing, from 0 to `sendIntervalSec`. It defaults to `sendIntervalSec`, so the cooldown is the released one unless a game sets it.
 
-- Add `roblox.animator`: play `core.motion` gaits and one-shot actions through an animator with clips the game supplies. A gait change cross-fades once, and an action clip follows the phase, position and speed from `motion.action`. Tracks load lazily and are cached per clip. A missing clip or failed load is reported once, and a failed load is retried after a delay for a bounded number of attempts. `dispose` releases every track exactly once. Host operations supply load, play, stop, speed, time, length, playing state, clock and destroy, so the adapter holds no clip catalog, rig or asset id and runs headless.
+- Add the optional `inviteAllowed(inviterUserId, targetUserId)` dependency to `roblox.social-party`. With it, `partyInvite` and `partyAccept` refuse with `invite_denied` when it returns false.
+
+- Add `roblox.animator`: play `core.motion` gaits and one-shot actions through an animator with clips the game supplies. A gait change cross-fades once, and an action clip follows the phase, position and speed from `motion.action`. Tracks load lazily and are cached per clip. A missing clip or failed load is reported once, and a failed load is retried after a delay for a bounded number of attempts. A gait whose load raised is loaded again on the next request. `dispose` releases every track exactly once. Host operations supply load, play, stop, speed, time, length, playing state, clock and destroy, so the adapter holds no clip catalog, rig or asset id and runs headless.
 
 - Add `roblox.map`: diff each composed map sample against mounted markers, pan, player and waypoint so hosts receive only the changes, with a world-waypoint helper that reports arrival.
 
 - Add `roblox.world-prompts`: pick one usable nearby interactable by range, facing, priority and distance with hysteresis, and drive show/hide and press or hold input through host operations. `trigger` rechecks the winner when the press arrives and refuses with `no_actor`, `prompt_disabled`, `out_of_range` or `not_facing`. `reach` validates range again on the server.
 
-- Fix `core.net.rate-limit`: a clock that runs backwards, or is not finite, no longer moves the refill time, so replaying an earlier time cannot refill a spent bucket. A negative or NaN cost is refused without touching the bucket, also through `chat.channels.consume`.
+- Fix `core.net.rate-limit`: a clock that runs backwards, or is not finite, no longer moves the refill time, so replaying an earlier time cannot refill a spent bucket. A negative or NaN cost is refused and spends nothing, also through `chat.channels.consume`.
 
 - Fix `core.chat.channels`: `allows` lets nobody through for an audience that is not one of the six built-in checks, and `trim` returns for a negative limit.
 
@@ -97,7 +97,7 @@ release may change a public contract.
 
 - Fix `core.identity.character-lease-store`: refused `retire`, `restore` and `arrive` calls cancel their update instead of rewriting the unchanged row, and a cancelled update with no recorded cause answers `store_failure` in every operation.
 
-- Fix `core.identity.creation-record`: `matchesTransaction` matches only a valid creation transaction, and a receipt whose `characterId` no seed could carry is refused.
+- Fix `core.identity.creation-record`: `matchesTransaction` matches only a valid creation transaction.
 
 - Change `core.identity.name-record` `claim` and `release`: an unchanged outcome returns the caller's own record when the rule set issued it.
 
@@ -117,6 +117,12 @@ release may change a public contract.
 
 - Fix `roblox.quest-durability`: `markDirty`, `markDirtyBatch` and `overwriteRecord` refuse a journal that `attach` could not load, before it is saved. Admission checks the attachment again after a lease recovery.
 
+- Fix `roblox.quest-durability`: a save slower than the save delay no longer stops every later save. A flush that finds a save running schedules another.
+
+- Fix `roblox.quest-durability`: a failing lease renewal is retried inside the time the lease has left, instead of backing off past its end.
+
+- Fix `roblox.quest-durability`: a failed `overwriteRecord` no longer drops progress that `markDirty` accepted while it was saving.
+
 - Fix `core.professions.skills`: `freezeState` keeps `questInputs`, `sameState` compares it, and `normalize` drops an infinite skill under an unbounded cap.
 
 - Fix `core.professions.skills` and `core.professions.gathering`: `create` copies the catalogue, skill-up chances and realms instead of freezing the caller's tables in place.
@@ -135,6 +141,8 @@ release may change a public contract.
 
 - Fix `roblox.social-fellowship`: accepting an invitation without a display name answers `name_unavailable`, and an answer no longer clears an invitation that arrived while it was being stored.
 
+- Fix `roblox.social-fellowship`, `roblox.social-formation` and `roblox.social-warband`: accepting an invitation asks the game's policy again. Fellowship and formation ask the admission policy with current relations, and warband asks `inviteAllowed`. A block made after the invitation refuses the accept and keeps the invitation.
+
 - Fix `roblox.social-formation`: an invitation, a consent or a completion that reaches a charter at or after its expiry refuses with `formation_expired` and refunds the fee in the same call. It records no invitation or founder seat and releases the completion's membership claims.
 
 - Fix `roblox.social-formation`: the `founder_unavailable` refusal of `complete` names the founder in the new `founderUserId` field. `complete` releases exactly the claims it made, and founds the fellowship when the completion landed with a lost answer.
@@ -149,6 +157,8 @@ release may change a public contract.
 
 - Fix `roblox.social-whispers`: `close` forgets every view before it asks the host, closes channels in a fixed order, attempts every channel and raises the first host failure again.
 
+- Fix `roblox.social-whispers`: when the host refuses a repeated `open` of an open pair, `open` closes the pair for both participants. A channel the host replaces with another name is closed. So is a pair whose participant left the realm while the host answered.
+
 - Fix `roblox.messaging`: the bound transport reports a publication or subscription on an unavailable host through `warn` with `messaging_unavailable`, once per call. It still publishes and queues nothing.
 
 - Freeze every module table under `core`, `kernel` and `roblox`, and the operation tables of the factories the migration notes list. A factory never freezes the configuration it was given. A new specification asserts that every module table is frozen.
@@ -157,13 +167,15 @@ release may change a public contract.
 
 - Fix the world example so one sender's overlapping requests cannot reorder that sender's chat lines. Its authority runs one request per sender at a time through `Transfer.exclusive` and answers an overlap with `busy`.
 
-- Add examples for saved players, an instanced dungeon run, a casual lobby, client presentation and an inbox that two servers write. The world example admits requests through `remote-admission` and its host gains a `spawn` port. Every example is `examples/<name>/run.luau`; `tools/examples` and the loose movement specification moved there. Seven examples that printed nothing print one line on success.
+- Add examples for saved players, an instanced dungeon run, a casual lobby, client presentation and a data store bootstrap that runs over fake engine services. The world example admits requests through `remote-admission` and its host gains a `spawn` port. Every example is `examples/<name>/run.luau`; `tools/examples` and the loose movement specification moved there. Seven examples that printed nothing print one line on success.
 
-- Add a runnable fragment to every area of the API reference. Each is a contiguous part of a file under `examples/snippets`, and the new `snippets` Gate producer runs every file, compares every fragment and proves that each fragment ran.
+- Add a runnable fragment to every area of the API reference. Each is a contiguous part of a file under `examples/snippets`, and the new `snippets` Gate producer runs every file, compares every fragment and proves that each fragment ran. It marks every statement that ends in a fragment, requires a known language on every fence and resolves each documented Gate command to a specification file and a case title.
 
-- Move the generated signatures from `docs/api.md` to `docs/api-signatures.md`, open the API reference with its introduction and task table, and add task rows for professions, social, persistence, net, party runs and client presentation.
+- Move the generated signatures from `docs/api.md` to `docs/api-signatures.md`, open the API reference with its introduction and task table, and add task rows for professions, social, persistence, net, party runs and client presentation. The appendix lists each re-exported type on one line, omits private imports and prints the declaration of every exported value.
 
 - Document shared time, stored formats and rolling releases, a data store bootstrap and what the package ships. One rule for a stored or compared time has one owner, the `Shared time` part of the API reference.
+
+- Document the request limits a host owns. `core.market.book` counts only accepted operations and `roblox.social-whispers` `open` has no limiter, so the host limits attempts before both.
 
 - Document Roblox distribution: the Rojo mapping of `kernel`, `core` and `roblox`, leaving out `src/checks`, and one require form for each context. The package now ships `examples`.
 
@@ -187,7 +199,7 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - `quest.counter(config).MARKER_PREFIX` could be reassigned to change the prefix `questIdFromMarkerName` reads. It is now read-only. Pass the prefix as `markerPrefix`.
 
-- These exported types now declare every field `read`: `bank.vault.Vault`, `respawn-host.Host`, `craft.recipes.Catalog`, `mail.mailbox.Mailbox`, `match.pairing.API`, `store-host.Store` and `quest.objectives.Catalog`. So do `cue-mixer.Mixer`, `equipment-queue.Queue`, `movement-intake.Started` and `StopResult`, the `nameplates` types `Model`, `Screen`, `SightCache` and `PassGate`, `professions.Handle` and `profile-sessions.Owner`. Strict code that assigned a field of such a value no longer type-checks. A table you build yourself still satisfies them.
+- These exported types now declare every field `read`: `bank.vault.Vault`, `respawn-host.Host`, `craft.recipes.Catalog`, `mail.mailbox.Mailbox`, `match.pairing.API`, `store-host.Store` and `quest.objectives.Catalog`. So do `cue-mixer.Mixer`, `equipment-queue.Queue`, `movement-intake.Started` and `StopResult`, the `nameplates` types `Model`, `Screen`, `SightCache` and `PassGate`, `professions.Handle`, `profile-sessions.Owner` and `profile-transaction.SessionPort`. Strict code that assigned a field of such a value no longer type-checks. A table you build yourself still satisfies them.
 
 - `progression.reputation`, `social.fellowship`, `social.allies`, `social.warband` and `threat.contribution.create` copy the `kinds`, `realms`, `nameIds`, `pursuits`, `paces`, `welcomes`, `qualificationKinds`, `orders` and `categories` tables you pass. 0.41.2 kept your tables and read them on later calls. Editing a supplied table after configuration no longer changes the rules, so configure again. `CATEGORY_BY_KIND` and `ORDERS` are frozen copies.
 
@@ -251,15 +263,13 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - `character-lease-store`: a replay by the holder, and a refused `retire`, `restore` or `arrive`, rewrote the unchanged row. They now write nothing. Reasons are unchanged. A replay whose confirming read failed without a reason now answers `store_failure`.
 
-- `creation-record.validateReceipt` and `copyReceipt` refuse a receipt whose `characterId` is 65 to 128 bytes long. No seed could carry such an id, so no valid account holds one. Read the limit from `MAX_ROSTER_ID_BYTES`.
-
 - `creation-record.matchesTransaction` returns false unless the candidate is a valid creation transaction without a metatable. Any table that carried the ten identity fields used to match, including a seed. Pass the transaction state itself.
 
 - `name-record.claim` and `release`: on `owned`, `taken`, `exhausted`, `absent` and `mismatch` the first result was always a fresh copy. It is now the caller's own table when the rule set issued that table. Compare the status, not the tables, to detect a change.
 
 - `identity.routing`: a hand-built policy with a missing reason row, or a row filed under another reason, worked until that reason came up. It is now refused as a whole with `binding_invalid`. Build policies with `projectPolicy`, or supply every `REASON_IDS` row under its own ID.
 
-#### Map, loot and motion
+#### Map and loot
 
 - `core.map.updates`: `transition` no longer emits markers when a sample's `markerRevision` is lower than the stored one. It accepts the sample, still evaluates the pan and keeps the stored revision. A revision counter must only rise. After a counter restart, pass `emptyState()` to draw again.
 
@@ -270,8 +280,6 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 - `core.map.exploration` `reveal.transition`: when nothing new was found, `state` was the caller's own table. It is now a copy. Read `#result.discoveries` to detect that nothing is new.
 
 - `core.loot.roll`: `roll(config)` now raises when `receiptPrefix` contains `epoch:`. Rename such a prefix before upgrading. The prefix is read once at configuration, so editing the config table afterwards no longer changes receipt ids.
-
-- `core.motion.action.position`: the three-argument call returns what it returned before. Passing a fourth argument selects the new rule even when it is nil, so a wrapper that forwards an optional confirmation now holds at the contact mark while that value is nil.
 
 #### Quests
 
@@ -288,6 +296,12 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 - `roblox.quest-durability`: `overwriteRecord` reported `not_attached` for a refused record. It now reports the record's own reason, `record_invalid`, `identity_mismatch` or a journal reason, and refuses a record with a metatable. `not_attached` remains for a missing or stopped attachment.
 
 - `roblox.quest-durability`: `Handle` gained `admitDirty` and `admitDirtyBatch`. A hand-written `Handle` double in a game's tests needs both. `AttachAccepted` gained the optional `repaired` field.
+
+- `roblox.quest-durability`: when a save took longer than the save delay, the scheduled flush that found it running answered `save_in_progress`, and no later `markDirty` scheduled another. That flush now schedules a new save. No action.
+
+- `roblox.quest-durability`: a failing lease renewal doubled its wait up to `renewSeconds`, which could pass the end of the lease. The wait is now also bounded by the time the lease has left, and is never below `retrySeconds`. No action.
+
+- `roblox.quest-durability`: a failed `overwriteRecord` restored the earlier pending progress, so it dropped progress that `markDirty` accepted while the save ran. That progress now stays queued, and the next `flush` or `detach` stores it. No action.
 
 #### Professions
 
@@ -333,6 +347,10 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - `roblox.social-fellowship` `answerFellowshipInvite`: accepting without a display name answered `already_member`. It now answers `name_unavailable`. Show a name prompt for it instead of a membership message.
 
+- `roblox.social-fellowship` `answerFellowshipInvite`: an accept asked no policy. It now asks the admission policy again, with current relations for the accepting user and every member `relationsFor` can read. A block, a moderation denial or a privacy opt-out made after the invitation refuses with the policy's reason and keeps the invitation. Show the reason, and let the user accept again or decline.
+
+- `roblox.social-fellowship`: when `relationsFor` answers for a member and returns nil for the accepting user, the accept refuses with `relations_missing`. Make `relationsFor` answer for every connected user. When it can read no member, nothing is asked and the accept proceeds.
+
 - `roblox.social-formation`: `invite` at or after expiry returned `ok = true` with a cancelled charter and left the fee held. It now refuses with `formation_expired`, records nothing and refunds in the same call. Map the new reason to text.
 
 - `roblox.social-formation`: a consent at or after expiry returned `ok = true` with a cancelled charter and seated the user as a founder of it. It now refuses with `formation_expired` and refunds the proposer in the same call.
@@ -353,27 +371,43 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - `roblox.social-formation`: `settle` on a completed charter committed the fee and cleared the pointer even when the fellowship record could not be read or created. It now returns that refusal and keeps the pointer and the hold. A host that calls `settle` on a timer should treat `ok = false` as a reason to try again.
 
+- `roblox.social-formation`: a consent asked no policy. It now asks the admission policy again, with current relations for the consenting user and every founder `relationsFor` can read. A refusal returns the policy's reason or `relations_missing`, records nothing and keeps the invitation and the fee hold.
+
+- `roblox.social-warband`: `act(userId, "accept", ...)` never asked `inviteAllowed`. It now calls it with the leader of the inviting party and the accepting user before it claims a membership. False refuses with `warband_invite_invalid`, claims nothing and keeps the invitation. Answer true for an inviting leader the game can no longer see.
+
+- `roblox.social-warband`: an accept whose inviting party record is gone refuses with `warband_invite_invalid`. One whose inviting party cannot be read refuses with that read's reason, such as `party_unavailable`. Both are now decided before any membership claim.
+
+- `roblox.social-party`: nothing changes unless the game binds the new `inviteAllowed`. With it, add text for `invite_denied`.
+
 - `roblox.social-notes`: `send` from a sender without a display name returned `notes_unavailable`. It now returns `name_unavailable`. `notes_unavailable` means only that the inbox or the filter is not bound. Add text for the new reason.
 
 - `roblox.social-notes`: the hidden projection had no `label`. It now carries the configured label, and its `notes` list is frozen. Code that used a missing `label` to detect a hidden inbox must read `hidden`.
 
 - `roblox.social-whispers`: `close` called the host while it was still removing views, so a throwing host left the subject's own view in place and skipped the remaining channels. `close` now removes every view first, attempts every channel and then raises the first failure. No action.
 
+- `roblox.social-whispers`: a repeated `open` that the host refused returned the refusal and left both views and the channel in place. It now also removes both views and asks the host to close the channel. After a refused `open`, send both participants their projection.
+
+- `roblox.social-whispers`: when the host answered a repeated `open` with another channel name, the first channel was never closed. `open` now asks the host to close it. A `closeWhisper` that cannot take a channel it already destroyed should ignore unknown names.
+
+- `roblox.social-whispers`: when a participant left the realm while the host answered a repeated `open`, the cached views stayed. They are now removed, and the stored channel is closed too when its name differs.
+
 - `roblox.messaging`: `publish` and `subscribe` on an unavailable host returned silently. Each now also calls `host.warn` with the operation and `messaging_unavailable`. A host that is unavailable by design should drop that text in `warn`.
 
 #### Admission
 
-- `roblox.character-profile-admission` `admitter(ports)`: a `readProfile` or `createProfile` port that answers `record_foreign`, `record_invalid`, `envelope_unsupported`, `layout_failed` or `layout_invalid` now gets that reason back as the admission reason. Before, admission answered `profile_read_failed`, `profile_create_failed` or `profile_collision`. Match the new reasons, or answer another reason from the port.
+- `roblox.character-profile-admission` `admitter(ports)`: a `readProfile` or `createProfile` port that answers `record_foreign`, `record_invalid`, `envelope_unsupported`, `layout_failed`, `layout_invalid` or `layout_required` now gets that reason back as the admission reason. Before, admission answered `profile_read_failed`, `profile_create_failed` or `profile_collision`. Match the new reasons, or answer another reason from the port.
 
 - `roblox.roster-lobby-assembly`: `Deleting.delete` and `Deleting.restore` are typed `Deletion.SubmitResult` and `Deletion.RestoreResult` instead of `unknown`. Nothing changes at run time, and code can now read the result fields directly.
 
-- A game that saves a character's profile through `roblox.profile-store` under the key admission reads must pass the store's layout to `binding` and `assemble`. Without `layout`, both behave as in 0.41.2.
+- A game that saves a character's profile through `roblox.profile-store` under the key admission reads must pass the store's layout to `binding` and `assemble`. Without `layout`, both read a stored value as 0.41.2 did, except that a stored profile envelope refuses with `layout_required`.
 
 #### Stored records
 
-- No record that 0.41.2 stored changes shape, and every such record still loads. The stricter readers are the ones named above: a creation receipt with an oversize `characterId`, a rate-limit bucket with NaN tokens and an infinite profession skill.
+- No record that 0.41.2 stored changes shape, and every such record still loads. The stricter readers are the ones named above: a rate-limit bucket with NaN tokens and an infinite profession skill.
 
-- Lockout, rotation, lobby and achievement records are new in this release, so 0.41.2 stored none. Their shapes freeze here. A lockout entry is `{ periodStart, resetsAt, runIds }`, and a rotation record is `{ period, resetsAt, accepted, completed, claimed }`. A lobby state carries `sequence` and a numeric check id. Each module's `copy` refuses any other shape with a reason.
+- Lockout, rotation, lobby and achievement records are new in this release, so 0.41.2 stored none. Their shapes freeze here. A lockout entry is `{ periodStart, resetsAt, runIds }`, and a rotation record is `{ period, resetsAt, accepted, completed, claimed }`. A lobby state carries `sequence`, a numeric check id and, after a `begin`, `beganAt`. Each module's `copy` refuses any other shape with a reason.
+
+- The profile envelope and the indexed-write intent, index row and deletion marker are new stored values too. Each carries its `kind` and a `version` of 1, and a reader refuses any other version instead of guessing.
 
 #### Examples, documents and tools
 
@@ -389,9 +423,13 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - Links to `docs/api.md#signature-appendix`, or to a generated declaration heading, now belong to `docs/api-signatures.md`.
 
+- A type that a family entry re-exports no longer has a heading of its own in the generated signatures. Link to the entry of the module that declares it.
+
 - About 317 numbered heading anchors in `docs/api.md`, such as `#invariants-6`, moved to another number. Update links to them.
 
 - The package now also ships `examples/`. Leave that folder out of a place, as `docs/adoption.md` shows.
+
+- Contributors: the snippet check requires one of `luau`, `sh`, `console`, `json` or `text` on every fence. A documented `lute run tools/gate.luau` command that passes `--name` must pass `--file` too, and both must match a specification file and a case title.
 
 ## 0.41.2
 

@@ -3,7 +3,6 @@
 local Codec = require("@play/src/kernel/codec")
 local ProfileStore = require("@play/src/roblox/profile-store")
 local Result = require("@play/src/kernel/result")
-local Sessions = require("@play/src/roblox/profile-sessions")
 local Store = require("@play/src/kernel/store")
 local Value = require("@play/src/kernel/value")
 
@@ -23,18 +22,6 @@ local store: Store.Port = {
 		return Result.ok(nextValue)
 	end,
 }
-local function owner(): Sessions.Owner
-	return {
-		own = function(_cleanup: () -> ()): () -> ()
-			return function() end
-		end,
-		createChild = owner,
-		dispose = function() end,
-		size = function(): number
-			return 0
-		end,
-	}
-end
 local function schedule(_seconds: number, _run: () -> ()): () -> ()
 	return function() end
 end
@@ -51,7 +38,6 @@ end
 
 local profiles = ProfileStore.create({
 	store = store,
-	owner = owner(),
 	sessionId = "server-a",
 	keyFor = function(subjectId: string): string
 		return "profile:" .. subjectId
@@ -91,7 +77,7 @@ local paid = profiles.commit("player-1", function(profile: Profile): (Profile?, 
 	profile.coins += 25
 	return profile, nil
 end)
-assert(loaded.created and paid.outcome == "committed")
+assert(loaded.created and paid.ok and paid.outcome == "committed")
 assert(profiles.holdsLock("player-1"))
 assert(profiles.drain()["player-1"].ok)
 

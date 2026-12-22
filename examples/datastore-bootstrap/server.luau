@@ -126,7 +126,7 @@ local function start(
 			profile.coins += amount
 			return profile, nil
 		end)
-		return result.outcome == "committed"
+		return result.ok
 	end
 
 	Players.PlayerAdded:Connect(arrive)
