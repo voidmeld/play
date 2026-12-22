@@ -3,7 +3,7 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
-## Unreleased
+## 0.42.0
 
 What an adopter of 0.41.2 needs first. The [migration notes](#migration-notes) give every case and what to do.
 
