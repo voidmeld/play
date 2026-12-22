@@ -3,6 +3,10 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.42.5
+
+- The examples and their tests use Facet 0.23.5. Nothing changes in the library.
+
 ## 0.42.4
 
 - The examples and their tests use Facet 0.23.4. Nothing changes in the library.
