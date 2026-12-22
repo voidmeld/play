@@ -32,8 +32,15 @@ local function rig()
 		bagItem = "",
 		professions = learned(),
 	}
-	local state: { at: number, saves: number, durable: boolean, observe: ((Host.Message<number>) -> ())? } =
-		{ at = 0, saves = 0, durable = false }
+	local state: {
+		at: number,
+		x: number,
+		health: number,
+		saves: number,
+		durable: boolean,
+		observe: ((Host.Message<number>) -> ())?,
+	} =
+		{ at = 0, x = 0, health = 10, saves = 0, durable = false }
 	local serial = 0
 	local messages: { Host.Message<number> } = {}
 	local function save(_context: number): boolean
@@ -138,7 +145,7 @@ local function rig()
 				return { kindId = "node", x = 0, z = 0 }
 			end,
 			sample = function(_player)
-				return { now = state.at, x = 0, z = 0, health = 10, alive = true, inCombat = false }
+				return { now = state.at, x = state.x, z = 0, health = state.health, alive = true, inCombat = false }
 			end,
 			stations = function(_player)
 				return { bench = true }
@@ -256,6 +263,51 @@ return function(suite: Verify.Harness)
 			expect(bites):toBe(1)
 		end)
 
+		it("reports why a fishing line was interrupted during a step", function()
+			local scene = rig()
+			local function interrupted(change: () -> ()): string?
+				scene.state.x, scene.state.health = 0, 10
+				scene.host.handle(1, "cast", nil, nil)
+				local cast = scene.messages[#scene.messages]
+				assert(cast.kind == "cast")
+				change()
+				scene.host.step()
+				local last = scene.messages[#scene.messages]
+				assert(last.kind == "result")
+				expect(last.action):toBe("fish")
+				expect(last.ok):toBe(false)
+				return last.reason
+			end
+			expect(interrupted(function()
+				scene.state.health = 9
+			end)):toBe("damaged")
+			expect(interrupted(function()
+				scene.state.x = 100
+			end)):toBe("moved")
+			expect(interrupted(function()
+				scene.state.x = math.nan
+			end)):toBe("invalid_sample")
+		end)
+
+		it("ends work whose sample stops being finite instead of leaving it running", function()
+			local scene = rig()
+			scene.host.handle(1, "craft", "recipe", nil)
+			scene.state.health = math.nan
+			scene.state.at = 0.5
+			scene.host.step()
+			local ended = scene.messages[#scene.messages]
+			assert(ended.kind == "result")
+			expect(ended.action):toBe("craft")
+			expect(ended.ok):toBe(false)
+			expect(ended.reason):toBe("invalid_sample")
+			scene.state.health = 10
+			scene.state.at = 5
+			scene.host.step()
+			expect(scene.messages[#scene.messages] == ended):toBe(true)
+			expect(scene.profile().inventory.bar):toBeNil()
+			expect(scene.profile().inventory.ore):toBe(4)
+		end)
+
 		it("reports trainer, inventory, skinning and cancellation outcomes", function()
 			local scene = rig()
 			local function refused(action: string, arg: string?, reason: string)
@@ -310,5 +362,9 @@ return function(suite: Verify.Harness)
 			host.forget(1)
 			expect(#scene.messages > 0):toBe(true)
 		end)
+	end)
+
+	it("returns a frozen profession service", function()
+		expect(table.isfrozen(rig().host)):toBe(true)
 	end)
 end

@@ -85,6 +85,34 @@ return function(suite: Verify.Harness)
 			expect(table.isfrozen(kernel)):toBe(true)
 		end)
 
+		it("copies the realm list and leaves the configured table untouched", function()
+			local realms = { team = true, rival = false }
+			local configured = Gathering.create({
+				realms = realms,
+				minYieldMultiplier = 0.5,
+				maxYieldMultiplier = 4,
+				resolveYield = function(row: Gathering.Node, _realm: unknown, _multiplier: unknown): number?
+					return row.baseYield
+				end,
+			})
+			expect(table.isfrozen(realms)):toBe(false)
+			expect(configured.REALMS == realms):toBe(false)
+			expect(configured.REALMS):toEqual({ team = true, rival = false })
+			expect(table.isfrozen(configured.REALMS)):toBe(true)
+			realms.team, realms.rival = false, true
+			expect(configured.REALMS):toEqual({ team = true, rival = false })
+			local function claim(realm: string): Gathering.Result?
+				return configured.step(gathering(), node(), {
+					kind = "complete",
+					eventId = "claim-a",
+					gatheringRealmId = realm,
+					populationMultiplier = 1,
+				}, 3)
+			end
+			expect(claim("team") ~= nil):toBe(true)
+			expect(claim("rival")):toBeNil()
+		end)
+
 		it("projects a valid node to a frozen copy", function()
 			local source = node()
 			local projected = assert(kernel.projectNode(source))
@@ -342,6 +370,38 @@ return function(suite: Verify.Harness)
 			expect(active):toEqual(gathering())
 			expect(strict.computeYield(node(), nil, nil)):toBeNil()
 		end)
+
+		it(
+			"awards nothing when the yield policy answers an amount that is not a whole number of at least one",
+			function()
+				for _, amount in { 0, -2, 2.5, math.nan, math.huge, -math.huge } do
+					local loose = Gathering.create({
+						realms = {},
+						minYieldMultiplier = 1,
+						maxYieldMultiplier = 1,
+						resolveYield = function(_row: Gathering.Node, _realm: unknown, _multiplier: unknown): number?
+							return amount
+						end,
+					})
+					local active = gathering()
+					expect(loose.step(active, node(), complete("claim-a"), 3)):toBeNil()
+					expect(active):toEqual(gathering())
+					expect(loose.computeYield(node(), nil, nil)):toBeNil()
+				end
+				local single = Gathering.create({
+					realms = {},
+					minYieldMultiplier = 1,
+					maxYieldMultiplier = 1,
+					resolveYield = function(_row: Gathering.Node, _realm: unknown, _multiplier: unknown): number?
+						return 1
+					end,
+				})
+				local awarded = assert(single.step(gathering(), node(), complete("claim-a"), 3))
+				expect(awarded.yieldAmount):toBe(1)
+				expect(single.computeYield(node(), nil, nil)):toBe(1)
+				expect(single.step(awarded.state, node(), start, 10) ~= nil):toBe(true)
+			end
+		)
 
 		it("leaves the state, node and command unchanged and repeats the same step", function()
 			local before = table.freeze(gathering())

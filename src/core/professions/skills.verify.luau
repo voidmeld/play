@@ -107,15 +107,44 @@ return function(suite: Verify.Harness)
 			expect(core.profession(nil)):toBeNil()
 		end)
 
-		it("freezes the catalogue and chance tables it was configured with", function()
+		it("copies the catalogue and chance tables and leaves the configured tables untouched", function()
 			local supplied = config()
-			expect(table.isfrozen(supplied.catalogue)):toBe(false)
 			local configured = Skills.create(supplied)
-			expect(configured.catalogue == supplied.catalogue):toBe(true)
-			expect(table.isfrozen(supplied.catalogue)):toBe(true)
-			expect(table.isfrozen(supplied.catalogue[1])):toBe(true)
-			expect(table.isfrozen(supplied.skillUpChance)):toBe(true)
 			expect(table.isfrozen(supplied)):toBe(false)
+			expect(table.isfrozen(supplied.catalogue)):toBe(false)
+			expect(table.isfrozen(supplied.skillUpChance)):toBe(false)
+			for _, row in supplied.catalogue do
+				expect(table.isfrozen(row)):toBe(false)
+			end
+			expect(configured.catalogue == supplied.catalogue):toBe(false)
+			expect(configured.SKILL_UP_CHANCE == supplied.skillUpChance):toBe(false)
+			expect(configured.catalogue):toEqual(supplied.catalogue)
+			expect(configured.SKILL_UP_CHANCE):toEqual(supplied.skillUpChance)
+			expect(table.isfrozen(configured.SKILL_UP_CHANCE)):toBe(true)
+			for index, row in configured.catalogue do
+				expect(row == supplied.catalogue[index]):toBe(false)
+				expect(table.isfrozen(row)):toBe(true)
+				expect(configured.byId[row.id] == row):toBe(true)
+			end
+		end)
+
+		it("keeps its rules when the configured tables change afterwards", function()
+			local supplied = config()
+			local configured = Skills.create(supplied)
+			supplied.catalogue[1].name = "Changed"
+			supplied.catalogue[4].primary = true
+			supplied.skillUpChance.orange = 0
+			table.remove(supplied.catalogue, 1)
+			expect(#configured.catalogue):toBe(4)
+			expect(assert(configured.profession("smith")).name):toBe("Smith")
+			expect(configured.byId.cook.primary):toBe(false)
+			expect(configured.skillUpChance("orange")):toBe(1)
+			expect(configured.SKILL_UP_CHANCE.orange):toBe(1)
+			expect(configured.normalize({ skills = { smith = 1, tailor = 1, cook = 1 } }).skills):toEqual({
+				smith = 1,
+				tailor = 1,
+				cook = 1,
+			})
 		end)
 
 		it("starts from a fresh empty state", function()
@@ -136,6 +165,14 @@ return function(suite: Verify.Harness)
 			expect(skills({ absent = 3, cook = 2 })):toEqual({ cook = 2 })
 			expect(skills("skills")):toEqual({})
 			expect(skills(nil)):toEqual({})
+		end)
+
+		it("drops an infinite skill even when the cap is unbounded", function()
+			local supplied = config()
+			supplied.skillCap = math.huge
+			local open = Skills.create(supplied)
+			local normalized = open.normalize({ skills = { smith = math.huge, tailor = -math.huge, cook = 5000 } })
+			expect(normalized.skills):toEqual({ cook = 5000 })
 		end)
 
 		it("keeps only the first primaries in catalogue order up to the slot limit", function()
@@ -367,7 +404,7 @@ return function(suite: Verify.Harness)
 			expect(core.trainerRoster(smith, "absent")):toEqual({})
 		end)
 
-		it("compares states by skills and recipes only", function()
+		it("compares states by skills, recipes and quest inputs", function()
 			local left = state({ smith = 3, cook = 1 }, { basic = true })
 			expect(core.sameState(left, state({ smith = 3, cook = 1 }, { basic = true }))):toBe(true)
 			expect(core.sameState(left, state({ smith = 4, cook = 1 }, { basic = true }))):toBe(false)
@@ -376,26 +413,77 @@ return function(suite: Verify.Harness)
 			expect(core.sameState(left, state({ smith = 3, cook = 1 }, {}))):toBe(false)
 			expect(core.sameState(left, state({ smith = 3, cook = 1 }, { basic = true, scroll = true }))):toBe(false)
 			expect(core.sameState(left, state({ smith = 3, cook = 1 }, { basic = true, scroll = false }))):toBe(false)
+			expect(core.sameState(state({ smith = 3, cook = 1 }, { basic = true, scroll = true }), left)):toBe(false)
+			expect(core.sameState(left, state({ smith = 3, cook = 1 }, { basic = false }))):toBe(false)
 			expect(core.sameState(core.default(), core.default())):toBe(true)
-			local tagged: Skills.State =
-				{ skills = { smith = 3, cook = 1 }, recipes = { basic = true }, questInputs = { a = true } }
-			expect(core.sameState(left, tagged)):toBe(true)
 		end)
 
-		it("freezes a deep copy of skills and recipes and leaves the source mutable", function()
+		it("reports a difference in quest inputs and tells an absent table from an empty one", function()
+			local function tagged(questInputs: { [string]: boolean }?): Skills.State
+				return { skills = { smith = 3 }, recipes = { basic = true }, questInputs = questInputs }
+			end
+			expect(core.sameState(tagged({ a = true }), tagged({ a = true }))):toBe(true)
+			expect(core.sameState(tagged({ a = true, b = false }), tagged({ b = false, a = true }))):toBe(true)
+			expect(core.sameState(tagged(nil), tagged(nil))):toBe(true)
+			expect(core.sameState(tagged({}), tagged({}))):toBe(true)
+			expect(core.sameState(tagged(nil), tagged({ a = true }))):toBe(false)
+			expect(core.sameState(tagged({ a = true }), tagged(nil))):toBe(false)
+			expect(core.sameState(tagged(nil), tagged({}))):toBe(false)
+			expect(core.sameState(tagged({}), tagged(nil))):toBe(false)
+			expect(core.sameState(tagged({ a = true }), tagged({ a = false }))):toBe(false)
+			expect(core.sameState(tagged({ a = true }), tagged({ b = true }))):toBe(false)
+			expect(core.sameState(tagged({ a = true }), tagged({ a = true, b = true }))):toBe(false)
+			expect(core.sameState(tagged({ a = true, b = true }), tagged({ a = true }))):toBe(false)
+			expect(core.sameState(tagged({ a = true }), tagged({}))):toBe(false)
+			local different = tagged({ a = true })
+			different.skills.smith = 4
+			expect(core.sameState(tagged({ a = true }), different)):toBe(false)
+		end)
+
+		it("finds a state the same as its own copy whatever flags it holds", function()
+			local odd: Skills.State = {
+				skills = { smith = 3, absent = 7 },
+				recipes = { basic = true, scroll = false },
+				questInputs = { a = false },
+			}
+			expect(core.sameState(odd, odd)):toBe(true)
+			expect(core.sameState(odd, core.copy(odd))):toBe(true)
+			expect(core.sameState(core.copy(odd), odd)):toBe(true)
+			expect(core.sameState(odd, core.freezeState(odd))):toBe(true)
+		end)
+
+		it("freezes a deep copy of skills, recipes and quest inputs and leaves the source mutable", function()
 			local source: Skills.State =
 				{ skills = { smith = 3 }, recipes = { basic = true }, questInputs = { a = true } }
 			local frozen = core.freezeState(source)
-			expect(frozen):toEqual({ skills = { smith = 3 }, recipes = { basic = true } })
-			expect(frozen.questInputs):toBeNil()
+			expect(frozen):toEqual({ skills = { smith = 3 }, recipes = { basic = true }, questInputs = { a = true } })
 			expect(table.isfrozen(frozen)):toBe(true)
 			expect(table.isfrozen(frozen.skills)):toBe(true)
 			expect(table.isfrozen(frozen.recipes)):toBe(true)
+			expect(table.isfrozen(assert(frozen.questInputs))):toBe(true)
+			expect(frozen.questInputs == source.questInputs):toBe(false)
+			expect(core.sameState(frozen, source)):toBe(true)
 			expect(table.isfrozen(source)):toBe(false)
 			expect(table.isfrozen(source.skills)):toBe(false)
+			expect(table.isfrozen(source.recipes)):toBe(false)
+			expect(table.isfrozen(assert(source.questInputs))):toBe(false)
 			source.skills.smith = 4
+			assert(source.questInputs).b = true
 			expect(frozen.skills.smith):toBe(3)
+			expect(frozen.questInputs):toEqual({ a = true })
+			expect(core.sameState(frozen, source)):toBe(false)
 			expect(core.sameState(core.freezeState(frozen), frozen)):toBe(true)
 		end)
+
+		it("freezes a state without quest inputs without inventing them", function()
+			local frozen = core.freezeState(state({ smith = 3 }, { basic = true }))
+			expect(frozen):toEqual({ skills = { smith = 3 }, recipes = { basic = true } })
+			expect(frozen.questInputs):toBeNil()
+			expect(table.isfrozen(frozen)):toBe(true)
+		end)
+	end)
+
+	it("returns a frozen profession skill rule set", function()
+		expect(table.isfrozen(core)):toBe(true)
 	end)
 end

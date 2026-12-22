@@ -45,3 +45,20 @@ assert(earned.workOrder.capabilityRank == 1 and earned.workOrder.state.claimed)
 local actionTokens = Professions.tokens.create({ names = { "craft", "deliver" }, maxLength = 12 })
 assert(actionTokens.matches({ craft = "craft:1", deliver = "deliver:1" }, "craft", "craft:1"))
 assert(not actionTokens.matches({ craft = "", deliver = "" }, "craft", ""))
+
+local session = Professions.session.create({
+	moveTolerance = 3,
+	blocked = function(_kind: Professions.SessionKind, _sample: Professions.SessionSample): string?
+		return nil
+	end,
+})
+local function sampleAt(now: number, x: number): Professions.SessionSample
+	return { now = now, x = x, z = 0, health = 50, alive = true, inCombat = false }
+end
+local started = assert(session.begin("gather", "copper_ore", 2, sampleAt(10, 0)))
+local kept, verdict, interruption = session.advance(started, sampleAt(11, 40))
+assert(verdict == "interrupt" and interruption == "moved" and kept.verdict == "interrupt")
+assert(session.check(kept, sampleAt(12, 0)) == "interrupt")
+assert(session.check(started, sampleAt(12, 0)) == "complete")
+assert(select(2, session.check(started, sampleAt(math.nan, 0))) == "invalid_sample")
+assert(select(2, session.begin("gather", "copper_ore", math.huge, sampleAt(10, 0))) == "invalid_sample")
