@@ -41,7 +41,7 @@ the demo and persistence scenarios are in the Gate manifest.
 - During edits, use `lute run tools/gate.luau --file src/core/threat/table.verify.luau` or `--tier fast`.
 - Use Verify cases. After changing the specification list, run `lute run tools/check-test-manifest.luau --write`.
 - After changing declarations, run `lute run tools/generate-api.luau --write`. Review the hand-written contract too.
-- Put each example at `examples/<name>/run.luau`; the `examples` producer runs every one. List it in the [example index](docs/spine.md).
+- Put each example at `examples/<name>/run.luau`; the `examples` producer runs every one. List it in the [example index](examples/README.md).
 - Commit the candidate. Run `lute run tools/gate.luau` on the clean HEAD, including the fresh-clone check.
 - Do not change verified bytes before integration. Reuse evidence while its inputs remain unchanged.
 - Read [validation](docs/validation.md) only for setup, selectors or failure diagnosis.
