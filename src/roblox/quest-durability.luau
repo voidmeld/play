@@ -199,21 +199,22 @@ local function configure<Z>(config: Config<Z>): API
 			end
 		end
 
-		local function adoptOwnedLease(characterId: string, entry: Entry<Z>): boolean
+		local function adoptOwnedLease(characterId: string, entry: Entry<Z>): (boolean, boolean)
 			local captured: unknown = nil
 			local read = pcall(deps.store.update, deps.leaseKeyFor(characterId), function(current): unknown
 				captured = current
 				return nil
 			end)
-			if not read then
-				return false
-			end
-			local current = LeaseRecord.copy(captured)
+			local current = if read then LeaseRecord.copy(captured) else nil
+			local owned = current ~= nil
+				and current.characterId == entry.lease.characterId
+				and current.sessionId == entry.sessionId
+				and current.acquisitionId == entry.acquisitionId
 			if current == nil or not newerOwnedLease(current, entry) or current.expiresAt <= deps.clock() then
-				return false
+				return false, owned
 			end
 			holdLease(entry, current)
-			return true
+			return true, owned
 		end
 
 		local function reacquire(characterId: string, entry: Entry<Z>): boolean
@@ -561,17 +562,19 @@ local function configure<Z>(config: Config<Z>): API
 				return { ok = true }
 			end
 			local leaseLoss = FENCE_LOSS_REASONS[saved.reason or ""] or saved.reason == "readback_mismatch"
-			if
-				not adoptedLease
-				and entry.phase == "active"
-				and leaseLoss
-				and (
-					(entry.reacquireFailures == 0 and adoptOwnedLease(characterId, entry))
+			if not adoptedLease and entry.phase == "active" and leaseLoss then
+				local adopted, owned = false, false
+				if entry.reacquireFailures == 0 then
+					adopted, owned = adoptOwnedLease(characterId, entry)
+				end
+				if
+					adopted
+					or (owned and saved.reason == "lease_stale")
 					or (entry.lease.expiresAt <= deps.clock() and reacquire(characterId, entry))
-				)
-			then
-				retryFlush(characterId, entry, quests)
-				return { ok = false, reason = saved.reason }
+				then
+					retryFlush(characterId, entry, quests)
+					return { ok = false, reason = saved.reason }
+				end
 			end
 			if currentPhase(entry) == "fenced" then
 				return { ok = false, reason = entry.reason or saved.reason }
