@@ -4,12 +4,22 @@ local Bdd = require("@verify/src/bdd")
 local Formations = require("./social-formation")
 local Groups = require("../core/social/group")
 local Homes = require("../core/social/guildhome")
+local Records = require("./social-records")
 local Social = require("../../tools/fixtures/social")
 local SocialHost = require("./social-host")
 local Transfer = require("./profile-transfer")
 local Verify = require("@verify/src/core")
 
 type Options = { withoutRecords: boolean?, withoutFee: boolean?, withoutCatalog: boolean?, withoutRelations: boolean? }
+type Faults = {
+	before: ((string, number) -> string?)?,
+	lost: ((string, number) -> boolean)?,
+	unreadable: { [string]: boolean },
+	onHold: (() -> ())?,
+}
+
+local CHARTER = "fellowship/formation:event-1"
+local FOUNDED = "fellowship/fellowship:event-1"
 
 local group = Groups.group({
 	recoveryTtlSec = 100,
@@ -41,10 +51,38 @@ end
 
 local function rig(options: Options?)
 	local settings: Options = options or {}
-	local records, _values, counters = Social.rig(nil, { requiredFounders = 2, fee = 7 })
+	local values: { [string]: unknown } = {}
+	local updates: { [string]: number } = {}
+	local faults: Faults = { unreadable = {} }
+	local store: Records.Store = {
+		read = function(key: string): Records.Outcome
+			if faults.unreadable[key] then
+				return { ok = false, value = nil, reason = "store_unavailable" }
+			end
+			return { ok = true, value = values[key], reason = nil }
+		end,
+		update = function(key: string, transform: (unknown) -> unknown): Records.Outcome
+			local count = (updates[key] or 0) + 1
+			updates[key] = count
+			local refused = if faults.before ~= nil then faults.before(key, count) else nil
+			if refused ~= nil then
+				return { ok = false, value = nil, reason = refused }
+			end
+			local nextValue = transform(values[key])
+			if nextValue == nil then
+				return { ok = false, value = nil, reason = "callback_cancelled" }
+			end
+			values[key] = nextValue
+			if faults.lost ~= nil and faults.lost(key, count) then
+				return { ok = false, value = nil, reason = "store_unavailable" }
+			end
+			return { ok = true, value = nextValue, reason = nil }
+		end,
+	}
+	local records, _values, counters = Social.rig(nil, { requiredFounders = 2, fee = 7, store = store })
 	local host = SocialHost.fellowships(records)
 	local sequence = 0
-	local balances: { [number]: number } = { [1] = 50, [4] = 50, [5] = 3 }
+	local balances: { [number]: number } = { [1] = 50, [2] = 50, [4] = 50, [5] = 3 }
 	local held: { [string]: boolean } = {}
 	local committed: { [string]: boolean } = {}
 	local refunded: { [string]: boolean } = {}
@@ -58,6 +96,9 @@ local function rig(options: Options?)
 	local fee: Formations.FeePort = {
 		hold = function(userId: number, key: string): Transfer.Result
 			table.insert(ledger, `hold {userId} {key}`)
+			if faults.onHold ~= nil then
+				faults.onHold()
+			end
 			if (balances[userId] or 0) < 7 then
 				return { ok = false, outcome = "rejected", reason = "coin_insufficient" }
 			end
@@ -86,50 +127,51 @@ local function rig(options: Options?)
 			return { ok = true, outcome = "committed" }
 		end,
 	}
-	local formations = configure(2, 7).create(
-		{
-			fellowshipRecords = if settings.withoutRecords then nil else records,
-			realmFor = function(userId: number): string?
-				return realms[userId]
-			end,
-			clock = function(): number
-				return counters.clock
-			end,
-			guildHomeCatalog = if settings.withoutCatalog
-				then nil
-				else function(): unknown
-					return catalog
-				end,
-			relationsFor = if settings.withoutRelations
-				then nil
-				else function(userId: number, _others: { number }, at: number): Groups.Relations?
-					return {
-						readAtSec = at,
-						memberUserId = userId,
-						moderationEligible = true,
-						blockedUserIds = blocked[userId] or {},
-						moderationDeniedUserIds = {},
-						optedOutUserIds = {},
-					}
-				end,
-			guildFee = if settings.withoutFee then nil else fee,
-		},
-		host,
-		function(userId: number): string?
-			return names[userId]
+	local deps: Formations.Dependencies = {
+		fellowshipRecords = if settings.withoutRecords then nil else records,
+		realmFor = function(userId: number): string?
+			return realms[userId]
 		end,
-		function(): string
+		clock = function(): number
+			return counters.clock
+		end,
+		guildHomeCatalog = if settings.withoutCatalog
+			then nil
+			else function(): unknown
+				return catalog
+			end,
+		relationsFor = if settings.withoutRelations
+			then nil
+			else function(userId: number, _others: { number }, at: number): Groups.Relations?
+				return {
+					readAtSec = at,
+					memberUserId = userId,
+					moderationEligible = true,
+					blockedUserIds = blocked[userId] or {},
+					moderationDeniedUserIds = {},
+					optedOutUserIds = {},
+				}
+			end,
+		guildFee = if settings.withoutFee then nil else fee,
+	}
+	local function serve(servedBy: SocialHost.Host): Formations.Service
+		return configure(2, 7).create(deps, servedBy, function(userId: number): string?
+			return names[userId]
+		end, function(): string
 			sequence += 1
 			return `event-{sequence}`
-		end,
-		function(fellowshipId: string)
+		end, function(fellowshipId: string)
 			table.insert(notified, fellowshipId)
-		end
-	)
+		end)
+	end
 	return {
-		formations = formations,
+		formations = serve(host),
+		elsewhere = function(): Formations.Service
+			return serve(SocialHost.fellowships(records))
+		end,
 		records = records,
 		host = host,
+		faults = faults,
 		counters = counters,
 		balances = balances,
 		blocked = blocked,
@@ -142,6 +184,12 @@ end
 
 local function refusal(reason: string)
 	return { ok = false, state = nil, replayed = false, reason = reason }
+end
+
+local function charter(records: Records.Service, formationId: string)
+	local read = records.readFormation(formationId)
+	assert(read.ok)
+	return read.state
 end
 
 return function(suite: Verify.Harness)
@@ -174,6 +222,27 @@ return function(suite: Verify.Harness)
 				expect(scene.formations.projection(1)):toBe(false)
 				expect(scene.ledger):toEqual({})
 			end
+		end)
+		it("answers social_busy to every serialized operation that re-enters for the same actor", function()
+			local scene = rig()
+			local busy: { Formations.FormationResponse } = {}
+			scene.faults.onHold = function()
+				scene.faults.onHold = nil
+				table.insert(busy, scene.formations.start(1, "group_b"))
+				table.insert(busy, scene.formations.invite(1, 2))
+				table.insert(busy, scene.formations.answer(1, "withdraw"))
+				table.insert(busy, scene.formations.complete(1))
+				expect(scene.formations.invite(4, 2)):toEqual(refusal("formation_unknown"))
+			end
+			expect(scene.formations.start(1, "group_a").ok):toBe(true)
+			expect(busy):toEqual({
+				refusal("social_busy"),
+				refusal("social_busy"),
+				refusal("social_busy"),
+				refusal("social_busy"),
+			})
+			expect(scene.ledger):toEqual({ "hold 1 event-1" })
+			expect(scene.formations.invite(1, 2).ok):toBe(true)
 		end)
 	end)
 	describe("formation host start", function()
@@ -255,6 +324,56 @@ return function(suite: Verify.Harness)
 			expect(scene.balances[1]):toBe(50)
 			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
 		end)
+		it("cancels the charter and refunds at once when the fee mark is refused", function()
+			local scene = rig()
+			scene.faults.before = function(key: string, count: number): string?
+				return if key == CHARTER and count == 2 then "store_unavailable" else nil
+			end
+			expect(scene.formations.start(1, "group_a")):toEqual(refusal("store_unavailable"))
+			expect(scene.ledger):toEqual({ "hold 1 event-1", "refund 1 event-1" })
+			expect(scene.balances[1]):toBe(50)
+			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
+			expect(charter(scene.records, "event-1").phase):toBe("cancelled")
+			expect(charter(scene.records, "event-1").feeState):toBe("none")
+			expect(scene.formations.projection(1)):toEqual({ active = false, incoming = false, feeCopper = 7 })
+			local retried = scene.formations.start(1, "group_b")
+			assert(retried.ok and retried.state ~= nil)
+			expect(retried.state.feeState):toBe("held")
+			expect(scene.balances[1]):toBe(43)
+		end)
+		it("opens the charter when the fee mark landed and only its answer was lost", function()
+			local scene = rig()
+			scene.faults.lost = function(key: string, count: number): boolean
+				return key == CHARTER and count == 2
+			end
+			local started = scene.formations.start(1, "group_a")
+			assert(started.ok and started.state ~= nil)
+			expect(started.state.phase):toBe("forming")
+			expect(started.state.feeState):toBe("held")
+			expect(scene.ledger):toEqual({ "hold 1 event-1" })
+			expect(scene.balances[1]):toBe(43)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			expect(scene.formations.answer(1, "withdraw").ok):toBe(true)
+			expect(scene.balances[1]):toBe(50)
+		end)
+		it("keeps the refusal and the hold when the fee mark fails and the charter cannot be read", function()
+			local scene = rig()
+			scene.faults.before = function(key: string, count: number): string?
+				if key == CHARTER and count == 2 then
+					scene.faults.unreadable[CHARTER] = true
+					return "store_unavailable"
+				end
+				return nil
+			end
+			expect(scene.formations.start(1, "group_a")):toEqual(refusal("store_unavailable"))
+			expect(scene.ledger):toEqual({ "hold 1 event-1" })
+			scene.faults.unreadable[CHARTER] = nil
+			scene.faults.before = nil
+			expect(scene.formations.start(1, "group_b")):toEqual(refusal("formation_active"))
+			expect(scene.formations.answer(1, "withdraw").ok):toBe(true)
+			expect(scene.balances[1]):toBe(50)
+		end)
 	end)
 	describe("formation host invitations", function()
 		it("records an invitation and shows it to the invited user", function()
@@ -281,12 +400,20 @@ return function(suite: Verify.Harness)
 			assert(scene.formations.start(1, "group_a").ok)
 			expect(scene.formations.invite(2, 4)):toEqual(refusal("formation_unknown"))
 		end)
-		it("refuses targets in another realm, unplaced or unnamed", function()
+		it("refuses targets in another realm or unplaced as a realm mismatch", function()
 			local scene = rig()
 			assert(scene.formations.start(1, "group_a").ok)
-			for _, target in { 3, 6, 7, 8 } do
+			for _, target in { 3, 6, 8 } do
 				expect(scene.formations.invite(1, target)):toEqual(refusal("realm_mismatch"))
 			end
+		end)
+		it("refuses a target in the realm whose display name is unavailable by that reason", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			expect(scene.formations.invite(1, 7)):toEqual(refusal("name_unavailable"))
+			expect(scene.formations.projection(7)):toEqual({ active = false, incoming = false, feeCopper = 7 })
+			scene.names[7] = "Seven"
+			expect(scene.formations.invite(1, 7).ok):toBe(true)
 		end)
 		it("refuses a target the relations forbid and admits them once the block lifts", function()
 			local scene = rig()
@@ -320,6 +447,34 @@ return function(suite: Verify.Harness)
 			assert(scene.formations.start(4, "group_b").ok)
 			expect(scene.formations.invite(4, 2)):toEqual(refusal("already_member"))
 			expect(scene.formations.start(2, "group_c")):toEqual(refusal("creation_denied"))
+		end)
+		it("invites until the second before expiry", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			scene.counters.clock = 699
+			expect(scene.formations.invite(1, 2).ok):toBe(true)
+			expect(scene.formations.projection(2)):toEqual({
+				active = false,
+				incoming = { formationId = "event-1", nameId = "group_a", proposerName = "One" },
+				feeCopper = 7,
+			})
+			expect(scene.balances[1]):toBe(43)
+		end)
+		it("refuses an invitation at expiry, records no invitation and refunds the fee at once", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			scene.counters.clock = 700
+			expect(scene.formations.invite(1, 2)):toEqual(refusal("formation_expired"))
+			expect(scene.ledger):toEqual({ "hold 1 event-1", "refund 1 event-1" })
+			expect(scene.balances[1]):toBe(50)
+			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
+			expect(charter(scene.records, "event-1").feeState):toBe("refunded")
+			expect(scene.formations.projection(1)):toEqual({ active = false, incoming = false, feeCopper = 7 })
+			expect(scene.formations.projection(2)):toEqual({ active = false, incoming = false, feeCopper = 7 })
+			expect(scene.formations.answer(2, "consent")):toEqual(refusal("invite_unknown"))
+			expect(scene.formations.settle(1)):toEqual({ ok = true, state = nil, replayed = false, reason = nil })
+			expect(scene.ledger):toEqual({ "hold 1 event-1", "refund 1 event-1" })
+			expect(scene.formations.start(1, "group_b").ok):toBe(true)
 		end)
 	end)
 	describe("formation host answers", function()
@@ -355,14 +510,27 @@ return function(suite: Verify.Harness)
 			expect(scene.formations.answer(2, "consent")):toEqual(refusal("invite_unknown"))
 			expect(scene.ledger):toEqual({ "hold 1 event-1" })
 		end)
-		it("refuses consent from a user who lost their name and keeps the invitation", function()
+		it("refuses consent without a display name as name_unavailable and keeps the invitation", function()
 			local scene = rig()
 			assert(scene.formations.start(1, "group_a").ok)
 			assert(scene.formations.invite(1, 2).ok)
 			scene.names[2] = nil
-			expect(scene.formations.answer(2, "consent")):toEqual(refusal("already_member"))
+			expect(scene.formations.answer(2, "consent")):toEqual(refusal("name_unavailable"))
 			scene.names[2] = "Two"
 			expect(scene.formations.answer(2, "consent").ok):toBe(true)
+		end)
+		it("refuses consent from a user who joined a fellowship after the invitation as already_member", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.start(2, "group_b").ok)
+			assert(scene.formations.invite(2, 4).ok)
+			assert(scene.formations.answer(4, "consent").ok)
+			assert(scene.formations.complete(2).ok)
+			expect(scene.formations.answer(2, "consent")):toEqual(refusal("already_member"))
+			scene.names[2] = nil
+			expect(scene.formations.answer(2, "consent")):toEqual(refusal("name_unavailable"))
+			expect(scene.balances[1]):toBe(43)
 		end)
 		it("refuses consent from a user who moved realm", function()
 			local scene = rig()
@@ -373,6 +541,33 @@ return function(suite: Verify.Harness)
 			scene.realms[2] = "realm_a"
 			expect(scene.formations.answer(2, "consent").ok):toBe(true)
 		end)
+		it("refuses consent at expiry, makes no founder and refunds the proposer at once", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			scene.counters.clock = 700
+			expect(scene.formations.answer(2, "consent")):toEqual(refusal("formation_expired"))
+			expect(scene.ledger):toEqual({ "hold 1 event-1", "refund 1 event-1" })
+			expect(scene.balances[1]):toBe(50)
+			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
+			expect(scene.formations.projection(2)):toEqual({ active = false, incoming = false, feeCopper = 7 })
+			expect(scene.formations.answer(2, "withdraw")):toEqual(refusal("invite_unknown"))
+			expect(scene.formations.answer(2, "consent")):toEqual(refusal("invite_unknown"))
+		end)
+		it("answers a decline or a withdrawal at expiry with the cancelled, refunded charter", function()
+			for _, answer in { { userId = 2, kind = "decline" }, { userId = 1, kind = "withdraw" } } do
+				local scene = rig()
+				assert(scene.formations.start(1, "group_a").ok)
+				assert(scene.formations.invite(1, 2).ok)
+				scene.counters.clock = 700
+				local ended = scene.formations.answer(answer.userId, answer.kind)
+				assert(ended.ok and ended.state ~= nil)
+				expect(ended.state.phase):toBe("cancelled")
+				expect(ended.state.feeState):toBe("refunded")
+				expect(scene.balances[1]):toBe(50)
+				expect(scene.records.readProposerFormation(1).formationId):toBeNil()
+			end
+		end)
 		it("cancels the charter on a decline, refunds the fee once and frees the proposer", function()
 			local scene = rig()
 			assert(scene.formations.start(1, "group_a").ok)
@@ -380,6 +575,8 @@ return function(suite: Verify.Harness)
 			local declined = scene.formations.answer(2, "decline")
 			assert(declined.ok and declined.state ~= nil)
 			expect(declined.state.phase):toBe("cancelled")
+			expect(declined.state.feeState):toBe("refunded")
+			expect(declined.state.formationId):toBe("event-1")
 			expect(scene.ledger):toEqual({ "hold 1 event-1", "refund 1 event-1" })
 			expect(scene.balances[1]):toBe(50)
 			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
@@ -398,10 +595,26 @@ return function(suite: Verify.Harness)
 				local withdrawn = scene.formations.answer(leaver, "withdraw")
 				assert(withdrawn.ok and withdrawn.state ~= nil)
 				expect(withdrawn.state.phase):toBe("cancelled")
+				expect(withdrawn.state.feeState):toBe("refunded")
 				expect(scene.balances[1]):toBe(50)
 				expect(scene.records.readProposerFormation(1).formationId):toBeNil()
 				expect(scene.formations.complete(1)):toEqual(refusal("formation_unknown"))
 			end
+		end)
+		it("keeps the invitation and the hold when a decline cannot be recorded", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			scene.faults.before = function(key: string, _count: number): string?
+				return if key == CHARTER then "store_unavailable" else nil
+			end
+			expect(scene.formations.answer(2, "decline")):toEqual(refusal("store_unavailable"))
+			expect(scene.formations.projection(2)):toEqual({
+				active = false,
+				incoming = { formationId = "event-1", nameId = "group_a", proposerName = "One" },
+				feeCopper = 7,
+			})
+			expect(scene.balances[1]):toBe(43)
 		end)
 		it("refuses a withdrawal from a user who was only invited and an unknown answer kind", function()
 			local scene = rig()
@@ -411,6 +624,90 @@ return function(suite: Verify.Harness)
 			expect(scene.formations.answer(2, "applaud").reason):toBe("invalid_event")
 			expect(scene.balances[1]):toBe(43)
 			expect(scene.formations.answer(2, "consent").ok):toBe(true)
+		end)
+		it("lets the proposer withdraw on a host that never saw the charter start", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			local elsewhere = scene.elsewhere()
+			expect(elsewhere.answer(2, "withdraw")):toEqual(refusal("invite_unknown"))
+			local withdrawn = elsewhere.answer(1, "withdraw")
+			assert(withdrawn.ok and withdrawn.state ~= nil)
+			expect(withdrawn.state.phase):toBe("cancelled")
+			expect(scene.ledger):toEqual({ "hold 1 event-1", "refund 1 event-1" })
+			expect(scene.balances[1]):toBe(50)
+			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
+		end)
+		it("keeps a founder's own charter when they decline another charter's invitation", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			assert(scene.formations.start(4, "group_b").ok)
+			assert(scene.formations.invite(4, 2).ok)
+			local declined = scene.formations.answer(2, "decline")
+			assert(declined.ok and declined.state ~= nil)
+			expect(declined.state.formationId):toBe("event-5")
+			expect(scene.balances[4]):toBe(50)
+			expect(scene.formations.projection(2)):toEqual({
+				active = true,
+				phase = "forming",
+				formationId = "event-1",
+				nameId = "group_a",
+				founders = { { userId = 1, displayName = "One" }, { userId = 2, displayName = "Two" } },
+				invitedCount = 0,
+				needed = 0,
+				expiresAtSec = 700,
+				feeCopper = 7,
+				feeState = "held",
+				isProposer = false,
+				canComplete = false,
+				incoming = false,
+			})
+			expect(scene.formations.answer(2, "withdraw").ok):toBe(true)
+			expect(scene.balances[1]):toBe(50)
+		end)
+		it("keeps another charter's invitation when the invited founder withdraws from their own", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			assert(scene.formations.start(4, "group_b").ok)
+			assert(scene.formations.invite(4, 2).ok)
+			local withdrawn = scene.formations.answer(2, "withdraw")
+			assert(withdrawn.ok and withdrawn.state ~= nil)
+			expect(withdrawn.state.formationId):toBe("event-1")
+			expect(scene.balances[1]):toBe(50)
+			expect(scene.formations.projection(2)):toEqual({
+				active = false,
+				incoming = { formationId = "event-5", nameId = "group_b", proposerName = "Four" },
+				feeCopper = 7,
+			})
+			expect(scene.formations.answer(2, "consent").ok):toBe(true)
+		end)
+		it("leaves a founder's newer charter in view when an older charter of theirs settles", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			assert(scene.formations.start(4, "group_b").ok)
+			assert(scene.formations.invite(4, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			assert(scene.formations.answer(1, "withdraw").ok)
+			expect(scene.formations.projection(2)):toEqual({
+				active = true,
+				phase = "forming",
+				formationId = "event-5",
+				nameId = "group_b",
+				founders = { { userId = 4, displayName = "Four" }, { userId = 2, displayName = "Two" } },
+				invitedCount = 0,
+				needed = 0,
+				expiresAtSec = 700,
+				feeCopper = 7,
+				feeState = "held",
+				isProposer = false,
+				canComplete = false,
+				incoming = false,
+			})
 		end)
 	end)
 	describe("formation host completion", function()
@@ -433,6 +730,7 @@ return function(suite: Verify.Harness)
 			local completed = scene.formations.complete(1)
 			assert(completed.ok and completed.state ~= nil)
 			expect(completed.fellowshipId):toBe("fellowship:event-1")
+			expect(completed.founderUserId):toBeNil()
 			expect(completed.state.phase):toBe("completed")
 			expect(completed.state.feeState):toBe("consumed")
 			expect(scene.notified):toEqual({ "fellowship:event-1" })
@@ -447,17 +745,180 @@ return function(suite: Verify.Harness)
 			expect(scene.formations.complete(1)):toEqual(refusal("formation_unknown"))
 			expect(scene.notified):toEqual({ "fellowship:event-1" })
 		end)
-		it("releases earlier claims when a founder is claimed elsewhere", function()
+		it("names the unavailable founder, releases earlier claims and keeps the charter forming", function()
 			local scene = rig()
 			assert(scene.formations.start(1, "group_a").ok)
 			assert(scene.formations.invite(1, 2).ok)
 			assert(scene.formations.answer(2, "consent").ok)
-			assert(scene.records.claimMembership(2, "fellowship:elsewhere").ok)
-			expect(scene.formations.complete(1)):toEqual(refusal("founder_unavailable"))
+			local elsewhere = scene.records.claimMembership(2, "fellowship:elsewhere")
+			assert(elsewhere.ok and elsewhere.membership ~= nil)
+			expect(scene.formations.complete(1)):toEqual({
+				ok = false,
+				state = nil,
+				replayed = false,
+				reason = "founder_unavailable",
+				founderUserId = 2,
+			})
 			expect(scene.records.readMembership(1).membership):toBeNil()
 			expect(scene.notified):toEqual({})
 			expect(scene.ledger):toEqual({ "hold 1 event-1" })
 			expect(scene.records.readProposerFormation(1).formationId):toBe("event-1")
+			expect(charter(scene.records, "event-1").phase):toBe("forming")
+			expect(charter(scene.records, "event-1").feeState):toBe("held")
+			assert(scene.records.releaseMembership(2, elsewhere.membership).ok)
+			local retried = scene.formations.complete(1)
+			expect(retried.ok):toBe(true)
+			expect(retried.fellowshipId):toBe("fellowship:event-1")
+		end)
+		it("names the first unavailable founder and releases nothing it did not claim", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			assert(scene.records.claimMembership(1, "fellowship:elsewhere").ok)
+			local refused = scene.formations.complete(1)
+			expect(refused.reason):toBe("founder_unavailable")
+			expect(refused.founderUserId):toBe(1)
+			local kept = scene.records.readMembership(1).membership
+			assert(kept ~= nil)
+			expect(kept.fellowshipId):toBe("fellowship:elsewhere")
+			expect(scene.records.readMembership(2).membership):toBeNil()
+		end)
+		it("leaves a membership a founder gained elsewhere while a later founder's claim failed", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			scene.faults.before = function(key: string, _count: number): string?
+				if key ~= "member/2" then
+					return nil
+				end
+				scene.faults.before = nil
+				local claimed = scene.records.readMembership(1).membership
+				assert(claimed ~= nil and claimed.fellowshipId == "fellowship:event-1" and claimed.pending)
+				assert(scene.records.releaseMembership(1, claimed).ok)
+				assert(scene.records.claimMembership(1, "fellowship:elsewhere").ok)
+				return "store_unavailable"
+			end
+			local refused = scene.formations.complete(1)
+			expect(refused.reason):toBe("founder_unavailable")
+			expect(refused.founderUserId):toBe(2)
+			local kept = scene.records.readMembership(1).membership
+			assert(kept ~= nil)
+			expect(kept.fellowshipId):toBe("fellowship:elsewhere")
+		end)
+		it("refuses completion at expiry, releases every claim and refunds the fee at once", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			scene.counters.clock = 700
+			expect(scene.formations.complete(1)):toEqual(refusal("formation_expired"))
+			expect(scene.records.readMembership(1).membership):toBeNil()
+			expect(scene.records.readMembership(2).membership):toBeNil()
+			expect(scene.ledger):toEqual({ "hold 1 event-1", "refund 1 event-1" })
+			expect(scene.balances[1]):toBe(50)
+			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
+			expect(scene.notified):toEqual({})
+			expect(scene.formations.projection(2)):toEqual({ active = false, incoming = false, feeCopper = 7 })
+			expect(scene.formations.complete(1)):toEqual(refusal("formation_unknown"))
+		end)
+		it("releases every claim when the charter changed under the completion", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			local forming = charter(scene.records, "event-1")
+			scene.faults.before = function(key: string, _count: number): string?
+				if key == CHARTER then
+					scene.faults.before = nil
+					assert(scene.records.applyFormation("event-1", {
+						kind = "withdraw",
+						eventId = "elsewhere-1",
+						expectedRevision = forming.revision,
+						actorUserId = 2,
+					}).ok)
+				end
+				return nil
+			end
+			expect(scene.formations.complete(1)):toEqual(refusal("revision_conflict"))
+			expect(scene.records.readMembership(1).membership):toBeNil()
+			expect(scene.records.readMembership(2).membership):toBeNil()
+			expect(scene.notified):toEqual({})
+			expect(scene.formations.complete(1)):toEqual(refusal("formation_closed"))
+			expect(scene.formations.settle(1).ok):toBe(true)
+			expect(scene.balances[1]):toBe(50)
+		end)
+		it("keeps the claims for a retry when the completion fails and the charter cannot be read", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			scene.faults.before = function(key: string, _count: number): string?
+				if key == CHARTER then
+					scene.faults.unreadable[CHARTER] = true
+					return "store_unavailable"
+				end
+				return nil
+			end
+			expect(scene.formations.complete(1)):toEqual(refusal("store_unavailable"))
+			for _, userId in { 1, 2 } do
+				local claimed = scene.records.readMembership(userId).membership
+				assert(claimed ~= nil)
+				expect(claimed.fellowshipId):toBe("fellowship:event-1")
+				expect(claimed.pending):toBe(true)
+			end
+			scene.faults.before = nil
+			scene.faults.unreadable[CHARTER] = nil
+			expect(scene.formations.complete(1).ok):toBe(true)
+			expect(scene.notified):toEqual({ "fellowship:event-1" })
+		end)
+		it("founds the fellowship when the completion landed and only its answer was lost", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			scene.faults.lost = function(key: string, _count: number): boolean
+				if key == CHARTER then
+					scene.faults.lost = nil
+					return true
+				end
+				return false
+			end
+			local completed = scene.formations.complete(1)
+			assert(completed.ok and completed.state ~= nil)
+			expect(completed.fellowshipId):toBe("fellowship:event-1")
+			expect(completed.state.phase):toBe("completed")
+			expect(scene.notified):toEqual({ "fellowship:event-1" })
+			expect(scene.ledger):toEqual({ "hold 1 event-1", "commit 1 event-1" })
+			local membership = scene.host.cachedMembership(2)
+			assert(membership ~= nil)
+			expect(membership.pending):toBe(false)
+		end)
+		it("claims again for a founder whose claim was released before a retried completion", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			scene.faults.before = function(key: string, _count: number): string?
+				return if key == FOUNDED then "store_unavailable" else nil
+			end
+			expect(scene.formations.complete(1)):toEqual(refusal("store_unavailable"))
+			expect(scene.notified):toEqual({})
+			expect(scene.host.settle(2)):toBeNil()
+			expect(scene.records.readMembership(2).membership):toBeNil()
+			scene.faults.before = nil
+			local completed = scene.formations.complete(1)
+			expect(completed.ok):toBe(true)
+			for _, userId in { 1, 2 } do
+				local membership = scene.host.cachedMembership(userId)
+				assert(membership ~= nil)
+				expect(membership.fellowshipId):toBe("fellowship:event-1")
+				expect(membership.pending):toBe(false)
+				local stored = scene.records.readMembership(userId).membership
+				assert(stored ~= nil)
+				expect(stored.pending):toBe(false)
+			end
 		end)
 	end)
 	describe("formation host settlement", function()
@@ -478,6 +939,7 @@ return function(suite: Verify.Harness)
 			local swept = scene.formations.settle(1)
 			assert(swept.ok and swept.state ~= nil)
 			expect(swept.state.phase):toBe("cancelled")
+			expect(swept.state.feeState):toBe("refunded")
 			expect(scene.ledger):toEqual({ "hold 1 event-1", "refund 1 event-1" })
 			expect(scene.balances[1]):toBe(50)
 			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
@@ -494,18 +956,100 @@ return function(suite: Verify.Harness)
 			expect(scene.ledger[2]):toBe("refund 1 event-1")
 			expect(scene.balances[1]):toBe(43)
 		end)
-		it("answers an invitation sent at expiry with a cancelled charter that still awaits settlement", function()
+		it("commits no fee and keeps the pointer while the fellowship cannot be written, then founds it", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			scene.faults.before = function(key: string, _count: number): string?
+				return if key == FOUNDED then "store_unavailable" else nil
+			end
+			expect(scene.formations.complete(1)):toEqual(refusal("store_unavailable"))
+			expect(scene.formations.settle(1)):toEqual(refusal("store_unavailable"))
+			expect(scene.ledger):toEqual({ "hold 1 event-1" })
+			expect(scene.records.readProposerFormation(1).formationId):toBe("event-1")
+			expect(scene.formations.start(1, "group_b")):toEqual(refusal("formation_settling"))
+			expect(scene.records.readMembership(1).membership):toBeNil()
+			expect(scene.notified):toEqual({})
+			scene.faults.before = nil
+			local settled = scene.formations.settle(1)
+			assert(settled.ok and settled.state ~= nil)
+			expect(settled.state.phase):toBe("completed")
+			expect(scene.records.read("fellowship:event-1").ok):toBe(true)
+			expect(scene.ledger):toEqual({ "hold 1 event-1", "commit 1 event-1" })
+			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
+			expect(scene.notified):toEqual({ "fellowship:event-1" })
+			for _, userId in { 1, 2 } do
+				local stored = scene.records.readMembership(userId).membership
+				assert(stored ~= nil)
+				expect(stored.fellowshipId):toBe("fellowship:event-1")
+				expect(stored.pending):toBe(false)
+				local adopted = scene.host.cachedMembership(userId)
+				assert(adopted ~= nil)
+				expect(adopted.pending):toBe(false)
+			end
+			expect(scene.formations.settle(1)):toEqual({ ok = true, state = nil, replayed = false, reason = nil })
+			expect(scene.notified):toEqual({ "fellowship:event-1" })
+		end)
+		it("commits no fee while it cannot read whether the fellowship exists", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			scene.faults.before = function(key: string, _count: number): string?
+				return if key == FOUNDED then "store_unavailable" else nil
+			end
+			expect(scene.formations.complete(1)):toEqual(refusal("store_unavailable"))
+			scene.faults.before = nil
+			scene.faults.unreadable[FOUNDED] = true
+			expect(scene.formations.settle(1)):toEqual(refusal("store_unavailable"))
+			expect(scene.ledger):toEqual({ "hold 1 event-1" })
+			expect(scene.records.readProposerFormation(1).formationId):toBe("event-1")
+			scene.faults.unreadable[FOUNDED] = nil
+			expect(scene.formations.settle(1).ok):toBe(true)
+			expect(scene.records.read("fellowship:event-1").ok):toBe(true)
+			expect(scene.ledger):toEqual({ "hold 1 event-1", "commit 1 event-1" })
+			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
+		end)
+		it("settles a completed charter whose fellowship was founded elsewhere meanwhile", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.answer(2, "consent").ok)
+			scene.faults.before = function(key: string, _count: number): string?
+				return if key == FOUNDED then "store_unavailable" else nil
+			end
+			expect(scene.formations.complete(1)):toEqual(refusal("store_unavailable"))
+			scene.faults.before = function(key: string, _count: number): string?
+				if key == FOUNDED then
+					scene.faults.before = nil
+					assert(scene.records.foundFromFormation(charter(scene.records, "event-1")).ok)
+				end
+				return nil
+			end
+			expect(scene.formations.settle(1).ok):toBe(true)
+			expect(scene.ledger):toEqual({ "hold 1 event-1", "commit 1 event-1" })
+			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
+		end)
+		it("keeps the proposer pointer until the refund is recorded on the charter", function()
 			local scene = rig()
 			assert(scene.formations.start(1, "group_a").ok)
 			scene.counters.clock = 700
-			local invited = scene.formations.invite(1, 2)
-			assert(invited.ok and invited.state ~= nil)
-			expect(invited.state.phase):toBe("cancelled")
-			expect(invited.state.invited):toEqual({})
-			expect(scene.balances[1]):toBe(43)
-			expect(scene.formations.projection(2)):toEqual({ active = false, incoming = false, feeCopper = 7 })
-			expect(scene.formations.settle(1).ok):toBe(true)
+			scene.faults.before = function(key: string, count: number): string?
+				return if key == CHARTER and count == 4 then "store_unavailable" else nil
+			end
+			local swept = scene.formations.settle(1)
+			assert(swept.ok and swept.state ~= nil)
+			expect(swept.state.phase):toBe("cancelled")
+			expect(swept.state.feeState):toBe("held")
 			expect(scene.balances[1]):toBe(50)
+			expect(scene.records.readProposerFormation(1).formationId):toBe("event-1")
+			scene.faults.before = nil
+			local settled = scene.formations.settle(1)
+			assert(settled.ok and settled.state ~= nil)
+			expect(settled.state.feeState):toBe("refunded")
+			expect(scene.balances[1]):toBe(50)
+			expect(scene.records.readProposerFormation(1).formationId):toBeNil()
 		end)
 	end)
 end

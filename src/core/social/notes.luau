@@ -441,4 +441,4 @@ function System.notes(config: Config)
 	return SocialShape.freezeDeep(PhraseNoteCore)
 end
 
-return System
+return table.freeze(System)

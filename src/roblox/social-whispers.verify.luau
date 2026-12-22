@@ -11,7 +11,7 @@ type Rig = {
 	opened: { { number } },
 	closed: { string },
 	pairs: { { number } },
-	control: { refusal: string?, refuse: boolean, fail: boolean },
+	control: { refusal: string?, refuse: boolean, fail: boolean, failClose: { [string]: boolean } },
 }
 
 local function rig(withoutOpen: boolean?, withoutClose: boolean?): Rig
@@ -20,8 +20,8 @@ local function rig(withoutOpen: boolean?, withoutClose: boolean?): Rig
 	local opened: { { number } } = {}
 	local closed: { string } = {}
 	local pairs: { { number } } = {}
-	local control: { refusal: string?, refuse: boolean, fail: boolean } =
-		{ refusal = nil, refuse = false, fail = false }
+	local control: { refusal: string?, refuse: boolean, fail: boolean, failClose: { [string]: boolean } } =
+		{ refusal = nil, refuse = false, fail = false, failClose = {} }
 	local function openWhisper(actorUserId: number, targetUserId: number): (string?, string?)
 		table.insert(opened, { actorUserId, targetUserId })
 		if control.fail then
@@ -33,6 +33,9 @@ local function rig(withoutOpen: boolean?, withoutClose: boolean?): Rig
 		return `channel-{#opened}`, nil
 	end
 	local function closeWhisper(channelName: string)
+		if control.failClose[channelName] then
+			error(`close_failed {channelName}`, 0)
+		end
 		table.insert(closed, channelName)
 	end
 	local service = Whispers.configure({
@@ -177,8 +180,7 @@ return function(suite: Verify.Harness)
 			assert(scene.service.open(2, 1).ok)
 			assert(scene.service.open(2, 3).ok)
 			expect(scene.service.close(1)):toEqual({ 2, 3 })
-			table.sort(scene.closed)
-			expect(scene.closed):toEqual({ "channel-1", "channel-2" })
+			expect(scene.closed):toEqual({ "channel-2", "channel-1" })
 			expect(scene.service.projection(1)):toEqual({})
 			expect(scene.service.projection(2)):toEqual({
 				{ userId = 3, displayName = "Member 3", channelName = "channel-3" },
@@ -203,15 +205,106 @@ return function(suite: Verify.Harness)
 			expect(scene.service.projection(1)):toEqual({})
 			expect(scene.closed):toEqual({})
 		end)
-		it("replaces the listed channel when an open pair is opened again", function()
+		it("returns the open channel for a repeated open in either direction without asking the host", function()
 			local scene = rig()
 			assert(scene.service.open(1, 2).ok)
-			expect(scene.service.open(2, 1).channelName):toBe("channel-2")
-			expect(scene.service.projection(1)[1].channelName):toBe("channel-2")
-			expect(scene.service.projection(2)[1].channelName):toBe("channel-2")
+			expect(scene.service.open(2, 1)):toEqual({ ok = true, reason = nil, channelName = "channel-1" })
+			expect(scene.service.open(1, 2)):toEqual({ ok = true, reason = nil, channelName = "channel-1" })
+			expect(scene.opened):toEqual({ { 1, 2 } })
+			expect(scene.pairs):toEqual({ { 1, 2 } })
+			expect(scene.service.projection(1)):toEqual({
+				{ userId = 2, displayName = "Two", channelName = "channel-1" },
+			})
+			expect(scene.service.projection(2)):toEqual({
+				{ userId = 1, displayName = "One", channelName = "channel-1" },
+			})
 			expect(scene.closed):toEqual({})
 			expect(scene.service.close(1)):toEqual({ 2 })
-			expect(scene.closed):toEqual({ "channel-2" })
+			expect(scene.closed):toEqual({ "channel-1" })
+		end)
+		it("asks the host again once the pair has been closed", function()
+			local scene = rig()
+			assert(scene.service.open(1, 2).ok)
+			expect(scene.service.close(2)):toEqual({ 1 })
+			expect(scene.service.open(2, 1)):toEqual({ ok = true, reason = nil, channelName = "channel-2" })
+			expect(scene.service.open(1, 2)):toEqual({ ok = true, reason = nil, channelName = "channel-2" })
+			expect(scene.opened):toEqual({ { 1, 2 }, { 2, 1 } })
+			expect(scene.closed):toEqual({ "channel-1" })
+		end)
+		it("refuses a repeated open across realms instead of returning the open channel", function()
+			local scene = rig()
+			assert(scene.service.open(1, 2).ok)
+			scene.realms[2] = "realm_b"
+			expect(scene.service.open(1, 2)):toEqual({ ok = false, reason = "direct_chat_target_absent" })
+			expect(scene.service.open(2, 1)):toEqual({ ok = false, reason = "direct_chat_target_absent" })
+			expect(scene.opened):toEqual({ { 1, 2 } })
+			expect(scene.service.close(2)):toEqual({ 1 })
+			expect(scene.closed):toEqual({ "channel-1" })
+		end)
+		it("keeps the first channel when the host would name a repeated open differently", function()
+			local names = { "first", "second" }
+			local asked = 0
+			local closed: { string } = {}
+			local service = Whispers.configure({
+				pairName = function(first: number, second: number): string
+					return `{math.min(first, second)}:{math.max(first, second)}`
+				end,
+				memberFallback = function(userId: number): string
+					return `Member {userId}`
+				end,
+			}).create({
+				openWhisper = function(_actor: number, _target: number): (string?, string?)
+					asked += 1
+					return names[asked], nil
+				end,
+				closeWhisper = function(channelName: string)
+					table.insert(closed, channelName)
+				end,
+				realmFor = function(_userId: number): string?
+					return "realm_a"
+				end,
+			}, function(_userId: number): string?
+				return nil
+			end)
+			expect(service.open(1, 2).channelName):toBe("first")
+			expect(service.open(2, 1).channelName):toBe("first")
+			expect(asked):toBe(1)
+			expect(service.close(1)):toEqual({ 2 })
+			expect(closed):toEqual({ "first" })
+		end)
+		it("forgets every channel and still closes the rest when a host close throws", function()
+			local scene = rig()
+			assert(scene.service.open(1, 3).ok)
+			assert(scene.service.open(2, 1).ok)
+			assert(scene.service.open(2, 3).ok)
+			scene.control.failClose["channel-2"] = true
+			expect(function()
+				scene.service.close(1)
+			end):toThrowMatching("close_failed channel%-2")
+			expect(scene.closed):toEqual({ "channel-1" })
+			expect(scene.service.projection(1)):toEqual({})
+			expect(scene.service.projection(2)):toEqual({
+				{ userId = 3, displayName = "Member 3", channelName = "channel-3" },
+			})
+			expect(scene.service.projection(3)):toEqual({
+				{ userId = 2, displayName = "Two", channelName = "channel-3" },
+			})
+			expect(scene.service.close(1)):toEqual({})
+			scene.control.failClose["channel-2"] = nil
+			expect(scene.service.open(1, 2)):toEqual({ ok = true, reason = nil, channelName = "channel-4" })
+		end)
+		it("rethrows the first failure when several host closes throw", function()
+			local scene = rig()
+			assert(scene.service.open(1, 3).ok)
+			assert(scene.service.open(2, 1).ok)
+			scene.control.failClose["channel-1"] = true
+			scene.control.failClose["channel-2"] = true
+			expect(function()
+				scene.service.close(1)
+			end):toThrowMatching("close_failed channel%-2")
+			expect(scene.closed):toEqual({})
+			expect(scene.service.projection(2)):toEqual({})
+			expect(scene.service.projection(3)):toEqual({})
 		end)
 		it("keeps the configuration it was given when the caller later changes its table", function()
 			local config = {

@@ -167,4 +167,9 @@ return function(suite: Verify.Harness)
 		cfg.healRetentionSec = 1
 		expect(Module.guildledger(cfg).HEAL_RETENTION_SEC):toBe(1)
 	end)
+
+	it("returns a frozen guild ledger rule set without freezing its configuration", function()
+		expect(table.isfrozen(Ledger)):toBe(true)
+		expect(table.isfrozen(settings)):toBe(false)
+	end)
 end

@@ -203,5 +203,48 @@ return function(suite: Verify.Harness)
 				expect(Module.allies(bounded).projectState(state)):toBeNil()
 			end
 		end)
+
+		it(
+			"copies the configured qualification kinds, so a later edit of the supplied table changes nothing",
+			function()
+				local config: Module.Config = {
+					retentionSec = 60,
+					maxAllies = 4,
+					maxRevision = 100,
+					maxTime = 1000,
+					qualificationKinds = { watch_contribution = true },
+					maxId = 64,
+					maxFingerprint = 256,
+				}
+				local copied = Module.allies(config)
+				expect(table.isfrozen(config.qualificationKinds)):toBe(false)
+				config.qualificationKinds.expedition_clear_contribution = true
+				config.qualificationKinds.watch_contribution = nil
+				expect(table.isfrozen(copied.QUALIFICATION_KINDS)):toBe(true)
+				expect(copied.QUALIFICATION_KINDS):toEqual({ watch_contribution = true })
+				local authority: Module.Authority = {
+					validate = function(): boolean
+						return true
+					end,
+				}
+				local function qualified(kind: string): Module.Result
+					return copied.transition(assert(copied.emptyState(1)), {
+						kind = "qualify",
+						eventId = "qualify",
+						expectedRevision = 0,
+						allyUserId = 2,
+						qualificationKind = kind,
+						qualificationReceiptId = "receipt",
+					}, 100, policy(), authority)
+				end
+				expect(qualified("watch_contribution").ok):toBe(true)
+				expect(qualified("expedition_clear_contribution").reason):toBe("invalid_event")
+			end
+		)
+	end)
+
+	it("returns a frozen allies rule set without freezing its configuration", function()
+		expect(table.isfrozen(Core)):toBe(true)
+		expect(table.isfrozen(settings)):toBe(false)
 	end)
 end

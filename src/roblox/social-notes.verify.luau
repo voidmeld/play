@@ -20,6 +20,10 @@ type Control = {
 	hidden: boolean,
 	contactRefusal: string?,
 	filterRefusal: string?,
+	notifyFails: boolean,
+	permitFails: boolean,
+	onPermit: (() -> ())?,
+	onDeliver: (() -> ())?,
 }
 
 local function configure(sendIntervalSec: number): NoteHost.API
@@ -67,6 +71,10 @@ local function rig(options: Options?)
 		hidden = false,
 		contactRefusal = nil,
 		filterRefusal = nil,
+		notifyFails = false,
+		permitFails = false,
+		onPermit = nil,
+		onDeliver = nil,
 	}
 	local stored: { [number]: { Notes.Note } } = {}
 	local phrases: { [string]: string } = { greeting = "Hello", thanks = "Thank you" }
@@ -104,6 +112,9 @@ local function rig(options: Options?)
 			toUserId: number,
 			phraseId: string
 		): Records.InboxResult
+			if control.onDeliver ~= nil then
+				control.onDeliver()
+			end
 			if control.deliverFails then
 				return { ok = false, notes = nil, reason = "inbox_full" }
 			end
@@ -159,6 +170,12 @@ local function rig(options: Options?)
 			clock = clock,
 			notePermitted = function(actorUserId: number, targetUserId: number): string?
 				table.insert(calls, `permit {actorUserId} {targetUserId}`)
+				if control.onPermit ~= nil then
+					control.onPermit()
+				end
+				if control.permitFails then
+					error("permit_failed", 0)
+				end
 				return control.contactRefusal
 			end,
 			filterPreset = if settings.withoutFilter
@@ -168,6 +185,9 @@ local function rig(options: Options?)
 					return control.filterRefusal
 				end,
 			notifyNote = function(userId: number)
+				if control.notifyFails then
+					error("notify_failed", 0)
+				end
 				table.insert(notified, userId)
 			end,
 			canReadNotes = function(_userId: number): boolean
@@ -253,13 +273,16 @@ return function(suite: Verify.Harness)
 			expect(scene.service.send(1, 2, "greeting")):toEqual(refusal)
 			expect(scene.service.refresh(1)):toEqual(refusal)
 			expect(scene.service.markRead(1, "note-1")):toEqual(refusal)
-			expect(scene.service.projection(1)):toEqual({
+			local projected = scene.service.projection(1)
+			expect(projected):toEqual({
 				available = false,
 				hidden = false,
 				loaded = false,
 				notes = {},
 				phrases = {},
 			})
+			expect(table.isfrozen(projected)):toBe(true)
+			expect(table.isfrozen(projected.notes)):toBe(true)
 			scene.service.noticed(1)
 			scene.service.forget(1)
 			expect(scene.calls):toEqual({})
@@ -292,16 +315,128 @@ return function(suite: Verify.Harness)
 			expect(scene.service.send(1, 2, "missing").reason):toBe("phrase_unknown")
 			expect(scene.service.send(1, 2, "greeting").ok):toBe(true)
 		end)
-		it("starts the cooldown for attempts refused after the rate check", function()
+		it("starts no cooldown for a send refused for its recipient, sender name, contact or filter", function()
 			local scene = rig()
 			expect(scene.service.send(1, 9, "greeting").reason):toBe("recipient_unknown")
-			expect(scene.service.send(1, 2, "greeting").reason):toBe("note_cooldown")
-			scene.control.clock += 3
+			scene.names[1] = nil
+			expect(scene.service.send(1, 2, "greeting").reason):toBe("name_unavailable")
+			scene.names[1] = "One"
 			scene.control.contactRefusal = "contact_denied"
 			expect(scene.service.send(1, 2, "greeting").reason):toBe("contact_denied")
 			scene.control.contactRefusal = nil
-			expect(scene.service.send(1, 2, "greeting").reason):toBe("note_cooldown")
+			scene.control.filterRefusal = "filter_refused"
+			expect(scene.service.send(1, 2, "greeting").reason):toBe("filter_refused")
+			scene.control.filterRefusal = nil
 			expect(scene.control.deliveries):toBe(0)
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = true, reason = nil })
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = false, reason = "note_cooldown" })
+			expect(scene.control.deliveries):toBe(1)
+		end)
+		it("starts no cooldown for a delivery the inbox refuses", function()
+			local scene = rig()
+			scene.control.deliverFails = true
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = false, reason = "inbox_full" })
+			scene.control.deliverFails = false
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = true, reason = nil })
+			expect(scene.service.send(1, 2, "thanks")):toEqual({ ok = false, reason = "note_cooldown" })
+		end)
+		it("refuses a sender's second send while their first is still in flight", function()
+			local scene = rig()
+			local nested: { NoteHost.Response } = {}
+			scene.control.onPermit = function()
+				scene.control.onPermit = nil
+				table.insert(nested, scene.service.send(1, 2, "thanks"))
+				table.insert(nested, scene.service.send(2, 1, "thanks"))
+			end
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = true, reason = nil })
+			expect(nested):toEqual({ { ok = false, reason = "note_cooldown" }, { ok = true, reason = nil } })
+			expect(scene.control.deliveries):toBe(2)
+		end)
+		it("frees the sender at once when the send in flight is refused", function()
+			local scene = rig()
+			local nested: { NoteHost.Response } = {}
+			scene.control.contactRefusal = "contact_denied"
+			scene.control.onPermit = function()
+				scene.control.onPermit = nil
+				table.insert(nested, scene.service.send(1, 2, "thanks"))
+			end
+			expect(scene.service.send(1, 2, "greeting").reason):toBe("contact_denied")
+			expect(nested):toEqual({ { ok = false, reason = "note_cooldown" } })
+			scene.control.contactRefusal = nil
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = true, reason = nil })
+		end)
+		it("frees the sender and starts no cooldown when a host operation throws before delivery", function()
+			local scene = rig()
+			scene.control.permitFails = true
+			expect(function()
+				scene.service.send(1, 2, "greeting")
+			end):toThrowMatching("permit_failed")
+			scene.control.permitFails = false
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = true, reason = nil })
+		end)
+		it("starts the cooldown once the note is stored even when the notification throws", function()
+			local scene = rig()
+			scene.control.notifyFails = true
+			expect(function()
+				scene.service.send(1, 2, "greeting")
+			end):toThrowMatching("notify_failed")
+			expect(scene.control.deliveries):toBe(1)
+			scene.control.notifyFails = false
+			expect(scene.service.send(1, 2, "thanks")):toEqual({ ok = false, reason = "note_cooldown" })
+			scene.control.clock = 103
+			expect(scene.service.send(1, 2, "thanks")):toEqual({ ok = true, reason = nil })
+		end)
+		it("measures the cooldown from the clock read when the delivered send began", function()
+			local scene = rig()
+			scene.control.onDeliver = function()
+				scene.control.onDeliver = nil
+				scene.control.clock = 102
+			end
+			assert(scene.service.send(1, 2, "greeting").ok)
+			scene.control.clock = 102.5
+			expect(scene.service.send(1, 2, "thanks")):toEqual({ ok = false, reason = "note_cooldown" })
+			scene.control.clock = 103
+			expect(scene.service.send(1, 2, "thanks")):toEqual({ ok = true, reason = nil })
+		end)
+		it("keeps no cooldown for a sender forgotten while their send was in flight", function()
+			local scene = rig()
+			scene.control.onDeliver = function()
+				scene.control.onDeliver = nil
+				scene.service.forget(1)
+			end
+			assert(scene.service.send(1, 2, "greeting").ok)
+			expect(scene.service.send(1, 2, "thanks")):toEqual({ ok = true, reason = nil })
+			expect(scene.service.send(1, 2, "thanks")):toEqual({ ok = false, reason = "note_cooldown" })
+		end)
+		it("keeps a returning sender's newer send guarded when their forgotten send finishes", function()
+			local scene = rig()
+			local responses: { NoteHost.Response } = {}
+			local parked: { [thread]: boolean } = {}
+			scene.control.onDeliver = function()
+				if parked[coroutine.running()] then
+					coroutine.yield()
+				end
+			end
+			local first = coroutine.create(function()
+				table.insert(responses, scene.service.send(1, 2, "greeting"))
+			end)
+			parked[first] = true
+			assert(coroutine.resume(first))
+			scene.service.forget(1)
+			local second = coroutine.create(function()
+				table.insert(responses, scene.service.send(1, 2, "thanks"))
+			end)
+			parked[second] = true
+			assert(coroutine.resume(second))
+			assert(coroutine.resume(first))
+			expect(responses):toEqual({ { ok = true, reason = nil } })
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = false, reason = "note_cooldown" })
+			scene.control.deliverFails = true
+			assert(coroutine.resume(second))
+			scene.control.deliverFails = false
+			expect(responses):toEqual({ { ok = true, reason = nil }, { ok = false, reason = "inbox_full" } })
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = true, reason = nil })
+			expect(scene.control.deliveries):toBe(2)
 		end)
 		it("clears a sender's cooldown when the sender is forgotten", function()
 			local scene = rig()
@@ -312,14 +447,13 @@ return function(suite: Verify.Harness)
 		it("refuses the sender themself and anyone outside the recipient list", function()
 			local scene = rig()
 			expect(scene.service.send(1, 1, "greeting").reason):toBe("recipient_unknown")
-			scene.control.clock += 3
 			expect(scene.service.send(1, 4, "greeting").reason):toBe("recipient_unknown")
 			expect(scene.calls):toEqual({})
 		end)
-		it("is unavailable when the sender has no name or no filter is bound", function()
+		it("refuses a sender without a display name by that reason and fails closed without a filter", function()
 			local scene = rig()
 			scene.names[1] = nil
-			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = false, reason = "notes_unavailable" })
+			expect(scene.service.send(1, 2, "greeting")):toEqual({ ok = false, reason = "name_unavailable" })
 			expect(scene.calls):toEqual({})
 			local unfiltered = rig({ withoutFilter = true })
 			expect(unfiltered.service.send(1, 2, "greeting")):toEqual({ ok = false, reason = "notes_unavailable" })
@@ -332,7 +466,6 @@ return function(suite: Verify.Harness)
 			scene.control.filterRefusal = "filter_refused"
 			expect(scene.service.send(1, 2, "greeting").reason):toBe("contact_denied")
 			expect(scene.calls):toEqual({ "permit 1 2" })
-			scene.control.clock += 3
 			scene.control.contactRefusal = nil
 			expect(scene.service.send(1, 2, "thanks").reason):toBe("filter_refused")
 			expect(scene.calls):toEqual({ "permit 1 2", "permit 1 2", "filter 1 Thank you" })
@@ -398,11 +531,16 @@ return function(suite: Verify.Harness)
 			assert(scene.service.refresh(2).ok)
 			scene.control.hidden = true
 			local projected = scene.service.projection(2)
-			expect(projected.hidden):toBe(true)
-			expect(projected.loaded):toBe(false)
-			expect(projected.notes):toEqual({})
-			expect(#projected.phrases):toBe(2)
-			expect(projected.label):toBeNil()
+			expect(projected):toEqual({
+				available = true,
+				hidden = true,
+				loaded = false,
+				notes = {},
+				phrases = { { id = "greeting", text = "Hello" }, { id = "thanks", text = "Thank you" } },
+				label = "Set phrases",
+			})
+			expect(table.isfrozen(projected)):toBe(true)
+			expect(table.isfrozen(projected.notes)):toBe(true)
 		end)
 		it("omits notes whose phrase left the catalog and drops notes the liveness rule expires", function()
 			local scene = rig()

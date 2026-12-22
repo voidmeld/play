@@ -37,7 +37,16 @@ local function rig(rejectFormation: boolean?)
 			return if raw ~= nil and raw.phase == "forming" then nil else value
 		end
 	end
-	local records, _values, counters = Social.rig(corrupt, { requiredFounders = 2, fee = 7 })
+	local afterWrite: (() -> ())? = nil
+	local function readback(value: unknown): unknown
+		local run = afterWrite
+		if run ~= nil then
+			afterWrite = nil
+			run()
+		end
+		return if corrupt ~= nil then corrupt(value) else value
+	end
+	local records, _values, counters = Social.rig(readback, { requiredFounders = 2, fee = 7 })
 	local host = SocialHost.fellowships(records)
 	local sequence = 0
 	local balances: { [number]: number } = { [1] = 50 }
@@ -55,8 +64,9 @@ local function rig(rejectFormation: boolean?)
 		sequence += 1
 		return "event-" .. sequence
 	end
+	local nameless: { [number]: boolean } = {}
 	local function nameFor(id: number): string?
-		return "Member " .. id
+		return if nameless[id] then nil else "Member " .. id
 	end
 	local function realmFor(id: number): string?
 		return if id == 3 then "realm_b" else "realm_a"
@@ -160,6 +170,10 @@ local function rig(rejectFormation: boolean?)
 		counters = counters,
 		balances = balances,
 		blocked = blocked,
+		nameless = nameless,
+		afterNextWrite = function(run: () -> ())
+			afterWrite = run
+		end,
 		failCommit = function(value: boolean)
 			commitFails = value
 		end,
@@ -210,6 +224,52 @@ return function(suite: Verify.Harness)
 			local seen = scene.guilds.fellowshipSeen(1)
 			assert(seen.ok and seen.state ~= nil)
 			expect(seen.state.stewardSeenAtSec):toBe(108)
+		end)
+		it(
+			"refuses an accepted invitation without a display name as name_unavailable and keeps the invitation",
+			function()
+				local scene = rig()
+				assert(scene.guilds.createFellowship(1, "group_a").ok)
+				assert(scene.guilds.fellowshipInvite(1, 2).ok)
+				scene.nameless[2] = true
+				local writes = scene.counters.writes
+				local refused = scene.guilds.answerFellowshipInvite(2, true)
+				expect(refused.ok):toBe(false)
+				expect(refused.reason):toBe("name_unavailable")
+				expect(scene.counters.writes):toBe(writes)
+				scene.nameless[2] = nil
+				expect(scene.guilds.pendingFellowshipInvite(2) ~= false):toBe(true)
+				expect(scene.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+			end
+		)
+		it("refuses an accepted invitation from a user who founded a fellowship meanwhile as already_member", function()
+			local scene = rig()
+			assert(scene.guilds.createFellowship(1, "group_a").ok)
+			assert(scene.guilds.fellowshipInvite(1, 2).ok)
+			assert(scene.guilds.createFellowship(2, "group_b").ok)
+			local refused = scene.guilds.answerFellowshipInvite(2, true)
+			expect(refused.ok):toBe(false)
+			expect(refused.reason):toBe("already_member")
+			scene.nameless[2] = true
+			expect(scene.guilds.answerFellowshipInvite(2, true).reason):toBe("name_unavailable")
+		end)
+		it("keeps an invitation that arrived while an earlier one was being declined", function()
+			local scene = rig()
+			local first = scene.guilds.createFellowship(1, "group_a")
+			local second = scene.guilds.createFellowship(4, "group_b")
+			assert(first.ok and first.state ~= nil and second.ok and second.state ~= nil)
+			assert(scene.guilds.fellowshipInvite(1, 2).ok)
+			scene.afterNextWrite(function()
+				assert(scene.guilds.fellowshipInvite(4, 2).ok)
+			end)
+			expect(scene.guilds.answerFellowshipInvite(2, false).ok):toBe(true)
+			local pending = scene.guilds.pendingFellowshipInvite(2)
+			assert(pending ~= false)
+			expect(pending.fellowshipId):toBe(second.state.fellowshipId)
+			expect(scene.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+			local membership = scene.guilds.bankMembership(2, true)
+			assert(membership ~= nil)
+			expect(membership.fellowshipId):toBe(second.state.fellowshipId)
 		end)
 	end)
 	describe("formation host", function()

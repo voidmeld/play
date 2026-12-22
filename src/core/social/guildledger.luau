@@ -322,4 +322,4 @@ function System.guildledger<T>(config: Config<T>)
 	return SocialShape.freezeDeep(GuildBankLedgerCore)
 end
 
-return System
+return table.freeze(System)

@@ -781,4 +781,4 @@ function System.guildbank(config: Config)
 	return SocialShape.freezeDeep(GuildBankCore)
 end
 
-return System
+return table.freeze(System)

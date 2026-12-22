@@ -109,4 +109,9 @@ return function(suite: Verify.Harness)
 			}, 1, "me")):toBeNil()
 		end)
 	end)
+
+	it("returns a frozen social profile rule set without freezing its configuration", function()
+		expect(table.isfrozen(profile)):toBe(true)
+		expect(table.isfrozen(settings)):toBe(false)
+	end)
 end

@@ -34,6 +34,11 @@ local function configure(config: Config): API
 			if actorUserId == targetUserId or actorRealm == nil or deps.realmFor(targetUserId) ~= actorRealm then
 				return { ok = false, reason = "direct_chat_target_absent" }
 			end
+			local opened = whispersByUser[actorUserId]
+			local existing = if opened ~= nil then opened[targetUserId] else nil
+			if existing ~= nil then
+				return { ok = true, reason = nil, channelName = existing }
+			end
 			local pairName = config.pairName(actorUserId, targetUserId)
 			if whisperPending[pairName] then
 				return { ok = false, reason = "direct_chat_pending" }
@@ -81,18 +86,27 @@ local function configure(config: Config): API
 			local closeWhisper = deps.closeWhisper
 			local affected: { number } = {}
 			local open: { [number]: string } = whispersByUser[userId] or {}
-			for otherUserId, channelName in open do
+			for otherUserId in open do
 				local other = whispersByUser[otherUserId]
 				if other ~= nil then
 					other[userId] = nil
 				end
 				affected[#affected + 1] = otherUserId
-				if closeWhisper ~= nil then
-					closeWhisper(channelName)
-				end
 			end
 			whispersByUser[userId] = nil
 			table.sort(affected)
+			if closeWhisper ~= nil then
+				local failed, failure = false, nil
+				for _, otherUserId in affected do
+					local ran, raised = pcall(closeWhisper, open[otherUserId])
+					if not ran and not failed then
+						failed, failure = true, raised
+					end
+				end
+				if failed then
+					error(failure, 0)
+				end
+			end
 			return affected
 		end
 

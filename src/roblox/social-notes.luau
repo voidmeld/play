@@ -25,6 +25,7 @@ export type Dependencies = {
 }
 type NoteResponse = Response
 type NoteRecipientView = Recipient
+type NoteRow = { read id: string, read fromName: string, read text: string, read read: boolean }
 export type FellowshipView = { read members: { { read userId: number, read displayName: string } } }
 export type Service = {
 	read recipients: (number) -> { Recipient },
@@ -62,7 +63,11 @@ local function configure(config: Config): API
 		memberNameFor: (number) -> string?
 	): Service
 		local lastNoteSentAtByUser: { [number]: number } = {}
+		local sendInFlightByUser: { [number]: number } = {}
+		local sends = 0
 		local inboxCache: { [number]: { PhraseNoteCore.Note } } = {}
+		local noNotes: { NoteRow } = {}
+		table.freeze(noNotes)
 		local function phraseCatalog(): { PhraseNoteCore.Phrase }
 			if deps.phraseCatalog == nil then
 				return {}
@@ -118,24 +123,15 @@ local function configure(config: Config): API
 			return { ok = outcome.ok, reason = outcome.reason }
 		end
 
-		local function noteSend(
+		local function noteDeliver(
+			inbox: Records.Inbox,
+			flight: number,
+			nowSec: number,
 			actorUserId: number,
 			targetUserId: number,
-			phraseId: string
-		): { ok: boolean, reason: string? }
-			if deps.phraseNotes == nil then
-				return { ok = false, reason = "notes_unavailable" }
-			end
-			local text = phraseText(phraseId)
-			if text == nil then
-				return { ok = false, reason = "phrase_unknown" }
-			end
-			local nowSec = deps.clock()
-			local last = lastNoteSentAtByUser[actorUserId]
-			if last ~= nil and nowSec - last < NOTE_SEND_INTERVAL_SEC then
-				return { ok = false, reason = "note_cooldown" }
-			end
-			lastNoteSentAtByUser[actorUserId] = nowSec
+			phraseId: string,
+			text: string
+		): NoteResponse
 			local known = false
 			for _, recipient in noteRecipients(actorUserId) do
 				if recipient.userId == targetUserId then
@@ -148,7 +144,7 @@ local function configure(config: Config): API
 			end
 			local senderName = memberNameFor(actorUserId)
 			if senderName == nil then
-				return { ok = false, reason = "notes_unavailable" }
+				return { ok = false, reason = "name_unavailable" }
 			end
 			if deps.notePermitted ~= nil then
 				local refusal = deps.notePermitted(actorUserId, targetUserId)
@@ -163,8 +159,11 @@ local function configure(config: Config): API
 			if filterRefusal ~= nil then
 				return { ok = false, reason = filterRefusal }
 			end
-			local delivered = deps.phraseNotes.deliver(actorUserId, senderName, targetUserId, phraseId)
+			local delivered = inbox.deliver(actorUserId, senderName, targetUserId, phraseId)
 			if delivered.ok then
+				if sendInFlightByUser[actorUserId] == flight then
+					lastNoteSentAtByUser[actorUserId] = nowSec
+				end
 				if inboxCache[targetUserId] ~= nil then
 					noteInboxRefresh(targetUserId)
 				end
@@ -173,6 +172,33 @@ local function configure(config: Config): API
 				end
 			end
 			return { ok = delivered.ok, reason = delivered.reason }
+		end
+
+		local function noteSend(actorUserId: number, targetUserId: number, phraseId: string): NoteResponse
+			local inbox = deps.phraseNotes
+			if inbox == nil then
+				return { ok = false, reason = "notes_unavailable" }
+			end
+			local text = phraseText(phraseId)
+			if text == nil then
+				return { ok = false, reason = "phrase_unknown" }
+			end
+			local nowSec = deps.clock()
+			local last = lastNoteSentAtByUser[actorUserId]
+			if sendInFlightByUser[actorUserId] ~= nil or (last ~= nil and nowSec - last < NOTE_SEND_INTERVAL_SEC) then
+				return { ok = false, reason = "note_cooldown" }
+			end
+			sends += 1
+			local flight = sends
+			sendInFlightByUser[actorUserId] = flight
+			local ran, response = pcall(noteDeliver, inbox, flight, nowSec, actorUserId, targetUserId, phraseId, text)
+			if sendInFlightByUser[actorUserId] == flight then
+				sendInFlightByUser[actorUserId] = nil
+			end
+			if not ran then
+				error(response, 0)
+			end
+			return response
 		end
 
 		local function noteMarkRead(userId: number, noteId: string): { ok: boolean, reason: string? }
@@ -203,11 +229,24 @@ local function configure(config: Config): API
 
 		local function notesProjection(userId: number): Projection
 			if deps.phraseNotes == nil then
-				return table.freeze({ available = false, hidden = false, loaded = false, notes = {}, phrases = {} })
+				return table.freeze({
+					available = false,
+					hidden = false,
+					loaded = false,
+					notes = noNotes,
+					phrases = {},
+				})
 			end
 			local phrases = phraseCatalog()
 			if deps.canReadNotes ~= nil and not deps.canReadNotes(userId) then
-				return table.freeze({ available = true, hidden = true, loaded = false, notes = {}, phrases = phrases })
+				return table.freeze({
+					available = true,
+					hidden = true,
+					loaded = false,
+					notes = noNotes,
+					phrases = phrases,
+					label = config.presetLabel,
+				})
 			end
 			local cached = inboxCache[userId]
 			local stored: { PhraseNoteCore.Note } = if cached ~= nil then config.live(cached, deps.clock()) else {}
@@ -242,6 +281,7 @@ local function configure(config: Config): API
 			end,
 			forget = function(userId: number)
 				lastNoteSentAtByUser[userId] = nil
+				sendInFlightByUser[userId] = nil
 				inboxCache[userId] = nil
 			end,
 		})

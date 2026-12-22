@@ -232,7 +232,7 @@ function System.allies(config: Config)
 	local MAX_REVISION = config.maxRevision
 	local MAX_TIME = config.maxTime
 
-	local QUALIFICATION_KINDS = config.qualificationKinds
+	local QUALIFICATION_KINDS = table.freeze(table.clone(config.qualificationKinds))
 
 	local STATE_FIELDS = {
 		schemaVersion = true,
@@ -677,4 +677,4 @@ function System.allies(config: Config)
 	return SocialShape.freezeDeep(RecentAlliesCore)
 end
 
-return System
+return table.freeze(System)

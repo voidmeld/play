@@ -37,12 +37,12 @@ function System.fellowship(config: Config)
 	local MAX_RECEIPTS = config.maxReceipts
 	local MAX_TIME = config.maxTime
 	local MAX_NAME_LENGTH = config.maxNameLength
-	local REALMS = config.realms
-	local NAME_IDS = config.nameIds
+	local REALMS = table.freeze(table.clone(config.realms))
+	local NAME_IDS = table.freeze(table.clone(config.nameIds))
 
-	local PURSUITS = config.pursuits
-	local PACES = config.paces
-	local WELCOMES = config.welcomes
+	local PURSUITS = table.freeze(table.clone(config.pursuits))
+	local PACES = table.freeze(table.clone(config.paces))
+	local WELCOMES = table.freeze(table.clone(config.welcomes))
 
 	local STATE_FIELDS = SocialShape.freezeDeep({
 		schemaVersion = true,
@@ -689,4 +689,4 @@ function System.fellowship(config: Config)
 	return SocialShape.freezeDeep(FellowshipCore)
 end
 
-return System
+return table.freeze(System)

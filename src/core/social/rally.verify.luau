@@ -80,4 +80,9 @@ return function(suite: Verify.Harness)
 			expect(board.project({ candidate }, "z", "zone", 0)):toBeNil()
 		end)
 	end)
+
+	it("returns a frozen rally board without freezing its configuration", function()
+		expect(table.isfrozen(board)):toBe(true)
+		expect(table.isfrozen(settings)):toBe(false)
+	end)
 end

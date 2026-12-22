@@ -267,7 +267,10 @@ local function configure(config: Config): API
 				local result: FellowshipResponse
 				if accept then
 					local name = memberNameFor(actorUserId)
-					if name == nil or settle(actorUserId) ~= nil then
+					if name == nil then
+						return { ok = false, state = outcome.state, replayed = false, reason = "name_unavailable" }
+					end
+					if settle(actorUserId) ~= nil then
 						return { ok = false, state = outcome.state, replayed = false, reason = "already_member" }
 					end
 					result = claimThenCommit(actorUserId, pending.fellowshipId, function()
@@ -288,7 +291,10 @@ local function configure(config: Config): API
 						actorUserId = actorUserId,
 					})
 				end
-				if result.ok or result.reason == "invite_unknown" then
+				if
+					(result.ok or result.reason == "invite_unknown")
+					and pendingGuildInviteByUser[actorUserId] == pending
+				then
 					pendingGuildInviteByUser[actorUserId] = nil
 				end
 				if result.ok then

@@ -21,12 +21,14 @@ export type FormationView = Views.FormationView
 
 type RecordService = RecordsTypes.Service
 type FormationState = FellowshipFormationCoreTypes.State
+type Claim = { userId: number, membership: RecordsTypes.Membership }
 export type FormationResponse = {
 	read ok: boolean,
 	read state: FormationState?,
 	read replayed: boolean,
 	read reason: string?,
 	read fellowshipId: string?,
+	read founderUserId: number?,
 }
 export type Dependencies = {
 	read fellowshipRecords: RecordService?,
@@ -76,7 +78,7 @@ local function configure(config: Config): API
 		local formationInviteByUser: { [number]: { formationId: string, proposerId: number } } = {}
 		local formationOfUser: { [number]: string } = {}
 
-		local function formationRefusal(reason: string): FellowshipFormationCoreTypes.Result
+		local function formationRefusal(reason: string): FormationResponse
 			return { ok = false, state = nil, replayed = false, reason = reason }
 		end
 
@@ -96,30 +98,46 @@ local function configure(config: Config): API
 		local function refundSettled(result: Transfer.Result): boolean
 			return result.ok or (result.outcome == "rejected" and result.reason == "fee_not_held")
 		end
-		local function settleFormationFee(formationId: string, state: FormationState): boolean
+		local function settleFormationFee(formationId: string, state: FormationState): (boolean, FormationState)
 			local fee = assert(deps.guildFee)
 			local proposerId = state.initiatorId
 			if state.phase == "completed" then
 				local committed = fee.commit(proposerId, formationId)
-				return committed.ok == true
+				return committed.ok == true, state
 			end
-			if state.phase ~= "cancelled" then
-				return true
-			end
-			if state.feeState == "refunded" then
-				return true
+			if state.phase ~= "cancelled" or state.feeState == "refunded" then
+				return true, state
 			end
 			local refunded = fee.refund(proposerId, formationId)
 			if not refundSettled(refunded) then
-				return false
+				return false, state
 			end
 			if state.feeState == "held" then
 				local marked = formationApply(formationId, { kind = "fee_refunded", expectedRevision = state.revision })
-				if not marked.ok and marked.reason ~= "nothing_to_refund" and marked.reason ~= "revision_conflict" then
-					return false
+				if marked.ok then
+					return true, marked.state
+				end
+				if marked.reason ~= "nothing_to_refund" and marked.reason ~= "revision_conflict" then
+					return false, state
 				end
 			end
-			return true
+			return true, state
+		end
+
+		local function seatFounders(state: FormationState)
+			local records = assert(deps.fellowshipRecords)
+			for _, founder in state.founders do
+				local confirmed = records.confirmMembership(founder.userId, state.fellowshipId)
+				if not confirmed.ok and confirmed.reason == "membership_moved" then
+					local reclaimed = records.claimMembership(founder.userId, state.fellowshipId)
+					confirmed = if reclaimed.ok
+						then records.confirmMembership(founder.userId, state.fellowshipId)
+						else reclaimed
+				end
+				if confirmed.ok and confirmed.membership ~= nil then
+					host.adopt(founder.userId, confirmed.membership)
+				end
+			end
 		end
 
 		local function settleFormation(proposerId: number): FormationResponse
@@ -160,20 +178,33 @@ local function configure(config: Config): API
 				return { ok = true, state = state, replayed = false, reason = nil }
 			end
 			if state.phase == "completed" and state.feeState == "consumed" then
-				if state.fellowshipId ~= nil then
-					local founded = assert(deps.fellowshipRecords).read(state.fellowshipId)
-					if not founded.ok and founded.reason == "fellowship_unknown" then
-						assert(deps.fellowshipRecords).foundFromFormation(state)
+				local founded = assert(deps.fellowshipRecords).read(state.fellowshipId)
+				if not founded.ok then
+					local created = if founded.reason == "fellowship_unknown"
+						then assert(deps.fellowshipRecords).foundFromFormation(state)
+						else founded
+					if not created.ok and created.reason ~= "fellowship_exists" then
+						return formationRefusal(created.reason)
+					end
+					seatFounders(state)
+					notifyFellowship(state.fellowshipId)
+				end
+			end
+			local feeSettled, settled = settleFormationFee(formationId, state)
+			if feeSettled then
+				assert(deps.fellowshipRecords).clearProposerFormation(proposerId, formationId)
+				for _, founder in settled.founders do
+					if formationOfUser[founder.userId] == formationId then
+						formationOfUser[founder.userId] = nil
 					end
 				end
 			end
-			if settleFormationFee(formationId, state) then
-				assert(deps.fellowshipRecords).clearProposerFormation(proposerId, formationId)
-				for _, userId in state.founders do
-					formationOfUser[userId.userId] = nil
-				end
-			end
-			return { ok = true, state = state, replayed = false, reason = nil }
+			return { ok = true, state = settled, replayed = false, reason = nil }
+		end
+
+		local function formationExpired(proposerId: number): FormationResponse
+			settleFormation(proposerId)
+			return formationRefusal("formation_expired")
 		end
 
 		local function startFormation(actorUserId: number, nameId: string): FormationResponse
@@ -235,10 +266,23 @@ local function configure(config: Config): API
 					expectedRevision = started.state.revision,
 					actorUserId = actorUserId,
 				})
-				if not marked.ok then
+				if marked.ok then
+					formationOfUser[actorUserId] = formationId
 					return marked
 				end
-				formationOfUser[actorUserId] = formationId
+				local seen = formationRead(formationId)
+				if seen.ok and seen.state.phase == "forming" then
+					if seen.state.feeState == "held" then
+						formationOfUser[actorUserId] = formationId
+						return seen
+					end
+					formationApply(formationId, {
+						kind = "cancel",
+						expectedRevision = seen.state.revision,
+						actorUserId = actorUserId,
+					})
+				end
+				settleFormation(actorUserId)
 				return marked
 			end)
 		end
@@ -268,8 +312,11 @@ local function configure(config: Config): API
 				if formationId == nil or state == nil or state.phase ~= "forming" then
 					return formationRefusal("formation_unknown")
 				end
-				if deps.realmFor(targetUserId) ~= state.realmId or memberNameFor(targetUserId) == nil then
+				if deps.realmFor(targetUserId) ~= state.realmId then
 					return formationRefusal("realm_mismatch")
+				end
+				if memberNameFor(targetUserId) == nil then
+					return formationRefusal("name_unavailable")
 				end
 				if membershipOf(targetUserId, true) ~= nil then
 					return formationRefusal("already_member")
@@ -314,11 +361,32 @@ local function configure(config: Config): API
 					targetUserId = targetUserId,
 					targetRealmId = state.realmId,
 				})
-				if result.ok then
-					formationInviteByUser[targetUserId] = { formationId = formationId, proposerId = actorUserId }
+				if not result.ok then
+					return result
 				end
+				if result.state.phase ~= "forming" then
+					return formationExpired(actorUserId)
+				end
+				formationInviteByUser[targetUserId] = { formationId = formationId, proposerId = actorUserId }
 				return result
 			end)
+		end
+
+		local function formationRoute(actorUserId: number, kind: string): string?
+			local pending = formationInviteByUser[actorUserId]
+			local invitedTo = if pending ~= nil then pending.formationId else nil
+			if kind ~= "withdraw" then
+				return invitedTo
+			end
+			local joined = formationOfUser[actorUserId]
+			if joined ~= nil then
+				return joined
+			end
+			local own = formationOfProposer(actorUserId)
+			if own ~= nil then
+				return own
+			end
+			return invitedTo
 		end
 
 		local function formationAnswer(actorUserId: number, kind: string): FormationResponse
@@ -326,10 +394,7 @@ local function configure(config: Config): API
 				return formationRefusal("formation_unavailable")
 			end
 			return serially(actorUserId, function(): FormationResponse
-				local pending = formationInviteByUser[actorUserId]
-				local formationId = if kind == "withdraw"
-					then formationOfUser[actorUserId] or (if pending ~= nil then pending.formationId else nil)
-					else (if pending ~= nil then pending.formationId else nil)
+				local formationId = formationRoute(actorUserId, kind)
 				if formationId == nil then
 					return formationRefusal("invite_unknown")
 				end
@@ -342,7 +407,10 @@ local function configure(config: Config): API
 					{ kind = kind, expectedRevision = state.revision, actorUserId = actorUserId }
 				if kind == "consent" then
 					local name = memberNameFor(actorUserId)
-					if name == nil or settle(actorUserId) ~= nil then
+					if name == nil then
+						return formationRefusal("name_unavailable")
+					end
+					if settle(actorUserId) ~= nil then
 						return formationRefusal("already_member")
 					end
 					event.actorRealmId = deps.realmFor(actorUserId)
@@ -352,16 +420,35 @@ local function configure(config: Config): API
 				if not result.ok then
 					return result
 				end
-				if kind == "consent" then
-					formationOfUser[actorUserId] = formationId
+				local pending = formationInviteByUser[actorUserId]
+				if pending ~= nil and pending.formationId == formationId then
 					formationInviteByUser[actorUserId] = nil
-				else
-					formationInviteByUser[actorUserId] = nil
-					formationOfUser[actorUserId] = nil
-					settleFormation(result.state.initiatorId)
 				end
-				return result
+				if kind == "consent" and result.state.phase == "forming" then
+					formationOfUser[actorUserId] = formationId
+					return result
+				end
+				if formationOfUser[actorUserId] == formationId then
+					formationOfUser[actorUserId] = nil
+				end
+				if kind == "consent" then
+					return formationExpired(result.state.initiatorId)
+				end
+				local settled = settleFormation(result.state.initiatorId).state
+				return {
+					ok = true,
+					state = if settled ~= nil and settled.formationId == formationId then settled else result.state,
+					replayed = result.replayed,
+					reason = nil,
+				}
 			end)
+		end
+
+		local function releaseClaims(claims: { Claim })
+			local records = assert(deps.fellowshipRecords)
+			for _, claim in claims do
+				records.releaseMembership(claim.userId, claim.membership)
+			end
 		end
 
 		local function completeFormation(actorUserId: number): FormationResponse
@@ -375,29 +462,36 @@ local function configure(config: Config): API
 					return formationRefusal("formation_unknown")
 				end
 				if state.phase == "forming" and #state.founders == config.requiredFounders then
-					local claimed: { number } = {}
+					local claims: { Claim } = {}
 					for _, founder in state.founders do
 						local claim = records.claimMembership(founder.userId, state.fellowshipId)
-						if not claim.ok then
-							for _, userId in claimed do
-								local held = records.readMembership(userId)
-								if held.ok and held.membership ~= nil then
-									records.releaseMembership(userId, held.membership)
-								end
-							end
-							return formationRefusal("founder_unavailable")
+						local membership = claim.membership
+						if not claim.ok or membership == nil then
+							releaseClaims(claims)
+							return {
+								ok = false,
+								state = nil,
+								replayed = false,
+								reason = "founder_unavailable",
+								founderUserId = founder.userId,
+							}
 						end
-						claimed[#claimed + 1] = founder.userId
+						claims[#claims + 1] = { userId = founder.userId, membership = membership }
 					end
 					local done = formationApply(formationId, {
 						kind = "complete",
 						expectedRevision = state.revision,
 						actorUserId = actorUserId,
 					})
-					if not done.ok then
+					local landed = if done.ok then done else formationRead(formationId)
+					if not landed.ok then
 						return done
 					end
-					state = done.state
+					if landed.state.phase ~= "completed" then
+						releaseClaims(claims)
+						return if done.ok then formationExpired(actorUserId) else done
+					end
+					state = landed.state
 				end
 				if state.phase ~= "completed" then
 					return formationRefusal(if state.phase == "forming" then "founders_missing" else "formation_closed")
@@ -406,12 +500,7 @@ local function configure(config: Config): API
 				if not founded.ok and founded.reason ~= "fellowship_exists" then
 					return founded
 				end
-				for _, founder in state.founders do
-					local confirmed = records.confirmMembership(founder.userId, state.fellowshipId)
-					if confirmed.ok and confirmed.membership ~= nil then
-						host.adopt(founder.userId, confirmed.membership)
-					end
-				end
+				seatFounders(state)
 				settleFormation(actorUserId)
 				notifyFellowship(state.fellowshipId)
 				return { ok = true, state = state, replayed = false, reason = nil, fellowshipId = state.fellowshipId }

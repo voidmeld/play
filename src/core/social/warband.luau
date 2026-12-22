@@ -273,7 +273,8 @@ function System.warband(config: Config)
 	Core.INVITE_SECONDS = config.inviteSeconds
 	Core.TRANSFER_SECONDS = config.transferSeconds
 	Core.SUCCESSION_SECONDS = config.successionSeconds
-	Core.ORDERS = config.orders
+	Core.ORDERS = table.freeze(table.clone(config.orders))
+	local REALMS = table.freeze(table.clone(config.realms))
 
 	local function text(value: unknown): boolean
 		return type(value) == "string" and #value > 0 and #value <= config.maxId
@@ -306,7 +307,7 @@ function System.warband(config: Config)
 			or not text(state.warbandId)
 			or not integer(state.revision)
 			or not integer(state.lastClockSec)
-			or config.realms[state.realmId] ~= true
+			or REALMS[state.realmId] ~= true
 			or type(state.units) ~= "table"
 			or #state.units > Core.MAX_PARTIES
 			or type(state.assistants) ~= "table"
@@ -669,4 +670,4 @@ function System.warband(config: Config)
 	return SocialShape.freezeDeep(Core)
 end
 
-return System
+return table.freeze(System)

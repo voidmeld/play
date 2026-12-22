@@ -715,4 +715,9 @@ return function(suite: Verify.Harness)
 		cfg.relationsMaxAgeSec = 0
 		expect(Module.group(cfg).admit(standard(NOW - 1), request(), NOW, accepting()).reason):toBe("relations_stale")
 	end)
+
+	it("returns a frozen group rule set without freezing its configuration", function()
+		expect(table.isfrozen(Core)):toBe(true)
+		expect(table.isfrozen(settings)):toBe(false)
+	end)
 end

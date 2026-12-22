@@ -36,7 +36,7 @@ local fields = {
 local Boards = {}
 
 function Boards.rally(config: Config)
-	return {
+	return table.freeze({
 		project = function(source: unknown, zone: unknown, realm: unknown, now: unknown): { Row }?
 			if
 				type(zone) ~= "string"
@@ -109,7 +109,7 @@ function Boards.rally(config: Config)
 			end)
 			return Shape.freezeDeep(rows)
 		end,
-	}
+	})
 end
 
-return Boards
+return table.freeze(Boards)

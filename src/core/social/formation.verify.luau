@@ -279,4 +279,9 @@ return function(suite: Verify.Harness)
 		cfg.realms, cfg.nameIds = { elsewhere = true }, { other = true }
 		expect(Module.formation(cfg).start(request, 0).reason):toBe("invalid_request")
 	end)
+
+	it("returns a frozen formation rule set without freezing its configuration", function()
+		expect(table.isfrozen(Core)):toBe(true)
+		expect(table.isfrozen(settings)):toBe(false)
+	end)
 end

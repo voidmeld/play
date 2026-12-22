@@ -920,4 +920,4 @@ function System.group(config: Config)
 	return SocialShape.freezeDeep(GroupCore)
 end
 
-return System
+return table.freeze(System)

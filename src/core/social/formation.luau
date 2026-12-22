@@ -650,4 +650,4 @@ function System.formation(config: Config)
 	return SocialShape.freezeDeep(FellowshipFormationCore)
 end
 
-return System
+return table.freeze(System)
