@@ -121,4 +121,9 @@ return function(suite: Verify.Harness)
 			expect((changed.bookFor({ id = "a", slot = "special" }))):toBeNil()
 		end)
 	end)
+
+	it("returns a frozen goods catalog without freezing its configuration", function()
+		expect(table.isfrozen(goods)):toBe(true)
+		expect(table.isfrozen(settings)):toBe(false)
+	end)
 end

@@ -108,4 +108,8 @@ return function(suite: Verify.Harness)
 			expect(broken({ perLevel = 0, minFraction = 1, maxFraction = 1 })):toBe(true)
 		end)
 	end)
+
+	it("returns a frozen aggro rule set", function()
+		expect(table.isfrozen(Aggro)):toBe(true)
+	end)
 end

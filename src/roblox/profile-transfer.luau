@@ -100,9 +100,9 @@ local function exclusive<K, T, F>(busy: { [K]: boolean }, key: K, refused: F, bo
 	return result
 end
 
-return {
+return table.freeze({
 	sameSession = sameSession,
 	profileFor = profileFor,
 	settle = settle,
 	exclusive = exclusive,
-}
+})

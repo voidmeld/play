@@ -168,7 +168,11 @@ function System.catalog(config: Config)
 		end
 		return #errors == 0, errors
 	end
-	return { projectEvent = projectEvent, validateCatalog = validateCatalog, SCHEMA_VERSION = config.schemaVersion }
+	return table.freeze({
+		projectEvent = projectEvent,
+		validateCatalog = validateCatalog,
+		SCHEMA_VERSION = config.schemaVersion,
+	})
 end
 System.finite = finite
-return System
+return table.freeze(System)

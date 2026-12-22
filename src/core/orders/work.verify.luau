@@ -12,11 +12,11 @@ return function(suite: Verify.Harness)
 
 	local function singleStepOrder<T>(overrides: T?)
 		local order: { [string]: unknown } = {
-			id = "wo.mend_the_fences",
-			rewardId = "reward.mender_token",
+			id = "order.single",
+			rewardId = "reward.single",
 			repeatable = true,
 			steps = {
-				{ id = "step.mend", tag = "mend.fence_post", targetCount = 3 },
+				{ id = "step.one", tag = "tag.one", targetCount = 3 },
 			},
 		}
 		if overrides ~= nil then
@@ -30,23 +30,23 @@ return function(suite: Verify.Harness)
 
 	local function twoStepOrder()
 		return {
-			id = "wo.clear_and_deliver",
-			rewardId = "reward.provisioner_crate",
+			id = "order.double",
+			rewardId = "reward.double",
 			repeatable = true,
 			steps = {
-				{ id = "step.clear", tag = "kill.brackenling", targetCount = 2 },
-				{ id = "step.deliver", tag = "deliver.ration_crate", targetCount = 1 },
+				{ id = "step.first", tag = "tag.first", targetCount = 2 },
+				{ id = "step.second", tag = "tag.second", targetCount = 1 },
 			},
 		}
 	end
 
 	local function oneShotOrder()
 		return {
-			id = "wo.dedicate_the_shrine",
-			rewardId = "reward.dedication_plaque",
+			id = "order.once",
+			rewardId = "reward.once",
 			repeatable = false,
 			steps = {
-				{ id = "step.dedicate", tag = "interact.shrine", targetCount = 1 },
+				{ id = "step.only", tag = "tag.only", targetCount = 1 },
 			},
 		}
 	end
@@ -109,13 +109,13 @@ return function(suite: Verify.Harness)
 			expect((WorkOrderCore.projectOrder(dupTags))):toBeNil()
 
 			local badTarget = singleStepOrder()
-			local badSteps = { { id = "step.mend", tag = "mend.fence_post", targetCount = 0 } }
+			local badSteps = { { id = "step.one", tag = "tag.one", targetCount = 0 } }
 			badTarget.steps = badSteps
 			badSteps[1].targetCount = 0
 			expect((WorkOrderCore.projectOrder(badTarget))):toBeNil()
 
 			local nonIntegerTarget = singleStepOrder()
-			local nonIntegerSteps = { { id = "step.mend", tag = "mend.fence_post", targetCount = 1.5 } }
+			local nonIntegerSteps = { { id = "step.one", tag = "tag.one", targetCount = 1.5 } }
 			nonIntegerTarget.steps = nonIntegerSteps
 			nonIntegerSteps[1].targetCount = 1.5
 			expect((WorkOrderCore.projectOrder(nonIntegerTarget))):toBeNil()
@@ -129,12 +129,12 @@ return function(suite: Verify.Harness)
 			expect(accepted.accepted):toBe(true)
 			expect(accepted.phase):toBe("accepted")
 
-			local first = step(accepted.state, order, progress("mend.fence_post", 1), 10)
+			local first = step(accepted.state, order, progress("tag.one", 1), 10)
 			expect(first.progressed):toBe(true)
-			expect(first.state.stepProgress["step.mend"]):toBe(1)
+			expect(first.state.stepProgress["step.one"]):toBe(1)
 
-			local second = step(first.state, order, progress("mend.fence_post", 2), 20)
-			expect(second.state.stepProgress["step.mend"]):toBe(3)
+			local second = step(first.state, order, progress("tag.one", 2), 20)
+			expect(second.state.stepProgress["step.one"]):toBe(3)
 
 			local completed = step(second.state, order, complete(), 25)
 			expect(completed.completed):toBe(true)
@@ -143,7 +143,7 @@ return function(suite: Verify.Harness)
 			local claimed = step(completed.state, order, claim("evt.1"), 30)
 			expect(claimed.claimed):toBe(true)
 			expect(claimed.replayed):toBe(false)
-			expect(claimed.rewardId):toBe("reward.mender_token")
+			expect(claimed.rewardId):toBe("reward.single")
 			expect(claimed.phase):toBe("unaccepted")
 		end)
 	end)
@@ -152,12 +152,12 @@ return function(suite: Verify.Harness)
 		it("completes and claims for a solo player on a server of one with no population data anywhere", function()
 			local order = twoStepOrder()
 			local accepted = step(WorkOrderCore.emptyState(), order, accept(), 0)
-			local killed = step(accepted.state, order, progress("kill.brackenling", 2), 5)
-			local delivered = step(killed.state, order, progress("deliver.ration_crate", 1), 8)
+			local killed = step(accepted.state, order, progress("tag.first", 2), 5)
+			local delivered = step(killed.state, order, progress("tag.second", 1), 8)
 			local completed = step(delivered.state, order, complete(), 9)
 			local claimed = step(completed.state, order, claim("solo.evt"), 10)
 			expect(claimed.claimed):toBe(true)
-			expect(claimed.rewardId):toBe("reward.provisioner_crate")
+			expect(claimed.rewardId):toBe("reward.double")
 		end)
 
 		it("rejects commands carrying any population-shaped field as malformed input", function()
@@ -181,7 +181,7 @@ return function(suite: Verify.Harness)
 		it("refuses to complete before every step reaches its target", function()
 			local order = twoStepOrder()
 			local accepted = step(WorkOrderCore.emptyState(), order, accept(), 0)
-			local partial = step(accepted.state, order, progress("kill.brackenling", 1), 5)
+			local partial = step(accepted.state, order, progress("tag.first", 1), 5)
 			expect((WorkOrderCore.step(partial.state, order, complete(), 6))):toBeNil()
 		end)
 
@@ -202,14 +202,14 @@ return function(suite: Verify.Harness)
 
 		it("rejects progress while the order has not been accepted", function()
 			local order = singleStepOrder()
-			expect((WorkOrderCore.step(WorkOrderCore.emptyState(), order, progress("mend.fence_post", 1), 1))):toBeNil()
+			expect((WorkOrderCore.step(WorkOrderCore.emptyState(), order, progress("tag.one", 1), 1))):toBeNil()
 		end)
 
 		it("clamps progress at the step target rather than overshooting", function()
 			local order = singleStepOrder()
 			local accepted = step(WorkOrderCore.emptyState(), order, accept(), 0)
-			local overshoot = step(accepted.state, order, progress("mend.fence_post", 50), 1)
-			expect(overshoot.state.stepProgress["step.mend"]):toBe(3)
+			local overshoot = step(accepted.state, order, progress("tag.one", 50), 1)
+			expect(overshoot.state.stepProgress["step.one"]):toBe(3)
 		end)
 	end)
 
@@ -217,7 +217,7 @@ return function(suite: Verify.Harness)
 		it("pays a reward exactly once per completion and refuses a second payout under a fresh event id", function()
 			local order = singleStepOrder()
 			local accepted = step(WorkOrderCore.emptyState(), order, accept(), 0)
-			local progressed = step(accepted.state, order, progress("mend.fence_post", 3), 1)
+			local progressed = step(accepted.state, order, progress("tag.one", 3), 1)
 			local completed = step(progressed.state, order, complete(), 2)
 			local claimed = step(completed.state, order, claim("evt.first"), 3)
 			expect(claimed.claimed):toBe(true)
@@ -231,7 +231,7 @@ return function(suite: Verify.Harness)
 		it("claims a completed order exactly once and replays idempotently under the same event id", function()
 			local order = singleStepOrder()
 			local accepted = step(WorkOrderCore.emptyState(), order, accept(), 0)
-			local progressed = step(accepted.state, order, progress("mend.fence_post", 3), 1)
+			local progressed = step(accepted.state, order, progress("tag.one", 3), 1)
 			local completed = step(progressed.state, order, complete(), 2)
 			local done = step(completed.state, order, claim("evt.dup"), 3)
 			expect(done.claimed):toBe(true)
@@ -247,12 +247,12 @@ return function(suite: Verify.Harness)
 		it("keeps replaying an old claim event id correctly even after a new cycle begins", function()
 			local order = singleStepOrder()
 			local accepted = step(WorkOrderCore.emptyState(), order, accept(), 0)
-			local progressed = step(accepted.state, order, progress("mend.fence_post", 3), 1)
+			local progressed = step(accepted.state, order, progress("tag.one", 3), 1)
 			local completed = step(progressed.state, order, complete(), 2)
 			local firstClaim = step(completed.state, order, claim("evt.cycle1"), 3)
 
 			local reAccepted = step(firstClaim.state, order, accept(), 4)
-			local reProgressed = step(reAccepted.state, order, progress("mend.fence_post", 3), 5)
+			local reProgressed = step(reAccepted.state, order, progress("tag.one", 3), 5)
 			local reCompleted = step(reProgressed.state, order, complete(), 6)
 			local secondClaim = step(reCompleted.state, order, claim("evt.cycle2"), 7)
 			expect(secondClaim.claimed):toBe(true)
@@ -268,14 +268,14 @@ return function(suite: Verify.Harness)
 		it("re-accepts and re-claims a repeatable order for a second independent payout", function()
 			local order = singleStepOrder()
 			local accepted = step(WorkOrderCore.emptyState(), order, accept(), 0)
-			local progressed = step(accepted.state, order, progress("mend.fence_post", 3), 1)
+			local progressed = step(accepted.state, order, progress("tag.one", 3), 1)
 			local completed = step(progressed.state, order, complete(), 2)
 			local firstClaim = step(completed.state, order, claim("evt.a"), 3)
 			expect(firstClaim.phase):toBe("unaccepted")
 
 			local reAccepted = step(firstClaim.state, order, accept(), 4)
 			expect(reAccepted.accepted):toBe(true)
-			local reProgressed = step(reAccepted.state, order, progress("mend.fence_post", 3), 5)
+			local reProgressed = step(reAccepted.state, order, progress("tag.one", 3), 5)
 			local reCompleted = step(reProgressed.state, order, complete(), 6)
 			local secondClaim = step(reCompleted.state, order, claim("evt.b"), 7)
 			expect(secondClaim.claimed):toBe(true)
@@ -285,7 +285,7 @@ return function(suite: Verify.Harness)
 		it("keeps an explicitly one-shot order from ever being re-accepted after its single claim", function()
 			local order = oneShotOrder()
 			local accepted = step(WorkOrderCore.emptyState(), order, accept(), 0)
-			local progressed = step(accepted.state, order, progress("interact.shrine", 1), 1)
+			local progressed = step(accepted.state, order, progress("tag.only", 1), 1)
 			local completed = step(progressed.state, order, complete(), 2)
 			local claimed = step(completed.state, order, claim("evt.once"), 3)
 			expect(claimed.phase):toBe("completed")
@@ -300,14 +300,14 @@ return function(suite: Verify.Harness)
 		it("resumes mid-progress from a reconstructed state without losing progress", function()
 			local order = twoStepOrder()
 			local accepted = step(WorkOrderCore.emptyState(), order, accept(), 0)
-			local partial = step(accepted.state, order, progress("kill.brackenling", 1), 5)
-			expect(partial.state.stepProgress["step.clear"]):toBe(1)
+			local partial = step(accepted.state, order, progress("tag.first", 1), 5)
+			expect(partial.state.stepProgress["step.first"]):toBe(1)
 
 			local persisted = reconstruct(partial.state)
-			local resumed = step(persisted, order, progress("kill.brackenling", 1), 20)
-			expect(resumed.state.stepProgress["step.clear"]):toBe(2)
+			local resumed = step(persisted, order, progress("tag.first", 1), 20)
+			expect(resumed.state.stepProgress["step.first"]):toBe(2)
 
-			local delivered = step(resumed.state, order, progress("deliver.ration_crate", 1), 21)
+			local delivered = step(resumed.state, order, progress("tag.second", 1), 21)
 			local completed = step(delivered.state, order, complete(), 22)
 			expect(completed.completed):toBe(true)
 
@@ -319,7 +319,7 @@ return function(suite: Verify.Harness)
 		it("resumes a reconstructed completed-but-unclaimed state and still pays exactly once", function()
 			local order = singleStepOrder()
 			local accepted = step(WorkOrderCore.emptyState(), order, accept(), 0)
-			local progressed = step(accepted.state, order, progress("mend.fence_post", 3), 1)
+			local progressed = step(accepted.state, order, progress("tag.one", 3), 1)
 			local completed = step(progressed.state, order, complete(), 2)
 
 			local persisted = reconstruct(completed.state)
@@ -341,7 +341,7 @@ return function(suite: Verify.Harness)
 			end
 
 			local advanced = step(state, order, accept(), 100).state
-			expect((WorkOrderCore.step(advanced, order, progress("mend.fence_post", 1), 99.5))):toBeNil()
+			expect((WorkOrderCore.step(advanced, order, progress("tag.one", 1), 99.5))):toBeNil()
 
 			expect((WorkOrderCore.step(state, order, { kind = "abandon" }, 10))):toBeNil()
 			expect((WorkOrderCore.step(state, order, { kind = "progress" }, 10))):toBeNil()
@@ -361,7 +361,7 @@ return function(suite: Verify.Harness)
 			local staleState = {
 				lastClockSec = 0,
 				phase = "accepted",
-				stepProgress = { ["step.clear"] = 1 },
+				stepProgress = { ["step.first"] = 1 },
 				claimed = false,
 				claims = {},
 			}
@@ -399,7 +399,7 @@ return function(suite: Verify.Harness)
 		it("returns fresh state and claim ledgers that never alias the input", function()
 			local order = singleStepOrder()
 			local accepted = step(WorkOrderCore.emptyState(), order, accept(), 0)
-			local progressed = step(accepted.state, order, progress("mend.fence_post", 3), 1)
+			local progressed = step(accepted.state, order, progress("tag.one", 3), 1)
 			local completed = step(progressed.state, order, complete(), 2)
 			local claimed = step(completed.state, order, claim("iso"), 3)
 

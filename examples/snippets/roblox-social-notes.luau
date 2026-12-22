@@ -95,5 +95,6 @@ assert(notes.markRead(2, view.notes[1].id).ok and notes.projection(2).notes[1].r
 host.now = 104
 assert(notes.send(1, 2, "farewell").reason == "phrase_unknown")
 assert(notes.send(2, 2, "greeting").reason == "recipient_unknown")
+assert(notes.send(2, 1, "greeting").ok and notes.send(2, 1, "greeting").reason == "note_cooldown")
 notes.forget(2)
 assert(not notes.projection(2).loaded)

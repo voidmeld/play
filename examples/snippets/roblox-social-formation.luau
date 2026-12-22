@@ -113,3 +113,9 @@ for _ in committed do
 	committedCount += 1
 end
 assert(committedCount == 1 and formations.start(1, "group_b").reason == "creation_denied")
+
+balances[4] = 7
+assert(formations.start(4, "group_b").ok and balances[4] == 0)
+counters.clock += 600
+local late = formations.invite(4, 5)
+assert(not late.ok and late.reason == "formation_expired" and balances[4] == 7)

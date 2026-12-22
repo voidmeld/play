@@ -128,4 +128,8 @@ return function(suite: Verify.Harness)
 			expect(reason):toBe("book_invalid")
 		end)
 	end)
+
+	it("returns a frozen conservation audit", function()
+		expect(table.isfrozen(audit)):toBe(true)
+	end)
 end

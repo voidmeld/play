@@ -5,6 +5,11 @@ local Scene = require("../../../tools/fixtures/effects")
 local Timed = require("./timed")
 local Verify = require("@verify/src/core")
 
+local function lock<T>(value: T & {}): T
+	table.freeze(value)
+	return value
+end
+
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
@@ -60,6 +65,133 @@ return function(suite: Verify.Harness)
 			local remaining, tick = Timed.advanceTimes(4, 0, 0)
 			expect(remaining):toBe(4)
 			expect(tick):toBe(0)
+		end)
+		it("a tick that comes due is counted once and its timer is rearmed with the overshoot carried", function()
+			local source: Timed.Entry = { remainingSec = 6, totalSec = 6, stacks = 2, tickInSec = 2 }
+			local input = lock(source)
+			expect(table.isfrozen(input)):toBe(true)
+			local early, none = Timed.advanceTicks(input, 1.5, 2)
+			expect(none):toBe(0)
+			expect(early):toEqual({ remainingSec = 4.5, totalSec = 6, stacks = 2, tickInSec = 0.5 })
+			local late, one = Timed.advanceTicks(input, 2.5, 2)
+			expect(one):toBe(1)
+			expect(late):toEqual({ remainingSec = 3.5, totalSec = 6, stacks = 2, tickInSec = 1.5 })
+			local exact, landed = Timed.advanceTicks(input, 2, 2)
+			expect(landed):toBe(1)
+			expect(exact):toEqual({ remainingSec = 4, totalSec = 6, stacks = 2, tickInSec = 2 })
+			expect(late == input):toBe(false)
+			expect(table.isfrozen(late)):toBe(false)
+			expect(input):toEqual({ remainingSec = 6, totalSec = 6, stacks = 2, tickInSec = 2 })
+		end)
+		it("a long step counts every tick up to the end of the effect and none after it", function()
+			local input: Timed.Entry = { remainingSec = 6, totalSec = 6, tickInSec = 2 }
+			local two, twice = Timed.advanceTicks(input, 5, 2)
+			expect(twice):toBe(2)
+			expect(two):toEqual({ remainingSec = 1, totalSec = 6, tickInSec = 1 })
+			local spent, thrice = Timed.advanceTicks(input, 100, 2)
+			expect(thrice):toBe(3)
+			expect(spent):toEqual({ remainingSec = 0, totalSec = 6, tickInSec = 2 })
+			local after, more = Timed.advanceTicks(spent, 100, 2)
+			expect(more):toBe(0)
+			expect(after):toEqual(spent)
+			local slow, slowTicks = Timed.advanceTicks(input, 100, 2.5)
+			expect(slowTicks):toBe(2)
+			expect(slow.tickInSec):toBe(1)
+			local immediate, opening = Timed.advanceTicks({ remainingSec = 4, totalSec = 4, tickInSec = 0 }, 4, 2)
+			expect(opening):toBe(3)
+			expect(immediate.tickInSec):toBe(2)
+		end)
+		it("an effect that ends before its tick comes due never ticks", function()
+			local input: Timed.Entry = { remainingSec = 1, totalSec = 6, tickInSec = 2 }
+			local ended, ticks = Timed.advanceTicks(input, 5, 2)
+			expect(ticks):toBe(0)
+			expect(ended):toEqual({ remainingSec = 0, totalSec = 6, tickInSec = 1 })
+			local again, later = Timed.advanceTicks(ended, 5, 2)
+			expect(later):toBe(0)
+			expect(again):toEqual(ended)
+		end)
+		it("small steps count the same ticks as one long step and never arm past the interval", function()
+			local effect: Timed.Entry = { remainingSec = 6, totalSec = 6, tickInSec = 2 }
+			local total = 0
+			for _ = 1, 40 do
+				local ticks
+				effect, ticks = Timed.advanceTicks(effect, 0.25, 2)
+				expect(ticks <= 1):toBe(true)
+				expect(assert(effect.tickInSec) > 0 and assert(effect.tickInSec) <= 2):toBe(true)
+				total += ticks
+			end
+			expect(total):toBe(3)
+			expect(effect.remainingSec):toBe(0)
+		end)
+		it("a timer that advance already brought to zero ticks on a zero step and rearms in full", function()
+			local due = Timed.advance({ remainingSec = 6, totalSec = 6, tickInSec = 2 }, 2)
+			expect(due.tickInSec):toBe(0)
+			local rearmed, ticks = Timed.advanceTicks(due, 0, 2)
+			expect(ticks):toBe(1)
+			expect(rearmed):toEqual({ remainingSec = 4, totalSec = 6, tickInSec = 2 })
+			local idle, none = Timed.advanceTicks(rearmed, 0, 2)
+			expect(none):toBe(0)
+			expect(idle):toEqual(rearmed)
+		end)
+		it("an effect without a tick timer advances as advance does and never ticks", function()
+			local input: Timed.Entry = { remainingSec = 5, totalSec = 5, stacks = 2 }
+			local advanced, ticks = Timed.advanceTicks(input, 2, 1)
+			expect(ticks):toBe(0)
+			expect(advanced):toEqual(Timed.advance(input, 2))
+			expect(advanced.tickInSec):toBeNil()
+			expect((select(2, Timed.advanceTicks(input, 100, 1)))):toBe(0)
+		end)
+		it("an epsilon counts a tick that rounding left just short of the end of the effect", function()
+			local function run(epsilon: number?): number
+				local effect: Timed.Entry = { remainingSec = 0.3, totalSec = 0.3, tickInSec = 0.1 }
+				local total = 0
+				for _ = 1, 3 do
+					local ticks
+					effect, ticks = Timed.advanceTicks(effect, 0.1, 0.1, epsilon)
+					total += ticks
+				end
+				expect(effect.remainingSec):toBe(0)
+				return total
+			end
+			expect(run(1e-9)):toBe(3)
+			expect(run(nil)):toBe(2)
+			local short: Timed.Entry = { remainingSec = 1, totalSec = 6, tickInSec = 1.5 }
+			expect((select(2, Timed.advanceTicks(short, 5, 2, 0.25)))):toBe(0)
+			local reached, ticks = Timed.advanceTicks(short, 5, 2, 0.5)
+			expect(ticks):toBe(1)
+			expect(reached.tickInSec):toBe(2.5)
+			local input: Timed.Entry = { remainingSec = 6, totalSec = 6, tickInSec = 2 }
+			expect((select(2, Timed.advanceTicks(input, 2, 2, -1)))):toBe(1)
+			expect((select(2, Timed.advanceTicks(input, 2, 2, math.nan)))):toBe(1)
+			expect((select(2, Timed.advanceTicks(input, 2, 2, math.huge)))):toBe(1)
+			expect((select(2, Timed.advanceTicks(input, 1, 2, math.huge)))):toBe(0)
+		end)
+		it("a backward or undefined step counts no tick", function()
+			local input: Timed.Entry = { remainingSec = 4, totalSec = 6, tickInSec = 0 }
+			local rewound, back = Timed.advanceTicks(input, -1, 2, 5)
+			expect(back):toBe(0)
+			expect(rewound):toEqual(Timed.advance(input, -1))
+			expect(rewound):toEqual({ remainingSec = 5, totalSec = 6, tickInSec = 1 })
+			local armed: Timed.Entry = { remainingSec = 4, totalSec = 6, tickInSec = 1 }
+			local undefined, lost = Timed.advanceTicks(armed, math.nan, 2)
+			expect(lost):toBe(0)
+			expect(undefined):toEqual({ remainingSec = 0, totalSec = 6, tickInSec = 1 })
+			local endless: Timed.Entry = { remainingSec = math.huge, totalSec = math.huge, tickInSec = 1 }
+			local running, ticks = Timed.advanceTicks(endless, 3, 1)
+			expect(ticks):toBe(3)
+			expect(running):toEqual({ remainingSec = math.huge, totalSec = math.huge, tickInSec = 1 })
+			local unbounded, counted = Timed.advanceTicks(endless, math.huge, 1)
+			expect(counted):toBe(0)
+			expect(unbounded.tickInSec):toBe(1)
+		end)
+		it("a tick interval that is zero, negative or not finite is refused as a programming error", function()
+			local input: Timed.Entry = { remainingSec = 6, totalSec = 6, tickInSec = 2 }
+			for _, interval in { 0, -2, math.huge, math.nan } do
+				expect(function()
+					Timed.advanceTicks(input, 1, interval)
+				end):toThrow()
+			end
+			expect((select(2, Timed.advanceTicks(input, 2, 1e-3)))):toBe(1)
 		end)
 		it("refresh policy resets, extends or retains the timer without changing stacks or tick phase", function()
 			local input: Timed.Entry = { remainingSec = 2, totalSec = 5, stacks = 3, tickInSec = 1 }

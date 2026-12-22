@@ -9,8 +9,13 @@ local stacks = Inventory.stacks.stacks({
 	bagBonus = { satchel = 1 },
 })
 local bag = { keepsake = 1, copper_ore = 18 }
-local filled = stacks.addToBag(bag, "copper_ore", 5)
-assert(filled.copper_ore == 20 and bag.copper_ore == 18)
+local offered = 5
+local room = stacks.MAX_STACK - (bag.copper_ore or 0)
+local taken = math.min(offered, room)
+local filled = stacks.addToBag(bag, "copper_ore", taken)
+assert(stacks.fits(bag, filled, stacks.capacity()))
+assert(taken == 2 and offered - taken == 3 and filled.copper_ore == 20 and bag.copper_ore == 18)
+assert(stacks.addToBag(bag, "copper_ore", offered).copper_ore == 20)
 local spent, removed = stacks.removeFromBag(filled, "copper_ore", 20)
 assert(removed and spent.copper_ore == nil)
 local kept, refused = stacks.removeFromBag(filled, "keepsake", 1)

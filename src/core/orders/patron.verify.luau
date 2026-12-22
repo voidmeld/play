@@ -24,7 +24,7 @@ return function(suite: Verify.Harness)
 		weeklyCoinCap = 240,
 		orders = {
 			{
-				orderId = "patron.north.reedwatch-cloaks",
+				orderId = "patron.a.order-1",
 				realmId = "north",
 				itemId = "item.cloak",
 				count = 1,
@@ -32,9 +32,9 @@ return function(suite: Verify.Harness)
 				label = "Cloaks",
 			},
 			{
-				orderId = "patron.north.shore-reeds",
+				orderId = "patron.a.order-2",
 				realmId = "north",
-				itemId = "material.woodland_shore_reeds",
+				itemId = "material.reed",
 				count = 6,
 				payout = 24,
 				label = "Reeds",
@@ -44,8 +44,8 @@ return function(suite: Verify.Harness)
 
 	local WEEK = settings.weekSec
 	local MONDAY = settings.weekAnchorSec + 2900 * WEEK
-	local CLOAKS = "patron.north.reedwatch-cloaks"
-	local REEDS = "patron.north.shore-reeds"
+	local CLOAKS = "patron.a.order-1"
+	local REEDS = "patron.a.order-2"
 
 	local function catalog(): Module.Catalog
 		local value, reason = Core.catalog(Orders)
@@ -106,7 +106,7 @@ return function(suite: Verify.Harness)
 			assert(first.state ~= nil)
 			expect(first.payout):toBe(24)
 			expect(first.consume):toBe(6)
-			expect(first.itemId):toBe("material.woodland_shore_reeds")
+			expect(first.itemId):toBe("material.reed")
 			local replay = turnIn(first.state, "t1", REEDS, 7, MONDAY + 11)
 			expect(replay.replayed):toBe(true)
 			assert(replay.state ~= nil)
@@ -217,5 +217,10 @@ return function(suite: Verify.Harness)
 		expect(
 			core.turnIn(second, authored, { turnInId = "c", orderId = CLOAKS, realmId = "north", held = 1, atSec = 11 }).reason
 		):toBe("turn_in_invalid")
+	end)
+
+	it("returns a frozen patron order rule set without freezing its configuration", function()
+		expect(table.isfrozen(Core)):toBe(true)
+		expect(table.isfrozen(settings)):toBe(false)
 	end)
 end

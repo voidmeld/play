@@ -69,11 +69,11 @@ function Motion.projection(tuning: { epsilon: number, facingEpsilon: number, min
 		return if hitY == nil then anchorY else math.max(anchorY, hitY)
 	end
 
-	return {
+	return table.freeze({
 		anchoredSurfaceY = anchoredSurfaceY,
 		groundedPivotY = groundedPivotY,
 		plan = plan,
-	}
+	})
 end
 
 function Motion.distance(a: Point, b: Point): number

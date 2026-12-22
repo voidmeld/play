@@ -1,5 +1,7 @@
 --!strict
 
+local Value = require("../../kernel/value")
+
 export type Inventory = { [string]: number }
 export type Request =
 	{ kind: "deposit" | "withdraw", itemId: string, count: number, bankerId: string, requestId: string }
@@ -19,62 +21,29 @@ export type Config<T> = {
 	transfer: (T, Request) -> T,
 }
 export type Vault<T> = {
-	sameRequest: (Request, Request) -> boolean,
-	default: () -> State,
-	request: (unknown) -> Request?,
-	project: (unknown) -> State?,
-	apply: (T, unknown) -> (T?, string?),
+	read sameRequest: (Request, Request) -> boolean,
+	read default: () -> State,
+	read request: (unknown) -> Request?,
+	read project: (unknown) -> State?,
+	read apply: (T, unknown) -> (T?, string?),
 }
 
-type Raw = { [unknown]: unknown }
+type Raw = Value.Raw
 
-local function whole(value: unknown, low: number, high: number): number?
+local identifier = Value.identifier
+local raw = Value.raw
+
+local function stackCount(value: unknown, maxStack: number): number?
 	return if type(value) == "number"
 			and value == math.floor(value)
-			and value >= low
-			and value <= high
+			and value >= 1
+			and value <= maxStack
 		then value
 		else nil
-end
-
-local function identifier(value: unknown, limit: number): string?
-	return if type(value) == "string"
-			and #value > 0
-			and #value <= limit
-			and string.match(value, "^[%w%.%-_:]+$") ~= nil
-		then value
-		else nil
-end
-
-local function raw(value: unknown): Raw?
-	if type(value) ~= "table" then
-		return nil
-	end
-	local out: Raw = {}
-	for key, entry in value do
-		out[key] = entry
-	end
-	return out
 end
 
 local function plain(value: unknown): Raw?
-	if type(value) ~= "table" or getmetatable(value) ~= nil then
-		return nil
-	end
-	return raw(value)
-end
-
-local function exact(value: unknown, fields: { [string]: boolean }): Raw?
-	local found = plain(value)
-	if found == nil then
-		return nil
-	end
-	for key in found do
-		if type(key) ~= "string" or fields[key] ~= true then
-			return nil
-		end
-	end
-	return found
+	return if Value.hasMetatable(value) then nil else raw(value)
 end
 
 local function sameRequest(first: Request, second: Request): boolean
@@ -129,7 +98,7 @@ function Bank.vault<T>(config: Config<T>): Vault<T>
 		local out: Inventory = {}
 		for key, value in found do
 			local itemId = identifier(key, config.itemIdLimit)
-			local count = whole(value, 1, config.maxStack)
+			local count = stackCount(value, config.maxStack)
 			if itemId == nil or count == nil then
 				return nil
 			end
@@ -140,13 +109,14 @@ function Bank.vault<T>(config: Config<T>): Vault<T>
 	end
 
 	local function request(value: unknown): Request?
-		local found = exact(value, { kind = true, itemId = true, count = true, bankerId = true, requestId = true })
+		local found =
+			Value.record(value, { kind = true, itemId = true, count = true, bankerId = true, requestId = true })
 		if found == nil then
 			return nil
 		end
 		local kind = found.kind
 		local itemId = identifier(found.itemId, config.itemIdLimit)
-		local count = whole(found.count, 1, config.maxStack)
+		local count = stackCount(found.count, config.maxStack)
 		local bankerId = identifier(found.bankerId, config.bankerIdLimit)
 		local requestId = identifier(found.requestId, config.requestIdLimit)
 		if
@@ -165,7 +135,7 @@ function Bank.vault<T>(config: Config<T>): Vault<T>
 		if value == nil then
 			return default()
 		end
-		local found = exact(value, { items = true, receipts = true, receiptOrder = true })
+		local found = Value.record(value, { items = true, receipts = true, receiptOrder = true })
 		if found == nil then
 			return nil
 		end
@@ -193,7 +163,7 @@ function Bank.vault<T>(config: Config<T>): Vault<T>
 			local entries = 0
 			for index in authoredOrder do
 				entries += 1
-				if entries > config.maxReceipts or whole(index, 1, length) == nil then
+				if entries > config.maxReceipts or Value.whole(index, 1, length) == nil then
 					return nil
 				end
 			end
@@ -228,7 +198,7 @@ function Bank.vault<T>(config: Config<T>): Vault<T>
 		return { items = inventory, receipts = receipts, receiptOrder = order }
 	end
 
-	return {
+	return table.freeze({
 		sameRequest = sameRequest,
 		default = default,
 		request = request,
@@ -286,7 +256,7 @@ function Bank.vault<T>(config: Config<T>): Vault<T>
 				config.writeProfile(profile, if normalized.kind == "deposit" then sourceCopy else destinationCopy, bank)
 			return config.transfer(updated, normalized), nil
 		end,
-	}
+	})
 end
 
-return Bank
+return table.freeze(Bank)

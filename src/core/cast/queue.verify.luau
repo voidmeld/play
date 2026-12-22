@@ -130,4 +130,9 @@ return function(suite: Verify.Harness)
 			expect((pcall(law.delayFor, math.huge))):toBe(false)
 		end)
 	end)
+
+	it("returns a frozen cast queue rule set without freezing its configuration", function()
+		expect(table.isfrozen(Queue.rules(config))):toBe(true)
+		expect(table.isfrozen(config)):toBe(false)
+	end)
 end

@@ -111,5 +111,44 @@ return function(suite: Verify.Harness)
 				core.eligibleAtEnd(core.finish(observed, 11, actors, core.asParticipant, { x = 0, z = 0 }), "a", "hero")
 			):toBe(true)
 		end)
+		it("copies the configured categories, so a later edit of the supplied table changes nothing", function()
+			local categories: { [string]: string } = { damage = "damage" }
+			local copied = Contribution.create({
+				categories = categories,
+				eligibleRelation = function(_observation): boolean
+					return true
+				end,
+				participationRadius = 100,
+				inactiveSeconds = 30,
+				recentDefeatSeconds = 30,
+				rewardRadius = 100,
+				shortEncounterSeconds = 10,
+				actionSpanSeconds = 5,
+				interruptActiveSeconds = 10,
+				interruptKind = "interrupt",
+			})
+			categories.heal, categories.damage = "healing", "threat"
+			expect(table.isfrozen(categories)):toBe(false)
+			expect(table.isfrozen(copied.CATEGORY_BY_KIND)):toBe(true)
+			expect(copied.CATEGORY_BY_KIND):toEqual({ damage = "damage" })
+			local observation: Contribution.Observation = {
+				kind = "damage",
+				sourceActorId = "a",
+				targetActorId = "b",
+				targetRelation = "enemy",
+				contested = true,
+				targetEligible = true,
+				attemptedAmount = 5,
+				effectiveAmount = 5,
+				eligibleAmountCap = 5,
+			}
+			expect(assert(copied.creditFor(observation)).category):toBe("damage")
+			observation.kind = "heal"
+			expect(copied.creditFor(observation)):toBeNil()
+		end)
+	end)
+
+	it("returns a frozen contribution rule set", function()
+		expect(table.isfrozen(core)):toBe(true)
 	end)
 end

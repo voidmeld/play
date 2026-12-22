@@ -168,4 +168,8 @@ return function(suite: Verify.Harness)
 			expect(overflow.reason):toBe("invalid_gold")
 		end)
 	end)
+
+	it("returns a frozen vendor rule set", function()
+		expect(table.isfrozen(Scene.new().law)):toBe(true)
+	end)
 end

@@ -538,7 +538,7 @@ function Wallets.wallet(config: Config)
 		return ledgerFrom(state)
 	end
 
-	return Wallet
+	return table.freeze(Wallet)
 end
 
-return Wallets
+return table.freeze(Wallets)

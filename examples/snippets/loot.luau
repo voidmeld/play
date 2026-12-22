@@ -7,7 +7,7 @@ local tables = {
 }
 local seats = { { userId = "player-1", needLegal = true }, { userId = "player-2", needLegal = false } }
 
-local roll = Loot.roll.roll({ receiptPrefix = "loot" })
+local roll = Loot.roll.roll({ receiptPrefix = "loot", receiptSeparator = ":" })
 local drop = assert(roll.dropFor(tables, "mob-a", "player-1", 7))
 local receipt = roll.receiptFor(drop, "mob-a", "player-1", 7)
 local decisions = Loot.decision.decision({ windowSeconds = 30 })
@@ -20,7 +20,9 @@ local result = assert(settled.result)
 assert(result.winner == "player-1" and result.by == "need")
 
 assert(drop.tableId == "table-a" and drop.itemId == "helm" and drop.count == 1)
-assert(receipt == roll.receiptFor(drop, "mob-a", "player-1", 7))
+assert(receipt == "loot:table-a:mob-a:player-1:7")
+assert(roll.receiptFor(drop, "mob-a", "player-1", 7, 2, 3) == "loot:epoch:2:table-a:mob-a:player-1:7:p3")
+assert(not pcall(Loot.roll.roll, { receiptPrefix = "epoch", receiptSeparator = ":" }))
 assert(receipt ~= roll.receiptFor(drop, "mob-a", "player-1", 8))
 assert(roll.dropFor(tables, "mob-b", "player-1", 7) == nil)
 assert(opened.deadline == 130 and next(opened.declarations) == nil and needed.result == nil)

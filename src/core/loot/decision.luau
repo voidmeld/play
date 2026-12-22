@@ -170,4 +170,4 @@ function System.decision(config: Config)
 
 	return table.freeze({ open = open, declare = declare, due = due, settle = settle })
 end
-return System
+return table.freeze(System)

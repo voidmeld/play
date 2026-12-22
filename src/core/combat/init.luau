@@ -3,6 +3,13 @@
 local Contact = require("./combat/contact")
 local Hits = require("./combat/hits")
 
+export type ContactIdentity = Contact.Identity
+export type ContactPlan<P> = Contact.Plan<P>
+export type ContactState<P> = Contact.State<P>
+export type ContactStatus = Contact.Status
+export type ContactTransition<P> = Contact.Transition<P>
+export type ContactConfig<P> = Contact.Config<P>
+export type ContactAPI<P> = Contact.API<P>
 export type HitsStream = Hits.Stream
 export type HitsRoll = Hits.Roll
 export type HitsMiss = Hits.Miss

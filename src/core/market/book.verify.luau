@@ -649,4 +649,9 @@ return function(suite: Verify.Harness)
 			expect(operationBound.apply(first.state, { kind = "void", opId = "v" }, 0).reason):toBe("book_saturated")
 		end)
 	end)
+
+	it("returns a frozen book without freezing its configuration", function()
+		expect(table.isfrozen(Book)):toBe(true)
+		expect(table.isfrozen(settings)):toBe(false)
+	end)
 end

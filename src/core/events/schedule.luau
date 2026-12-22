@@ -146,12 +146,12 @@ function System.schedule(config: Config)
 	local function validateCatalog(value: Catalog?): (boolean, { string })
 		return catalog.validateCatalog(value or config.catalog)
 	end
-	return {
+	return table.freeze({
 		resolve = resolve,
 		validateCatalog = validateCatalog,
 		stableBucket = stableBucket,
 		MAX_REWARD_MULTIPLIER = config.maxRewardMultiplier,
 		SCHEMA_VERSION = config.schemaVersion,
-	}
+	})
 end
-return System
+return table.freeze(System)

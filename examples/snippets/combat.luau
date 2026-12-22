@@ -13,8 +13,8 @@ local function copyPayload(raw: unknown): (Payload?, string?)
 	end
 	return { impact = impact }, nil
 end
-local attacker = { id = "actor-a", characterId = "body-a", epoch = 1 }
-local defender = { id = "actor-b", characterId = "body-b", epoch = 1 }
+local attacker: Combat.ContactIdentity = { id = "actor-a", characterId = "body-a", epoch = 1 }
+local defender: Combat.ContactIdentity = { id = "actor-b", characterId = "body-b", epoch = 1 }
 local plan = {
 	source = attacker,
 	target = defender,
@@ -70,8 +70,10 @@ assert(taken.outcome == "block" and taken.damage == 20)
 
 assert(math.abs(miss - 0.072) < 1e-9 and plan.payload.impact == 20 and table.isfrozen(swing.plan))
 assert(contact.resolve(landed.next, observed(3)).reason == "contact_not_reserved")
-local recovering = contact.advance(landed.next, { tick = 12, dt = 0.1, source = source })
-assert(recovering.status == "waiting")
+local recovering: Combat.ContactTransition<Payload> =
+	contact.advance(landed.next, { tick = 12, dt = 0.1, source = source })
+local status: Combat.ContactStatus = recovering.status
+assert(status == "waiting")
 assert(contact.advance(recovering.next, { tick = 13, dt = 0.2, source = source }).status == "complete")
 local far = contact.resolve(windup.next, observed(5))
 assert(far.status == "missed" and far.reason == "spatial_or_policy_refused")
@@ -79,6 +81,14 @@ local disarmed = { identity = attacker, alive = true, blocked = false, equipment
 local dropped = contact.advance(swing, { tick = 11, dt = 0.25, source = disarmed })
 assert(dropped.status == "cancelled" and dropped.reason == "source_invalidated")
 assert(Result.reason(contact.admit({ source = attacker })) == "plan_invalid")
+local function reach(state: Combat.ContactState<Payload>): number
+	local planned: Combat.ContactPlan<Payload> = state.plan
+	return planned.rangeStuds
+end
+assert(reach(swing) == 4)
+local terse: Combat.ContactConfig<Payload> = { copyPayload = copyPayload, epsilon = 1e-6, idLimit = 4 }
+local strict: Combat.ContactAPI<Payload> = Combat.contact.configure<<Payload>>(terse)
+assert(Result.reason(strict.admit(plan)) == "plan_invalid")
 rolls["miss:swing-2"] = 0.01
 local whiff =
 	hits.strike({ damage = 20, kind = "physical", miss = miss, keys = { miss = "swing-2", crit = "swing-2" } })
@@ -90,3 +100,11 @@ assert(hits.skill(1, 10, true) == 45 and hits.skill(999, 10, false) == 50)
 rolls["skill:train-1"] = 0.01
 assert(hits.train(48, 50, "train-1") == 49 and hits.train(50, 50, "train-1") == nil)
 assert(not hits.flatMiss("swing-1"))
+local keyed = table.clone(tuning)
+keyed.roll = nil
+assert(Combat.hits.rules(keyed).roll("crit", "swing-1") == Combat.hits.exactHash("crit:swing-1"))
+local earlier = table.clone(tuning)
+earlier.roll = function(stream: Combat.HitsStream, key: string): number
+	return Combat.hits.hash(stream .. ":" .. key)
+end
+assert(Combat.hits.rules(earlier).roll("crit", "swing-1") == Combat.hits.hash("crit:swing-1"))

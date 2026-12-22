@@ -6,7 +6,7 @@ export type MaterialStack = { materialId: string, source: string, quantity: numb
 export type Recipe = { id: string, rung: string, outputItemId: string, inputs: { MaterialStack } }
 export type SourceRule = { min: number?, max: number? }
 export type Config = { sources: { [string]: boolean }, rungs: { [string]: { [string]: SourceRule } } }
-export type Catalog = { projectRecipe: (unknown) -> Recipe? }
+export type Catalog = { read projectRecipe: (unknown) -> Recipe? }
 
 local Recipes = {}
 
@@ -25,7 +25,7 @@ function Recipes.catalog(config: Config): Catalog
 		return Value.freezeDeep({ materialId = materialId, source = source, quantity = quantity })
 	end
 
-	return {
+	return table.freeze({
 		projectRecipe = function(value: unknown): Recipe?
 			local raw =
 				Value.record(value, { id = true, rung = true, outputItemId = true, inputs = true }, false, false)
@@ -67,7 +67,7 @@ function Recipes.catalog(config: Config): Catalog
 			end
 			return Value.freezeDeep({ id = id, rung = rung, outputItemId = outputItemId, inputs = rows })
 		end,
-	}
+	})
 end
 
-return Recipes
+return table.freeze(Recipes)

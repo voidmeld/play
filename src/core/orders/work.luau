@@ -545,4 +545,4 @@ function WorkOrderCore.step(
 	return result
 end
 
-return WorkOrderCore
+return table.freeze(WorkOrderCore)

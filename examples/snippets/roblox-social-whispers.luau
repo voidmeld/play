@@ -40,3 +40,7 @@ assert(#listed == 1 and listed[1].userId == 1 and listed[1].displayName == "play
 assert(listed[1].channelName == "direct-1")
 assert(#affected == 1 and affected[1] == 2 and host.closed[1] == "direct-1")
 assert(#whispers.projection(2) == 0)
+
+local reopened = whispers.open(2, 1)
+local repeated = whispers.open(1, 2)
+assert(reopened.channelName == "direct-2" and repeated.channelName == "direct-2" and host.channels == 2)
