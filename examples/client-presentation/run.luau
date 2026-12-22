@@ -207,7 +207,7 @@ local phases: { string } = {}
 for _, frame in { { 0 }, { 0.25 }, { 0.5 }, { 0.75 }, { 0.8125, 0.0625 }, { 1, 0.25 }, { 1.375, 0.625 } } do
 	local elapsed, confirmed = frame[1], frame[2]
 	local phase = Motion.action.phase(swing, elapsed, confirmed)
-	local at, speed = Motion.action.position(swing, elapsed, swingMarks, confirmed)
+	local at, speed = Motion.action.outcomePosition(swing, elapsed, swingMarks, confirmed)
 	animator.action("swing", phase, at, speed)
 	table.insert(phases, phase)
 end

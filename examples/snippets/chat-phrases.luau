@@ -27,6 +27,6 @@ local audiences = Chat.channels.audiences({
 })
 assert(audiences.rule("team") ~= nil and audiences.rule("spectators") == nil)
 assert(table.concat(audiences.names(), ",") == "lobby,team")
-local history = table.freeze({ "one", "two", "three" })
-local kept, dropped = Chat.channels.keep(history, 2)
-assert(#history == 3 and kept[1] == "two" and dropped[1] == "one")
+local history = { "one", "two", "three" }
+local dropped = Chat.channels.trim(history, 2)
+assert(#history == 2 and history[1] == "two" and dropped[1] == "one")

@@ -303,6 +303,104 @@ return function(suite: Verify.Harness)
 			expect(last.state.sequence):toBe(7)
 		end)
 
+		it("records when the last check began and opens the next at once when no gap is configured", function()
+			local state = seated({ "player-1", "player-2" })
+			expect(state.beganAt):toBeNil()
+			local open = law.begin(state, "player-1", 100)
+			assert(open ~= nil)
+			expect(open.beganAt):toBe(100)
+			local declined = answered(open, "player-1", 1, false, 100).state
+			expect(declined.beganAt):toBe(100)
+			for _, now in { 100, 99, 0 } do
+				local again = law.begin(declined, "player-1", now)
+				assert(again ~= nil)
+				expect(again.beganAt):toBe(now)
+				expect(again.sequence):toBe(2)
+			end
+			local zero = table.clone(config)
+			zero.checkGapSeconds = 0
+			local ungapped = Lobby.rules(zero)
+			expect(ungapped.begin(declined, "player-1", 99) ~= nil):toBe(true)
+		end)
+
+		it("refuses a check with CHECK_COOLDOWN until the configured gap has passed since the last begin", function()
+			local gapped = table.clone(config)
+			gapped.checkGapSeconds = 10
+			local spaced = Lobby.rules(gapped)
+			local state = seated({ "player-1", "player-2", "player-3" })
+			local opened = 0
+			for _ = 1, 1000 do
+				local open, reason = spaced.begin(state, "player-1", 100)
+				if open == nil then
+					expect(reason):toBe("CHECK_COOLDOWN")
+					continue
+				end
+				opened += 1
+				local closed = spaced.respond(open, "player-1", open.sequence, false, 100)
+				assert(closed ~= nil)
+				state = closed.state
+			end
+			expect(opened):toBe(1)
+			expect(state.sequence):toBe(1)
+			expect(state.beganAt):toBe(100)
+			for _, early in { 0, 99, 100, 105, 109.999 } do
+				local held, reason = spaced.begin(state, "player-1", early)
+				expect(held):toBeNil()
+				expect(reason):toBe("CHECK_COOLDOWN")
+			end
+			local revision = state.revision
+			local second = spaced.begin(state, "player-1", 110)
+			assert(second ~= nil)
+			expect(state.revision):toBe(revision)
+			expect(second.check):toEqual({ id = 2, deadline = 140, accepted = { ["player-1"] = true } })
+			expect(second.beganAt):toBe(110)
+			local busy, busyReason = spaced.begin(second, "player-1", 111)
+			expect(busy):toBeNil()
+			expect(busyReason):toBe("CHECK_OPEN")
+			local expired = spaced.settle(second, 140)
+			expect(expired.outcome.status):toBe("expired")
+			local third = spaced.begin(expired.state, "player-1", 140)
+			assert(third ~= nil)
+			expect(third.beganAt):toBe(140)
+			local passed = spaced.leave(third, "player-1")
+			assert(passed ~= nil)
+			expect(passed.host):toBe("player-2")
+			local heir, heirReason = spaced.begin(passed, "player-2", 149)
+			expect(heir):toBeNil()
+			expect(heirReason):toBe("CHECK_COOLDOWN")
+			expect(spaced.begin(passed, "player-2", 150) ~= nil):toBe(true)
+			local short = spaced.leave(passed, "player-2")
+			assert(short ~= nil)
+			local few, fewReason = spaced.begin(short, "player-3", 141)
+			expect(few):toBeNil()
+			expect(fewReason):toBe("BELOW_MINIMUM")
+		end)
+
+		it("counts the gap from a begin that launched and keeps LAUNCH_PENDING ahead of the cooldown", function()
+			local gapped = table.clone(config)
+			gapped.checkGapSeconds = 10
+			local spaced = Lobby.rules(gapped)
+			local open = spaced.begin(seated({ "player-1", "player-2" }), "player-1", 100)
+			assert(open ~= nil)
+			local launched = spaced.respond(open, "player-2", 1, true, 101)
+			assert(launched ~= nil)
+			local pending, pendingReason = spaced.begin(launched.state, "player-1", 102)
+			expect(pending):toBeNil()
+			expect(pendingReason):toBe("LAUNCH_PENDING")
+			local cleared = spaced.clearLaunch(launched.state, 1)
+			assert(cleared ~= nil)
+			expect(cleared.beganAt):toBe(100)
+			local soon, soonReason = spaced.begin(cleared, "player-1", 109)
+			expect(soon):toBeNil()
+			expect(soonReason):toBe("CHECK_COOLDOWN")
+			local stored = spaced.copy(cleared)
+			assert(stored ~= nil)
+			local kept, keptReason = spaced.begin(stored, "player-1", 109)
+			expect(kept):toBeNil()
+			expect(keptReason):toBe("CHECK_COOLDOWN")
+			expect(spaced.begin(stored, "player-1", 110) ~= nil):toBe(true)
+		end)
+
 		it("keeps a launched roster frozen after members leave and join", function()
 			local state = started({ "player-1", "player-2" }, 100)
 			local left = law.leave(state, "player-2")
@@ -508,6 +606,19 @@ return function(suite: Verify.Harness)
 			})
 			assert(all ~= nil)
 			expect(law.settle(all, 500).outcome.status):toBe("launched")
+			expect(all.beganAt):toBeNil()
+			expect(open.beganAt):toBe(100)
+			expect(copied.beganAt):toBe(100)
+			local timed = law.copy({
+				members = { "player-1", "player-2" },
+				ready = { ["player-1"] = false, ["player-2"] = false },
+				host = "player-1",
+				sequence = 3,
+				revision = 12,
+				beganAt = -7.5,
+			})
+			assert(timed ~= nil)
+			expect(timed.beganAt):toBe(-7.5)
 		end)
 
 		it("refuses malformed stored state with a reason", function()
@@ -558,6 +669,20 @@ return function(suite: Verify.Harness)
 			expect(law.copy(open()) ~= nil):toBe(true)
 			expect(law.copy(launched()) ~= nil):toBe(true)
 			expect(refusal(nil)):toBe("STATE_INVALID")
+			for _, began in { "100", true, {}, math.huge, -math.huge, math.nan } do
+				local invalid: unknown = began
+				expect(broken(open, function(raw)
+					raw.beganAt = invalid
+				end)):toBe("STATE_INVALID")
+			end
+			expect(refusal({
+				members = { "player-1" },
+				ready = { ["player-1"] = false },
+				host = "player-1",
+				sequence = 0,
+				revision = 1,
+				beganAt = 100,
+			})):toBe("STATE_INVALID")
 			expect(refusal("lobby")):toBe("STATE_INVALID")
 			expect(refusal({ members = {}, ready = {} })):toBe("STATE_INVALID")
 			expect(refusal(setmetatable(open(), {}))):toBe("STATE_INVALID")
@@ -750,6 +875,16 @@ return function(suite: Verify.Harness)
 			expect(with(function(changed)
 				changed.teams = 0
 			end)):toThrowMatching("invalid lobby team count")
+			for _, gap in { -1, -0.001, math.huge, -math.huge, math.nan } do
+				expect(with(function(changed)
+					changed.checkGapSeconds = gap
+				end)):toThrowMatching("invalid ready check gap")
+			end
+			for _, gap in { 0, 0.5, 3600 } do
+				local changed = table.clone(config)
+				changed.checkGapSeconds = gap
+				expect(table.isfrozen(Lobby.rules(changed))):toBe(true)
+			end
 			expect(function()
 				law.settle(law.empty(), math.nan)
 			end):toThrowMatching("invalid time")

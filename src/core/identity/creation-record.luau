@@ -45,7 +45,6 @@ local function create(policy: Policy.Policy)
 	Record.MAX_REVISION = creation.MAX_REVISION
 	Record.MAX_FENCE = creation.MAX_FENCE
 	Record.MAX_ID_BYTES = 128
-	Record.MAX_ROSTER_ID_BYTES = 64
 	Record.MAX_FINGERPRINT_BYTES = 2048
 
 	local SEED_FIELDS: { [string]: boolean } = {
@@ -136,11 +135,11 @@ local function create(policy: Policy.Policy)
 		local fence = Value.whole(raw.fence, 1, Record.MAX_FENCE)
 		local leaseRevision = Value.whole(raw.leaseRevision, 1, Record.MAX_REVISION)
 		local operationId = Value.opaque(raw.operationId, Record.MAX_ID_BYTES)
-		local characterId = Value.opaque(raw.characterId, Record.MAX_ROSTER_ID_BYTES)
-		local realmId = Value.opaque(raw.realmId, Record.MAX_ROSTER_ID_BYTES)
-		local peopleId = Value.opaque(raw.peopleId, Record.MAX_ROSTER_ID_BYTES)
-		local classId = Value.opaque(raw.classId, Record.MAX_ROSTER_ID_BYTES)
-		local appearance = Value.opaque(raw.appearancePresetId, Record.MAX_ROSTER_ID_BYTES)
+		local characterId = Value.opaque(raw.characterId, Record.MAX_ID_BYTES)
+		local realmId = Value.opaque(raw.realmId, Record.MAX_ID_BYTES)
+		local peopleId = Value.opaque(raw.peopleId, Record.MAX_ID_BYTES)
+		local classId = Value.opaque(raw.classId, Record.MAX_ID_BYTES)
+		local appearance = Value.opaque(raw.appearancePresetId, Record.MAX_ID_BYTES)
 		local displayName, fingerprint = raw.displayName, raw.fingerprint
 		if
 			userId == nil
@@ -234,7 +233,7 @@ local function create(policy: Policy.Policy)
 		local fence = Value.whole(raw.fence, 1, Record.MAX_FENCE)
 		local leaseRevision = Value.whole(raw.leaseRevision, 1, Record.MAX_REVISION)
 		local operationId = Value.opaque(raw.operationId, Record.MAX_ID_BYTES)
-		local characterId = Value.opaque(raw.characterId, Record.MAX_ROSTER_ID_BYTES)
+		local characterId = Value.opaque(raw.characterId, Record.MAX_ID_BYTES)
 		local fingerprint = Value.opaque(raw.fingerprint, Record.MAX_FINGERPRINT_BYTES)
 		if
 			userId == nil

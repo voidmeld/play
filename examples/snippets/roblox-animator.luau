@@ -39,7 +39,7 @@ local animator = Animator.create({
 local timing: MotionAction.Timing = { anticipation = 0.25, contact = 0.125, recovery = 0.5 }
 local marks: MotionAction.Marks = { contact = 0.5, recovery = 0.75, ending = 1.25 }
 local function show(elapsed: number, confirmed: number?): boolean
-	local at, speed = MotionAction.position(timing, elapsed, marks, confirmed)
+	local at, speed = MotionAction.outcomePosition(timing, elapsed, marks, confirmed)
 	return animator.action("swing", MotionAction.phase(timing, elapsed, confirmed), at, speed)
 end
 animator.locomotion("idle")

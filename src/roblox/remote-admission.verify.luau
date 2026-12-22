@@ -2,6 +2,7 @@
 
 local Admission = require("./remote-admission")
 local Bdd = require("@verify/src/bdd")
+local Messages = require("../core/net/messages")
 local Payload = require("../core/net/payload")
 local Result = require("../kernel/result")
 local Verify = require("@verify/src/core")
@@ -446,54 +447,73 @@ return function(suite: Verify.Harness)
 			expect(f.state.calls):toBe(3)
 			expect(seen[5]):toBe("b:2:3")
 		end)
-		it("refuses a lane cost outside one to the lane capacity without spending or running the handler", function()
-			local f = fixture(20)
-			local declared, throws, weighed = 0, false, 0
-			local reasons: { string } = {}
-			f.service.register("channel", function(_player: string, _args: Payload.Arguments)
-				weighed += 1
-			end, {
-				lane = { capacity = 3, refillPerSec = 0 },
-				cost = function(_player: string): number
-					if throws then
-						error(1, 0)
-					end
-					return declared
-				end,
-				refusedRecord = function(record: Admission.Refusal<string>)
-					table.insert(reasons, record.reason)
-				end,
-			})
-			f.service.register("channel", f.handler, nil)
-			for index, invalid in { 0, 0.5, -1, 3.5, 4, math.huge, -math.huge, math.nan } do
-				declared = invalid
-				local outcome = f.service.receive("channel", "a")
-				expect(outcome.accepted):toBe(1)
-				expect(outcome.refused):toBe(1)
-				expect(outcome.reason):toBeNil()
-				expect(reasons[index]):toBe("cost_invalid")
+		it(
+			"charges one lane token for a computed cost outside one to the lane capacity and never runs the handler",
+			function()
+				local f = fixture(20)
+				local declared, throws, weighed = 0, false, 0
+				local reasons: { string } = {}
+				f.service.register("channel", function(_player: string, _args: Payload.Arguments)
+					weighed += 1
+				end, {
+					lane = { capacity = 3, refillPerSec = 0 },
+					cost = function(_player: string): number
+						if throws then
+							error(1, 0)
+						end
+						return declared
+					end,
+					refusedRecord = function(record: Admission.Refusal<string>)
+						table.insert(reasons, record.reason)
+					end,
+				})
+				f.service.register("channel", f.handler, nil)
+				for index, invalid in { 0, 0.5, -1, 3.5, 4, math.huge, -math.huge, math.nan } do
+					declared = invalid
+					local outcome = f.service.receive("channel", "a")
+					expect(outcome.accepted):toBe(1)
+					expect(outcome.refused):toBe(1)
+					expect(outcome.reason):toBeNil()
+					expect(reasons[index]):toBe("cost_invalid")
+				end
+				throws = true
+				local thrown = f.service.receive("channel", "a")
+				expect(thrown.accepted):toBe(1)
+				expect(thrown.refused):toBe(1)
+				expect(thrown.reason):toBeNil()
+				expect(reasons[9]):toBe("cost_invalid")
+				expect(weighed):toBe(0)
+				expect(f.state.calls):toBe(9)
+				expect(f.state.notices):toBe(1)
+				throws, declared = false, 1
+				expect(f.service.receive("channel", "a").refused):toBe(1)
+				expect(reasons[10]):toBe("lane_limited")
+				expect(weighed):toBe(0)
+				expect(f.state.notices):toBe(2)
+				f.state.now = 2
+				declared = 0
+				expect(f.service.receive("channel", "a").refused):toBe(1)
+				expect(reasons[11]):toBe("cost_invalid")
+				expect(f.state.notices):toBe(3)
+				for _, charged in { { cost = 4, thrown = false }, { cost = 1, thrown = true } } do
+					local sender = "b" .. tostring(charged.cost)
+					declared, throws = charged.cost, charged.thrown
+					expect(f.service.receive("channel", sender).refused):toBe(1)
+					declared, throws = 2, false
+					expect(f.service.receive("channel", sender).accepted):toBe(2)
+					declared = 1
+					expect(f.service.receive("channel", sender).refused):toBe(1)
+					f.service.forget(sender)
+				end
+				expect(weighed):toBe(2)
+				expect(table.move(reasons, 12, 15, 1, {})):toEqual({
+					"cost_invalid",
+					"lane_limited",
+					"cost_invalid",
+					"lane_limited",
+				})
 			end
-			throws = true
-			local thrown = f.service.receive("channel", "a")
-			expect(thrown.accepted):toBe(1)
-			expect(thrown.refused):toBe(1)
-			expect(thrown.reason):toBeNil()
-			expect(reasons[9]):toBe("cost_invalid")
-			expect(weighed):toBe(0)
-			expect(f.state.calls):toBe(9)
-			expect(f.state.notices):toBe(1)
-			throws, declared = false, 3
-			expect(f.service.receive("channel", "a").accepted):toBe(2)
-			expect(weighed):toBe(1)
-			declared = 1
-			expect(f.service.receive("channel", "a").refused):toBe(1)
-			expect(reasons[10]):toBe("lane_limited")
-			expect(f.state.notices):toBe(2)
-			f.state.now = 2
-			declared = 0
-			expect(f.service.receive("channel", "a").refused):toBe(1)
-			expect(f.state.notices):toBe(3)
-		end)
+		)
 		it("spends a fixed lane cost and refuses one outside one to the lane capacity at registration", function()
 			local f = fixture(10)
 			f.service.register("channel", f.handler, { lane = { capacity = 3, refillPerSec = 0 }, cost = 2 })
@@ -523,6 +543,50 @@ return function(suite: Verify.Harness)
 			expect(f.service.receive("channel", "c").accepted):toBe(2)
 			expect(f.service.receive("channel", "c").accepted):toBe(1)
 			expect(f.service.receive("channel", "c").accepted):toBe(0)
+		end)
+		it("accepts as a lane cost exactly the costs a message registry accepts, up to the lane capacity", function()
+			local f = fixture(10, { unbounded = true })
+			local function declared(cost: number): (boolean, number?)
+				local rows: { Messages.Definition } = {
+					{
+						name = "step",
+						direction = "client_to_server",
+						decode = function(value: unknown): (unknown?, string?)
+							return value, nil
+						end,
+						cost = cost,
+					},
+				}
+				local priced: number? = nil
+				local built = pcall(function()
+					local registry = Messages.registry(rows, {
+						bounds = { maxArguments = 1, maxEntries = 1, maxDepth = 1, maxString = 1, maxKey = 1 },
+					})
+					priced = assert(registry.describe("step")).cost
+				end)
+				return built, priced
+			end
+			local function laned(cost: number): boolean
+				return (
+					pcall(function()
+						f.service.register(
+							"channel",
+							f.handler,
+							{ lane = { capacity = 9, refillPerSec = 0 }, cost = cost }
+						)
+					end)
+				)
+			end
+			for _, cost in { 1, 1.5, 2, 9 } do
+				local built, priced = declared(cost)
+				expect(built):toBe(true)
+				expect(priced):toBe(cost)
+				expect(laned(cost)):toBe(true)
+			end
+			for _, cost in { -1, 0, 0.5, 0.999, math.huge, -math.huge, math.nan } do
+				expect((declared(cost))):toBe(false)
+				expect(laned(cost)):toBe(false)
+			end
 		end)
 		it("weighs the decoded arguments of a dispatched request", function()
 			local f = fixture(10, {
@@ -586,6 +650,9 @@ return function(suite: Verify.Harness)
 			expect(f.state.notices):toBe(2)
 			f.state.now = 1
 			declared = 2
+			expect(f.service.receive("channel", "a").accepted):toBe(0)
+			expect(f.state.notices):toBe(2)
+			f.state.now = 2
 			expect(f.service.receive("channel", "a").accepted):toBe(1)
 			f.service.receive("channel", "a")
 			expect(f.state.notices):toBe(3)
@@ -610,9 +677,11 @@ return function(suite: Verify.Harness)
 			expect(lane.admit("a", 2)):toBe(true)
 			expect(lane.admit("a", 1)):toBe(false)
 			expect(lane.admit("b", 3)):toBe(false)
-			expect(lane.admit("b", 2)):toBe(true)
-			expect(reasons):toEqual({ "lane_limited", "cost_invalid" })
-			expect(f.state.notices):toBe(2)
+			expect(lane.admit("b", 2)):toBe(false)
+			expect(lane.admit("b", 1)):toBe(true)
+			expect(lane.admit("b", 1)):toBe(false)
+			expect(reasons):toEqual({ "lane_limited", "cost_invalid", "lane_limited", "lane_limited" })
+			expect(f.state.notices):toBe(3)
 			local invoke = f.service.serveInvoke("request", function(_player: string): string
 				return "reply"
 			end, {

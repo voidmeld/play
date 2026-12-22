@@ -5,7 +5,7 @@ local Sessions = require("./profile-sessions")
 export type Outcome = "committed" | "rolled_back" | "ambiguous" | "rejected"
 export type Restoration = "not_applied" | "restored" | "superseded" | "failed"
 export type Result = { outcome: Outcome, restoration: Restoration, reason: string?, saveReason: string? }
-export type SessionPort<C> = { isAdmitted: (C) -> boolean, save: (C) -> Sessions.Outcome }
+export type SessionPort<C> = { read isAdmitted: (C) -> boolean, read save: (C) -> Sessions.Outcome }
 export type Dependencies<C, P> = {
 	sessions: SessionPort<C>,
 	keyFor: (C) -> string,

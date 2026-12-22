@@ -31,7 +31,9 @@ local rally = Rally.rally({
 	sharedRealm = "all",
 })
 
-local function rig()
+local function rig(withPolicy: boolean?)
+	local denied: { [string]: boolean } = {}
+	local asked: { string } = {}
 	local values: { [string]: unknown } = {}
 	local membership: { [string]: string } = {}
 	local now = 100
@@ -123,6 +125,13 @@ local function rig()
 				},
 			}
 		end,
+		inviteAllowed = if withPolicy
+			then function(inviter: number, target: number): boolean
+				local pair = `{inviter} {target}`
+				table.insert(asked, pair)
+				return not denied[pair]
+			end
+			else nil,
 	}
 	local service = configured.create(deps, mounted.service)
 	return {
@@ -130,6 +139,8 @@ local function rig()
 		service = service,
 		configured = configured,
 		membership = membership,
+		denied = denied,
+		asked = asked,
 		advance = function(seconds: number)
 			now += seconds
 		end,
@@ -198,6 +209,41 @@ return function(suite: Verify.Harness)
 			expect(scene.service.partyAccept(2).ok):toBe(true)
 			expect(scene.membership["1"]):toBe(scene.membership["2"])
 			expect(scene.service.partyAudience(1)):toEqual({ 1, 2 })
+			expect(scene.service.pendingInviteCount()):toBe(0)
+		end)
+		it("refuses an invitation the invite policy forbids before it opens a party", function()
+			local scene = rig(true)
+			scene.denied["1 2"] = true
+			expect(scene.service.partyInvite(1, 2)):toEqual({ ok = false, reason = "invite_denied" })
+			expect(scene.asked):toEqual({ "1 2" })
+			expect(scene.membership["1"]):toBeNil()
+			expect(scene.service.pendingInviteCount()):toBe(0)
+			expect(scene.service.partyInvite(1, 3).reason):toBe("candidate_unknown")
+			expect(scene.asked):toEqual({ "1 2" })
+			scene.denied["1 2"] = nil
+			expect(scene.service.partyInvite(1, 2).ok):toBe(true)
+		end)
+		it("refuses an accept once the invite policy forbids the pair and keeps the invitation", function()
+			local scene = rig(true)
+			assert(scene.service.partyInvite(1, 2).ok)
+			scene.denied["1 2"] = true
+			expect(scene.service.partyAccept(2)):toEqual({ ok = false, reason = "invite_denied" })
+			expect(scene.asked):toEqual({ "1 2", "1 2" })
+			expect(scene.membership["2"]):toBeNil()
+			expect(scene.service.pendingInviteCount()):toBe(1)
+			expect(scene.service.partyProjection(2).incoming ~= false):toBe(true)
+			scene.denied["1 2"] = nil
+			expect(scene.service.partyAccept(2).ok):toBe(true)
+			expect(scene.membership["1"]):toBe(scene.membership["2"])
+			expect(scene.service.pendingInviteCount()):toBe(0)
+		end)
+		it("declines an invitation the invite policy now forbids without asking it", function()
+			local scene = rig(true)
+			assert(scene.service.partyInvite(1, 2).ok)
+			scene.denied["1 2"] = true
+			table.clear(scene.asked)
+			expect(scene.service.partyDecline(2).ok):toBe(true)
+			expect(scene.asked):toEqual({})
 			expect(scene.service.pendingInviteCount()):toBe(0)
 		end)
 		it("settles reviewed leadership transfer and succeeds an absent leader", function()

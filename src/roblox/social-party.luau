@@ -79,6 +79,7 @@ export type Dependencies = {
 	read clock: () -> number,
 	read projectRallyJoin: (number, string?) -> (),
 	read objectiveRows: () -> unknown,
+	read inviteAllowed: ((number, number) -> boolean)?,
 }
 
 export type PartyResponse = {
@@ -517,6 +518,9 @@ local function configure(config: Config): Host
 			if not candidateNamed(actorUserId, targetUserId) then
 				return { ok = false, reason = "candidate_unknown" }
 			end
+			if deps.inviteAllowed ~= nil and not deps.inviteAllowed(actorUserId, targetUserId) then
+				return { ok = false, reason = "invite_denied" }
+			end
 			local partyId, refusal = ensureParty(actorUserId)
 			if partyId == nil then
 				return assert(refusal)
@@ -574,6 +578,13 @@ local function configure(config: Config): Host
 			local characterId, reason = partyCharacter(actorUserId)
 			if reason ~= nil then
 				return { ok = false, reason = reason }
+			end
+			local inviterUserId = pendingInviterByUser[actorUserId]
+			if
+				deps.inviteAllowed ~= nil
+				and (inviterUserId == nil or not deps.inviteAllowed(inviterUserId, actorUserId))
+			then
+				return { ok = false, reason = "invite_denied" }
 			end
 			local outcome = party.accept({
 				partyId = partyId,

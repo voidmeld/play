@@ -68,10 +68,15 @@ local function rig(rejectFormation: boolean?)
 	local function nameFor(id: number): string?
 		return if nameless[id] then nil else "Member " .. id
 	end
+	local moved: { [number]: string } = {}
 	local function realmFor(id: number): string?
-		return if id == 3 then "realm_b" else "realm_a"
+		return moved[id] or if id == 3 then "realm_b" else "realm_a"
 	end
+	local unread: { [number]: boolean } = {}
 	local function relationsFor(id: number, _others: { number }, at: number): Groups.Relations?
+		if unread[id] then
+			return nil
+		end
 		return {
 			readAtSec = at,
 			memberUserId = id,
@@ -90,10 +95,20 @@ local function rig(rejectFormation: boolean?)
 		end,
 		relationsFor = relationsFor,
 	}
+	local inviters: { unknown } = {}
 	local guilds = Fellowships.configure({
 		slots = homes.slots,
 		slotFor = homes.slotFor,
-		admit = group.admit,
+		admit = function(
+			admission: unknown,
+			request: unknown,
+			at: unknown,
+			authority: Groups.Authority?
+		): Groups.Decision
+			local raw = Value.raw(request)
+			table.insert(inviters, if raw ~= nil then raw.inviterUserId else nil)
+			return group.admit(admission, request, at, authority)
+		end,
 		visibleRoster = group.visibleRoster,
 		inviteTtlSec = 300,
 		stewardAbsenceSec = 30 * 24 * 60 * 60,
@@ -170,6 +185,9 @@ local function rig(rejectFormation: boolean?)
 		counters = counters,
 		balances = balances,
 		blocked = blocked,
+		inviters = inviters,
+		moved = moved,
+		unread = unread,
 		nameless = nameless,
 		afterNextWrite = function(run: () -> ())
 			afterWrite = run
@@ -252,6 +270,113 @@ return function(suite: Verify.Harness)
 			expect(refused.reason):toBe("already_member")
 			scene.nameless[2] = true
 			expect(scene.guilds.answerFellowshipInvite(2, true).reason):toBe("name_unavailable")
+		end)
+		it("refuses an accepted invitation after a member blocked the invited user and keeps the invitation", function()
+			local scene = rig()
+			assert(scene.guilds.createFellowship(1, "group_a").ok)
+			local invited = scene.guilds.fellowshipInvite(1, 2)
+			assert(invited.ok and invited.state ~= nil)
+			scene.blocked[1] = { 2 }
+			local writes = scene.counters.writes
+			local refused = scene.guilds.answerFellowshipInvite(2, true)
+			expect(refused):toEqual({ ok = false, state = invited.state, replayed = false, reason = "blocked" })
+			expect(scene.counters.writes):toBe(writes)
+			expect(scene.guilds.bankMembership(2, true)):toBeNil()
+			expect(scene.guilds.pendingFellowshipInvite(2) ~= false):toBe(true)
+			scene.blocked[1] = nil
+			expect(scene.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+			expect(scene.guilds.pendingFellowshipInvite(2)):toBe(false)
+		end)
+		it("refuses an accepted invitation after the invited user blocked a member who did not invite them", function()
+			local scene = rig()
+			assert(scene.guilds.createFellowship(1, "group_a").ok)
+			assert(scene.guilds.fellowshipInvite(1, 4).ok)
+			assert(scene.guilds.answerFellowshipInvite(4, true).ok)
+			assert(scene.guilds.fellowshipInvite(1, 2).ok)
+			scene.blocked[2] = { 4 }
+			expect(scene.guilds.answerFellowshipInvite(2, true).reason):toBe("blocked")
+			scene.blocked[2] = nil
+			expect(scene.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+		end)
+		it("accepts as the last release did when the inviter lost rank, left or cannot be read", function()
+			local demoted = rig()
+			assert(demoted.guilds.createFellowship(1, "group_a").ok)
+			assert(demoted.guilds.fellowshipInvite(1, 4).ok)
+			assert(demoted.guilds.answerFellowshipInvite(4, true).ok)
+			assert(demoted.guilds.fellowshipInvite(1, 2).ok)
+			assert(demoted.guilds.fellowshipMemberIntent(1, "transfer", 4).ok)
+			expect(demoted.guilds.fellowshipInvite(1, 5).reason):toBe("admission_denied")
+			expect(demoted.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+
+			local departed = rig()
+			assert(departed.guilds.createFellowship(1, "group_a").ok)
+			assert(departed.guilds.fellowshipInvite(1, 4).ok)
+			assert(departed.guilds.answerFellowshipInvite(4, true).ok)
+			assert(departed.guilds.fellowshipInvite(1, 2).ok)
+			assert(departed.guilds.fellowshipMemberIntent(1, "leave").ok)
+			expect(departed.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+
+			local away = rig()
+			assert(away.guilds.createFellowship(1, "group_a").ok)
+			assert(away.guilds.fellowshipInvite(1, 2).ok)
+			away.unread[1] = true
+			away.moved[1] = "realm_b"
+			expect(away.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+		end)
+		it("names the member who invited at accept, or a member it can read when it cannot read that one", function()
+			local scene = rig()
+			assert(scene.guilds.createFellowship(1, "group_a").ok)
+			assert(scene.guilds.fellowshipInvite(1, 4).ok)
+			assert(scene.guilds.answerFellowshipInvite(4, true).ok)
+			assert(scene.guilds.fellowshipMemberIntent(1, "promote", 4).ok)
+			assert(scene.guilds.fellowshipInvite(4, 2).ok)
+			table.clear(scene.inviters)
+			scene.blocked[1] = { 2 }
+			expect(scene.guilds.answerFellowshipInvite(2, true).reason):toBe("blocked")
+			expect(scene.inviters):toEqual({ 4 })
+			scene.unread[4] = true
+			expect(scene.guilds.answerFellowshipInvite(2, true).reason):toBe("blocked")
+			expect(scene.inviters):toEqual({ 4, 1 })
+			scene.unread[1] = true
+			expect(scene.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+			expect(scene.inviters):toEqual({ 4, 1 })
+		end)
+		it("asks the members it can read when the inviter cannot be read at accept", function()
+			local scene = rig()
+			assert(scene.guilds.createFellowship(1, "group_a").ok)
+			assert(scene.guilds.fellowshipInvite(1, 4).ok)
+			assert(scene.guilds.answerFellowshipInvite(4, true).ok)
+			assert(scene.guilds.fellowshipInvite(1, 2).ok)
+			scene.unread[1] = true
+			scene.blocked[4] = { 2 }
+			expect(scene.guilds.answerFellowshipInvite(2, true).reason):toBe("blocked")
+			scene.blocked[4] = nil
+			scene.blocked[2] = { 4 }
+			expect(scene.guilds.answerFellowshipInvite(2, true).reason):toBe("blocked")
+			scene.blocked[2] = nil
+			scene.unread[2] = true
+			expect(scene.guilds.answerFellowshipInvite(2, true).reason):toBe("relations_missing")
+			scene.unread[2] = nil
+			expect(scene.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+		end)
+		it("keeps realm_mismatch for an accepted invitation from a user who moved realm, blocked or not", function()
+			local scene = rig()
+			assert(scene.guilds.createFellowship(1, "group_a").ok)
+			assert(scene.guilds.fellowshipInvite(1, 2).ok)
+			scene.moved[2] = "realm_b"
+			expect(scene.guilds.answerFellowshipInvite(2, true).reason):toBe("realm_mismatch")
+			scene.blocked[1] = { 2 }
+			expect(scene.guilds.answerFellowshipInvite(2, true).reason):toBe("realm_mismatch")
+			scene.moved[2] = nil
+			expect(scene.guilds.answerFellowshipInvite(2, true).reason):toBe("blocked")
+		end)
+		it("declines an invitation without asking the admission policy", function()
+			local scene = rig()
+			assert(scene.guilds.createFellowship(1, "group_a").ok)
+			assert(scene.guilds.fellowshipInvite(1, 2).ok)
+			scene.blocked[1] = { 2 }
+			expect(scene.guilds.answerFellowshipInvite(2, false).ok):toBe(true)
+			expect(scene.guilds.pendingFellowshipInvite(2)):toBe(false)
 		end)
 		it("keeps an invitation that arrived while an earlier one was being declined", function()
 			local scene = rig()

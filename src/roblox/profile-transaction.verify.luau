@@ -30,7 +30,7 @@ local function fixture()
 		duringRead = function() end,
 		beforeRelease = function() end,
 	}
-	local sessions = Sessions.new(Engine.owner(environment), {
+	local made = Sessions.new(Engine.owner(environment), {
 		clock = clock.clock,
 		schedule = clock.schedule,
 		report = function(_kind: string, _key: string, _reason: string?) end,
@@ -70,6 +70,16 @@ local function fixture()
 			return if failed then { ok = false, reason = "offline" } else { ok = true, expiresAt = expiry + 10 }
 		end,
 	})
+	local sessions = {
+		admit = made.admit,
+		save = made.save,
+		requestSave = made.requestSave,
+		unload = made.unload,
+		drain = made.drain,
+		isAdmitted = made.isAdmitted,
+		ownedTaskCount = made.ownedTaskCount,
+		dispose = made.dispose,
+	}
 	sessions.admit("profile", 10, function(): Profile?
 		return state.live
 	end, function() end)

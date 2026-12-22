@@ -65,7 +65,6 @@ function Achievements.rules(config: Config)
 	assert(Value.whole(maxCounter, 1, MAX_WHOLE) ~= nil, "invalid counter bound")
 	assert(Value.whole(maxReceipts, 1, RECEIPT_LIMIT) ~= nil, "invalid receipt bound")
 	assert(config.ignoreUnknown == nil or type(config.ignoreUnknown) == "boolean", "invalid unknown key flag")
-	local maxUntracked = maxAchievements * MAX_CRITERIA
 
 	local ids: { string } = {}
 	for id in config.catalog do
@@ -205,7 +204,6 @@ function Achievements.rules(config: Config)
 			return nil, "receipts_invalid"
 		end
 		local counters: { [string]: number } = {}
-		local untracked = 0
 		for rawKey, rawValue in rawCounters do
 			local key = Value.identifier(rawKey, ID_LIMIT)
 			local value = Value.whole(rawValue, 0, MAX_WHOLE)
@@ -214,13 +212,9 @@ function Achievements.rules(config: Config)
 			end
 			if value > 0 then
 				counters[key] = value
-				if not tracked[key] then
-					untracked += 1
-				end
 			end
 		end
 		local unlocked: { [string]: string } = {}
-		local unlisted = 0
 		for rawId, rawReceipt in rawUnlocked do
 			local id = Value.identifier(rawId, ID_LIMIT)
 			local receiptId = Value.opaque(rawReceipt, ID_LIMIT)
@@ -228,9 +222,6 @@ function Achievements.rules(config: Config)
 				return nil, "unlocked_invalid"
 			end
 			unlocked[id] = receiptId
-			if entries[id] == nil then
-				unlisted += 1
-			end
 		end
 		local receipts: { string } = {}
 		local seen: { [string]: boolean } = {}
@@ -241,12 +232,6 @@ function Achievements.rules(config: Config)
 			end
 			seen[receiptId] = true
 			table.insert(receipts, receiptId)
-		end
-		if untracked > maxUntracked then
-			return nil, "counters_full"
-		end
-		if unlisted > maxAchievements then
-			return nil, "unlocked_full"
 		end
 		local surplus = #receipts - maxReceipts
 		if surplus > 0 then

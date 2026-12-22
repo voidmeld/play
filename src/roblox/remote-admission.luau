@@ -75,8 +75,10 @@ local function validBudget(config: RateLimit.Config): boolean
 		and config.refillPerSec >= 0
 end
 
+local MIN_COST = 1
+
 local function validCost(cost: unknown, lane: RateLimit.Config): boolean
-	return type(cost) == "number" and cost >= 1 and cost <= lane.capacity
+	return type(cost) == "number" and cost >= MIN_COST and cost <= lane.capacity
 end
 
 local function new<E, P>(deps: Dependencies<E, P>)
@@ -289,6 +291,23 @@ local function new<E, P>(deps: Dependencies<E, P>)
 		local ok, spend = pcall(cost, player, table.unpack(args, 1, args.n))
 		return if ok and validCost(spend, lane) then spend else nil
 	end
+	local function laneSpend(
+		sender: Sender,
+		entry: Entry<P>,
+		lane: RateLimit.Config,
+		player: P,
+		args: Payload.Arguments,
+		now: number
+	): string?
+		local current = sender.lanes[entry.id] or RateLimit.newBucket(lane, now)
+		local spend = laneCost(entry, lane, player, args)
+		local accepted, bucket = RateLimit.tryConsume(current, lane, now, spend or MIN_COST)
+		sender.lanes[entry.id] = bucket
+		if spend == nil then
+			return "cost_invalid"
+		end
+		return if accepted then nil else "lane_limited"
+	end
 	local function laneAdmitted(sender: Sender, entry: Entry<P>)
 		if deps.noticePolicy == "streak" then
 			sender.notices["lane:" .. entry.id] = nil
@@ -347,19 +366,13 @@ local function new<E, P>(deps: Dependencies<E, P>)
 				refuseAt(name, player, { entry }, "clock_invalid", args, now, sender)
 				return false
 			end
-			local spend = laneCost(entry, budget, player, args)
-			if spend == nil then
-				refuseAt(name, player, { entry }, "cost_invalid", args, now, sender)
+			local refusal = laneSpend(sender, entry, budget, player, args, now)
+			if refusal ~= nil then
+				refuseAt(name, player, { entry }, refusal, args, now, sender)
 				return false
 			end
-			local accepted, bucket = RateLimit.tryConsume(current, budget, now, spend)
-			sender.lanes[entry.id] = bucket
-			if not accepted then
-				refuseAt(name, player, { entry }, "lane_limited", args, now, sender)
-			else
-				laneAdmitted(sender, entry)
-			end
-			return accepted
+			laneAdmitted(sender, entry)
+			return true
 		end
 		own(remove)
 		return table.freeze({ admit = admit, remove = remove })
@@ -430,18 +443,10 @@ local function new<E, P>(deps: Dependencies<E, P>)
 				end
 				local lane = entry.options.lane
 				if lane ~= nil then
-					local spend = laneCost(entry, lane, player, decoded.value)
-					if spend == nil then
+					local refusal = laneSpend(sender, entry, lane, player, decoded.value, now)
+					if refusal ~= nil then
 						refused += 1
-						refuse({ entry }, "cost_invalid")
-						continue
-					end
-					local available, nextBucket =
-						RateLimit.tryConsume(sender.lanes[entry.id] or RateLimit.newBucket(lane, now), lane, now, spend)
-					sender.lanes[entry.id] = nextBucket
-					if not available then
-						refused += 1
-						refuse({ entry }, "lane_limited")
+						refuse({ entry }, refusal)
 						continue
 					end
 					laneAdmitted(sender, entry)

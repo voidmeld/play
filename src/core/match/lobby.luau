@@ -8,6 +8,7 @@ export type Config = {
 	checkSeconds: number,
 	maximumIdLength: number,
 	teams: number?,
+	checkGapSeconds: number?,
 }
 export type Check = { read id: number, read deadline: number, read accepted: { [string]: boolean } }
 export type Launch = { read checkId: number, read at: number, read roster: { string }, read teams: { { string } }? }
@@ -19,6 +20,7 @@ export type State = {
 	read launched: Launch?,
 	read sequence: number,
 	read revision: number,
+	read beganAt: number?,
 }
 export type Outcome =
 	{ read status: "idle" }
@@ -36,6 +38,7 @@ export type Refusal =
 	| "BELOW_MINIMUM"
 	| "CHECK_OPEN"
 	| "LAUNCH_PENDING"
+	| "CHECK_COOLDOWN"
 	| "CHECK_STALE"
 	| "CHECK_EXPIRED"
 	| "STATE_INVALID"
@@ -67,6 +70,7 @@ type Draft = {
 	launched: Launch?,
 	sequence: number,
 	revision: number,
+	beganAt: number?,
 }
 
 local MAXIMUM_WHOLE = 2 ^ 53
@@ -86,6 +90,7 @@ local function draft(state: State): Draft
 		launched = state.launched,
 		sequence = state.sequence,
 		revision = state.revision + 1,
+		beganAt = state.beganAt,
 	}
 end
 
@@ -104,6 +109,8 @@ function Lobby.rules(config: Config): API
 	assert(Value.whole(config.maximumIdLength, 1, math.huge) ~= nil, "invalid lobby id length")
 	local teamCount = config.teams
 	assert(teamCount == nil or Value.whole(teamCount, 1, config.minimum) ~= nil, "invalid lobby team count")
+	local checkGap = if config.checkGapSeconds ~= nil then config.checkGapSeconds else 0
+	assert(Value.finite(checkGap) and checkGap >= 0, "invalid ready check gap")
 	local capacity, minimum, checkSeconds, idLength =
 		config.capacity, config.minimum, config.checkSeconds, config.maximumIdLength
 
@@ -247,11 +254,16 @@ function Lobby.rules(config: Config): API
 		if #state.members < minimum then
 			return nil, "BELOW_MINIMUM"
 		end
+		local beganAt = state.beganAt
+		if checkGap > 0 and beganAt ~= nil and now < beganAt + checkGap then
+			return nil, "CHECK_COOLDOWN"
+		end
 		local flags = table.clone(state.ready)
 		flags[memberId] = true
 		local accepted: { [string]: boolean } = { [memberId] = true }
 		local result = draft(state)
 		result.sequence = state.sequence + 1
+		result.beganAt = now
 		result.ready = table.freeze(flags)
 		result.check =
 			table.freeze({ id = result.sequence, deadline = now + checkSeconds, accepted = table.freeze(accepted) })
@@ -433,6 +445,7 @@ function Lobby.rules(config: Config): API
 			launched = true,
 			sequence = true,
 			revision = true,
+			beganAt = true,
 		})
 		if data == nil then
 			return nil, "STATE_INVALID"
@@ -440,6 +453,10 @@ function Lobby.rules(config: Config): API
 		local revision = Value.whole(data.revision, 0, MAXIMUM_WHOLE)
 		local sequence = Value.whole(data.sequence, 0, MAXIMUM_WHOLE)
 		if revision == nil or sequence == nil or (data.check ~= nil and data.launched ~= nil) then
+			return nil, "STATE_INVALID"
+		end
+		local beganAt = data.beganAt
+		if beganAt ~= nil and (type(beganAt) ~= "number" or not Value.finite(beganAt) or sequence < 1) then
 			return nil, "STATE_INVALID"
 		end
 		local members = ids(data.members, 0)
@@ -462,8 +479,14 @@ function Lobby.rules(config: Config): API
 		if count ~= #members then
 			return nil, "MEMBERS_INVALID"
 		end
-		local state: Draft =
-			{ members = members, ready = ready, host = members[1], sequence = sequence, revision = revision }
+		local state: Draft = {
+			members = members,
+			ready = ready,
+			host = members[1],
+			sequence = sequence,
+			revision = revision,
+			beganAt = beganAt,
+		}
 		if data.launched ~= nil then
 			local launched = copyLaunch(data.launched, sequence)
 			if launched == nil then

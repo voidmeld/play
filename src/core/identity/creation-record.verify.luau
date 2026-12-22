@@ -188,7 +188,7 @@ return function(suite: Verify.Harness)
 				expect(records.validate(seedOf(key, ""))):toBeNil()
 				expect(records.validate(seedOf(key, 7))):toBeNil()
 			end
-			local widest = string.rep("i", records.MAX_ROSTER_ID_BYTES)
+			local widest = string.rep("i", 64)
 			for _, key in { "characterId", "classId", "appearancePresetId" } do
 				expect(records.validate(seedOf(key, widest)) ~= nil):toBe(true)
 				expect(records.validate(seedOf(key, widest .. "i"))):toBeNil()
@@ -253,7 +253,9 @@ return function(suite: Verify.Harness)
 				receiptOf("fence", records.MAX_FENCE),
 				receiptOf("leaseRevision", records.MAX_REVISION),
 				receiptOf("operationId", string.rep("o", records.MAX_ID_BYTES)),
-				receiptOf("characterId", string.rep("c", records.MAX_ROSTER_ID_BYTES)),
+				receiptOf("characterId", string.rep("c", 64)),
+				receiptOf("characterId", string.rep("c", 65)),
+				receiptOf("characterId", string.rep("c", records.MAX_ID_BYTES)),
 				receiptOf("fingerprint", string.rep("f", records.MAX_FINGERPRINT_BYTES)),
 				receiptOf("fingerprint", "opaque"),
 			}
@@ -282,8 +284,7 @@ return function(suite: Verify.Harness)
 				receiptOf("operationId", ""),
 				receiptOf("operationId", string.rep("o", records.MAX_ID_BYTES + 1)),
 				receiptOf("characterId", ""),
-				receiptOf("characterId", string.rep("c", records.MAX_ROSTER_ID_BYTES + 1)),
-				receiptOf("characterId", string.rep("c", records.MAX_ID_BYTES)),
+				receiptOf("characterId", string.rep("c", records.MAX_ID_BYTES + 1)),
 				receiptOf("fingerprint", ""),
 				receiptOf("fingerprint", 7),
 				receiptOf("fingerprint", string.rep("f", records.MAX_FINGERPRINT_BYTES + 1)),
@@ -297,20 +298,26 @@ return function(suite: Verify.Harness)
 				expect(records.validateReceipt(without(receiptOf(), key))):toBeNil()
 			end
 		end)
-		it("accepts no receipt character id that a seed could not carry", function()
-			local widest = string.rep("c", records.MAX_ROSTER_ID_BYTES)
+		it("reads a saved receipt whose character id is as long as the last release allowed", function()
+			local widest = string.rep("c", 64)
 			local seed = seedOf("characterId", widest)
 			local receipt = receiptOf("characterId", widest)
 			receipt.fingerprint = seed.fingerprint
 			expect(records.validate(seed) ~= nil):toBe(true)
 			expect(records.receiptMatchesSeed(receipt, seed)):toBe(true)
-			local wider = receiptOf("characterId", widest .. "c")
-			local unmatched = seedOf("characterId", widest .. "c")
-			wider.fingerprint = unmatched.fingerprint
-			expect(records.validateReceipt(wider)):toBeNil()
-			expect(records.copyReceipt(wider)):toBeNil()
-			expect(records.validate(unmatched)):toBeNil()
-			expect(records.receiptMatchesSeed(wider, unmatched)):toBe(false)
+			for _, length in { 65, 100, records.MAX_ID_BYTES } do
+				local longer = string.rep("c", length)
+				local saved = receiptOf("characterId", longer)
+				local unmatched = seedOf("characterId", longer)
+				saved.fingerprint = unmatched.fingerprint
+				expect(records.validateReceipt(saved)):toEqual(saved)
+				expect(records.copyReceipt(saved)):toEqual(saved)
+				expect(records.validate(unmatched)):toBeNil()
+				expect(records.validateStored(unmatched)):toBeNil()
+				expect(records.receiptMatchesSeed(saved, unmatched)):toBe(false)
+			end
+			local beyond = receiptOf("characterId", string.rep("c", records.MAX_ID_BYTES + 1))
+			expect(records.validateReceipt(beyond)):toBeNil()
 		end)
 		it("matches a receipt only to its own seed committed one revision later", function()
 			local seed, receipt = seedOf(), receiptOf()
@@ -468,7 +475,11 @@ return function(suite: Verify.Harness)
 			expect(records.MAX_REVISION):toBe(creation.MAX_REVISION)
 			expect(records.MAX_FENCE):toBe(creation.MAX_FENCE)
 			expect(records.MAX_ID_BYTES):toBe(128)
-			expect(records.MAX_ROSTER_ID_BYTES):toBe(64)
+			local _, raised = pcall(function(): { [string]: unknown }
+				error(records, 0)
+			end)
+			local published: { [string]: unknown } = raised
+			expect(published.MAX_ROSTER_ID_BYTES):toBeNil()
 			expect(records.MAX_FINGERPRINT_BYTES):toBe(2048)
 		end)
 	end)

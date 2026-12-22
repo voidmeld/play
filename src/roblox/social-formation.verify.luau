@@ -8,9 +8,16 @@ local Records = require("./social-records")
 local Social = require("../../tools/fixtures/social")
 local SocialHost = require("./social-host")
 local Transfer = require("./profile-transfer")
+local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 
-type Options = { withoutRecords: boolean?, withoutFee: boolean?, withoutCatalog: boolean?, withoutRelations: boolean? }
+type Options = {
+	withoutRecords: boolean?,
+	withoutFee: boolean?,
+	withoutCatalog: boolean?,
+	withoutRelations: boolean?,
+	founders: number?,
+}
 type Faults = {
 	before: ((string, number) -> string?)?,
 	lost: ((string, number) -> boolean)?,
@@ -39,10 +46,20 @@ local homes = Homes.guildhome({
 })
 local catalog = { slots = { { id = "home", hubId = "hub", realmId = "realm_a", label = "Home" } } }
 
+local inviters: { unknown } = {}
 local function configure(requiredFounders: number, fee: number): Formations.API
 	return Formations.configure({
 		slotFor = homes.slotFor,
-		admit = group.admit,
+		admit = function(
+			admission: unknown,
+			request: unknown,
+			at: unknown,
+			authority: Groups.Authority?
+		): Groups.Decision
+			local raw = Value.raw(request)
+			table.insert(inviters, if raw ~= nil then raw.inviterUserId else nil)
+			return group.admit(admission, request, at, authority)
+		end,
 		requiredFounders = requiredFounders,
 		fee = fee,
 		proposerFallback = "Founder",
@@ -79,7 +96,8 @@ local function rig(options: Options?)
 			return { ok = true, value = nextValue, reason = nil }
 		end,
 	}
-	local records, _values, counters = Social.rig(nil, { requiredFounders = 2, fee = 7, store = store })
+	local founders = settings.founders or 2
+	local records, _values, counters = Social.rig(nil, { requiredFounders = founders, fee = 7, store = store })
 	local host = SocialHost.fellowships(records)
 	local sequence = 0
 	local balances: { [number]: number } = { [1] = 50, [2] = 50, [4] = 50, [5] = 3 }
@@ -87,6 +105,7 @@ local function rig(options: Options?)
 	local committed: { [string]: boolean } = {}
 	local refunded: { [string]: boolean } = {}
 	local blocked: { [number]: { number } } = {}
+	local unread: { [number]: boolean } = {}
 	local realms: { [number]: string } =
 		{ [1] = "realm_a", [2] = "realm_a", [3] = "realm_b", [4] = "realm_a", [5] = "realm_a", [7] = "realm_a" }
 	local names: { [number]: string } =
@@ -143,6 +162,9 @@ local function rig(options: Options?)
 		relationsFor = if settings.withoutRelations
 			then nil
 			else function(userId: number, _others: { number }, at: number): Groups.Relations?
+				if unread[userId] then
+					return nil
+				end
 				return {
 					readAtSec = at,
 					memberUserId = userId,
@@ -155,7 +177,7 @@ local function rig(options: Options?)
 		guildFee = if settings.withoutFee then nil else fee,
 	}
 	local function serve(servedBy: SocialHost.Host): Formations.Service
-		return configure(2, 7).create(deps, servedBy, function(userId: number): string?
+		return configure(founders, 7).create(deps, servedBy, function(userId: number): string?
 			return names[userId]
 		end, function(): string
 			sequence += 1
@@ -175,6 +197,7 @@ local function rig(options: Options?)
 		counters = counters,
 		balances = balances,
 		blocked = blocked,
+		unread = unread,
 		realms = realms,
 		names = names,
 		ledger = ledger,
@@ -531,6 +554,98 @@ return function(suite: Verify.Harness)
 			scene.names[2] = nil
 			expect(scene.formations.answer(2, "consent")):toEqual(refusal("name_unavailable"))
 			expect(scene.balances[1]):toBe(43)
+		end)
+		it("refuses consent after a founder blocked the invited user and keeps the invitation and the hold", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			scene.blocked[1] = { 2 }
+			expect(scene.formations.answer(2, "consent")):toEqual(refusal("blocked"))
+			expect(charter(scene.records, "event-1").invited):toEqual({ 2 })
+			expect(charter(scene.records, "event-1").founders):toEqual({ { userId = 1, name = "One" } })
+			expect(scene.formations.projection(2)):toEqual({
+				active = false,
+				incoming = { formationId = "event-1", nameId = "group_a", proposerName = "One" },
+				feeCopper = 7,
+			})
+			expect(scene.ledger):toEqual({ "hold 1 event-1" })
+			scene.blocked[1] = nil
+			expect(scene.formations.answer(2, "consent").ok):toBe(true)
+		end)
+		it("refuses consent after the invited user blocked a founder and still lets them decline", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			scene.blocked[2] = { 1 }
+			expect(scene.formations.answer(2, "consent")):toEqual(refusal("blocked"))
+			expect(scene.formations.answer(2, "decline").ok):toBe(true)
+			expect(scene.balances[1]):toBe(50)
+		end)
+		it("consents as the last release did when the proposer moved realm or cannot be read", function()
+			local moved = rig()
+			assert(moved.formations.start(1, "group_a").ok)
+			assert(moved.formations.invite(1, 2).ok)
+			moved.realms[1] = "realm_b"
+			expect(moved.formations.invite(1, 4)):toEqual(refusal("admission_denied"))
+			expect(moved.formations.answer(2, "consent").ok):toBe(true)
+			local away = rig()
+			assert(away.formations.start(1, "group_a").ok)
+			assert(away.formations.invite(1, 2).ok)
+			away.unread[1] = true
+			away.blocked[1] = { 2 }
+			expect(away.formations.answer(2, "consent").ok):toBe(true)
+		end)
+		it("names the proposer at consent, or a founder it can read when it cannot read the proposer", function()
+			local scene = rig({ founders = 3 })
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			assert(scene.formations.invite(1, 4).ok)
+			table.clear(inviters)
+			assert(scene.formations.answer(2, "consent").ok)
+			expect(inviters):toEqual({ 1 })
+			scene.blocked[2] = { 4 }
+			expect(scene.formations.answer(4, "consent")):toEqual(refusal("blocked"))
+			expect(inviters):toEqual({ 1, 1 })
+			scene.unread[1] = true
+			expect(scene.formations.answer(4, "consent")):toEqual(refusal("blocked"))
+			expect(inviters):toEqual({ 1, 1, 2 })
+			scene.unread[2] = true
+			expect(scene.formations.answer(4, "consent").ok):toBe(true)
+			expect(inviters):toEqual({ 1, 1, 2 })
+		end)
+		it("fails closed at consent when it can read a founder but not the consenting user", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			scene.unread[2] = true
+			expect(scene.formations.answer(2, "consent")):toEqual(refusal("relations_missing"))
+			scene.unread[2] = nil
+			expect(scene.formations.answer(2, "consent").ok):toBe(true)
+		end)
+		it("keeps the formation rules' reason for a consent already recorded, blocked or not", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			local invited = scene.formations.invite(1, 2)
+			assert(invited.ok and invited.state ~= nil)
+			assert(scene.records.applyFormation("event-1", {
+				kind = "consent",
+				eventId = "elsewhere",
+				expectedRevision = invited.state.revision,
+				actorUserId = 2,
+				actorRealmId = "realm_a",
+				actorName = "Two",
+			}).ok)
+			expect(scene.formations.answer(2, "consent").reason):toBe("already_consented")
+			scene.blocked[1] = { 2 }
+			expect(scene.formations.answer(2, "consent").reason):toBe("already_consented")
+		end)
+		it("keeps realm_mismatch for a consenting user who moved realm, blocked or not", function()
+			local scene = rig()
+			assert(scene.formations.start(1, "group_a").ok)
+			assert(scene.formations.invite(1, 2).ok)
+			scene.realms[2] = "realm_b"
+			scene.blocked[1] = { 2 }
+			expect(scene.formations.answer(2, "consent").reason):toBe("realm_mismatch")
 		end)
 		it("refuses consent from a user who moved realm", function()
 			local scene = rig()

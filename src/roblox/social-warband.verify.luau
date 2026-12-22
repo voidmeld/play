@@ -72,7 +72,8 @@ local function rig()
 		members[tostring(id)] = partyId
 		members[tostring(id + 1)] = partyId
 	end
-	local control = { blocked = false, unavailable = false }
+	local control = { blocked = false, unavailable = false, unreadable = "" }
+	local asked: { string } = {}
 	local function create()
 		return configured.create({
 			records = records,
@@ -80,11 +81,12 @@ local function rig()
 				return members[id]
 			end,
 			readParty = function(id: string): Host.PartyResult
+				local down = control.unavailable or control.unreadable == id
 				return {
-					ok = not control.unavailable,
+					ok = not down,
 					found = parties[id] ~= nil,
 					party = parties[id],
-					reason = if control.unavailable then "party_unavailable" else nil,
+					reason = if down then "party_unavailable" else nil,
 				}
 			end,
 			clock = function(): number
@@ -96,7 +98,8 @@ local function rig()
 			objectiveAllowed = function(_id: number, objective: string, zone: string): boolean
 				return objective == "objective_a" and zone == "zone_a"
 			end,
-			inviteAllowed = function(_a: number, _b: number): boolean
+			inviteAllowed = function(a: number, b: number): boolean
+				table.insert(asked, `{a} {b}`)
 				return not control.blocked
 			end,
 		})
@@ -112,6 +115,7 @@ local function rig()
 		parties = parties,
 		records = records,
 		control = control,
+		asked = asked,
 		reconnect = create,
 	}
 end
@@ -158,6 +162,66 @@ return function(suite: Verify.Harness)
 			expect(r.records.readWarbandMembership("p3").membership):toBe(nil)
 			expect(r.reconnect().project(3, true).warbandId):toBe(nil)
 			assert(r.act(3, "found").ok)
+		end)
+		it(
+			"refuses an accept once the invite policy forbids the pair, claims nothing and keeps the invitation",
+			function()
+				local r = rig()
+				assert(r.act(1, "found").ok)
+				assert(r.act(1, "invite", 3).ok)
+				r.control.blocked = true
+				local writes = r.counters.writes
+				local refused = r.act(3, "accept")
+				expect(refused.ok):toBe(false)
+				expect(refused.reason):toBe("warband_invite_invalid")
+				expect(r.counters.writes):toBe(writes)
+				expect(r.records.readWarbandMembership("p3").membership):toBe(nil)
+				expect(r.social.project(3, true).canAccept):toBe(true)
+				expect(#r.social.project(1, true).units):toBe(1)
+				r.control.blocked = false
+				expect(r.act(3, "accept").ok):toBe(true)
+				expect(#r.social.project(1, true).units):toBe(2)
+			end
+		)
+		it("asks the invite policy at accept for the inviting party's leader and the accepting leader", function()
+			local r = rig()
+			assert(r.act(1, "found").ok)
+			assert(r.act(1, "invite", 3).ok)
+			expect(r.asked):toEqual({ "1 3" })
+			local revision = r.social.project(3, true).revision
+			table.clear(r.asked)
+			assert(r.social.act(3, "accept", 0, revision, "objective_a", "zone_a").ok)
+			expect(r.asked):toEqual({ "1 3" })
+		end)
+		it("refuses an accept while the inviting party cannot be read and claims nothing", function()
+			local r = rig()
+			assert(r.act(1, "found").ok)
+			assert(r.act(1, "invite", 3).ok)
+			r.control.unreadable = "p1"
+			table.clear(r.asked)
+			local refused = r.act(3, "accept")
+			expect(refused.ok):toBe(false)
+			expect(refused.reason):toBe("party_unavailable")
+			expect(r.asked):toEqual({})
+			expect(r.records.readWarbandMembership("p3").membership):toBe(nil)
+			r.control.unreadable = ""
+			expect(r.act(3, "accept").ok):toBe(true)
+		end)
+		it("refuses an accept whose inviting party no longer exists and claims nothing", function()
+			local r = rig()
+			assert(r.act(1, "found").ok)
+			assert(r.act(1, "invite", 3).ok)
+			local revision = r.social.project(3, true).revision
+			local inviting = r.parties.p1
+			r.parties.p1 = nil
+			table.clear(r.asked)
+			local refused = r.social.act(3, "accept", 0, revision, "objective_a", "zone_a")
+			expect(refused.ok):toBe(false)
+			expect(refused.reason):toBe("warband_invite_invalid")
+			expect(r.asked):toEqual({})
+			expect(r.records.readWarbandMembership("p3").membership):toBe(nil)
+			r.parties.p1 = inviting
+			expect(r.social.act(3, "accept", 0, revision, "objective_a", "zone_a").ok):toBe(true)
 		end)
 		it("fails closed on unavailable parties and stale command revisions", function()
 			local r = rig()

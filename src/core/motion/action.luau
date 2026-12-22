@@ -44,32 +44,44 @@ local function settled(timing: Timing, after: number, marks: Marks): (number, nu
 	return math.min(marks.ending, recovery + (after - timing.contact) * speed), speed
 end
 
-local function position(timing: Timing, elapsed: number, marks: Marks, ...: (number | boolean)?): (number, number)
-	if select("#", ...) == 0 then
-		if elapsed < timing.anticipation then
-			return approach(timing, elapsed, marks)
-		end
-		return settled(timing, elapsed - timing.anticipation, marks)
-	end
-	local confirmed, refused = ...
-	if type(confirmed) ~= "number" then
-		if refused == true then
-			return settled(timing, timing.contact + math.max(elapsed, 0), marks)
-		elseif elapsed < timing.anticipation then
-			return approach(timing, elapsed, marks)
-		end
-		return marks.contact, 0
-	end
+local function position(timing: Timing, elapsed: number, marks: Marks): (number, number)
 	if elapsed < timing.anticipation then
 		return approach(timing, elapsed, marks)
 	end
-	local since = if confirmed > 0 then confirmed else 0
-	return settled(timing, elapsed - math.max(timing.anticipation, elapsed - since), marks)
+	return settled(timing, elapsed - timing.anticipation, marks)
+end
+
+local function waiting(timing: Timing, elapsed: number, marks: Marks): (number, number)
+	if elapsed < timing.anticipation then
+		return approach(timing, elapsed, marks)
+	end
+	return marks.contact, 0
+end
+
+local function outcomePosition(
+	timing: Timing,
+	elapsed: number,
+	marks: Marks,
+	confirmed: number?,
+	refused: boolean?
+): (number, number)
+	if confirmed ~= nil then
+		local into = elapsed - math.max(timing.anticipation, elapsed - confirmed)
+		if into < 0 then
+			return waiting(timing, elapsed, marks)
+		end
+		return settled(timing, into, marks)
+	end
+	if refused then
+		return settled(timing, timing.contact + math.max(elapsed, 0), marks)
+	end
+	return waiting(timing, elapsed, marks)
 end
 
 local api: {
 	read phase: (timing: Timing, elapsed: number, confirmed: number?, refused: boolean?) -> Phase,
-	read position: (
+	read position: (timing: Timing, elapsed: number, marks: Marks) -> (number, number),
+	read outcomePosition: (
 		timing: Timing,
 		elapsed: number,
 		marks: Marks,
@@ -77,6 +89,6 @@ local api: {
 		refused: boolean?
 	) -> (number, number),
 } =
-	{ phase = phase, position = position }
+	{ phase = phase, position = position, outcomePosition = outcomePosition }
 
 return table.freeze(api)

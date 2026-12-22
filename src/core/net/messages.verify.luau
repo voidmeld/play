@@ -51,7 +51,7 @@ local function definitions(): { Messages.Definition }
 	return {
 		{ name = "step", direction = "client_to_server", decode = step, cost = 2 },
 		{ name = "notice", direction = "server_to_client", decode = text },
-		{ name = "echo", direction = "both", decode = text, encode = shout, cost = 0 },
+		{ name = "echo", direction = "both", decode = text, encode = shout, cost = 1.5 },
 	}
 end
 
@@ -72,7 +72,7 @@ return function(suite: Verify.Harness)
 			expect(Result.unwrap(registry.decode("client", "echo", echoed.payload))):toEqual({
 				name = "echo",
 				value = "HALL",
-				cost = 0,
+				cost = 1.5,
 			})
 			expect(Result.unwrap(registry.decode("server", "echo", "hall")).value):toBe("hall")
 		end)
@@ -250,12 +250,21 @@ return function(suite: Verify.Harness)
 				invalid.maxDepth = 500
 				Messages.registry(definitions(), { bounds = invalid })
 			end):toThrow("invalid depth bound")
-			expect(function()
-				Messages.registry(
-					{ { name = "step", direction = "both", decode = text, cost = -1 } },
+			for _, invalid in { -1, 0, 0.5, 0.999, math.huge, -math.huge, math.nan } do
+				expect(function()
+					Messages.registry(
+						{ { name = "step", direction = "both", decode = text, cost = invalid } },
+						{ bounds = bounds() }
+					)
+				end):toThrow("message_cost_invalid")
+			end
+			for _, valid in { 1, 1.5, 9 } do
+				local priced = Messages.registry(
+					{ { name = "step", direction = "both", decode = text, cost = valid } },
 					{ bounds = bounds() }
 				)
-			end):toThrow("message_cost_invalid")
+				expect(assert(priced.describe("step")).cost):toBe(valid)
+			end
 		end)
 
 		it("asserts a dense definition list at declaration", function()
@@ -354,7 +363,7 @@ return function(suite: Verify.Harness)
 				local step = assert(registry.describe("step"))
 				expect(registry.describe(1)):toBe(step)
 				expect(assert(registry.describe(2)).name):toBe("notice")
-				expect(assert(registry.describe(3)).cost):toBe(0)
+				expect(assert(registry.describe(3)).cost):toBe(1.5)
 				expect(table.isfrozen(step)):toBe(true)
 				for _, wire in { "missing", "", 0, 4, 1.5, -1, math.huge, math.nan, true, {} } do
 					expect(registry.describe(wire)):toBeNil()
@@ -418,10 +427,10 @@ return function(suite: Verify.Harness)
 				distinct(definitions(), tighter)
 				local own = definitions()
 				own[3] =
-					{ name = "echo", direction = "both", decode = text, encode = shout, cost = 0, bounds = tighter }
+					{ name = "echo", direction = "both", decode = text, encode = shout, cost = 1.5, bounds = tighter }
 				distinct(own, bounds())
 			end
-			for _, cost in { 0, 0.5, 2, 9 } do
+			for _, cost in { 1.5, 2, 9 } do
 				local priced = definitions()
 				priced[2] = { name = "notice", direction = "server_to_client", decode = text, cost = cost }
 				distinct(priced, bounds())

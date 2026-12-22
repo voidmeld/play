@@ -44,6 +44,9 @@ end
 function Timed.advanceTicks(effect: Entry, dt: number, intervalSec: number, epsilon: number?): (Entry, number)
 	assert(intervalSec > 0 and intervalSec < math.huge, "tick interval must be positive and finite")
 	local updated = table.clone(effect)
+	if not (dt > -math.huge and dt < math.huge) then
+		return updated, 0
+	end
 	updated.remainingSec = math.max(0, effect.remainingSec - dt)
 	local due = effect.tickInSec
 	if due == nil then

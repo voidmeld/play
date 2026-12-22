@@ -608,6 +608,59 @@ return function(suite: Verify.Harness)
 			expect(returned.quests):toEqual({ q = { status = "claimed", step = 4 } })
 			expect(returned.repaired):toBe(nil)
 		end)
+		it("stores progress marked while a failing overwrite was saving on the next flush or detach", function()
+			for _, finish in { "flush", "detach" } do
+				for _, earlier in { true, false } do
+					local r = rig()
+					assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+					if earlier then
+						assert(r.handle.markDirty("c", r.record("c", "older")))
+					end
+					local marked = false
+					r.control.failures = 1
+					r.control.saving = function()
+						r.control.saving = function() end
+						marked = r.handle.markDirty("c", r.record("c", "newer"))
+					end
+					expect(r.handle.overwriteRecord("c", r.record("c", "replacement"))):toEqual({
+						ok = false,
+						reason = "write_pending",
+					})
+					expect(marked):toBe(true)
+					expect(r.snapshots["zone:c"]):toBe(nil)
+					if finish == "flush" then
+						expect(r.handle.flush("c")):toEqual({ ok = true })
+					else
+						expect(r.handle.detach("c")):toEqual({ ok = true })
+					end
+					local stored: { string } = {}
+					for questId in r.snapshots["zone:c"].encoded do
+						table.insert(stored, questId)
+					end
+					expect(stored):toEqual({ "newer" })
+				end
+			end
+		end)
+		it("restores the earlier unsaved progress when a failing overwrite saw nothing newer marked", function()
+			local r = rig()
+			assert(r.handle.attach("zone", "c", "session", "acquisition").ok)
+			assert(r.handle.markDirty("c", r.record("c", "older")))
+			r.control.failures = 1
+			expect(r.handle.overwriteRecord("c", r.record("c", "replacement")).reason):toBe("write_pending")
+			expect(r.handle.detach("c")):toEqual({ ok = true })
+			local stored: { string } = {}
+			for questId in r.snapshots["zone:c"].encoded do
+				table.insert(stored, questId)
+			end
+			expect(stored):toEqual({ "older" })
+			local bare = rig()
+			assert(bare.handle.attach("zone", "c", "session", "acquisition").ok)
+			bare.control.failures = 1
+			expect(bare.handle.overwriteRecord("c", bare.record("c", "replacement")).reason):toBe("write_pending")
+			expect(bare.handle.flush("c").skipped):toBe(true)
+			expect(bare.handle.detach("c")):toEqual({ ok = true })
+			expect(bare.snapshots["zone:c"]):toBe(nil)
+		end)
 		it("says why it refuses a single journal", function()
 			local r = rig()
 			expect(r.handle.admitDirty("c", r.record("c", "q"))):toEqual({ ok = false, reason = "not_attached" })

@@ -320,6 +320,21 @@ local function configure(config: Config): API
 						return { ok = false, reason = read.reason, audience = beforeAudience }
 					end
 					state = read.state
+					local invite = state.invites[party.partyId]
+					if invite ~= nil then
+						local inviter = deps.readParty(invite.byPartyId)
+						if not inviter.ok then
+							return {
+								ok = false,
+								reason = inviter.reason or "party_unavailable",
+								audience = beforeAudience,
+							}
+						end
+						local inviterId = if inviter.party ~= nil then tonumber(inviter.party.leaderId) else nil
+						if inviterId == nil or not deps.inviteAllowed(inviterId, userId) then
+							return { ok = false, reason = "warband_invite_invalid", audience = beforeAudience }
+						end
+					end
 					local claimed = records.claimWarbandMembership(party.partyId, id)
 					if not claimed.ok or claimed.membership == nil then
 						return { ok = false, reason = claimed.reason, audience = beforeAudience }

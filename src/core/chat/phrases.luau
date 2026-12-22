@@ -109,8 +109,4 @@ function Phrases.rules(config: Config): API
 	return table.freeze({ catalog = catalog, admit = admit })
 end
 
-function Phrases.catalog(config: Config, channel: string?): { Phrase }
-	return Phrases.rules(config).catalog(channel)
-end
-
 return table.freeze(Phrases)

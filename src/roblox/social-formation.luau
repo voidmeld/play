@@ -303,6 +303,60 @@ local function configure(config: Config): API
 			return deps.relationsFor(userId, others, nowSec)
 		end
 
+		local function admission(
+			formationId: string,
+			state: FormationState,
+			inviterUserId: number,
+			candidateUserId: number,
+			consenting: boolean
+		): GroupCoreTypes.Decision
+			local nowSec = deps.clock()
+			local memberRelations: { GroupCoreTypes.Relations } = {}
+			local memberIds: { number } = {}
+			local named: number? = nil
+			for _, founder in state.founders do
+				memberIds[#memberIds + 1] = founder.userId
+				local relations = formationRelations(founder.userId, { candidateUserId }, nowSec)
+				if relations ~= nil then
+					memberRelations[#memberRelations + 1] = relations
+					named = named or founder.userId
+				end
+			end
+			if consenting and named == nil then
+				return { ok = true, reason = nil }
+			end
+			return GroupCore.admit(
+				{ members = memberRelations, subject = formationRelations(candidateUserId, memberIds, nowSec) },
+				{
+					groupId = formationId,
+					inviterUserId = if consenting and named ~= nil then named else inviterUserId,
+					candidateUserId = candidateUserId,
+				},
+				nowSec,
+				{
+					validate = function(
+						groupId: string,
+						operation: string,
+						inviter: number,
+						candidate: number,
+						_at: number
+					): boolean
+						if
+							groupId ~= formationId
+							or operation ~= "admit"
+							or deps.realmFor(candidate) ~= state.realmId
+						then
+							return false
+						end
+						if consenting then
+							return true
+						end
+						return inviter == state.initiatorId and deps.realmFor(inviter) == state.realmId
+					end,
+				}
+			)
+		end
+
 		local function formationInvite(actorUserId: number, targetUserId: number): FormationResponse
 			if not formationReady() then
 				return formationRefusal("formation_unavailable")
@@ -321,36 +375,7 @@ local function configure(config: Config): API
 				if membershipOf(targetUserId, true) ~= nil then
 					return formationRefusal("already_member")
 				end
-				local nowSec = deps.clock()
-				local memberRelations: { GroupCoreTypes.Relations } = {}
-				local memberIds: { number } = {}
-				for _, founder in state.founders do
-					memberIds[#memberIds + 1] = founder.userId
-					local relations = formationRelations(founder.userId, { targetUserId }, nowSec)
-					if relations ~= nil then
-						memberRelations[#memberRelations + 1] = relations
-					end
-				end
-				local decision = GroupCore.admit(
-					{ members = memberRelations, subject = formationRelations(targetUserId, memberIds, nowSec) },
-					{ groupId = formationId, inviterUserId = actorUserId, candidateUserId = targetUserId },
-					nowSec,
-					{
-						validate = function(
-							groupId: string,
-							operation: string,
-							inviter: number,
-							candidate: number,
-							_at: number
-						): boolean
-							return groupId == formationId
-								and operation == "admit"
-								and inviter == state.initiatorId
-								and deps.realmFor(inviter) == state.realmId
-								and deps.realmFor(candidate) == state.realmId
-						end,
-					}
-				)
+				local decision = admission(formationId, state, actorUserId, targetUserId, false)
 				if not decision.ok then
 					return formationRefusal(assert(decision.reason))
 				end
@@ -413,7 +438,14 @@ local function configure(config: Config): API
 					if settle(actorUserId) ~= nil then
 						return formationRefusal("already_member")
 					end
-					event.actorRealmId = deps.realmFor(actorUserId)
+					local realmId = deps.realmFor(actorUserId)
+					if realmId == state.realmId and table.find(state.invited, actorUserId) ~= nil then
+						local decision = admission(formationId, state, state.initiatorId, actorUserId, true)
+						if not decision.ok then
+							return formationRefusal(assert(decision.reason))
+						end
+					end
+					event.actorRealmId = realmId
 					event.actorName = name
 				end
 				local result = formationApply(formationId, event)

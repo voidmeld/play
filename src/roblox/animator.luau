@@ -108,6 +108,7 @@ function Animator.create<C, T>(config: Config<C, T>): Animator
 			return true
 		end
 		gait = name
+		gaitShown = false
 		local track = resolve(gaits, name)
 		gaitShown = track ~= nil
 		if track == nil then

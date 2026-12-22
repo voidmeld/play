@@ -11,7 +11,12 @@ type Probe = { now: number, clockReads: number, playingReads: number, tracks: { 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
-	local function rig(broken: { [string]: boolean }?, retrySeconds: number?, loadAttempts: number?)
+	local function rig(
+		broken: { [string]: boolean }?,
+		retrySeconds: number?,
+		loadAttempts: number?,
+		raising: { [string]: boolean }?
+	)
 		local log: { string } = {}
 		local reports: { string } = {}
 		local loads: { [string]: number } = {}
@@ -19,6 +24,9 @@ return function(suite: Verify.Harness)
 		local host: Animator.Host<string, Track> = {
 			load = function(clip: string): Track?
 				loads[clip] = (loads[clip] or 0) + 1
+				if raising ~= nil and raising[clip] then
+					error("load raised")
+				end
 				if broken ~= nil and broken[clip] then
 					return nil
 				end
@@ -189,6 +197,21 @@ return function(suite: Verify.Harness)
 			expect(loads["clip-run"]):toBe(2)
 		end)
 
+		it("loads and plays a gait on the request after its load raised, with the earlier gait still shown", function()
+			local raising: { [string]: boolean } = { ["clip-run"] = true }
+			local animator, drain, _reports, loads = rig(nil, nil, nil, raising)
+			expect(animator.locomotion("idle")):toBe(true)
+			expect(drain()):toEqual({ "load clip-idle", "play clip-idle 0.25" })
+			expect((pcall(animator.locomotion, "run"))):toBe(false)
+			expect(drain()):toEqual({})
+			raising["clip-run"] = nil
+			expect(animator.locomotion("run")):toBe(true)
+			expect(drain()):toEqual({ "load clip-run", "stop clip-idle 0.25", "play clip-run 0.25" })
+			expect(loads["clip-run"]):toBe(2)
+			expect(animator.locomotion("run")):toBe(true)
+			expect(drain()):toEqual({})
+		end)
+
 		it("waits the default delay, never retries with one attempt and retries at once with no delay", function()
 			local broken = { ["clip-run"] = true }
 			local animator, _drain, _reports, loads, probe = rig(broken)
@@ -259,7 +282,7 @@ return function(suite: Verify.Harness)
 			local timing: MotionAction.Timing = { anticipation = 0.25, contact = 0.125, recovery = 0.5 }
 			local marks: MotionAction.Marks = { contact = 0.5, recovery = 0.75, ending = 1.25 }
 			local function frame(elapsed: number, confirmed: number?): boolean
-				local at, speed = MotionAction.position(timing, elapsed, marks, confirmed)
+				local at, speed = MotionAction.outcomePosition(timing, elapsed, marks, confirmed)
 				return animator.action("swing", MotionAction.phase(timing, elapsed, confirmed), at, speed)
 			end
 			expect(frame(0, nil)):toBe(true)

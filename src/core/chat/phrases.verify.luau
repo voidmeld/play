@@ -140,12 +140,17 @@ return function(suite: Verify.Harness)
 			local law = Phrases.rules(config)
 			expect(law.catalog()):toEqual(config.phrases)
 			expect(law.catalog()):toEqual(law.catalog())
-			expect(Phrases.catalog(config)):toEqual(config.phrases)
 			local ids: { string } = {}
-			for _, phrase in Phrases.catalog(config, "lobby") do
+			for _, phrase in law.catalog("lobby") do
 				table.insert(ids, phrase.id)
 			end
 			expect(ids):toEqual({ "hello", "thanks" })
+			local _, raised = pcall(function(): { [string]: unknown }
+				error(Phrases, 0)
+			end)
+			local module: { [string]: unknown } = raised
+			expect(module.catalog):toBeNil()
+			expect(module.rules):toBe(Phrases.rules)
 			expect(#law.catalog("team")):toBe(3)
 			expect(#law.catalog() <= config.maximumPhrases):toBe(true)
 		end)

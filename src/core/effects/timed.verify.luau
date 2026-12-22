@@ -166,16 +166,24 @@ return function(suite: Verify.Harness)
 			expect((select(2, Timed.advanceTicks(input, 2, 2, math.huge)))):toBe(1)
 			expect((select(2, Timed.advanceTicks(input, 1, 2, math.huge)))):toBe(0)
 		end)
-		it("a backward or undefined step counts no tick", function()
+		it("a backward step counts no tick and a step that is not finite changes nothing", function()
 			local input: Timed.Entry = { remainingSec = 4, totalSec = 6, tickInSec = 0 }
 			local rewound, back = Timed.advanceTicks(input, -1, 2, 5)
 			expect(back):toBe(0)
 			expect(rewound):toEqual(Timed.advance(input, -1))
 			expect(rewound):toEqual({ remainingSec = 5, totalSec = 6, tickInSec = 1 })
 			local armed: Timed.Entry = { remainingSec = 4, totalSec = 6, tickInSec = 1 }
-			local undefined, lost = Timed.advanceTicks(armed, math.nan, 2)
-			expect(lost):toBe(0)
-			expect(undefined):toEqual({ remainingSec = 0, totalSec = 6, tickInSec = 1 })
+			for _, step in { math.nan, math.huge, -math.huge } do
+				local held, lost = Timed.advanceTicks(armed, step, 2, 5)
+				expect(lost):toBe(0)
+				expect(held):toEqual({ remainingSec = 4, totalSec = 6, tickInSec = 1 })
+				expect(held == armed):toBe(false)
+				local plain, none = Timed.advanceTicks({ remainingSec = 4, totalSec = 6, stacks = 2 }, step, 2)
+				expect(none):toBe(0)
+				expect(plain):toEqual({ remainingSec = 4, totalSec = 6, stacks = 2 })
+			end
+			expect(armed):toEqual({ remainingSec = 4, totalSec = 6, tickInSec = 1 })
+			expect((select(2, Timed.advanceTicks(armed, 1.7976931348623157e308, 2)))):toBe(2)
 			local endless: Timed.Entry = { remainingSec = math.huge, totalSec = math.huge, tickInSec = 1 }
 			local running, ticks = Timed.advanceTicks(endless, 3, 1)
 			expect(ticks):toBe(3)

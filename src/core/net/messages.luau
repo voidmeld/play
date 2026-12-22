@@ -70,7 +70,7 @@ local function registry(definitions: { Definition }, options: Options?)
 		assert(type(definition.decode) == "function", "message_decode_invalid")
 		assert(definition.encode == nil or type(definition.encode) == "function", "message_encode_invalid")
 		local cost = if definition.cost ~= nil then definition.cost else 1
-		assert(Value.finite(cost) and cost >= 0, "message_cost_invalid")
+		assert(Value.finite(cost) and cost >= 1, "message_cost_invalid")
 		local supplied = definition.bounds or shared
 		assert(supplied ~= nil, "message_bounds_required")
 		local atom = definition.atom or sharedAtom

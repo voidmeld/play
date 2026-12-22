@@ -127,38 +127,34 @@ return function(suite: Verify.Harness)
 				"team",
 			})
 		end)
-		it("keeps the newest lines in fresh lists and leaves the list it was given alone", function()
-			local lines = table.freeze({ 1, 2, 3, 4 })
-			local kept, dropped = Chat.keep(lines, 2)
-			expect(kept):toEqual({ 3, 4 })
-			expect(dropped):toEqual({ 1, 2 })
-			expect(lines):toEqual({ 1, 2, 3, 4 })
-			table.insert(kept, 5)
-			table.insert(dropped, 0)
-			expect(Chat.keep(kept, 2)):toEqual({ 4, 5 })
-			local whole, none = Chat.keep(lines, 4)
-			expect(whole):toEqual({ 1, 2, 3, 4 })
-			expect(whole ~= lines):toBe(true)
-			expect(none):toEqual({})
-			for _, limit in { -math.huge, -1, -0.5, 0, 1, 2, 2.5, 3, 4, 5, math.huge, math.nan } do
-				local edited = { 1, 2, 3, 4 }
-				local removed = Chat.trim(edited, limit)
-				local remaining, surplus = Chat.keep(lines, limit)
-				expect(remaining):toEqual(edited)
-				expect(surplus):toEqual(removed)
+		it("trims in place to the newest lines for every limit and returns the older lines in order", function()
+			local cases: { { limit: number, kept: { number }, dropped: { number } } } = {
+				{ limit = -math.huge, kept = {}, dropped = { 1, 2, 3, 4 } },
+				{ limit = -1, kept = {}, dropped = { 1, 2, 3, 4 } },
+				{ limit = -0.5, kept = {}, dropped = { 1, 2, 3, 4 } },
+				{ limit = 0, kept = {}, dropped = { 1, 2, 3, 4 } },
+				{ limit = 1, kept = { 4 }, dropped = { 1, 2, 3 } },
+				{ limit = 2, kept = { 3, 4 }, dropped = { 1, 2 } },
+				{ limit = 2.5, kept = { 3, 4 }, dropped = { 1, 2 } },
+				{ limit = 3, kept = { 2, 3, 4 }, dropped = { 1 } },
+				{ limit = 4, kept = { 1, 2, 3, 4 }, dropped = {} },
+				{ limit = 5, kept = { 1, 2, 3, 4 }, dropped = {} },
+				{ limit = math.huge, kept = { 1, 2, 3, 4 }, dropped = {} },
+				{ limit = math.nan, kept = { 1, 2, 3, 4 }, dropped = {} },
+			}
+			for _, case in cases do
+				local lines = { 1, 2, 3, 4 }
+				local dropped = Chat.trim(lines, case.limit)
+				expect(lines):toEqual(case.kept)
+				expect(dropped):toEqual(case.dropped)
+				expect(dropped ~= lines):toBe(true)
+				expect(Chat.trim({}, case.limit)):toEqual({})
 			end
-			local nothing, all = Chat.keep(lines, -1)
-			expect(nothing):toEqual({})
-			expect(all):toEqual({ 1, 2, 3, 4 })
-			local borrowed = { 1, 2, 3, 4 }
-			local newest, oldest = Chat.keep(borrowed, 1)
-			expect(newest):toEqual({ 4 })
-			expect(oldest):toEqual({ 1, 2, 3 })
-			expect(borrowed):toEqual({ 1, 2, 3, 4 })
-			expect(Chat.keep(borrowed, 9) ~= borrowed):toBe(true)
-			local empty, gone = Chat.keep({}, 3)
-			expect(empty):toEqual({})
-			expect(gone):toEqual({})
+			local module = forged(function(): { [string]: unknown }
+				error(Chat, 0)
+			end)
+			expect(module.keep):toBeNil()
+			expect(module.trim):toBe(Chat.trim)
 		end)
 		it("allows nobody on an audience it does not know, even the speaker", function()
 			local speaker = member(1, "realm", "group")

@@ -117,16 +117,6 @@ function Channels.trim<T>(lines: { T }, limit: number): { T }
 	return dropped
 end
 
-function Channels.keep<T>(lines: { T }, limit: number): ({ T }, { T })
-	local kept: { T } = {}
-	local dropped: { T } = {}
-	local surplus = #lines - limit
-	for index = 1, #lines do
-		table.insert(if index - 1 < surplus then dropped else kept, lines[index])
-	end
-	return kept, dropped
-end
-
 function Channels.window<T>(lines: { T }, now: number, duration: number, timeOf: (T) -> number): { T }
 	local retained: { T } = {}
 	for _, line in lines do

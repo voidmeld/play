@@ -698,7 +698,7 @@ local function configure<Z>(config: Config<Z>): API
 			entry.dirtyRecord = prepared.record
 			entry.flushScheduled = false
 			local result = handle.flush(characterId)
-			if not result.ok then
+			if not result.ok and entry.dirty == prepared.stored then
 				entry.dirty = priorDirty
 				entry.dirtyRecord = priorDirtyRecord
 				entry.flushScheduled = priorScheduled
