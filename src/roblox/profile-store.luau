@@ -21,7 +21,7 @@ export type Schema<P> = {
 }
 export type Config<P> = {
 	read store: Atomic.Port,
-	read owner: Sessions.Owner,
+	read owner: Sessions.Owner?,
 	read schema: Schema<P>,
 	read layout: Layout.Layout?,
 	read sessionId: string,
@@ -81,6 +81,17 @@ local function create<P>(config: Config<P>)
 	assert(Value.finite(config.retrySeconds) and config.retrySeconds >= 0, "invalid retry seconds")
 	assert(Value.finite(config.drainSeconds) and config.drainSeconds >= 0, "invalid drain seconds")
 	assert(type(config.spawn) == "function" and type(config.wait) == "function", "profile store needs spawn and wait")
+	local supplied = config.owner
+	local scope: Sessions.Owner? = if supplied == nil then Sessions.scope() else nil
+	local owner: Sessions.Owner = supplied or assert(scope)
+	assert(
+		type(owner) == "table"
+			and type(owner.own) == "function"
+			and type(owner.createChild) == "function"
+			and type(owner.dispose) == "function"
+			and type(owner.size) == "function",
+		"invalid owner"
+	)
 	local schema = config.schema
 	assert(Value.whole(schema.version, 1, MAX_REVISION) ~= nil, "invalid schema version")
 	local versionField = schema.versionField or "schemaVersion"
@@ -346,7 +357,7 @@ local function create<P>(config: Config<P>)
 			end
 		end,
 	}
-	local sessions = Sessions.new(config.owner, dependencies)
+	local sessions = Sessions.new(owner, dependencies)
 
 	local function readback(context: Context): (P?, string?)
 		local read = store.read(config.keyFor(context.subjectId))
@@ -543,7 +554,7 @@ local function create<P>(config: Config<P>)
 			uncertain = nil,
 		}
 		entries[subjectId] = entry
-		sessions.admit(context, stored.lock.lockExpiry, function(): P?
+		local admitted, raised = pcall(sessions.admit, context, stored.lock.lockExpiry, function(): P?
 			local current = entryOf(context)
 			return if current ~= nil then current.profile else nil
 		end, function()
@@ -551,6 +562,13 @@ local function create<P>(config: Config<P>)
 				entries[subjectId] = nil
 			end
 		end)
+		if not admitted then
+			if entries[subjectId] == entry then
+				entries[subjectId] = nil
+			end
+			abandon(subjectId)
+			return Result.fail("load_failed", tostring(raised))
+		end
 		return Result.ok({
 			profile = copy(kept),
 			created = created,
@@ -615,6 +633,9 @@ local function create<P>(config: Config<P>)
 		disposed = true
 		sessions.dispose()
 		table.clear(entries)
+		if scope ~= nil then
+			scope.dispose()
+		end
 	end
 
 	return table.freeze({

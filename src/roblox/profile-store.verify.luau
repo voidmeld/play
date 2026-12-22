@@ -9,6 +9,7 @@ local ProfileStore = require("./profile-store")
 local Result = require("../kernel/result")
 local Roblox = require("@verify/src/roblox")
 local SessionLock = require("../core/persistence/session-lock")
+local Sessions = require("./profile-sessions")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 
@@ -68,6 +69,11 @@ local function decode(row: Value.Raw): (Profile?, string?)
 		table.insert(bag, item)
 	end
 	return { coins = coins, bag = bag }, nil
+end
+
+local function forged<T>(make: () -> T): T
+	local _, value = pcall(make)
+	return value
 end
 
 local function add(amount: number): (Profile) -> (Profile?, string?)
@@ -1112,6 +1118,151 @@ return function(suite: Verify.Harness)
 					config.sessionId = false
 				end)
 			end):toThrow("profile store needs a session id")
+		end)
+
+		it(
+			"runs without an owner, cancels its own scheduled work and refuses a malformed owner before any write",
+			function()
+				local f = world()
+				local scheduled, cancelled = 0, 0
+				local function build(owner: Sessions.Owner?)
+					return ProfileStore.create({
+						store = f.scene.port,
+						owner = owner,
+						schema = {
+							version = 3,
+							migrate = migrate,
+							decode = decode,
+							encode = function(profile: Profile): unknown
+								return { schemaVersion = 3, coins = profile.coins, bag = table.clone(profile.bag) }
+							end,
+							create = function(_subjectId: string): Profile
+								return { coins = 2, bag = {} }
+							end,
+						},
+						sessionId = "server-a",
+						keyFor = function(subjectId: string): string
+							return "bare:" .. subjectId
+						end,
+						clock = f.clock.clock,
+						schedule = function(seconds: number, callback: () -> ()): () -> ()
+							scheduled += 1
+							local cancel = f.clock.schedule(seconds, callback)
+							return function()
+								cancelled += 1
+								cancel()
+							end
+						end,
+						spawn = function(callback: () -> ()): () -> ()
+							callback()
+							return function() end
+						end,
+						wait = function() end,
+						leaseSeconds = 30,
+						renewalSeconds = 10,
+						retrySeconds = 1,
+						drainSeconds = 5,
+					})
+				end
+				local function lockOf(subjectId: string): Value.Raw
+					return assert(Value.raw(assert(Value.raw(f.scene.values["bare:" .. subjectId])).lock))
+				end
+				local store = build(nil)
+				assert(store.load("player-1").ok)
+				assert(store.load("player-2").ok)
+				expect(store.commit("player-1", add(3)).outcome):toBe("committed")
+				local first = lockOf("player-2").lockExpiry
+				f.clock.advance(10)
+				expect(lockOf("player-2").lockExpiry):toBe(assert(Value.whole(first, 0, 1e15)) + 10)
+				expect(store.release("player-1").ok):toBe(true)
+				expect(lockOf("player-1").sessionId):toBeNil()
+				local before = cancelled
+				store.dispose()
+				expect(cancelled > before):toBe(true)
+				local writes = f.scene.writes()
+				f.clock.advance(60)
+				expect(f.scene.writes()):toBe(writes)
+				expect(scheduled > 0):toBe(true)
+				local malformed: { unknown } = {
+					true,
+					"owner",
+					{},
+					{ own = function() end, createChild = function() end, dispose = function() end },
+				}
+				for _, value in malformed do
+					local updates = f.scene.updates()
+					expect(function()
+						build(forged(function(): Sessions.Owner
+							error(value, 0)
+						end))
+					end):toThrow("invalid owner")
+					expect(f.scene.updates()):toBe(updates)
+				end
+			end
+		)
+
+		it("releases the lock and reports a failed load when the owner cannot take the profile", function()
+			local f = world()
+			local broken = true
+			local root = Engine.owner(f.environment, f.environment.root)
+			local store = ProfileStore.create({
+				store = f.scene.port,
+				owner = {
+					own = root.own,
+					createChild = function()
+						if broken then
+							error("owner exploded", 0)
+						end
+						return root.createChild()
+					end,
+					dispose = root.dispose,
+					size = root.size,
+				},
+				schema = {
+					version = 3,
+					migrate = migrate,
+					decode = decode,
+					encode = function(profile: Profile): unknown
+						return { schemaVersion = 3, coins = profile.coins, bag = table.clone(profile.bag) }
+					end,
+					create = function(_subjectId: string): Profile
+						return { coins = 9, bag = {} }
+					end,
+				},
+				sessionId = "server-a",
+				keyFor = function(subjectId: string): string
+					return "profile:" .. subjectId
+				end,
+				clock = f.clock.clock,
+				schedule = f.clock.schedule,
+				spawn = function(callback: () -> ()): () -> ()
+					callback()
+					return function() end
+				end,
+				wait = function() end,
+				leaseSeconds = 30,
+				renewalSeconds = 10,
+				retrySeconds = 1,
+				drainSeconds = 5,
+			})
+			local failed = store.load("player-1")
+			assert(not failed.ok)
+			expect(failed.reason):toBe("load_failed")
+			expect(failed.detail):toBe("owner exploded")
+			expect(store.isLoaded("player-1")):toBe(false)
+			expect(store.holdsLock("player-1")):toBe(false)
+			local kept = f.stored("player-1")
+			expect(assert(Value.raw(kept.lock)).sessionId):toBeNil()
+			expect(assert(Value.raw(kept.data)).coins):toBe(9)
+			local other = f.server("server-b")
+			local taken = Result.unwrap(other.load("player-1"))
+			expect(taken.profile.coins):toBe(9)
+			expect(taken.created):toBe(false)
+			assert(other.release("player-1").ok)
+			broken = false
+			local again = Result.unwrap(store.load("player-1"))
+			expect(again.profile.coins):toBe(9)
+			expect(store.holdsLock("player-1")):toBe(true)
 		end)
 	end)
 end
