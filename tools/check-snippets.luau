@@ -1,92 +1,54 @@
 --!strict
 
 local Finish = require("./lib/check-result")
+local Snippets = require("./lib/snippets")
 local fs = require("@std/fs")
 local process = require("@std/process")
 
-local DIRECTORY = "examples/snippets"
-local REQUIRED = { ["docs/api.md"] = true }
-local DOCUMENTS =
-	{ "README.md", "docs/api.md", "docs/adoption.md", "docs/quickstart.md", ".agents/skills/play/SKILL.md" }
-local UNRUN = "not run"
-local RERUN = "; fix the fragment or its file, then run lute run tools/check-snippets.luau"
+local EXAMPLES = "examples"
+local SCRATCH = ".lute"
+local STALE = 3600
+local ROOTS = { "README.md", ".agents/skills/play/SKILL.md" }
+local TREE = "docs"
+local GENERATED: { [string]: boolean } = { ["docs/api-signatures.md"] = true }
+local UNRUN: { [string]: string } = {
+	["animator-track-host"] = "docs/api.md",
+	["consumer-manifest"] = "README.md",
+	["datastore-bootstrap"] = "docs/api.md",
+	["hit-pause-host"] = "docs/api.md",
+	["skill-manifest"] = ".agents/skills/play/SKILL.md",
+	["world-prompts-proximity-host"] = "docs/api.md",
+}
 
-local findings: { string } = {}
-local sources: { [string]: string } = {}
-local used: { [string]: boolean } = {}
-
-for _, entry in fs.listDirectory(DIRECTORY) do
-	if entry.type == "file" and string.sub(entry.name, -5) == ".luau" then
-		local path = DIRECTORY .. "/" .. entry.name
-		sources[path] = (string.gsub(fs.readFileToString(path), "\r\n", "\n"))
-	end
-end
-
-for _, document in DOCUMENTS do
-	local fence: number? = nil
-	local body: { string } = {}
-	local owner: string? = nil
-	local previous = ""
-	local number = 0
-	for line in string.gmatch(fs.readFileToString(document) .. "\n", "([^\r\n]*)\r?\n") do
-		number += 1
-		if fence == nil then
-			if string.match(line, "^```luau%s*$") ~= nil then
-				fence = number
-				body = {}
-				owner = string.match(previous, "%((%.?%.?/?[%w%./%-]*" .. DIRECTORY .. "/[%w%-]+%.luau)%)")
-			elseif string.match(line, "%S") ~= nil then
-				previous = line
-			end
-		elseif string.match(line, "^```%s*$") ~= nil then
-			local where = document .. ":" .. tostring(fence)
-			if owner == nil then
-				if REQUIRED[document] and string.find(previous, UNRUN, 1, true) == nil then
-					table.insert(
-						findings,
-						where
-							.. ": this luau fragment names no snippet file; link "
-							.. DIRECTORY
-							.. "/<name>.luau on the line before it, or say there that it is "
-							.. UNRUN
-							.. RERUN
-					)
-				end
-			else
-				local path = DIRECTORY .. "/" .. assert(string.match(owner, "([%w%-]+%.luau)$"))
-				local source = sources[path]
-				if source == nil then
-					table.insert(findings, where .. ": " .. path .. " does not exist" .. RERUN)
-				elseif string.find(source, table.concat(body, "\n") .. "\n", 1, true) == nil then
-					table.insert(findings, where .. ": this fragment is not a contiguous part of " .. path .. RERUN)
-				else
-					used[path] = true
-				end
-			end
-			fence = nil
-			previous = ""
-		else
-			table.insert(body, line)
+local documents: { string } = {}
+local function gather(directory: string)
+	for _, entry in fs.listDirectory(directory) do
+		local path = directory .. "/" .. entry.name
+		if entry.type == "dir" then
+			gather(path)
+		elseif entry.type == "file" and string.sub(entry.name, -3) == ".md" and not GENERATED[path] then
+			table.insert(documents, path)
 		end
 	end
 end
+gather(TREE)
+table.sort(documents)
+table.move(ROOTS, 1, #ROOTS, #documents + 1, documents)
 
-local paths: { string } = {}
-for path in sources do
-	table.insert(paths, path)
-end
-table.sort(paths)
-for _, path in paths do
-	if not used[path] then
-		table.insert(findings, path .. ": no document shows this snippet; link it before a luau fragment or delete it")
-	end
-	local result = process.run({ "lute", "run", path })
-	if not result.ok then
-		table.insert(
-			findings,
-			path .. ": the snippet failed; run lute run " .. path .. "\n" .. result.stdout .. result.stderr
-		)
-	end
-end
+local report = Snippets.check({
+	documents = documents,
+	examples = EXAMPLES,
+	snippets = "snippets",
+	unrun = UNRUN,
+	nonce = ("%d-%d"):format(process.pid(), os.time()),
+}, Snippets.host(EXAMPLES, SCRATCH, STALE))
 
-Finish("check-snippets (" .. tostring(#paths) .. " run)", findings)
+Finish(
+	("check-snippets (%d documents, %d files run, %d fragments run, %d fragments not run)"):format(
+		#documents,
+		report.ran,
+		report.proven,
+		report.unrun
+	),
+	report.findings
+)

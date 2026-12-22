@@ -13,5 +13,6 @@ local function activity(time: number): string
 end
 assert(activity(3) == "idle" and activity(6) == "walk" and activity(8) == "work")
 assert(activity(24) == "idle")
+print("Resident route: idle, walk and work across one day passed")
 
 return activity

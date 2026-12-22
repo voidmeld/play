@@ -384,16 +384,23 @@ local second = strike(caster, warden)
 assert(second.damage == 45)
 assert(threat[warden].threat["player-2"] == 90 and threat[warden].targetActorId == "player-2")
 
-local burn: Timed.Application = { durationSec = 6, stackLimit = 3, tickInSec = 2 }
+local BURN_EVERY_SEC = 2
+local burn: Timed.Application = { durationSec = 6, stackLimit = 3, tickInSec = BURN_EVERY_SEC }
 local scorch = Timed.application(Timed.application(nil, burn), burn)
 assert(scorch.stacks == 2 and scorch.remainingSec == 6)
-scorch = Timed.advance(scorch, 2)
-assert(scorch.tickInSec == 0 and scorch.remainingSec == 4)
-mobs[warden].hp -= 10 * (scorch.stacks or 1)
+local scorched = mobs[warden].hp
+local burns
+scorch, burns = Timed.advanceTicks(scorch, 2, BURN_EVERY_SEC, 1e-6)
+assert(burns == 1 and scorch.tickInSec == 2 and scorch.remainingSec == 4)
+mobs[warden].hp -= 10 * burns * (scorch.stacks or 1)
 scorch = Timed.refresh(scorch, 3, "extend")
 assert(scorch.remainingSec == 7 and scorch.totalSec == 9 and not Timed.expired(scorch, 1e-6))
-scorch = Timed.advance(scorch, 7)
-assert(Timed.expired(scorch, 1e-6))
+scorch, burns = Timed.advanceTicks(scorch, 7, BURN_EVERY_SEC, 1e-6)
+assert(burns == 3 and scorch.tickInSec == 1 and Timed.expired(scorch, 1e-6))
+mobs[warden].hp -= 10 * burns * (scorch.stacks or 1)
+assert(scorched - mobs[warden].hp == 80)
+scorch, burns = Timed.advanceTicks(scorch, 5, BURN_EVERY_SEC, 1e-6)
+assert(burns == 0)
 host.now += 9
 
 local blow = hits.defend({ damage = 120, keys = { avoid = warden .. ":1", block = warden .. ":1" } })
@@ -565,7 +572,7 @@ local rewards = Roster.sharing({
 		return eventId .. "/" .. accountId
 	end,
 })
-local loot = Loot.roll({ receiptPrefix = "loot:" })
+local loot = Loot.roll({ receiptPrefix = "loot", receiptSeparator = ":" })
 local decisions = Decision.decision({ windowSeconds = 30 })
 local TABLES = {
 	{
@@ -628,7 +635,7 @@ local drops = loot.dropsFor(TABLES, "warden", leaderId, 77)
 assert(#drops == 2 and drops[1].itemId ~= drops[2].itemId)
 local firstReceipt = loot.receiptFor(drops[1], "warden", leaderId, 77, nil, 1)
 local secondReceipt = loot.receiptFor(drops[2], "warden", leaderId, 77, nil, 2)
-assert(firstReceipt ~= secondReceipt)
+assert(firstReceipt ~= secondReceipt and string.sub(firstReceipt, 1, 18) == "loot:vault.warden:")
 assert(receipts[firstReceipt] == "player-2" and receipts[secondReceipt] == "player-3")
 
 assert(not pay(runId) and granted["player-2"] == 165 and shared == 330)

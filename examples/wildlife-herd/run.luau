@@ -15,5 +15,6 @@ local home, regroup, together = step(away, false, 4)
 local _, graze = step(home, false, 1)
 assert(flee == "flee" and scattered.z == 3 and away == 8)
 assert(regroup == "regroup" and together.z == 1 and graze == "graze")
+print("Wildlife herd: flee, regroup and graze passed")
 
 return step

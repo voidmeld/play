@@ -17,6 +17,7 @@ doc docs/examples/casual-lobby.md
 doc docs/examples/client-presentation.md
 doc docs/examples/dungeon-run.md
 doc docs/examples/persistence.md
+doc docs/examples/async-inbox.md
 doc docs/validation.md
 target CONTRIBUTING.md
 target docs/adoption.md
@@ -31,6 +32,7 @@ target docs/examples/casual-lobby.md
 target docs/examples/client-presentation.md
 target docs/examples/dungeon-run.md
 target docs/examples/persistence.md
+target docs/examples/async-inbox.md
 target tools/check-snippets.luau
 target docs/validation.md
 target tools/check-agentic.luau

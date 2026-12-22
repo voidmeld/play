@@ -17,5 +17,6 @@ local returning, arrived = returnToPost(observed, 2)
 assert(returning.x == 3 and not arrived)
 local home, ready = returnToPost(returning, 2)
 assert(ready and home.x == patrol(0).point.x)
+print("Dungeon patrol: a two-point patrol, a leash check and a return to the post passed")
 
 return returnToPost
