@@ -68,18 +68,3 @@ local regressed = transact("stamp", function(_current: unknown, at: number): (un
 	return { at = at }, nil
 end)
 assert(Result.reason(regressed) == "clock_invalid")
-local tolerant = Store.transactor(port, clock, 5)
-now = 10
-assert(tolerant("stamp", function(_current: unknown, at: number): (unknown, string?)
-	return { at = at }, nil
-end).ok)
-now = 7
-local held = tolerant("stamp", function(_current: unknown, at: number): (unknown, string?)
-	return { at = at }, nil
-end)
-assert(held.ok and Codec.equalData(held.value, { at = 10 }))
-now = 4
-local stepped = tolerant("stamp", function(_current: unknown, at: number): (unknown, string?)
-	return { at = at }, nil
-end)
-assert(Result.reason(stepped) == "clock_invalid")

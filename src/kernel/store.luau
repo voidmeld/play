@@ -47,20 +47,17 @@ end
 export type Change = (current: unknown, now: number) -> (unknown, string?)
 export type Transactor = (key: string, change: Change) -> Result.Result<Readback>
 
-local function transactor(writer: Writer, clock: (() -> number)?, tolerance: number?): Transactor
-	local slack = tolerance or 0
-	assert(Value.finite(slack) and slack >= 0, "invalid clock tolerance")
+local function transactor(writer: Writer, clock: (() -> number)?): Transactor
 	local last = 0
 	return function(key: string, change: Change): Result.Result<Readback>
 		local intended: unknown, refusal: string? = nil, nil
 		local called, outcome = pcall(writer.update, key, function(current: unknown): unknown
 			intended, refusal = nil, nil
 			local now = if clock == nil then 0 else clock()
-			if not Value.finite(now) or now < last - slack then
+			if not Value.finite(now) or now < last then
 				refusal = "clock_invalid"
 				return nil
 			end
-			now = math.max(now, last)
 			last = now
 			intended, refusal = change(current, now)
 			if refusal ~= nil then

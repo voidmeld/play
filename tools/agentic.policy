@@ -15,8 +15,6 @@ doc docs/examples/rts.md
 doc docs/examples/turns.md
 doc docs/examples/client-presentation.md
 doc docs/examples/dungeon-run.md
-doc docs/examples/persistence.md
-doc docs/examples/datastore-bootstrap.md
 doc docs/validation.md
 target CONTRIBUTING.md
 target docs/adoption.md
@@ -29,8 +27,6 @@ target docs/examples/rts.md
 target docs/examples/turns.md
 target docs/examples/client-presentation.md
 target docs/examples/dungeon-run.md
-target docs/examples/persistence.md
-target docs/examples/datastore-bootstrap.md
 target tools/check-snippets.luau
 target docs/validation.md
 target tools/check-agentic.luau

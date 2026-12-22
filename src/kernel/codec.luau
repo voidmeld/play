@@ -88,86 +88,6 @@ local function clone(value: unknown, copies: Value.Raw, active: { [unknown]: boo
 	return Result.ok(result)
 end
 
-export type Step = (Value.Raw) -> (unknown, string?)
-export type Migrations = {
-	read version: number,
-	read steps: { [number]: Step },
-	read normalize: ((number, Value.Raw) -> (unknown, string?))?,
-	read oldest: number?,
-	read versionField: string?,
-}
-export type Migrated = { read value: Value.Raw, read from: number, read to: number }
-
-local function migrations(config: Migrations): (unknown) -> Result.Result<Migrated>
-	config = table.freeze(table.clone(config))
-	assert(Value.whole(config.version, 1, 9007199254740991) ~= nil, "invalid codec version")
-	local oldest = config.oldest or 1
-	assert(Value.whole(oldest, 1, config.version) ~= nil, "invalid oldest codec version")
-	local steps: { [number]: Step } = table.freeze(table.clone(config.steps))
-	for from in steps do
-		assert(Value.whole(from, oldest, config.version - 1) ~= nil, "migration step outside the supported versions")
-	end
-	for from = oldest, config.version - 1 do
-		assert(steps[from] ~= nil, "missing migration step from version " .. tostring(from))
-	end
-	local field = config.versionField or "schemaVersion"
-	assert(Value.nonempty(field), "invalid version field")
-	local function versionOf(row: Value.Raw): unknown
-		return row[field]
-	end
-	local supplied = config.normalize
-	local function normalize(version: number, row: Value.Raw): (unknown, string?)
-		if supplied == nil then
-			return row, nil
-		end
-		return supplied(version, row)
-	end
-	return function(raw: unknown): Result.Result<Migrated>
-		local copied = clone(raw, {}, {})
-		local current = if copied.ok then Value.raw(copied.value) else nil
-		if current == nil then
-			return Result.fail("record_invalid")
-		end
-		local from = Value.whole(versionOf(current), 1, 9007199254740991)
-		if from == nil then
-			return Result.fail("record_invalid")
-		end
-		if from > config.version or from < oldest then
-			return Result.fail("schema_unsupported", tostring(from))
-		end
-		local version = from
-		while true do
-			local normalizeRan, normalized, normalizeRefusal = pcall(normalize, version, current)
-			if not normalizeRan then
-				return Result.fail("normalize_failed", tostring(normalized))
-			end
-			local kept = Value.raw(normalized)
-			if normalizeRefusal ~= nil or kept == nil then
-				return Result.fail("normalize_refused", normalizeRefusal or tostring(version))
-			end
-			current = kept
-			if version == config.version then
-				break
-			end
-			local stepRan, stepped, refusal = pcall(steps[version], current)
-			if not stepRan then
-				return Result.fail("migration_failed", tostring(stepped))
-			end
-			local row = Value.raw(stepped)
-			if refusal ~= nil or row == nil then
-				return Result.fail("migration_refused", refusal or tostring(version))
-			end
-			version += 1
-			row[field] = version
-			current = row
-		end
-		if versionOf(current) ~= config.version then
-			return Result.fail("normalize_refused", tostring(config.version))
-		end
-		return Result.ok({ value = current, from = from, to = config.version })
-	end
-end
-
 local function copyData(value: unknown): Result.Result<unknown>
 	return clone(value, {}, {})
 end
@@ -263,17 +183,10 @@ end
 export type API = {
 	read project: typeof(project),
 	read versioned: typeof(versioned),
-	read migrations: typeof(migrations),
 	read copyData: typeof(copyData),
 	read equalData: typeof(equalData),
 	read storable: typeof(storable),
 }
-local api: API = {
-	project = project,
-	versioned = versioned,
-	migrations = migrations,
-	copyData = copyData,
-	equalData = equalData,
-	storable = storable,
-}
+local api: API =
+	{ project = project, versioned = versioned, copyData = copyData, equalData = equalData, storable = storable }
 return table.freeze(api)

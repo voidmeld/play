@@ -995,18 +995,12 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.chat.ChannelsAudiences` = `core.chat.channels.Audiences`
 - `core.chat.ChannelsBucket` = `core.chat.channels.Bucket`
 - `core.chat.ChannelsBudget` = `core.chat.channels.Budget`
-- `core.chat.PhrasesPhrase` = `core.chat.phrases.Phrase`
-- `core.chat.PhrasesConfig` = `core.chat.phrases.Config`
-- `core.chat.PhrasesAdmitted` = `core.chat.phrases.Admitted`
-- `core.chat.PhrasesRefusal` = `core.chat.phrases.Refusal`
-- `core.chat.PhrasesAPI` = `core.chat.phrases.API`
 
 ### `core.chat.API`
 
 ```luau
 export type API = {
 	read channels: typeof(Channels),
-	read phrases: typeof(Phrases),
 }
 ```
 
@@ -1014,76 +1008,6 @@ export type API = {
 
 ```luau
 channels = require("./chat/channels")
-```
-
-### `core.chat.phrases`
-
-```luau
-phrases = require("./chat/phrases")
-```
-
-## `core.chat.phrases`
-
-[Source](../src/core/chat/phrases.luau)
-
-### `core.chat.phrases.Phrase`
-
-```luau
-export type Phrase = { id: string, text: string, category: string?, channels: { string }? }
-```
-
-### `core.chat.phrases.Config`
-
-```luau
-export type Config = { phrases: { Phrase }, maximumPhrases: number, maximumLength: number }
-```
-
-### `core.chat.phrases.Admitted`
-
-```luau
-export type Admitted = { read id: string, read channel: string, read text: string, read category: string? }
-```
-
-### `core.chat.phrases.Refusal`
-
-```luau
-export type Refusal = "phrase_unknown" | "channel_invalid" | "channel_not_allowed" | "rate_limited"
-```
-
-### `core.chat.phrases.API`
-
-```luau
-export type API = {
-	read catalog: (channel: string?) -> { Phrase },
-	read admit: (
-		bucket: Channels.Bucket?,
-		budget: Channels.Budget,
-		now: number,
-		phraseId: string,
-		channel: string,
-		cost: number?
-	) -> (Admitted?, Refusal?, Channels.Bucket?),
-}
-```
-
-### `core.chat.phrases.rules`
-
-```luau
-function Phrases.rules(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-catalog = function catalog(channel: string?): { Phrase }
-admit = function admit(
-		bucket: Channels.Bucket?,
-		budget: Channels.Budget,
-		now: number,
-		phraseId: string,
-		channel: string,
-		cost: number?
-	): (Admitted?, Refusal?, Channels.Bucket?)
 ```
 
 ## `core.combat.contact`
@@ -6215,8 +6139,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.match.LeaderboardPage` = `core.match.leaderboard.Page`
 - `core.match.LeaderboardIndex` = `core.match.leaderboard.Index`
 - `core.match.LeaderboardProjection` = `core.match.leaderboard.Projection<S>`
-- `core.match.PortStore` = `core.match.port.Store`
-- `core.match.PortAPI` = `core.match.port.API`
 
 ### `core.match.API`
 
@@ -6226,7 +6148,6 @@ export type API = {
 	read invitations: typeof(Invitations),
 	read leaderboard: typeof(Leaderboard),
 	read pairing: typeof(Pairing),
-	read port: typeof(Port),
 	read rating: typeof(Rating),
 	read search: typeof(Search),
 	read turns: typeof(Turns),
@@ -6255,12 +6176,6 @@ leaderboard = require("./match/leaderboard")
 
 ```luau
 pairing = require("./match/pairing")
-```
-
-### `core.match.port`
-
-```luau
-port = require("./match/port")
 ```
 
 ### `core.match.rating`
@@ -6784,77 +6699,6 @@ claim = function claim(id: string, ids: { string }, seed: number): Reply<E>
 repair = function repair(id: string): Reply<E>
 ```
 
-## `core.match.port`
-
-[Source](../src/core/match/port.luau)
-
-Types declared in another module, as `alias` = `declaration`:
-
-- `core.match.port.Store` = `core.match.leaderboard.Store`
-
-### `core.match.port.API`
-
-```luau
-export type API = {
-	read fromKernel: typeof(fromKernel),
-	read toKernel: typeof(toKernel),
-	read pairing: typeof(pairing),
-	read invitations: typeof(invitations),
-}
-```
-
-### `core.match.port.fromKernel`
-
-```luau
-function fromKernel(port: Kernel.Port, keyFor: ((id: string) -> string)?): Store
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-get = function get(id: string): (boolean, unknown)
-update = function update(id: string, transform: (unknown) -> unknown?): (boolean, unknown)
-```
-
-### `core.match.port.invitations`
-
-```luau
-function invitations<T>(store: Store, open: (owner: number, stored: unknown) -> T?): Invitations.Store<T>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-read = function read(owner: number): (T?, string)
-change = function change(owner: number, mutate: (T) -> string?): (T?, string)
-```
-
-### `core.match.port.pairing`
-
-```luau
-function pairing<T>(store: Store, decode: (stored: unknown) -> T?): Pairing.Store<T>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-get = function get(id: string): (boolean, T?)
-update = function update(id: string, transform: (T?) -> T?): (boolean, T?)
-```
-
-### `core.match.port.toKernel`
-
-```luau
-function toKernel(store: Store): Kernel.Port
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-read = function read(key: string): Result.Result<Kernel.Readback>
-update = function update(key: string, transform: Kernel.Transform): Result.Result<Kernel.Readback>
-```
-
 ## `core.match.rating`
 
 [Source](../src/core/match/rating.luau)
@@ -7205,15 +7049,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.net.PayloadBounds` = `core.net.payload.Bounds`
 - `core.net.PayloadArguments` = `core.net.payload.Arguments`
 - `core.net.PayloadConfig` = `core.net.payload.Config`
-- `core.net.MessagesDirection` = `core.net.messages.Direction`
-- `core.net.MessagesSide` = `core.net.messages.Side`
-- `core.net.MessagesWire` = `core.net.messages.Wire`
-- `core.net.MessagesDefinition` = `core.net.messages.Definition`
-- `core.net.MessagesOptions` = `core.net.messages.Options`
-- `core.net.MessagesDescription` = `core.net.messages.Description`
-- `core.net.MessagesPacket` = `core.net.messages.Packet`
-- `core.net.MessagesMessage` = `core.net.messages.Message`
-- `core.net.MessagesRegistry` = `core.net.messages.Registry`
 
 ### `core.net.API`
 
@@ -7221,14 +7056,7 @@ Types declared in another module, as `alias` = `declaration`:
 export type API = {
 	read rate_limit: typeof(RateLimit),
 	read payload: typeof(Payload),
-	read messages: typeof(Messages),
 }
-```
-
-### `core.net.messages`
-
-```luau
-messages = require("./net/messages")
 ```
 
 ### `core.net.payload`
@@ -7241,94 +7069,6 @@ payload = require("./net/payload")
 
 ```luau
 rate_limit = require("./net/rate-limit")
-```
-
-## `core.net.messages`
-
-[Source](../src/core/net/messages.luau)
-
-### `core.net.messages.Direction`
-
-```luau
-export type Direction = "client_to_server" | "server_to_client" | "both"
-```
-
-### `core.net.messages.Side`
-
-```luau
-export type Side = "client" | "server"
-```
-
-### `core.net.messages.Wire`
-
-```luau
-export type Wire = string | number
-```
-
-### `core.net.messages.Definition`
-
-```luau
-export type Definition = {
-	read name: string,
-	read direction: Direction,
-	read decode: (unknown) -> (unknown?, string?),
-	read encode: ((unknown) -> (unknown?, string?))?,
-	read bounds: Payload.Bounds?,
-	read atom: ((unknown) -> boolean)?,
-	read cost: number?,
-}
-```
-
-### `core.net.messages.Options`
-
-```luau
-export type Options = { read bounds: Payload.Bounds?, read atom: ((unknown) -> boolean)?, read compact: boolean? }
-```
-
-### `core.net.messages.Description`
-
-```luau
-export type Description = {
-	read id: number,
-	read name: string,
-	read direction: Direction,
-	read cost: number,
-	read bounds: Payload.Bounds,
-}
-```
-
-### `core.net.messages.Packet`
-
-```luau
-export type Packet = { read name: string, read wire: Wire, read payload: unknown }
-```
-
-### `core.net.messages.Message`
-
-```luau
-export type Message = { read name: string, read value: unknown, read cost: number }
-```
-
-### `core.net.messages.Registry`
-
-```luau
-export type Registry = typeof(registry({}, nil))
-```
-
-### `core.net.messages.registry`
-
-```luau
-function registry(definitions: { Definition }, options: Options?)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-names = function names(): { string }
-describe = function describe(wire: unknown): Description?
-fingerprint = function fingerprint(): string
-encode = function encode(side: Side, name: string, value: unknown): Result.Result<Packet>
-decode = function decode(side: Side, wire: unknown, ...: unknown): Result.Result<Message>
 ```
 
 ## `core.net.payload`
@@ -7700,10 +7440,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.persistence.RecordStoreAPI` = `core.persistence.record-store.API<R>`
 - `core.persistence.RecordStoreStore` = `core.persistence.record-store.Store`
 - `core.persistence.RecordStoreStoreOutcome` = `core.persistence.record-store.StoreOutcome`
-- `core.persistence.ProfileLayoutStored` = `core.persistence.profile-layout.Stored`
-- `core.persistence.ProfileLayoutLayout` = `core.persistence.profile-layout.Layout`
-- `core.persistence.ProfileLayoutInspection` = `core.persistence.profile-layout.Inspection`
-- `core.persistence.ProfileLayoutAPI` = `core.persistence.profile-layout.API`
 - `core.persistence.StoreHostRawKeyInfo` = `core.persistence.store-host.RawKeyInfo`
 - `core.persistence.StoreHostRawTransform` = `core.persistence.store-host.RawTransform`
 
@@ -7715,14 +7451,7 @@ export type API = {
 	read session_lock: typeof(SessionLock),
 	read store_host: typeof(StoreHost),
 	read record_store: typeof(RecordStore),
-	read profile_layout: typeof(ProfileLayout),
 }
-```
-
-### `core.persistence.profile_layout`
-
-```luau
-profile_layout = require("./persistence/profile-layout")
 ```
 
 ### `core.persistence.profile_session`
@@ -7747,122 +7476,6 @@ session_lock = require("./persistence/session-lock")
 
 ```luau
 store_host = require("./persistence/store-host")
-```
-
-## `core.persistence.profile-layout`
-
-[Source](../src/core/persistence/profile-layout.luau)
-
-### `core.persistence.profile-layout.Stored`
-
-```luau
-export type Stored = {
-	lock: SessionLock.LockState,
-	revision: number?,
-	data: unknown,
-	ext: unknown,
-}
-```
-
-### `core.persistence.profile-layout.Layout`
-
-```luau
-export type Layout = {
-	read read: (raw: unknown) -> (Stored?, string?),
-	read write: (stored: Stored) -> unknown,
-}
-```
-
-### `core.persistence.profile-layout.Inspection`
-
-```luau
-export type Inspection = { read kind: string, read version: number }
-```
-
-### `core.persistence.profile-layout.API`
-
-```luau
-export type API = {
-	read REFUSALS: { [string]: boolean },
-	read envelope: Layout,
-	read inspect: typeof(inspect),
-	read open: typeof(open),
-	read seal: typeof(seal),
-	read stored: typeof(stored),
-	read fresh: typeof(fresh),
-	read held: typeof(held),
-}
-```
-
-### `core.persistence.profile-layout.REFUSALS`
-
-```luau
-REFUSALS = {
-	record_foreign = true,
-	record_invalid = true,
-	envelope_unsupported = true,
-	layout_failed = true,
-	layout_invalid = true,
-	layout_required = true,
-}
-```
-
-### `core.persistence.profile-layout.envelope`
-
-```luau
-envelope = table.freeze({ read = readEnvelope, write = writeEnvelope })
-```
-
-### `core.persistence.profile-layout.fresh`
-
-```luau
-function fresh(layout: Layout?, data: unknown): (unknown, string?)
-```
-
-### `core.persistence.profile-layout.held`
-
-```luau
-function held(record: Stored, now: number): boolean
-```
-
-### `core.persistence.profile-layout.inspect`
-
-```luau
-function inspect(raw: unknown): Inspection?
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-kind = KIND
-version = version
-```
-
-### `core.persistence.profile-layout.open`
-
-```luau
-function open(layout: Layout, raw: unknown): (Stored?, string?)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-lock = lock
-revision = revision
-data = stored.data
-ext = stored.ext
-```
-
-### `core.persistence.profile-layout.seal`
-
-```luau
-function seal(layout: Layout, stored: Stored): (unknown, string?)
-```
-
-### `core.persistence.profile-layout.stored`
-
-```luau
-function stored(layout: Layout?, raw: unknown): (Stored?, string?)
 ```
 
 ## `core.persistence.profile-session`
@@ -9138,115 +8751,6 @@ export type FishRow = {
 }
 ```
 
-## `core.progression.achievements`
-
-[Source](../src/core/progression/achievements.luau)
-
-### `core.progression.achievements.Criterion`
-
-```luau
-export type Criterion = { key: string, threshold: number }
-```
-
-### `core.progression.achievements.Achievement`
-
-```luau
-export type Achievement = {
-	criteria: { Criterion },
-	points: number?,
-	requires: { string }?,
-	hidden: boolean?,
-}
-```
-
-### `core.progression.achievements.Config`
-
-```luau
-export type Config = {
-	catalog: { [string]: Achievement },
-	order: { string }?,
-	maxAchievements: number,
-	maxCounter: number,
-	maxReceipts: number,
-	ignoreUnknown: boolean?,
-}
-```
-
-### `core.progression.achievements.Record`
-
-```luau
-export type Record = {
-	counters: { [string]: number },
-	unlocked: { [string]: string },
-	receipts: { string },
-}
-```
-
-### `core.progression.achievements.Outcome`
-
-```luau
-export type Outcome = { record: Record, unlocked: { string }, replayed: boolean, applied: number }
-```
-
-### `core.progression.achievements.Progress`
-
-```luau
-export type Progress = { key: string, value: number, threshold: number, met: boolean }
-```
-
-### `core.progression.achievements.Row`
-
-```luau
-export type Row = {
-	id: string?,
-	masked: boolean,
-	hidden: boolean,
-	unlocked: boolean,
-	available: boolean,
-	receiptId: string?,
-	points: number,
-	criteria: { Progress },
-}
-```
-
-### `core.progression.achievements.Projection`
-
-```luau
-export type Projection = { rows: { Row }, points: number, possible: number, unlocked: number, total: number }
-```
-
-### `core.progression.achievements.empty`
-
-```luau
-function Achievements.empty(): Record
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-counters = {}
-unlocked = {}
-receipts = {}
-```
-
-### `core.progression.achievements.rules`
-
-```luau
-function Achievements.rules(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-empty = Achievements.empty
-copy = function copy(raw: unknown): (Record?, string?)
-prune = function prune(source: Record): Record
-record = function record(source: Record, key: string, amount: number, receiptId: string): (Outcome?, string?)
-set = function set(source: Record, key: string, value: number, receiptId: string): (Outcome?, string?)
-project = function project(source: Record): Projection
-points = function points(source: Record): number
-```
-
 ## `core.progression.actionbar`
 
 [Source](../src/core/progression/actionbar.luau)
@@ -9801,14 +9305,6 @@ arrived = function Core.arrived(state: unknown): State
 
 Types declared in another module, as `alias` = `declaration`:
 
-- `core.progression.AchievementsCriterion` = `core.progression.achievements.Criterion`
-- `core.progression.AchievementsAchievement` = `core.progression.achievements.Achievement`
-- `core.progression.AchievementsConfig` = `core.progression.achievements.Config`
-- `core.progression.AchievementsRecord` = `core.progression.achievements.Record`
-- `core.progression.AchievementsOutcome` = `core.progression.achievements.Outcome`
-- `core.progression.AchievementsProgress` = `core.progression.achievements.Progress`
-- `core.progression.AchievementsRow` = `core.progression.achievements.Row`
-- `core.progression.AchievementsProjection` = `core.progression.achievements.Projection`
 - `core.progression.ActionbarState` = `core.progression.actionbar.State`
 - `core.progression.ActionbarContext` = `core.progression.actionbar.Context`
 - `core.progression.ActionbarLayout` = `core.progression.actionbar.Layout`
@@ -9909,7 +9405,6 @@ Types declared in another module, as `alias` = `declaration`:
 
 ```luau
 export type API = {
-	read achievements: typeof(Achievements),
 	read actionbar: typeof(Actionbar),
 	read consumables: typeof(Consumables),
 	read grants: typeof(Grants),
@@ -9927,12 +9422,6 @@ export type API = {
 	read tracking: typeof(Tracking),
 	read transactions: typeof(Transactions),
 }
-```
-
-### `core.progression.achievements`
-
-```luau
-achievements = require("./progression/achievements")
 ```
 
 ### `core.progression.actionbar`
@@ -14591,30 +14080,6 @@ export type Versioned<T> = {
 export type RequireField = <V>(V?, string) -> V
 ```
 
-### `kernel.codec.Step`
-
-```luau
-export type Step = (Value.Raw) -> (unknown, string?)
-```
-
-### `kernel.codec.Migrations`
-
-```luau
-export type Migrations = {
-	read version: number,
-	read steps: { [number]: Step },
-	read normalize: ((number, Value.Raw) -> (unknown, string?))?,
-	read oldest: number?,
-	read versionField: string?,
-}
-```
-
-### `kernel.codec.Migrated`
-
-```luau
-export type Migrated = { read value: Value.Raw, read from: number, read to: number }
-```
-
 ### `kernel.codec.Limits`
 
 ```luau
@@ -14633,7 +14098,6 @@ export type Limits = {
 export type API = {
 	read project: typeof(project),
 	read versioned: typeof(versioned),
-	read migrations: typeof(migrations),
 	read copyData: typeof(copyData),
 	read equalData: typeof(equalData),
 	read storable: typeof(storable),
@@ -14650,12 +14114,6 @@ function copyData(value: unknown): Result.Result<unknown>
 
 ```luau
 function equalData(left: unknown, right: unknown): boolean
-```
-
-### `kernel.codec.migrations`
-
-```luau
-function migrations(config: Migrations): (unknown) -> Result.Result<Migrated>
 ```
 
 ### `kernel.codec.project`
@@ -14991,7 +14449,7 @@ function confirm(reader: Reader, key: string, expected: Result.Result<unknown>):
 ### `kernel.store.transactor`
 
 ```luau
-function transactor(writer: Writer, clock: (() -> number)?, tolerance: number?): Transactor
+function transactor(writer: Writer, clock: (() -> number)?): Transactor
 ```
 
 ## `kernel.value`
@@ -16203,7 +15661,6 @@ export type Ports<F> = {
 export type StoreDependencies<F> = {
 	read loadAccount: (number) -> unknown,
 	read store: Atomic.Port,
-	read layout: ProfileLayout.Layout?,
 	read leaseKey: (string) -> string,
 	read profiles: Profiles<F>,
 	read liveHolder: (unknown, number) -> string?,
@@ -19832,7 +19289,7 @@ export type Owner = {
 ### `roblox.profile-sessions.Outcome`
 
 ```luau
-export type Outcome = { ok: boolean, reason: string?, expiresAt: number?, lost: boolean? }
+export type Outcome = { ok: boolean, reason: string?, expiresAt: number? }
 ```
 
 ### `roblox.profile-sessions.Dependencies`
@@ -19852,8 +19309,6 @@ export type Dependencies<C, P> = {
 	keyFor: (C) -> string,
 	same: (C, C) -> boolean,
 	write: (P, C, number, () -> boolean, boolean, number) -> Outcome,
-	lost: ((C, string?) -> ())?,
-	writeAfterExpiry: boolean?,
 }
 ```
 
@@ -19889,111 +19344,6 @@ own = function own(cancel: () -> ()): () -> ()
 createChild = function createChild(): Owner
 dispose = function dispose()
 size = function size(): number
-```
-
-## `roblox.profile-store`
-
-[Source](../src/roblox/profile-store.luau)
-
-Types declared in another module, as `alias` = `declaration`:
-
-- `roblox.profile-store.Outcome` = `roblox.profile-sessions.Outcome`
-
-### `roblox.profile-store.Imported`
-
-```luau
-export type Imported = { read data: unknown, read lock: unknown }
-```
-
-### `roblox.profile-store.Schema`
-
-```luau
-export type Schema<P> = {
-	read version: number,
-	read versionField: string?,
-	read migrate: (unknown) -> Result.Result<Codec.Migrated>,
-	read decode: (Value.Raw) -> (P?, string?),
-	read encode: (P) -> unknown,
-	read create: (subjectId: string) -> P,
-	read import: ((subjectId: string, stored: unknown) -> (Imported?, string?))?,
-}
-```
-
-### `roblox.profile-store.Config`
-
-```luau
-export type Config<P> = {
-	read store: Atomic.Port,
-	read owner: Sessions.Owner?,
-	read schema: Schema<P>,
-	read layout: Layout.Layout?,
-	read sessionId: string,
-	read keyFor: (subjectId: string) -> string,
-	read clock: (() -> number)?,
-	read clockTolerance: number?,
-	read schedule: (number, () -> ()) -> () -> (),
-	read spawn: (() -> ()) -> () -> (),
-	read wait: () -> (),
-	read report: ((kind: "write" | "drain" | "held", key: string, reason: string?) -> ())?,
-	read onLost: ((subjectId: string, reason: string, profile: P) -> ())?,
-	read leaseSeconds: number,
-	read renewalSeconds: number,
-	read retrySeconds: number,
-	read drainSeconds: number,
-	read jitter: (() -> number)?,
-	read jitterFraction: number?,
-	read limits: Codec.Limits?,
-}
-```
-
-### `roblox.profile-store.Loaded`
-
-```luau
-export type Loaded<P> = {
-	read profile: P,
-	read created: boolean,
-	read imported: boolean,
-	read migratedFrom: number?,
-	read revision: number,
-}
-```
-
-### `roblox.profile-store.Commit`
-
-```luau
-export type Commit = {
-	read ok: boolean,
-	read outcome: Transaction.Outcome,
-	read restoration: Transaction.Restoration,
-	read reason: string?,
-	read saveReason: string?,
-}
-```
-
-### `roblox.profile-store.API`
-
-```luau
-export type API = { read create: typeof(create) }
-```
-
-### `roblox.profile-store.create`
-
-```luau
-function create<P>(config: Config<P>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-load = function load(subjectId: string): Result.Result<Loaded<P>>
-read = function read(subjectId: string): P?
-commit = function commit(subjectId: string, change: (P) -> (P?, string?)): Commit
-save = function save(subjectId: string): Outcome
-release = function release(subjectId: string): Outcome
-drain = function drain(): { [string]: Outcome }
-isLoaded = function isLoaded(subjectId: string): boolean
-revision = function revisionOf(subjectId: string): number?
-dispose = function dispose()
 ```
 
 ## `roblox.profile-transaction`
@@ -20565,7 +19915,6 @@ export type Config<E, S, F> = {
 	read repository: Creation.Repository<E>,
 	read store: Store.Port,
 	read records: Store.Port?,
-	read layout: ProfileLayout.Layout?,
 	read keys: Keys,
 	read leases: LeaseStore.API,
 	read leaseRecord: CharacterLease.API,

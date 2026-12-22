@@ -14,24 +14,16 @@ What an adopter of 0.41.2 needs first. The [migration notes](#migration-notes) g
 - Accepting a fellowship, charter or warband invitation asks the game's policy again. A refusal keeps the invitation.
 - Several refusals have new reasons that need player text, among them `name_unavailable`, `formation_expired`, `relations_missing`, `invalid_sample` and `not_cast`.
 - Example paths moved: `tools/examples/<name>.luau` is now `examples/<name>/run.luau`.
-- New modules: `core.persistence.profile_layout`, `roblox.profile-store`, `core.match.port`, `core.chat.phrases`, `core.net.messages`, `core.progression.achievements`, `roblox.animator`, `roblox.map` and `roblox.world-prompts`.
+- New modules: `roblox.animator`, `roblox.map` and `roblox.world-prompts`.
 
 ### New modules
 
-- [`core.persistence.profile_layout`](docs/api.md#persistence): the versioned profile envelope with an extension table, shared by the profile store, character admission and the roster lobby.
-- [`roblox.profile-store`](docs/api.md#roblox-profile-store): one assembly that loads, migrates, locks, commits, renews and drains saved profiles over one store port. A custom `layout` keeps an existing stored shape through a rolling release.
-- [`core.match.port`](docs/api.md#store-ports): one adapter between a kernel store port and the match stores, in both directions.
-- [`core.chat.phrases`](docs/api.md#quick-phrases): preset quick phrases from a bounded list the game supplies. They spend the same sender bucket as free text.
-- [`core.net.messages`](docs/api.md#message-registry): declare named messages once with a decoder, bounds, direction and cost. Both ends compare a fingerprint at connect.
-- [`core.progression.achievements`](docs/api.md#achievements): counter-based achievements with thresholds, prerequisites, points and hidden rows. A counter rises once per receipt ID.
 - [`roblox.animator`](docs/api.md#roblox-animator): play `core.motion` gaits and one-shot actions through host operations, with clips the game supplies. It holds no clip catalog, rig or asset id.
 - [`roblox.map`](docs/api.md#roblox-map): diff each composed map sample against what is mounted, so the host receives only the changes. A world-waypoint helper reports arrival.
 - [`roblox.world-prompts`](docs/api.md#roblox-world-prompts): pick one usable nearby interactable by range, facing, priority and distance. Host operations drive show and hide, and press or hold input.
 
 ### Added to existing modules
 
-- [`kernel.codec.migrations`](docs/api.md#kernel-codec): ordered upgrade steps from each stored version to the next. A refusing or throwing step becomes a refusal with its reason.
-- [`kernel.store.transactor`](docs/api.md#kernel-store) takes an optional `tolerance`. A clock that steps back by at most that much is read as the last time instead of refused.
 - [`core.chat.channels.audiences`](docs/api.md#chat): declare a game's own channel names over the six built-in audience checks.
 - [`roblox.remote-admission`](docs/api.md#roblox-remote-admission) `Options.cost`: a lane spends a fixed number of tokens for each request, or the number a `cost(player, ...)` function returns.
 - [`core.motion`](docs/api.md#motion): `locomotion.advance` is the pure form of `settle`. `action.outcomePosition` is the clip position that matches `phase` for an action that waits for its outcome.
@@ -42,8 +34,7 @@ What an adopter of 0.41.2 needs first. The [migration notes](#migration-notes) g
 - [`roblox.quest-durability`](docs/api.md#roblox-quest-durability): `admitDirty` and `admitDirtyBatch` are `markDirty` and `markDirtyBatch` with the reason. `repairProgress` lets `attach` repair a stored journal whose step lacks counts.
 - [`core.professions`](docs/api.md#professions): `session.advance` is the form of `check` that returns the session to keep. `harvest.checkNode` and `checkSkin` are optional start-up checks that raise for a row whose yields cannot be granted.
 - [`core.persistence.store_host`](docs/api.md#userids-and-metadata-on-stored-keys) `userIdsOf`: choose the UserIds written for a key on `update`, `updateOutcome` and `set`.
-- [`roblox.character-profile-admission`](docs/api.md#roblox-character-profile-admission) `binding` and [`roblox.roster-lobby-assembly`](docs/api.md#roblox-roster-lobby-assembly) `assemble` take an optional `layout`, the profile layout `roblox.profile-store` saves through.
-- [`roblox.profile-sessions`](docs/api.md#roblox-profile-sessions): `scope` is an owner for cancellable work. `Dependencies` gains the optional `lost` callback and `writeAfterExpiry` flag.
+- [`roblox.profile-sessions`](docs/api.md#roblox-profile-sessions): `scope` is an owner for cancellable work.
 - [`roblox.social-notes`](docs/api.md#roblox-social-notes) `attemptIntervalSec`: the optional wait after a send that delivered nothing. It defaults to `sendIntervalSec`.
 - [`roblox.social-party`](docs/api.md#roblox-social-party) `inviteAllowed(inviterUserId, targetUserId)`: an optional dependency. With it, `partyInvite` and `partyAccept` refuse with `invite_denied` when it returns false.
 - [`core.social.group.subjectAllows(own, candidateUserId, memberUserIds)`](docs/api.md#social): judge an invited user by their own relations alone. The fellowship and formation adapters use it at invitation, accept and consent.
@@ -57,10 +48,10 @@ What an adopter of 0.41.2 needs first. The [migration notes](#migration-notes) g
 
 ### Examples and documents
 
-- New examples for [saved players](docs/examples/persistence.md), an [instanced dungeon run](docs/examples/dungeon-run.md), [client presentation](docs/examples/client-presentation.md) and a [data store bootstrap](docs/examples/datastore-bootstrap.md) over fake engine services. The world example admits requests through `remote-admission`.
+- New examples for an [instanced dungeon run](docs/examples/dungeon-run.md) and [client presentation](docs/examples/client-presentation.md). The world example admits requests through `remote-admission`.
 - Every area of the API reference has a runnable fragment from a file under `examples/snippets`. The new `snippets` Gate producer runs every file and proves that each [documented fragment](docs/validation.md#documented-fragments) ran.
 - The generated signatures moved from `docs/api.md` to [`docs/api-signatures.md`](docs/api-signatures.md), and the API reference opens with its introduction and a task table. The appendix lists each re-exported type on one line, omits private imports and prints the declaration of every exported value.
-- New documentation covers [shared time](docs/api.md#shared-time), [stored formats and rolling releases](docs/api.md#stored-formats-and-rolling-releases), the request limits a host owns, [Roblox distribution](docs/adoption.md#distribute-to-roblox) and what the package ships.
+- New documentation covers [shared time](docs/api.md#shared-time), the request limits a host owns, [Roblox distribution](docs/adoption.md#distribute-to-roblox) and what the package ships.
 - New sibling specifications cover `core.persistence.record-store`, six `core.map` components, eight `core.professions` components, four `core.identity` components, `kernel.result` and six Roblox adapters. Another asserts that every module table is frozen.
 - This changelog has one section per released version.
 - The development dependencies are pinned to Verify `v0.20.0`, Compose `v0.9.0` and Facet `v0.22.23`. The world example maps Facet's `vendor/compose` to the installed Compose with Facet's `compose_mount`.
@@ -85,8 +76,6 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - `professions.skills.create` froze `config.catalogue`, its rows and `config.skillUpChance` in place and exposed the same tables. It now copies them, so `core.catalogue ~= config.catalogue` and your tables stay editable. `professions.gathering.create` copies `config.realms` the same way. Build the configuration before you call `create`.
 
-- The family tables `core.chat`, `core.match`, `core.net`, `core.persistence` and `core.progression` and `kernel.codec` gain members, so their `API` types gain fields. A hand-written double typed as one of them needs the new fields.
-
 #### Kernel, net and chat
 
 - `net.rate_limit.tryConsume`, `consume` and `chat.channels.consume`: a clock earlier than the last refill, or not finite, moved the refill time, so the next call at the real time refilled the bucket. It now leaves the refill time alone. Nothing to do with a clock that only rises.
@@ -96,8 +85,6 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 - `chat.channels.allows`: a rule whose audience is not one of the six built-in checks was treated as `whisper`. It now allows nobody. Use one of the six, or declare your names with `audiences`.
 
 - `chat.channels.trim`: a negative limit never returned. It now empties the list and returns the removed lines.
-
-- `kernel.store.transactor` takes an optional third argument. Existing calls behave as before.
 
 #### Persistence
 
@@ -118,8 +105,6 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 - `roblox.profile-transaction`: a commit whose save was refused or threw answered `ambiguous` and restored the old value. It now answers `committed` with `restoration = "not_applied"` when the readback matches the candidate and the session is still admitted. Treat `committed` with a `saveReason` as saved, and stop retrying it.
 
 - `roblox.profile-sessions`: a scheduled write that came due during another write of the same session started at once. It now waits up to `retryDelay`. `requestSave` during a write returns true and saves right after that write. No action.
-
-- `roblox.profile-sessions`: a `write` that returns `lost = true` now removes the session, disposes its owner and calls `lost`. Outcomes without the field behave as before.
 
 #### Identity
 
@@ -279,19 +264,11 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - `roblox.character-admission`: `start` accepted `renewSeconds + retrySeconds` at or above `leaseSeconds`, so one failed renewal could let the lease lapse. It now raises `invalid admission renewal cadence`. Lower `renewSeconds` or `retrySeconds`, or raise `leaseSeconds`.
 
-- `roblox.character-profile-admission` `admitter(ports)`: a `readProfile` or `createProfile` port that answers `record_foreign`, `record_invalid`, `envelope_unsupported`, `layout_failed`, `layout_invalid` or `layout_required` now gets that reason back as the admission reason. Before, admission answered `profile_read_failed`, `profile_create_failed` or `profile_collision`. Match the new reasons, or answer another reason from the port.
-
 - `roblox.roster-lobby-assembly`: `Deleting.delete` and `Deleting.restore` are typed `Deletion.SubmitResult` and `Deletion.RestoreResult` instead of `unknown`. Nothing changes at run time, and code can now read the result fields directly.
-
-- A game that saves a character's profile through `roblox.profile-store` under the key admission reads must pass the store's layout to `binding` and `assemble`. Without `layout`, both read a stored value as 0.41.2 did, except that a stored profile envelope refuses with `layout_required`.
 
 #### Stored records
 
 - No record that 0.41.2 stored changes shape, and every such record still loads. The stricter readers are the ones named above: a rate-limit bucket with NaN tokens and an infinite profession skill.
-
-- Achievement records are new in this release, so 0.41.2 stored none. Their shape freezes here, and `copy` refuses any other shape with a reason.
-
-- The profile envelope is a new stored value too. It carries its `kind` and a `version` of 1, and a reader refuses any other version instead of guessing.
 
 #### Examples, documents and tools
 
@@ -309,7 +286,7 @@ Each note names what differs from 0.41.2 and what to do. No exported name was re
 
 - A type that a family entry re-exports no longer has a heading of its own in the generated signatures. Link to the entry of the module that declares it.
 
-- About 317 numbered heading anchors in `docs/api.md`, such as `#invariants-6`, moved to another number. Update links to them.
+- About 256 numbered heading anchors in `docs/api.md`, such as `#invariants-26`, moved to another number. Update links to them.
 
 - The package now also ships `examples/`. Leave that folder out of a place, as `docs/adoption.md` shows.
 

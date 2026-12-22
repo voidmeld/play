@@ -7,7 +7,6 @@ local Deletion = require("./character-deletion")
 local LeaseStore = require("../core/identity/character-lease-store")
 local Lobby = require("./roster-lobby")
 local ProfileAdmission = require("./character-profile-admission")
-local ProfileLayout = require("../core/persistence/profile-layout")
 local Result = require("../kernel/result")
 local Roster = require("../core/identity/roster")
 local Routing = require("../core/identity/routing")
@@ -59,7 +58,6 @@ export type Config<E, S, F> = {
 	read repository: Creation.Repository<E>,
 	read store: Store.Port,
 	read records: Store.Port?,
-	read layout: ProfileLayout.Layout?,
 	read keys: Keys,
 	read leases: LeaseStore.API,
 	read leaseRecord: CharacterLease.API,
@@ -246,7 +244,6 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 	local repository, store, keys, clock = config.repository, config.store, config.keys, config.clock
 	local records = config.records or store
 	local profiles, leases, roster = config.profiles, config.leases, config.roster
-	local layout = config.layout
 
 	local function releaseLease(
 		_userId: number,
@@ -270,15 +267,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 			return false
 		end
 		local saved = records.read(profileKey)
-		local stored: ProfileLayout.Stored? = nil
-		if saved.ok then
-			stored = ProfileLayout.stored(layout, saved.value)
-		end
-		if
-			stored == nil
-			or (layout ~= nil and ProfileLayout.held(stored, clock()))
-			or not profiles.arrived(stored.data, userId, characterId, arrival.acquisitionId)
-		then
+		if not saved.ok or not profiles.arrived(saved.value, userId, characterId, arrival.acquisitionId) then
 			return false
 		end
 		return leases.release(store, keys.lease, characterId, arrival.sessionId, arrival.acquisitionId, lease.revision).ok
@@ -294,11 +283,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 		local holderLive = true
 		if keyed and profileKey ~= nil then
 			local read = records.read(profileKey)
-			if read.ok then
-				local now = clock()
-				local stored = ProfileLayout.stored(layout, read.value)
-				holderLive = stored == nil or ProfileLayout.held(stored, now) or profiles.live(stored.data, now) == true
-			end
+			holderLive = not read.ok or profiles.live(read.value, clock()) == true
 		end
 		local function acquire(): LeaseStore.Outcome
 			return leases.acquire(
@@ -357,30 +342,18 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 			if not read.ok then
 				return failed("store_failure")
 			end
-			if read.value == nil then
-				return failed("not_found")
-			end
-			local stored, refusal = ProfileLayout.stored(layout, read.value)
-			return if stored == nil then failed(refusal) else { ok = true, value = stored.data }
+			return if read.value == nil then failed("not_found") else { ok = true, value = read.value }
 		end,
 		createProfile = function(context: ProfileAdmission.Context, profile: F): Loaded<unknown>
-			local sealed, unsealed = ProfileLayout.fresh(layout, profile)
-			if unsealed ~= nil then
-				return failed(unsealed)
-			end
 			local created = false
-			local written = records.update(context.key, function(current: unknown): unknown
+			local stored = records.update(context.key, function(current: unknown): unknown
 				created = current == nil
-				return if created then sealed else current
+				return if created then profile else current
 			end)
-			if not written.ok then
+			if not stored.ok then
 				return failed("store_failure")
 			end
-			if not created then
-				return failed("already_exists")
-			end
-			local stored, refusal = ProfileLayout.stored(layout, written.value)
-			return if stored == nil then failed(refusal) else { ok = true, value = stored.data }
+			return if created then { ok = true, value = stored.value } else failed("already_exists")
 		end,
 		clock = clock,
 	})

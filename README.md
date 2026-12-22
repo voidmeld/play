@@ -30,7 +30,7 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | Family | Systems | Entry |
 | --- | --- | --- |
 | Characters | Account and character leases, creation, naming, zone admission that seeds profiles from committed characters, deletion with a restorable tombstone ledger, retirement, rosters, a roster lobby that admits, creates, deletes and departs characters with a one-call persistence assembly, roster selection and catalog retirement, routing between places | [`identity`](docs/api.md#identity), [`character`](docs/api.md#character), [`character-creation`](docs/api.md#roblox-character-creation), [`character-profile-admission`](docs/api.md#roblox-character-profile-admission), [`character-deletion`](docs/api.md#roblox-character-deletion), [`roster-lobby`](docs/api.md#roblox-roster-lobby), [`roster-lobby-assembly`](docs/api.md#roblox-roster-lobby-assembly) |
-| Progression | Levels and XP, talents and ranks with typed role lookup, action bar, consumables, reputation, seasons, recovery, bind and hearth, achievements, settlement of pending grants, fingerprinted transaction receipts | [`progression`](docs/api.md#progression) |
+| Progression | Levels and XP, talents and ranks with typed role lookup, action bar, consumables, reputation, seasons, recovery, bind and hearth, settlement of pending grants, fingerprinted transaction receipts | [`progression`](docs/api.md#progression) |
 | Quests | Journal, objectives, counters, claims, markers, lifecycle and runs | [`quest`](docs/api.md#quest) |
 | Items | Stacks, equipment slots, carried cargo | [`inventory`](docs/api.md#inventory) |
 | Loot | Roll tables and loot decisions | [`loot`](docs/api.md#loot) |
@@ -41,14 +41,14 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | Actors | Hostile leash and pursuit timeouts, evade home, level-scaled aggro radius, alert windows, pack support, respawn timers and returning-player grace | [`actors`](docs/api.md#actors) |
 | Instances | Party runs through group instances with admission, wipes, rejoin windows, leader succession, seat replacement, restore and retirement, over the run core and reserved-server claims | [`party-run`](docs/api.md#roblox-party-run), [`quest`](docs/api.md#quest) |
 | Social | Groups, parties, proximity-based XP and contribution sharing, fellowships, warbands, formations, membership, guild bank, guild home, guild ledger, allies, notes, chronicle | [`social`](docs/api.md#social) |
-| Communication | Chat channels, preset quick phrases, scheduled world events with watches | [`chat`](docs/api.md#chat), [`events`](docs/api.md#events) |
+| Communication | Chat channels, scheduled world events with watches | [`chat`](docs/api.md#chat), [`events`](docs/api.md#events) |
 | Death | Release timing, respawn choice, ally revive windows, experience debt with echo recovery, authored recovery places and forward posts | [`death`](docs/api.md#death) |
 | Stats | Configured stat keys, gear contribution with slot rules, base and effect layers, level-tier soft and hard caps, maximum health, armor mitigation, derived values and gated defensive chances | [`stats`](docs/api.md#stats) |
 | Dialogue | NPC conversations with pages and rewards, per-actor sessions with speaker reach, host offers for services and quests, one-send client choices | [`dialogue`](docs/api.md#dialogue) |
 | World | Map geometry, coordinates, exploration, viewports and map updates, a map adapter with waypoints, world prompts | [`map`](docs/api.md#map), [`map` adapter](docs/api.md#roblox-map), [`world-prompts`](docs/api.md#roblox-world-prompts) |
 | Motion | Gait choice without flicker, action timing and an animator adapter | [`motion`](docs/api.md#motion), [`animator`](docs/api.md#roblox-animator) |
-| Networking | Rate limits, bounded payload graphs, a typed message registry, aggregate remote admission with handler lanes and deduplicated refusal notices | [`net`](docs/api.md#net), [`remote-admission`](docs/api.md#roblox-remote-admission) |
-| Persistence | A packaged profile store with locked load, ordered migrations, saves confirmed by reading them back, renewal and drain; writes across a record and its index keys with repair; shared rows derived from one record across servers; profile sessions, session locks, record stores, store hosts, generic typed event logs, durable profile transactions with conditional rollback | [`profile-store`](docs/api.md#roblox-profile-store), [`persistence`](docs/api.md#persistence), [`event-log`](docs/api.md#kernel-event-log), [`profile-transaction`](docs/api.md#roblox-profile-transaction) |
+| Networking | Rate limits, bounded payload graphs, aggregate remote admission with handler lanes and deduplicated refusal notices | [`net`](docs/api.md#net), [`remote-admission`](docs/api.md#roblox-remote-admission) |
+| Persistence | Profile sessions with renewal and drain, session locks, record stores, store hosts, generic typed event logs, durable profile transactions with conditional rollback | [`persistence`](docs/api.md#persistence), [`profile-sessions`](docs/api.md#roblox-profile-sessions), [`event-log`](docs/api.md#kernel-event-log), [`profile-transaction`](docs/api.md#roblox-profile-transaction) |
 
 Every family lives at `src/core/<family>` and exports an `API` type with its components.
 
@@ -56,7 +56,7 @@ The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine over 
 
 | Area | Adapters |
 | --- | --- |
-| Storage | `data-store`, `persistence/store`, `profile-store`, `profile-sessions`, `profile-transaction`, `profile-transfer`, `leased-record-session`, `quest-durability` |
+| Storage | `data-store`, `persistence/store`, `profile-sessions`, `profile-transaction`, `profile-transfer`, `leased-record-session`, `quest-durability` |
 | Network | `remote-events`, `remote-admission`, `messaging`, `movement-intake`, `movement-sender` |
 | Characters | `character-admission`, `character-profile-admission`, `character-creation`, `character-deletion`, `roster-lobby`, `roster-lobby-assembly`, `travel-placement` |
 | Input and camera | `input-profile`, `input-bindings`, `input-contexts`, `thumbstick`, `target-selection`, [`camera`](src/roblox/camera.luau), `conversation-camera` |

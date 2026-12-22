@@ -6,7 +6,7 @@ export type Owner = {
 	read dispose: () -> (),
 	read size: () -> number,
 }
-export type Outcome = { ok: boolean, reason: string?, expiresAt: number?, lost: boolean? }
+export type Outcome = { ok: boolean, reason: string?, expiresAt: number? }
 type Entry<C, P> = {
 	context: C,
 	profile: () -> P?,
@@ -35,8 +35,6 @@ export type Dependencies<C, P> = {
 	keyFor: (C) -> string,
 	same: (C, C) -> boolean,
 	write: (P, C, number, () -> boolean, boolean, number) -> Outcome,
-	lost: ((C, string?) -> ())?,
-	writeAfterExpiry: boolean?,
 }
 
 local Sessions = {}
@@ -110,7 +108,7 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 		if profile == nil then
 			return { ok = false, reason = "profile_missing" }
 		end
-		if deps.writeAfterExpiry ~= true and deps.clock() >= entry.leaseExpiresAt then
+		if deps.clock() >= entry.leaseExpiresAt then
 			return { ok = false, reason = "lock_lost" }
 		end
 		local ran, outcome = pcall(function(): Outcome
@@ -153,15 +151,6 @@ function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
 		end
 		if written.ok then
 			entry.leaseExpiresAt = assert(written.expiresAt)
-		elseif written.lost == true then
-			entries[owner] = nil
-			entry.scheduleGeneration += 1
-			detachScheduled(entry)
-			entry.owner.dispose()
-			if deps.lost ~= nil then
-				deps.lost(entry.context, written.reason)
-			end
-			return { ok = false, reason = written.reason, lost = true }
 		end
 		local outcome: Outcome = { ok = written.ok, reason = written.reason }
 		if outcome.ok and entry.unloading then

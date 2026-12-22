@@ -9,12 +9,10 @@ local Lease = require("../../src/core/identity/character-lease")
 local LeaseStore = require("../../src/core/identity/character-lease-store")
 local Policy = require("./identity")
 local ProfileAdmission = require("../../src/roblox/character-profile-admission")
-local ProfileLayout = require("../../src/core/persistence/profile-layout")
 local Result = require("../../src/kernel/result")
 local Retirement = require("../../src/core/identity/retirement")
 local Roster = require("../../src/core/identity/roster")
 local Scene = require("./persistence/store")
-local SessionLock = require("../../src/core/persistence/session-lock")
 local Value = require("../../src/kernel/value")
 
 export type Extra = { note: string }
@@ -180,31 +178,6 @@ local profiles: ProfileAdmission.Profiles<Profile> = {
 	normalize = normalizeProfile,
 	blank = blankProfile,
 }
-
-local flatLayout: ProfileLayout.Layout = table.freeze({
-	read = function(raw: unknown): (ProfileLayout.Stored?, string?)
-		local row = Value.raw(raw)
-		local revision = if row ~= nil then Value.whole(row.__revision, 1, 9007199254740991) else nil
-		if row == nil or revision == nil then
-			return nil, "record_invalid"
-		end
-		local data: { [unknown]: unknown } = {}
-		for key, value in row do
-			if key ~= "__sessionLock" and key ~= "__revision" then
-				data[key] = value
-			end
-		end
-		return { lock = SessionLock.copy(row.__sessionLock), revision = revision, data = data, ext = nil }, nil
-	end,
-	write = function(stored: ProfileLayout.Stored): unknown
-		local row = assert(Value.raw(stored.data))
-		row.__revision = stored.revision
-		if stored.lock.sessionId ~= nil then
-			row.__sessionLock = { sessionId = stored.lock.sessionId, lockExpiry = stored.lock.lockExpiry }
-		end
-		return row
-	end,
-})
 
 local function liveHolder(record: unknown, now: number): string?
 	local fields = Value.raw(record)
@@ -397,13 +370,12 @@ local function new(options: Scene.Options?, clock: (() -> number)?)
 		store(userId, assert(accounts.clearTerminal(value)))
 	end
 
-	local function admissionBinding(loadAccount: ((number) -> unknown)?, layout: ProfileLayout.Layout?)
+	local function admissionBinding(loadAccount: ((number) -> unknown)?)
 		return admission.binding({
 			loadAccount = loadAccount or function(userId: number): unknown
 				return repository.loadAccount(userId)
 			end,
 			store = scene.store,
-			layout = layout,
 			leaseKey = selectedLeaseKey,
 			profiles = profiles,
 			liveHolder = liveHolder,
@@ -435,7 +407,6 @@ return table.freeze({
 	profiles = profiles,
 	seeding = seeding,
 	liveHolder = liveHolder,
-	flatLayout = flatLayout,
 	leases = leases,
 	leaseRecord = leaseRecord,
 	deletion = deletion,

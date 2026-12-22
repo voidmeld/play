@@ -1,6 +1,5 @@
 --!strict
 
-local ProfileLayout = require("./persistence/profile-layout")
 local ProfileSession = require("./persistence/profile-session")
 local RecordStore = require("./persistence/record-store")
 local SessionLock = require("./persistence/session-lock")
@@ -34,10 +33,6 @@ export type RecordStoreConfig<R> = RecordStore.Config<R>
 export type RecordStoreAPI<R> = RecordStore.API<R>
 export type RecordStoreStore = RecordStore.Store
 export type RecordStoreStoreOutcome = RecordStore.StoreOutcome
-export type ProfileLayoutStored = ProfileLayout.Stored
-export type ProfileLayoutLayout = ProfileLayout.Layout
-export type ProfileLayoutInspection = ProfileLayout.Inspection
-export type ProfileLayoutAPI = ProfileLayout.API
 export type StoreHostRawKeyInfo = StoreHost.RawKeyInfo
 export type StoreHostRawTransform = StoreHost.RawTransform
 
@@ -46,7 +41,6 @@ export type API = {
 	read session_lock: typeof(SessionLock),
 	read store_host: typeof(StoreHost),
 	read record_store: typeof(RecordStore),
-	read profile_layout: typeof(ProfileLayout),
 }
 
 local api: API = {
@@ -54,7 +48,6 @@ local api: API = {
 	session_lock = SessionLock,
 	store_host = StoreHost,
 	record_store = RecordStore,
-	profile_layout = ProfileLayout,
 }
 
 return table.freeze(api)

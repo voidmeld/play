@@ -4,7 +4,6 @@ local Inbox = require("./match/inbox")
 local Invitations = require("./match/invitations")
 local Leaderboard = require("./match/leaderboard")
 local Pairing = require("./match/pairing")
-local Port = require("./match/port")
 local Rating = require("./match/rating")
 local Search = require("./match/search")
 local Turns = require("./match/turns")
@@ -50,15 +49,11 @@ export type LeaderboardPage = Leaderboard.Page
 export type LeaderboardIndex = Leaderboard.Index
 export type LeaderboardProjection<S> = Leaderboard.Projection<S>
 
-export type PortStore = Port.Store
-export type PortAPI = Port.API
-
 export type API = {
 	read inbox: typeof(Inbox),
 	read invitations: typeof(Invitations),
 	read leaderboard: typeof(Leaderboard),
 	read pairing: typeof(Pairing),
-	read port: typeof(Port),
 	read rating: typeof(Rating),
 	read search: typeof(Search),
 	read turns: typeof(Turns),
@@ -69,7 +64,6 @@ local api: API = {
 	invitations = Invitations,
 	leaderboard = Leaderboard,
 	pairing = Pairing,
-	port = Port,
 	rating = Rating,
 	search = Search,
 	turns = Turns,

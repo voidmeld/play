@@ -1,6 +1,5 @@
 --!strict
 
-local Achievements = require("./progression/achievements")
 local Actionbar = require("./progression/actionbar")
 local Consumables = require("./progression/consumables")
 local FingerprintedTransactions = require("./progression/fingerprinted-transactions")
@@ -18,14 +17,6 @@ local Talents = require("./progression/talents")
 local Tracking = require("./progression/tracking")
 local Transactions = require("./progression/transactions")
 
-export type AchievementsCriterion = Achievements.Criterion
-export type AchievementsAchievement = Achievements.Achievement
-export type AchievementsConfig = Achievements.Config
-export type AchievementsRecord = Achievements.Record
-export type AchievementsOutcome = Achievements.Outcome
-export type AchievementsProgress = Achievements.Progress
-export type AchievementsRow = Achievements.Row
-export type AchievementsProjection = Achievements.Projection
 export type ActionbarState = Actionbar.State
 export type ActionbarContext = Actionbar.Context
 export type ActionbarLayout = Actionbar.Layout
@@ -123,7 +114,6 @@ export type TransactionsResult<T> = Transactions.Result<T>
 export type TransactionsConfig<T> = Transactions.Config<T>
 
 export type API = {
-	read achievements: typeof(Achievements),
 	read actionbar: typeof(Actionbar),
 	read consumables: typeof(Consumables),
 	read grants: typeof(Grants),
@@ -143,7 +133,6 @@ export type API = {
 }
 
 local api: API = {
-	achievements = Achievements,
 	actionbar = Actionbar,
 	consumables = Consumables,
 	grants = Grants,

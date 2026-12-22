@@ -4,7 +4,6 @@ local Account = require("../core/identity/account")
 local Atomic = require("../kernel/store")
 local CreationRecord = require("../core/identity/creation-record")
 local LeaseStore = require("../core/identity/character-lease-store")
-local ProfileLayout = require("../core/persistence/profile-layout")
 local Value = require("../kernel/value")
 
 type Raw = { [unknown]: unknown }
@@ -68,7 +67,6 @@ export type Ports<F> = {
 export type StoreDependencies<F> = {
 	read loadAccount: (number) -> unknown,
 	read store: Atomic.Port,
-	read layout: ProfileLayout.Layout?,
 	read leaseKey: (string) -> string,
 	read profiles: Profiles<F>,
 	read liveHolder: (unknown, number) -> string?,
@@ -135,11 +133,6 @@ end
 local function releaseConfirmed(raw: unknown): boolean
 	local values = exact(raw, { ok = true })
 	return values ~= nil and values.ok == true
-end
-
-local function layoutRefusal(result: Raw?, fallback: string): string
-	local reason = if result ~= nil and result.ok ~= true then result.reason else nil
-	return if type(reason) == "string" and ProfileLayout.REFUSALS[reason] == true then reason else fallback
 end
 
 local function validRequest(raw: unknown): Request?
@@ -461,7 +454,7 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 					else outcome(true, "", profile, lease, context)
 			end
 			if read.reason ~= ABSENT_REASON then
-				return fail(layoutRefusal(read, "profile_read_failed"))
+				return fail("profile_read_failed")
 			end
 			local blankCalled, blank, blankReason = pcall(deps.blank, context, now)
 			local projected: F? = nil
@@ -483,15 +476,13 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 			end
 			if created.ok == true or created.reason ~= COLLISION_REASON then
 				return fail(
-					if normalizationFailure == "profile_invalid"
-						then "profile_invalid"
-						else layoutRefusal(created, "profile_create_failed")
+					if normalizationFailure == "profile_invalid" then "profile_invalid" else "profile_create_failed"
 				)
 			end
 			local collisionCalled, rawCollision = pcall(deps.readProfile, context)
 			local collision = if collisionCalled then checkedOutcome(rawCollision) else nil
 			if collision == nil or collision.ok ~= true then
-				return fail(layoutRefusal(collision, "profile_collision"))
+				return fail("profile_collision")
 			end
 			profile = normalize(collision.value)
 			return if profile == nil
@@ -503,7 +494,6 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 	local function binding(deps: StoreDependencies<F>): Binding<F>
 		local store, leaseKey, profiles, liveHolder, clock =
 			deps.store, deps.leaseKey, deps.profiles, deps.liveHolder, deps.clock
-		local layout = deps.layout
 		assert(
 			type(store) == "table" and type(store.read) == "function" and type(store.update) == "function",
 			"profile admission needs an atomic store"
@@ -522,13 +512,7 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 			): LeaseStore.Outcome
 				local profileKey = profiles.key(characterId)
 				local profileRead = if profileKey ~= nil then Value.raw(store.read(profileKey)) else nil
-				local stored: ProfileLayout.Stored? = nil
-				if profileRead ~= nil and profileRead.ok == true then
-					stored = ProfileLayout.stored(layout, profileRead.value)
-				end
-				local unreadable = profileKey == nil or stored == nil
-				local held = stored ~= nil and ProfileLayout.held(stored, now)
-				local data = if stored ~= nil then stored.data else nil
+				local profileRecord = if profileRead ~= nil and profileRead.ok == true then profileRead.value else nil
 				return leases.acquire(
 					store,
 					leaseKey,
@@ -539,10 +523,10 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 					ttl,
 					nil,
 					function(holderSessionId: string): boolean
-						if unreadable or held then
+						if profileKey == nil or profileRead == nil or profileRead.ok ~= true then
 							return true
 						end
-						local called, holder = pcall(liveHolder, data, now)
+						local called, holder = pcall(liveHolder, profileRecord, now)
 						return not called or (holder ~= nil and holder == holderSessionId)
 					end
 				)
@@ -618,31 +602,23 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 				if read == nil or Value.hasMetatable(rawRead) or read.ok ~= true then
 					return { ok = false, reason = "store_failure" }
 				end
-				if read.value == nil then
-					return { ok = false, reason = ABSENT_REASON }
-				end
-				local stored, refusal = ProfileLayout.stored(layout, read.value)
-				return if stored == nil then { ok = false, reason = refusal } else { ok = true, value = stored.data }
+				return if read.value == nil
+					then { ok = false, reason = ABSENT_REASON }
+					else { ok = true, value = read.value }
 			end,
 			createProfile = function(context: Context, profile: F)
-				local sealed, unsealed = ProfileLayout.fresh(layout, profile)
-				if unsealed ~= nil then
-					return { ok = false, reason = unsealed }
-				end
 				local created = false
-				local written = store.update(context.key, function(current: unknown): unknown
+				local stored = store.update(context.key, function(current: unknown): unknown
 					created = current == nil
-					return if created then sealed else current
+					return if created then profile else current
 				end)
-				local fields = Value.raw(written)
-				if fields == nil or Value.hasMetatable(written) or fields.ok ~= true then
+				local fields = Value.raw(stored)
+				if fields == nil or Value.hasMetatable(stored) or fields.ok ~= true then
 					return { ok = false, reason = "store_failure" }
 				end
-				if not created then
-					return { ok = false, reason = COLLISION_REASON }
-				end
-				local stored, refusal = ProfileLayout.stored(layout, fields.value)
-				return if stored == nil then { ok = false, reason = refusal } else { ok = true, value = stored.data }
+				return if created
+					then { ok = true, value = fields.value }
+					else { ok = false, reason = COLLISION_REASON }
 			end,
 			clock = clock,
 			profiles = profiles,

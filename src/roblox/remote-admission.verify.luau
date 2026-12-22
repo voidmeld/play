@@ -2,7 +2,6 @@
 
 local Admission = require("./remote-admission")
 local Bdd = require("@verify/src/bdd")
-local Messages = require("../core/net/messages")
 local Payload = require("../core/net/payload")
 local Result = require("../kernel/result")
 local Verify = require("@verify/src/core")
@@ -544,28 +543,8 @@ return function(suite: Verify.Harness)
 			expect(f.service.receive("channel", "c").accepted):toBe(1)
 			expect(f.service.receive("channel", "c").accepted):toBe(0)
 		end)
-		it("accepts as a lane cost exactly the costs a message registry accepts, up to the lane capacity", function()
+		it("accepts as a lane cost any finite number from 1 to the lane capacity", function()
 			local f = fixture(10, { unbounded = true })
-			local function declared(cost: number): (boolean, number?)
-				local rows: { Messages.Definition } = {
-					{
-						name = "step",
-						direction = "client_to_server",
-						decode = function(value: unknown): (unknown?, string?)
-							return value, nil
-						end,
-						cost = cost,
-					},
-				}
-				local priced: number? = nil
-				local built = pcall(function()
-					local registry = Messages.registry(rows, {
-						bounds = { maxArguments = 1, maxEntries = 1, maxDepth = 1, maxString = 1, maxKey = 1 },
-					})
-					priced = assert(registry.describe("step")).cost
-				end)
-				return built, priced
-			end
 			local function laned(cost: number): boolean
 				return (
 					pcall(function()
@@ -578,13 +557,9 @@ return function(suite: Verify.Harness)
 				)
 			end
 			for _, cost in { 1, 1.5, 2, 9 } do
-				local built, priced = declared(cost)
-				expect(built):toBe(true)
-				expect(priced):toBe(cost)
 				expect(laned(cost)):toBe(true)
 			end
-			for _, cost in { -1, 0, 0.5, 0.999, math.huge, -math.huge, math.nan } do
-				expect((declared(cost))):toBe(false)
+			for _, cost in { -1, 0, 0.5, 0.999, 9.5, math.huge, -math.huge, math.nan } do
 				expect(laned(cost)):toBe(false)
 			end
 		end)

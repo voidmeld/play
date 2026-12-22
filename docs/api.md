@@ -28,11 +28,9 @@ The sections here explain how to use those declarations.
 | Divide rewards among nearby party members | [Party reward sharing](#party-reward-sharing) |
 | Train professions, gather, fish and craft | [Professions](#professions) and its [adapter](#roblox-professions) |
 | Form parties, fellowships, warbands and guilds | [Social](#social) |
-| Load, lock, migrate, commit and drain saved profiles | [Profile store](#roblox-profile-store) and [persistence](#persistence) |
-| Admit, bound and rate-limit remote requests with one declaration per message | [Net](#net), [message registry](#message-registry) and [remote admission](#roblox-remote-admission) |
+| Load, lock, commit and drain saved profiles | [Persistence](#persistence), [profile sessions](#roblox-profile-sessions) and [profile transactions](#roblox-profile-transaction) |
+| Admit, bound and rate-limit remote requests | [Net](#net) and [remote admission](#roblox-remote-admission) |
 | Run an instanced party run | [Party run](#roblox-party-run) |
-| Unlock achievements | [Achievements](#achievements) |
-| Send preset chat phrases | [Quick phrases](#quick-phrases) |
 | Bind input, camera, prompts and name plates on a client | [Input contexts](#roblox-input-contexts), [camera](#roblox-camera), [world prompts](#roblox-world-prompts) and [name plates](#roblox-nameplates) |
 | Play gaits and actions | [Animator](#roblox-animator) |
 | Draw a map and track a waypoint | [Map](#map) and its [adapter](#roblox-map) |
@@ -211,17 +209,6 @@ then calls the domain decoder. `required = true` requires every declared field; 
 the domain decoder decides which fields are optional. Migrations and domain decoders
 remain policy supplied by the consumer. Missing migration means current-format data only.
 Migration/decoder exceptions propagate; these are trusted configuration callbacks.
-
-`migrations(config)` builds an ordered upgrade from `version`, `steps`, and optional `normalize`, `oldest` and `versionField`.
-`steps[n]` turns a version `n` record into version `n + 1`; configuration asserts one step for every version from `oldest` to `version - 1`.
-The returned function copies the stored record and reads its version from `versionField` (default `schemaVersion`).
-It calls `normalize(version, row)` at every version it passes, including the current one, and runs each step in order.
-It writes the new version into the version field after each step.
-It returns a kernel result with `value`, `from` and `to`.
-It refuses `record_invalid`, `schema_unsupported` for a version outside `oldest..version`, `migration_refused` and `normalize_refused`, with the step's reason as `detail`.
-A step or `normalize` that throws becomes `migration_failed` or `normalize_failed` with the error text as `detail`, so a bad record never fails the store call it runs in.
-`normalize` must be idempotent: it runs again on every load of a record that is already current.
-The stored input is never mutated. Use it alone, as `versioned`'s `migrate` after unwrapping, or as the `schema.migrate` of the [profile store](#roblox-profile-store).
 
 `copyData` returns the shared Result envelope. It copies nil, booleans, strings, finite
 numbers and acyclic plain tables with string or finite numeric keys. Shared references
@@ -419,7 +406,7 @@ failure is a refused Result. Decode the payload before using it. An update trans
 may run repeatedly against different snapshots. It must be pure, return a detached
 next value, or return nil to cancel.
 A port refuses a cancelled update with the reason `callback_cancelled`. The store host answers it and the native binding passes it on.
-`match.port`, the record store and the character lease store read that reason, so a hand-written port must use the same name.
+The record store and the character lease store read that reason, so a hand-written port must use the same name.
 Only the final committed readback can authorize
 success; a value calculated during an earlier callback is not a receipt.
 
@@ -436,7 +423,7 @@ Read the record again before a retry.
 stored value, including known absence. Invalid snapshots, unavailable reads and
 divergent rows refuse. Social membership, record, ledger and inbox replays share it.
 
-`transactor(writer, clock?, tolerance?)` returns a transaction function for read-modify-write records
+`transactor(writer, clock?)` returns a transaction function for read-modify-write records
 whose next value depends on the stored one, such as leases, admission slots or checkpoints.
 Each call runs `change(current, now)` inside one atomic update. The change returns the next
 value, or nil and a refusal reason to cancel; only the final attempt's refusal counts, since
@@ -444,8 +431,6 @@ the backend may rerun the callback against a newer snapshot. The optional clock 
 every attempt. It must be finite and never move backwards across the transactor's calls.
 Otherwise the attempt cancels with `clock_invalid`, so a write never carries an earlier time
 than one the same owner already committed.
-`transactor(writer, clock, tolerance)` takes an optional `tolerance` in the clock's unit, default 0.
-A clock that steps back by no more than `tolerance` is held at its last reading instead of refusing; a larger step back still cancels with `clock_invalid`.
 A clock whose readings are stored and compared by other servers must be [shared time](#shared-time).
 A refusal wins over the backend's reason; otherwise
 a backend refusal keeps its reason and a thrown or malformed reply refuses `store_failed`.
@@ -1003,7 +988,6 @@ assert((channels.consume(drained, budget, 12)))
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [channels](../src/core/chat/channels.luau) | `allows`, `audiences`, `consume`, `pairName`, `parse`, `trim`, `window`; `audiences(rules)` returns `allows`, `names`, `rule` | `Member`, `Audience`, `Rule`, `Audiences`, `Bucket`, `Budget` |
-| [phrases](../src/core/chat/phrases.luau) | `rules`; `rules(config)` returns `admit`, `catalog` | `Phrase`, `Config`, `Admitted`, `Refusal`, `API` |
 
 `Audience` is a fixed union of six built-in checks: `say`, `realm`, `party`, `guild`, `warband` and `whisper`.
 `channels.audiences(rules)` declares the game's own channel names.
@@ -1018,7 +1002,7 @@ The value keeps its own copy of the rules.
 `channels.trim(lines, limit)` bounds a history in place: it removes the oldest lines from the list you pass until `limit` remain and returns the removed lines, oldest first.
 It needs a list it may edit, so clone a frozen or shared list first.
 A `limit` of zero or less empties the list, and a `limit` that is not a number removes nothing. `trim` returns for every `limit`.
-Declare channel names and trim a history to its bound, as in [chat-phrases.luau](../examples/snippets/chat-phrases.luau):
+Declare channel names and trim a history to its bound, as in [chat.luau](../examples/snippets/chat.luau):
 
 ```luau
 local audiences = Chat.channels.audiences({
@@ -1028,8 +1012,8 @@ local audiences = Chat.channels.audiences({
 assert(audiences.rule("team") ~= nil and audiences.rule("spectators") == nil)
 assert(table.concat(audiences.names(), ",") == "lobby,team")
 local history = { "one", "two", "three" }
-local dropped = Chat.channels.trim(history, 2)
-assert(#history == 2 and history[1] == "two" and dropped[1] == "one")
+local removed = Chat.channels.trim(history, 2)
+assert(#history == 2 and history[1] == "two" and removed[1] == "one")
 ```
 
 ### Required host operations
@@ -1048,54 +1032,6 @@ Private pair identities are deterministic. Realm/group/proximity filters do not 
 An undeclared channel name reaches no listener. `window` leaves its input unchanged; `trim` edits the list it is given.
 The [example chat specification](../examples/world/chat.verify.luau) covers native filter failures
 and sender/recipient session changes during filtering at the consumer's transport boundary.
-
-### Quick phrases
-
-Quick phrases let a player send a preset line instead of free text. The game supplies the list. Play checks the requested phrase id against the list and the channel, then spends the same sender budget that free text spends.
-
-`Phrase` holds an id, its `text`, an optional category and an optional list of allowed channels. `text` is opaque to Play: use the line itself or a key the client translates. A phrase without `channels` is allowed in every channel whose name is a non-empty string of at most `maximumLength`. `Config` holds the list, `maximumPhrases` and `maximumLength`, which bounds each id, text, category and channel name.
-
-- `admit(bucket, budget, now, phraseId, channel, cost)` returns the admitted phrase, a refusal and the bucket to keep. An admitted phrase carries its id, the channel, its text and its category, and is frozen. `cost` defaults to 1; a negative or non-finite `cost` raises `invalid phrase cost`.
-- It refuses with `phrase_unknown`, `channel_invalid` or `channel_not_allowed`, in that order, before spending and hands back the bucket it was given. `channel_invalid` means the channel is not a non-empty string of at most `maximumLength`. That check applies to every phrase, including one that lists no channels. It refuses with `rate_limited` when [`channels.consume`](../src/core/chat/channels.luau) refuses, and returns that refilled bucket.
-- `catalog(channel)` lists fresh copies of the phrases in the supplied order, all of them or only those allowed in one channel. A channel that `admit` would refuse as `channel_invalid` lists nothing.
-
-A list past `maximumPhrases`, a duplicate id, an empty or overlong id, text, category or channel name and a repeated channel raise.
-
-#### Required host operations
-
-The game supplies the phrase list, the channel names, each sender's bucket and budget and the clock value. Pass the same bucket and budget that the sender's free text uses, and store the returned bucket. The game authenticates the sender, checks the audience with `channels.allows`, performs platform privacy checks and delivers the admitted phrase. Clients send only a phrase id and a channel. Play bounds the channel's type and length; the game checks that it is one of its own channels, for example with `channels.audiences(rules).rule(channel)`.
-
-#### Binding
-
-One sender budget admits a team phrase, refuses it in another channel and then refuses a second phrase, from [chat-phrases.luau](../examples/snippets/chat-phrases.luau):
-
-```luau
-local Chat = require("@play/src/core/chat")
-local phrases = Chat.phrases.rules({
-	maximumPhrases = 8,
-	maximumLength = 32,
-	phrases = {
-		{ id = "hello", text = "phrase.hello" },
-		{ id = "push", text = "phrase.push", channels = { "team" } },
-	},
-})
-local budget = { capacity = 1, refillPerSec = 1 }
-local admitted, _, bucket = phrases.admit(nil, budget, 10, "push", "team")
-local _, wrongChannel = phrases.admit(bucket, budget, 10, "push", "lobby")
-local _, limited = phrases.admit(bucket, budget, 10, "hello", "lobby")
-```
-
-#### Invariants
-
-Only a listed phrase in an allowed channel is admitted, and its text always comes from the list. A phrase and a free-text line draw from one bucket. A refused phrase never gains budget, and no `cost` adds budget. An admitted phrase never carries a channel that is not a bounded string. The catalog keeps the supplied order and never exceeds `maximumPhrases`. The rules keep their own copy of the list, so later changes to the configuration or to a returned catalog do not alter them.
-
-#### Focused gate
-
-```sh
-lute run tools/gate.luau --file src/core/chat/phrases.verify.luau
-```
-
-The [executable specification](../src/core/chat/phrases.verify.luau) covers an unknown id, a malformed channel, a channel restriction, the budget shared with free text, the bucket returned on refusal, an invalid cost, catalog order, invalid configuration, frozen results and purity.
 
 ## combat
 
@@ -1951,7 +1887,7 @@ The `mailbox` module table and every `mailbox(config)` result are frozen; the co
 
 ## match
 
-Admit and commit turns in a saved match: idempotent request receipts, revision and seat checks, clock skew, and per-kind turn deadlines. Keep each player's list of saved matches within limits. Rate the two players when a match ends. Bridge one kernel store port to the stores that the leaderboard, pairing and invitations take.
+Admit and commit turns in a saved match: idempotent request receipts, revision and seat checks, clock skew, and per-kind turn deadlines. Keep each player's list of saved matches within limits. Rate the two players when a match ends.
 
 [match.luau](../examples/snippets/match.luau) begins with its require:
 
@@ -1994,13 +1930,13 @@ Feed descending packed rows to `append` with a single period and scope per index
 
 For invitations, bind your mode, language and viewer-specific game types to `invitations.new`. Validate the actor, request id, display name, cursor and terms before calling. The server alone chooses whether `send` can start immediately. Ordinary offers and rematches need recipient consent. Resolve `source` from a finished match the actor participated in. It supplies the opponent and terms. Another request for that source reuses the active offer or accepted game within retention.
 
-Keep recipient mailboxes and sender outboxes in separate namespaces. Decode version 1 records, check the owner and entry keys, enforce bounds and supply empty records for absent keys. `read` returns a snapshot and a code. `change` applies its callback to a fresh private copy on each atomic retry. A returned refusal string discards that attempt. Return the committed snapshot and code on success, or nil and a failure code on refusal or uncertainty. `port.invitations` over `port.fromKernel` meets this contract with your decoder. A missing sender confirmation stops delivery. Sent history reads at most one page of references, newest first with ascending ids for ties. A reference without a matching delivery has no invitation. Only an explicit retry attempts delivery.
+Keep recipient mailboxes and sender outboxes in separate namespaces. Decode version 1 records, check the owner and entry keys, enforce bounds and supply empty records for absent keys. `read` returns a snapshot and a code. `change` applies its callback to a fresh private copy on each atomic retry. A returned refusal string discards that attempt. Return the committed snapshot and code on success, or nil and a failure code on refusal or uncertainty. A missing sender confirmation stops delivery. Sent history reads at most one page of references, newest first with ascending ids for ties. A reference without a matching delivery has no invitation. Only an explicit retry attempts delivery.
 
 Use one time unit for lifetime, retention and the authoritative clock. Bind `identity` to a fresh match id and private seed. Both players’ blocks prevent new contact. Recipient opt-out stops new delivery. Accepted consent can recover after expiry or a later block. Make `create` idempotent by match id. Return `saved` for durable success, `pending` for uncertainty, and `closed` only on permanent refusal with no game created. `open` must check membership and return only that actor’s view. Keep private entries on the server. The public projection omits seed and readiness.
 
 For durable pairing, call `pairing.new` with two separately namespaced atomic stores and an authoritative clock. Validate actors, ids, seed, dense two-id lists and entries before calling. Project each entry to search facts. Equality must cover every immutable field. Decode version 1 records at the store boundary. A reserved or matched ticket carries its pair id, other states have none. A pair holds two distinct ticket ids in ascending player order. A wrong identity is a corrupt host record and raises an error.
 
-A store returns success and the actual committed row, or nil for absence. An update may retry its pure transform. Nil from the transform cancels a write. Report uncertain writes as unsuccessful. `port.pairing` over `port.fromKernel` meets this contract. Reuse the same ticket ids, pair id and seed on retry. Never reuse an id for a different transaction. Ticket replies are private to the authenticated owner. Cancellation wins only while open.
+A store returns success and the actual committed row, or nil for absence. An update may retry its pure transform. Nil from the transform cancels a write. Report uncertain writes as unsuccessful. Reuse the same ticket ids, pair id and seed on retry. Never reuse an id for a different transaction. Ticket replies are private to the authenticated owner. Cancellation wins only while open.
 
 `claim` reserves both tickets, optionally reserves an opponent guard and checks eligibility again before commit. Keep `compatible` pure and time-aware. Only `eligible` may consult external policy outside transforms. A definitive guard denial aborts the pair, while transient errors leave it repairable. Guard methods and `create` must be idempotent by pair id. Report success only after all creation effects, including indexes, are durable. On an interrupted claim, retry it or call `repair` by pair id. Committed consent survives expiry. Aborts release only their own reservations. Completion requires both matched tickets and a complete pair readback.
 
@@ -2017,7 +1953,6 @@ A store returns success and the actual committed row, or nil for absence. An upd
 | [pairing](../src/core/match/pairing.luau) | `new` returns `enqueue`, `get`, `cancel`, `claim` and `repair` | `Config<E>`, `API<E>`, `Ticket<E>`, `Pair<E>`, `Store<T>`, `Guard<E>`, `Effect`, `Reply<E>` |
 | [search](../src/core/match/search.luau) | `rules` returns `active`, `window`, `compatible` and `choose` | `Config<Entry>`, `Ticket` |
 | [rating](../src/core/match/rating.luau) | `rules`, `expected`; the rules return `empty`, `read`, `pair`, `expected` | `Config`, `Standing`, `Change` |
-| [port](../src/core/match/port.luau) | `fromKernel`, `toKernel`, `pairing`, `invitations` | `Store`, `API` |
 
 ### Required host operations
 
@@ -2025,63 +1960,6 @@ The game supplies its rules, the seat whose turn it is, an intent fingerprint an
 Records, tickets, invitations and leaderboard contributions store their times and deadlines. Supply wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 For the inbox, reserve the match in every player's list before writing it, write it, then project its summary with the request's token. A crash between the steps leaves a pending entry that the next read confirms or clears. `reserve` changes the list in place and returns a refusal (`PEER_LIMIT`, `ACTIVE_LIMIT` or `FULL`) or the id it evicted, so the game can drop data it keeps for that match.
-
-### Store ports
-
-`port` bridges the [kernel store](#kernel-store) port to the stores the match components take, so one storage backend serves them all.
-Build the kernel port with the [native binding](#roblox-persistence-store) over a budgeted store host, then build one match store per namespace.
-
-`port.fromKernel(port, keyFor?)` returns a `Store` with `get(id)` and `update(id, transform)`.
-This is the store `leaderboard` takes for its ledger, its ordered projection and its batch progress.
-`keyFor` maps an id to its storage key. Without it the id is the key. Give each store its own prefix.
-
-- `get` returns true and the stored value, true and nil for absence, or false when the read failed.
-- `update` returns true and the committed readback. It returns false when the write failed or its reply was lost.
-- Treat false as uncertain: the write may have been committed. Retry the same operation or repair.
-- A transform that returns nil cancels the write. `update` then returns true and the row the transform saw, or nil for absence.
-- `update` reports unchanged only when the port refuses with `callback_cancelled` and the final attempt of the transform returned nil. Any other refusal is false.
-
-`port.pairing(store, decode)` returns typed rows for the `tickets` and `pairs` stores of `pairing.new`.
-`decode(stored)` returns the row for a stored value, or nil when the value is invalid.
-A stored value that `decode` refuses reads as false. It is never passed to a transform and never overwritten.
-A committed readback that `decode` refuses is false too.
-
-`port.invitations(store, open)` returns the `mail` or `sent` store of `invitations.new`. The id is the owner's id as decimal text.
-`open(owner, stored)` returns a fresh record for the stored value, an empty record for nil, or nil when the value is invalid.
-`read` returns the record and `READY`.
-`change` runs its callback on a fresh record in each attempt and returns the committed record and `SAVED`.
-A refusal string from the callback cancels the write and comes back as the code.
-A failed read or write, or a value `open` refuses, returns nil and `PERSISTENCE`.
-
-`port.toKernel(store)` returns a frozen kernel port over a `Store`, for code that takes the kernel port.
-It refuses with `read_failed`, `store_failure` or `callback_cancelled`.
-
-The stores from `fromKernel`, `pairing` and `invitations` are plain frozen tables, as the components' `Store` types require.
-`inbox`, `turns`, `search` and `rating` are pure rules and take no store.
-
-Bridge a kernel port, write through it, read a cancelled transform as unchanged and turn the store back into a kernel port, as in [match-port.luau](../examples/snippets/match-port.luau):
-
-```luau
-local progress = Match.port.fromKernel(port, function(id: string): string
-	return "progress:" .. id
-end)
-local saved, cursor = progress.update("match-1", function(current: unknown): unknown
-	return math.max(if type(current) == "number" then current else 0, 4)
-end)
-assert(saved and cursor == 4)
-local kept, unchanged = progress.update("match-1", function(_current: unknown): unknown
-	return nil
-end)
-assert(kept and unchanged == 4)
-local found, missing = progress.get("match-2")
-assert(found and missing == nil)
-local kernel = Match.port.toKernel(progress)
-assert(Result.unwrap(kernel.read("match-1")) == 4)
-```
-
-Run `lute run tools/gate.luau --file src/core/match/port.verify.luau`.
-The [executable specification](../src/core/match/port.verify.luau) round trips both directions over the fixture port and the store host's kernel binding.
-It also runs the leaderboard writer and batch, pairing and invitations over one kernel port through the adapter, with dropped, lost and unreadable writes.
 
 ### Runnable example
 
@@ -2381,93 +2259,6 @@ One sender cannot spend another sender's budget. Reversed or invalid time cannot
 `tryConsume` and `consume` never change the bucket or keyed state they are given.
 A refusal returns a new bucket with the refill applied and no token spent. Install the returned value after a refusal as well as after a success.
 
-### Message registry
-
-Declare each named message once so both ends encode and decode with the same codec, bounds, direction and cost.
-
-| Component | Operations | Exported types |
-| --- | --- | --- |
-| [messages](../src/core/net/messages.luau) | `registry`; `registry(definitions, options?)` returns `decode`, `describe`, `encode`, `fingerprint`, `names` | `Direction`, `Side`, `Wire`, `Definition`, `Options`, `Description`, `Packet`, `Message`, `Registry` |
-
-`messages.registry(definitions, options?)` takes an ordered list. Each `Definition` has a unique `name`, a
-`direction` (`client_to_server`, `server_to_client` or `both`), a `decode(unknown) -> (value?, reason?)`, an
-optional `encode(unknown) -> (wire?, reason?)`, optional payload `bounds`, an optional `atom` and an optional
-`cost` (default 1). `options.bounds` and `options.atom` are the defaults for definitions without their own,
-and a definition's own value replaces the shared one. `options.compact` makes `encode` emit the numeric id
-instead of the name.
-
-`atom(value) -> boolean` is the [payload](../src/core/net/payload.luau) predicate for a value that is not a
-table, string, number, boolean or nil. Return true for the native values a message may carry, such as vectors
-and buffers. Without an atom such a value refuses with `payload_refused` and the detail `value_invalid`.
-Functions and threads never pass. An admitted native value reaches the decoder as it arrived, not as a copy.
-
-Declaration asserts unique non-empty names, a valid direction, a callable `decode`, `encode` and `atom`, a
-finite cost of at least 1 and valid bounds for every message. Any other cost raises `message_cost_invalid`. Ids are 1-based declaration positions, so
-appending a message keeps earlier ids and reordering changes them.
-
-`side` is `client` or `server`. `encode` and `decode` refuse any other value with `side_invalid` before they
-look at the message.
-`encode(side, name, value)` returns a `Packet` (`name`, `wire`, `payload`) or refuses `message_unknown`,
-`direction_refused` when that side may not send it, `encode_refused` with the encoder's reason as `detail`, or
-`payload_refused` when the outgoing value would not pass the receiver's bounds. `decode(side, wire, ...)`
-accepts a name or an id and returns a `Message` (`name`, `value`, `cost`). It refuses `message_unknown`, then
-`direction_refused` when that side may not receive it, then `payload_refused` with the
-[payload](../src/core/net/payload.luau) reason as `detail` (more than one argument is `arguments_exceeded`),
-then `decode_refused` with the decoder's reason as `detail`. The decoder only ever sees an admitted, owned
-copy. `names()` lists names in id order. `describe(wire)` takes a name or a numeric id, whichever wire form
-arrived, and returns the frozen `id`, `name`, `direction`, `cost` and `bounds`. It returns nil for any other
-value. Call it before `decode` to charge a message's `cost` even when its payload or its decoder then refuses.
-`fingerprint()` is a short string over every id, name, direction, cost and bounds; exchange it at connect and refuse
-a peer whose value differs. A changed `cost` therefore changes it. It does not cover `atom` or `compact`.
-
-The registry composes with [remote admission](api.md#roblox-remote-admission) without changing it: admission
-keeps channel budgets, handler lanes and graph admission, and the handler decodes through the registry. The
-message `cost` is the declared weight of one message. Pass it as the lane's `Options.cost` and the handler lane
-spends it. The registry and the lane apply one rule: a cost is a finite number of at least 1.
-So every declared cost is a valid lane cost, provided the lane's capacity is at least that cost.
-`decode` returns the cost only on success, so read it from `describe(wire)` when a refused message must still be paid for.
-The fragment declares two messages and serves one through an admission lane that spends the declared cost, from [net-messages.luau](../examples/snippets/net-messages.luau):
-
-```luau
-local messages = Net.messages.registry({
-	{ name = "step", direction = "client_to_server", decode = step, cost = 2 },
-	{ name = "notice", direction = "server_to_client", decode = text },
-}, { bounds = bounds })
-local packet = Result.unwrap(messages.encode("client", "step", { x = 3, z = -4 }))
-admission.register("step", function(player: string, args: Net.PayloadArguments)
-	local message = messages.decode("server", "step", table.unpack(args, 1, args.n))
-	if message.ok then
-		steps[player] = message.value.value
-		spent[player] = (spent[player] or 0) + message.value.cost
-	end
-end, { lane = { capacity = 2, refillPerSec = 1 }, cost = assert(messages.describe("step")).cost })
-admission.receive("step", "player-1", packet.payload)
-```
-
-Price a wire value before decoding and admit a native value through `atom`, as in [net-messages.luau](../examples/snippets/net-messages.luau):
-
-```luau
-local priced = assert(messages.describe(packet.wire))
-assert(priced.cost == 2 and messages.describe(priced.id) == priced and messages.describe("missing") == nil)
-local aims = Net.messages.registry({
-	{ name = "aim", direction = "client_to_server", decode = facing },
-}, {
-	bounds = bounds,
-	atom = function(value: unknown): boolean
-		return typeof(value) == "vector"
-	end,
-})
-local aimed = Result.unwrap(aims.decode("server", "aim", vector.create(0, 0, 1)))
-assert(aimed.value == vector.create(0, 0, 1))
-```
-
-Run `lute run tools/gate.luau --only specs --file src/core/net/messages.verify.luau`.
-
-Invariants: both ends built from the same declaration agree on ids, bounds, directions and costs, and a changed
-declaration changes the fingerprint. A message is never decoded for a side that may not receive it. Decoders
-never see unbounded, cyclic or executable input. Refusals are values; the registry holds no clock, sender or
-transport state and never mutates its declaration or its arguments.
-
 ## orders
 
 Advance work orders and realm patron payouts with durable claims.
@@ -2518,8 +2309,7 @@ Malformed definitions refuse. Progress follows declared steps. Claims replay wit
 
 ## persistence
 
-Provide session exclusion, profile save lifetime, a versioned profile envelope, ordered stores and bounded shutdown.
-The [persistence example](examples/persistence.md) runs the family end to end.
+Provide session exclusion, profile save lifetime, ordered stores and bounded shutdown.
 
 [persistence.luau](../examples/snippets/persistence.luau) begins with its require:
 
@@ -2527,21 +2317,15 @@ The [persistence example](examples/persistence.md) runs the family end to end.
 local Persistence = require("@play/src/core/persistence")
 ```
 
-Seal a new profile, open it and take its session lock, as in [persistence.luau](../examples/snippets/persistence.luau):
+Take a session lock, refuse a second server while it is held and hand it over once it lapses, as in [persistence.luau](../examples/snippets/persistence.luau):
 
 ```luau
-local layouts, locks = Persistence.profile_layout, Persistence.session_lock
-local layout = layouts.envelope
-local created = assert(layouts.fresh(layout, { schemaVersion = 1, coins = 0 }))
-local record = assert(layouts.stored(layout, created))
-assert(not layouts.held(record, now))
-
-local first = locks.tryAcquire(record.lock, "server-a", now, 60)
-record.lock = assert(first.newState)
-local saved = assert(layouts.seal(layout, record))
-local reopened = assert(layouts.stored(layout, saved))
-assert(layouts.held(reopened, now))
-assert(locks.tryAcquire(reopened.lock, "server-b", now, 60).reason == "held")
+local locks = Persistence.session_lock
+local first = locks.tryAcquire(locks.copy(nil), "server-a", now, 60)
+local held = assert(first.newState)
+assert(locks.isLocked(held, "server-a", now))
+assert(locks.tryAcquire(held, "server-b", now, 60).reason == "held")
+assert(locks.tryAcquire(held, "server-b", now + 60, 60).granted)
 ```
 
 ### State shape
@@ -2557,16 +2341,7 @@ A damaged lock lets the next session take over instead of holding the profile fo
 | [profile-session](../src/core/persistence/profile-session.luau) | `begin`, `close`, `create`, `dirty`, `due`, `finish`, `open`, `openAcquired` | `FlightKind`, `State`, `Outcome`, `Config` |
 | [session-lock](../src/core/persistence/session-lock.luau) | `copy`, `isLocked`, `release`, `tryAcquire` | `LockState`, `AcquireResult` |
 | [record-store](../src/core/persistence/record-store.luau) | `configure`, `read`, `update` | `Accepted<R>`, `Refused`, `Outcome<R>`, `View`, `Config<R>`, `API<R>`, `Store`, `StoreOutcome` |
-| [profile-layout](../src/core/persistence/profile-layout.luau) | `REFUSALS`, `envelope`, `inspect`, `open`, `seal`, `stored`, `fresh`, `held` | `Stored`, `Layout`, `Inspection`, `API` |
 | [store-host](../src/core/persistence/store-host.luau) | `create`, `drain`, `memory`, `real` | `Outcome`, `DrainOutcome`, `Operation`, `Observation`, `Observer`, `BudgetKind`, `QueuedWrite`, `Circuit`, `RawKeyInfo`, `RawTransform`, `RawStore`, `RealDependencies`, `MemoryStore`, `TestOptions`, `Store`, `Config` |
-
-[Character profile admission](#roblox-character-profile-admission) and the [lobby assembly](#roblox-roster-lobby-assembly) read and create profiles through `profile_layout.stored`, `fresh` and `held`.
-`stored(layout, raw)` opens a stored value and returns `{ lock, revision, data, ext }`, or nil and a reason in `REFUSALS`.
-An absent value opens with a free lock and nil `data`.
-Without a layout, `stored` returns the value itself as `data` under a free lock. It then refuses a value whose `kind` is `play.profile` with `layout_required`.
-`fresh(layout, data)` seals new profile data with a free lock and `revision = 1`, or returns nil with `layout_failed` or `layout_invalid`. Without a layout it returns `data` unchanged.
-`held(stored, now)` tells whether the lock names a session and expires after `now`.
-`REFUSALS` is the frozen set of reasons that `stored` and `fresh` answer: `record_foreign`, `record_invalid`, `envelope_unsupported`, `layout_failed`, `layout_invalid` and `layout_required`.
 
 ### Required host operations
 
@@ -2665,23 +2440,6 @@ A store host update never drops a key's UserIds or metadata. A cancelled transfo
 The [store host specification](../src/core/persistence/store-host.verify.luau) records the values the update callback returns to a fake data store.
 It checks kept tags, replaced UserIds, a new key, a key info without readers, a cancelled transform and a plain `set`.
 Run it with `lute run tools/gate.luau --file src/core/persistence/store-host.verify.luau`.
-
-### Stored formats and rolling releases
-
-Every value Play writes on its own account carries a `kind` and a `version`. A reader refuses an unknown version and never treats another value as its own.
-
-| Key | Stored value |
-| --- | --- |
-| Profile key, default layout | `{ kind = "play.profile", version = 1, lock, revision, data, ext }`. `ext` is an optional table that this version keeps unchanged. |
-| Profile key, custom layout | The game's own bytes; see the [profile store](#roblox-profile-store). |
-
-`profile_layout.inspect(value)` classifies a stored value for an audit or erasure tool.
-It returns the `kind` and `version` of an envelope, and nil for any other value.
-
-A release that can read a new version of a stored record must be live on every server before a release that writes it.
-A rolling release is safe only when Play's own metadata is absent from every key that older servers also read.
-Older code reads an envelope as corrupt, and may drop fields it does not know when it saves.
-For a key that older servers share, use a custom profile layout, which stores only the game's bytes, and use the default envelope only on keys that are new.
 
 ## professions
 
@@ -2916,7 +2674,6 @@ Each component has its own saved shape: talent ranks/loadouts, consumable channe
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [actionbar](../src/core/progression/actionbar.luau) | `actionbar`; `actionbar(config)` returns `apply`, `assign`, `clear`, `contextFor`, `copy`, `decodeWire`, `default`, `effective`, `encodeWire`, `itemAction`, `itemId`, `layerEntries`, `normalize`, `placed`, `project`, `resolvePress`, `slotFor`, `swap` and the constants `BAR_COUNT`, `BAR_SIZE`, `MAX_WIRE_BYTES` and `SLOT_COUNT` | `State`, `Context`, `Layout`, `Intent`, `Config` |
-| [achievements](../src/core/progression/achievements.luau) | `empty`, `rules`; the rules return the operations listed under [achievements](#achievements) | `Criterion`, `Achievement`, `Config`, `Record`, `Outcome`, `Progress`, `Row`, `Projection` |
 | [consumables](../src/core/progression/consumables.luau) | `create`; `create(config)` returns `activeStats`, `advance`, `begin`, `copy`, `eligibility`, `interrupt`, `interruptActor`, `item`, `register`, `registerAll` | `Buff`, `Item`, `Channel`, `ActiveBuff`, `State`, `Actor`, `ActorView`, `Mob`, `Config` |
 | [grants](../src/core/progression/grants.luau) | `grants`, `trainedKit`; `grants(config)` returns `compileProductionRegistry`, `forClass`, `gateFor`, `grantedIds`, `indexOf`, `isGranted`, `problemsFor`, `problemsForClassSchema` and the constants `CLASS_KITS`, `MAX_LEVEL` and `SLOT_COUNT` | `Grant`, `GrantIndex`, `ProductionRegistry`, `ProductionRegistryResult`, `Config`, `Lesson` |
 | [hearth](../src/core/progression/hearth.luau) | `hearth`; `hearth(config)` returns `arrived`, `bind`, `destination`, `hearth`, `homeZone`, `normalize` | `Destination`, `Bind`, `State`, `BoundState`, `Config` |
@@ -3001,130 +2758,6 @@ lute run tools/gate.luau --file src/core/progression/actionbar.verify.luau --nam
 
 Refused transitions preserve caller state. Talent budgets and tier gates hold. Recovery deadlines do not pay twice. Personal grants must agree with both settlement ledgers.
 The `levels` module table and every `levels(config)` result are frozen; the configuration and its curve are not.
-
-### Achievements
-
-`achievements` counts tracked statistics for one player and unlocks catalog entries when their criteria are
-met. It holds rules only. The game supplies the catalog, the events and their receipt IDs, and grants any reward.
-
-`achievements.rules(config)` takes a `catalog` keyed by achievement ID, `maxAchievements`, `maxCounter`,
-`maxReceipts`, and optional `order` and `ignoreUnknown`. Each achievement has `criteria`, a list of
-`{ key, threshold }`, and optional `points`, `requires` and `hidden`. Every criterion must be met.
-`requires` lists achievements that must unlock first. An achievement with no criteria needs a prerequisite.
-`order` lists every ID once and sets the catalog order. Without it the order is by ID.
-`maxAchievements` bounds the catalog, and so what one configuration can add to a record. It never bounds
-what a stored record may hold. `maxCounter` is where `record` and `set` stop raising a counter and the largest
-threshold. An achievement has at most 32 criteria.
-`maxReceipts` bounds the stored receipt IDs and is at most 4096. IDs and keys are at most 128 bytes.
-Invalid configuration raises, including an unknown prerequisite and a prerequisite cycle.
-
-| Operation | Result |
-| --- | --- |
-| `empty()` | A frozen record with no counters, unlocks or receipts. |
-| `copy(raw)` | `(Record?, reason?)`. Admits stored data into a new frozen record. Refuses only malformed data: `record_invalid`, `counter_invalid`, `unlocked_invalid` or `receipts_invalid`. |
-| `prune(record)` | A new frozen record without the counters the catalog does not track and the unlocks it does not list. Receipt IDs are kept. |
-| `record(record, key, amount, receiptId)` | `(Outcome?, reason?)`. Adds a whole `amount` of at least 1 to a counter, once per receipt ID. |
-| `set(record, key, value, receiptId)` | `(Outcome?, reason?)`. Raises a counter to `value`. A lower value changes nothing. |
-| `project(record)` | A `Projection` with `rows` in catalog order, `points`, `possible`, `unlocked` and `total`. |
-| `points(record)` | The points of every unlocked achievement in the catalog. |
-
-A `Record` is `{ counters, unlocked, receipts }`. `unlocked` maps an achievement ID to the receipt ID that
-unlocked it. An `Outcome` is `{ record, unlocked, replayed, applied }`. `unlocked` lists the achievements
-this event unlocked, in catalog order, including any that a new unlock made available. `applied` is the
-amount the counter rose. A receipt ID already in `receipts` returns `replayed = true` and an equal record.
-`set` does not store its receipt ID, because repeating it changes nothing.
-
-`record` and `set` refuse `receipt_invalid` and `key_unknown`. `record` refuses `amount_invalid` and `set`
-refuses `value_invalid`. With `ignoreUnknown = true` an unknown key returns an equal record with `applied = 0`.
-A key is known when a criterion names it.
-
-A projected `Row` has `id`, `masked`, `hidden`, `unlocked`, `available`, `receiptId`, `points` and `criteria`
-with `key`, `value`, `threshold` and `met`. `available` says the prerequisites are unlocked. A hidden
-achievement that is still locked is masked: its row has no `id`, no criteria and 0 points, and `possible`
-leaves its points out.
-
-`copy` keeps counters for keys the catalog does not track and unlocks for achievements it does not list.
-`record` and `set` carry them into every record they return. `points` and `project` read only the catalog,
-so an unlisted unlock adds no points and no row. A server with an older catalog can load and save a record
-without losing what a newer catalog earned.
-
-`copy` never refuses or drops an entry because the catalog does not know it, however many a record holds.
-A player who played through many retired seasons therefore always loads, and `prune` always has a record to work on.
-Storage is bounded by what servers add, not by what `copy` accepts.
-`record` and `set` add only listed unlocks and tracked counters: at most `maxAchievements` unlocks and 32 × `maxAchievements` counters for one catalog.
-A record thus holds at most what the game's catalogs have listed over time, and `prune` removes the retired part.
-During a rolling update, each version keeps the other's entries unchanged, so neither loses what the other earned.
-
-`copy` drops a counter of 0 and keeps a counter above `maxCounter` as stored. It keeps the newest
-`maxReceipts` receipt IDs. Only `prune` drops untracked counters and unlisted unlocks.
-An older catalog keeps what it does not know, as in [progression-achievements.luau](../examples/snippets/progression-achievements.luau):
-
-```luau
-local older = Progression.achievements.rules({
-	catalog = { miner = { criteria = { { key = "copper_ore", threshold = 3 } }, points = 5 } },
-	maxAchievements = 16,
-	maxCounter = 1000000,
-	maxReceipts = 32,
-})
-local loaded = assert(older.copy(second.record))
-local saved = assert(older.record(loaded, "copper_ore", 1, "event-3")).record
-local returned = assert(achievements.copy(saved))
-
-assert(loaded.unlocked.veteran == "event-2" and older.points(loaded) == 5 and #older.project(loaded).rows == 1)
-assert(returned.unlocked.veteran == "event-2" and achievements.points(returned) == 15)
-assert(older.prune(loaded).unlocked.veteran == nil and older.prune(loaded).unlocked.miner == "event-1")
-```
-
-#### Required host operations
-
-Supply one stable receipt ID per counted event and each player's stored record. Decode a stored record with
-`copy`. Save the returned record and grant rewards for `Outcome.unlocked` under one storage authority.
-An achievement removed from the catalog keeps its unlock in stored records until the game calls `prune`.
-Call `prune` only when no running server still lists what it drops. A record grows by each catalog's entries
-until then, so prune after a season retires when stored size matters.
-
-#### Invariants
-
-- No operation mutates a configuration or a record. Returned values are new and frozen.
-- An event with a stored receipt ID counts once and unlocks once.
-- A replay older than the newest `maxReceipts` events counts again. Size the window for the game's retries.
-- `record` and `set` never raise a counter past `maxCounter`. No operation lowers a counter.
-- `copy`, `record` and `set` keep untracked counters and unlisted unlocks unchanged. `points` and `project`
-  ignore them. Only `prune` removes them, and it removes nothing the catalog knows.
-- An unlock is never taken back by `copy`, `record` or `set`.
-- `copy` loads every well-formed record. No number of untracked counters or unlisted unlocks makes it refuse.
-- An achievement unlocks only after every prerequisite. A newly added achievement whose criteria are already
-  met unlocks on the next applied event.
-- Rows and unlock lists follow the catalog order.
-
-This fragment is from [progression-achievements.luau](../examples/snippets/progression-achievements.luau):
-
-```luau
-local Progression = require("@play/src/core/progression")
-local achievements = Progression.achievements.rules({
-	catalog = {
-		miner = { criteria = { { key = "copper_ore", threshold = 3 } }, points = 5 },
-		veteran = { criteria = { { key = "copper_ore", threshold = 5 } }, points = 10, requires = { "miner" } },
-	},
-	maxAchievements = 16,
-	maxCounter = 1000000,
-	maxReceipts = 32,
-})
-local first = assert(achievements.record(achievements.empty(), "copper_ore", 3, "event-1"))
-local replay = assert(achievements.record(first.record, "copper_ore", 3, "event-1"))
-local second = assert(achievements.record(replay.record, "copper_ore", 2, "event-2"))
-local view = achievements.project(second.record)
-```
-
-Run the [achievements specification](../src/core/progression/achievements.verify.luau) with:
-
-```sh
-lute run tools/gate.luau --file src/core/progression/achievements.verify.luau
-```
-
-It exercises the threshold boundary, multiple criteria, prerequisites and cascades, catalog order, replayed
-receipts, the receipt window, saturation, absolute stats, every refusal, ignored keys, the projection and
-hidden masking, stored-data admission, invalid configuration and purity.
 
 ## quest
 
@@ -3734,8 +3367,6 @@ the configured account aggregate (`identity.account.create(policy, extension)`),
 store kernel (`identity.character-lease-store.create`) and the lease duration. The family is generic over the
 account extension and your profile shape, and its `binding(...)` supplies the `character` and `fence` ports that
 [character admission](#roblox-character-admission) consumes, so the runtime admits your profiles unchanged.
-When [profile store](#roblox-profile-store) saves the same key, give `binding(...)` the store's `layout`.
-Admission then reads and creates the profile in the shape the store saves.
 
 [roblox-character-profile-admission.luau](../examples/snippets/roblox-character-profile-admission.luau) begins with its requires:
 
@@ -3765,12 +3396,7 @@ assert(binding.release(101, "character.a", "session.1", "acquire.1", assert(admi
 ### State shape
 
 The family keeps no state. Each admission reads the account (or uses one the caller already holds), the character
-lease record under `leaseKey(characterId)` and the profile record under `profiles.key(characterId)`.
-With a `layout`, the binding opens and writes that record through the profile layout, and your hooks receive
-only the layout's `data`.
-Without a `layout`, the record is the bare profile, as before.
-A binding without a `layout` refuses a stored envelope with `layout_required` instead of reading it as profile data.
-An admitted
+lease record under `leaseKey(characterId)` and the profile record under `profiles.key(characterId)`. An admitted
 outcome carries the profile, the exact lease `{ characterId, sessionId, acquisitionId, revision }` and the frozen
 context `{ userId, characterId, key, sessionId, acquisitionId, leaseRevision }` that profile sessions bind.
 
@@ -3791,40 +3417,17 @@ still belong to this seed). Profile ports supply `key`, `context` (accept or ref
   lease is held every refusal releases it exactly once and reports `releaseReason = "release_failed"` when that
   release is not confirmed: `context_invalid`, `clock_invalid`, `profile_read_failed`, `profile_invalid`,
   `profile_mismatch`, `profile_projection_failed`, `profile_create_failed` and `profile_collision`. Only
-  `not_found` seeds a profile; any other read refusal never becomes a create.
-  A profile port may answer a layout refusal: `record_foreign`, `record_invalid`, `envelope_unsupported`,
-  `layout_failed`, `layout_invalid` or `layout_required`.
-  Admission then refuses with that same reason instead of `profile_read_failed`, `profile_create_failed` or
-  `profile_collision`, and releases the lease once. A create that answers
+  `not_found` seeds a profile; any other read refusal never becomes a create. A create that answers
   `already_exists` rereads the winner and admits it.
-- `binding({ loadAccount, store, layout?, leaseKey, profiles, liveHolder, clock })` runs the admitter over one
-  atomic store (`kernel.store` port).
-  It returns `admit`, `release`, `fence` (consume a departure fence once through the lease store's `arrive`) and
-  `lease` (`acquire`, `renew`, `release`). A lapsed lease is kept while `liveHolder(profile,
+- `binding({ loadAccount, store, leaseKey, profiles, liveHolder, clock })` runs the admitter over one atomic store
+  (`kernel.store` port) and returns `admit`, `release`, `fence` (consume a departure fence once through the lease
+  store's `arrive`) and `lease` (`acquire`, `renew`, `release`). A lapsed lease is kept while `liveHolder(profile,
   now)` names its holder's session as still live (or throws), and taken over once it does not. The holder's profile is read
   before the atomic lease update, never inside it. A create writes only into an empty key and answers
   `already_exists` when a concurrent writer won.
-- `layout` is optional. It is the profile layout (`core.persistence.profile_layout`) that
-  [profile store](#roblox-profile-store) saves through; pass both the same layout.
-  Without it the binding reads and creates the bare profile.
-  It then takes a stored value whose `kind` is `play.profile` for an envelope it cannot open.
-  Admission refuses `layout_required`, the value is never overwritten, and it keeps a lapsed lease.
-  With it, a read opens the stored value and hands `normalize` and `liveHolder` only its `data`.
-  A stored value the layout cannot open refuses admission with the layout's reason: `record_foreign`,
-  `envelope_unsupported`, `layout_failed` or `record_invalid`.
-  That value is never treated as absent and never overwritten.
-  A custom layout's own refusal text reads as `record_invalid`.
-  A create seals the new profile with a free lock and `revision = 1`, and writes nothing when sealing fails;
-  admission then refuses `layout_invalid` or `layout_failed`.
-  A lapsed lease is also kept while the stored `lock` names a session and its `lockExpiry` is later than `now`,
-  whichever session holds that lock.
-  A stored value the layout cannot open keeps a lapsed lease too.
-  The lock expiry is compared with the binding's `clock`, so give the binding and the profile store the same
-  clock. It must be [shared time](#shared-time) in whole seconds.
-  Admission never imports an older shape; a layout whose `read` also opens that shape admits it unchanged.
 - `carrier(account, profile)` derives `{ userId, characterId }` from a settled account and a frozen stored profile
   that matches exactly one seed, refusing `account_invalid`, `account_unsettled`, `profile_invalid` or
-  `selection_invalid`. With a `layout`, pass the admitted profile, not the stored value.
+  `selection_invalid`.
 
 Keep store names, key scoping, profile schemas, migrations and content catalogs in the game.
 
@@ -3832,13 +3435,7 @@ Keep store names, key scoping, profile schemas, migrations and content catalogs 
 
 ```sh
 lute run tools/gate.luau --file src/roblox/character-profile-admission.verify.luau
-lute run tools/gate.luau --file src/roblox/profile-store-admission.verify.luau
 ```
-
-The [cross fixture](../src/roblox/profile-store-admission.verify.luau) runs one character through the profile
-store, the store binding and the lobby assembly over one key.
-It does so in the default envelope and in a flat layout, in both orders.
-It also carries a bare profile forward through a layout that reads both shapes.
 
 The [executable fixture](../src/roblox/character-profile-admission.verify.luau) commits characters through the
 neutral [account fixture](../tools/fixtures/character-accounts.luau), whose profile ports describe a small
@@ -4047,8 +3644,7 @@ Bind the persistence half of a [roster lobby](#roblox-roster-lobby) in one call.
 [roblox/roster-lobby-assembly](../src/roblox/roster-lobby-assembly.luau) and call `assemble(config)` with your account
 repository, one atomic store for lease records, tombstones and profiles, the character lease store and record
 kernels, your profile admission, creation and deletion factories, and the roster kernel.
-When [profile store](#roblox-profile-store) saves the profiles, also pass the store's `layout`. It returns the lobby's
-`accounts` and `admission` ports, the creation `submit`, and the deletion `recent`, `delete` and `restore`
+It returns the lobby's `accounts` and `admission` ports, the creation `submit`, and the deletion `recent`, `delete` and `restore`
 operations, so your game writes only its wire format, catalogs, destinations, channels and telemetry. The assembly
 is generic over the account extension, the creation selection and your profile shape.
 
@@ -4082,8 +3678,7 @@ assert(admitted.ok and assert(admitted.lease).acquisitionId == "acquire-1")
 
 The assembly keeps no state of its own. Character leases live under `keys.lease(characterId)` and the tombstone
 ledger under `keys.tombstone(userId)` in `store`; profiles are read and created through `records` (default
-`store`) under `profiles.key(characterId)`, in the shape of `layout` when one is configured and as the bare
-profile otherwise. Identities it mints are `character:<guid>` with operation
+`store`) under `profiles.key(characterId)`. Identities it mints are `character:<guid>` with operation
 `create:<guid>` for creation, `delete:<guid>` for a player's deletion and `<retirement.prefix><guid>` for a
 catalog retirement.
 
@@ -4099,22 +3694,6 @@ catalog retirement.
   answers the time left on a held lease for the client's retry hint.
 - A profile read failure answers `store_failure`, never `not_found`, so admission never seeds over an
   unreadable profile. A create writes only into an empty key.
-- `layout` is optional. It is the profile layout (`core.persistence.profile_layout`) that
-  [profile store](#roblox-profile-store) saves through; pass both the same layout.
-  With it, `readProfile` opens the stored value and answers only its `data`, and `profiles.live` and
-  `profiles.arrived` receive only that `data`.
-  A stored value the layout cannot open answers the layout's reason from `readProfile`: `record_foreign`,
-  `envelope_unsupported`, `layout_failed` or `record_invalid`.
-  The [profile admission](#roblox-character-profile-admission) admitter refuses admission with that reason.
-  That value is never seeded over, counts as a live session and never counts as an arrival.
-  Without a `layout`, the assembly reads and creates the bare profile.
-  It then answers `layout_required` from `readProfile` for a stored value whose `kind` is `play.profile`.
-  That envelope is treated like any value a layout cannot open: never seeded over, live, and never an arrival.
-  `createProfile` seals the new profile with a free lock and `revision = 1` and writes nothing when sealing
-  fails, answering `layout_invalid` or `layout_failed`.
-  A stored `lock` that names a session and whose `lockExpiry` is later than `clock()` is a live profile session.
-  A lapsed lease is then kept and an arrival is not settled, whatever `profiles.live` and `profiles.arrived`
-  answer. Give the assembly and the profile store the same clock; it must be [shared time](#shared-time).
 - `accounts.load` runs the retirement loader when `retirement` is configured. `accounts.acknowledgeRetirement`
   clears the account's `retirementNotice` with one revision-checked compare and swap.
 - `retiring(deps)` is the retirement loader on its own: before the roster is read it retires every character
@@ -6037,13 +5616,39 @@ A `gather` or `skin` request for a row whose profession is not in the catalogue 
 ## roblox-persistence-store
 
 Turn a data store backend into the kernel store port that the persistence family writes through.
-Import [roblox/persistence/store](../src/roblox/persistence/store.luau), as the bootstrap in [server.luau](../examples/datastore-bootstrap/server.luau) does:
+
+[roblox-persistence-store.luau](../examples/snippets/roblox-persistence-store.luau) begins with its require:
 
 ```luau
-local Codec = require("../../src/kernel/codec")
-local Engine = require("./engine")
-local PersistenceStore = require("../../src/roblox/persistence/store")
-local ProfileStore = require("../../src/roblox/profile-store")
+local PersistenceStore = require("@play/src/roblox/persistence/store")
+```
+
+Bind a backend, write through it, cancel a write and read the value back, as in [roblox-persistence-store.luau](../examples/snippets/roblox-persistence-store.luau):
+
+```luau
+local store = PersistenceStore.new({
+	getUncachedOutcome = function(key)
+		return { ok = true, value = values[key] }
+	end,
+	updateOutcome = function(key, transform)
+		local nextValue = transform(values[key])
+		if nextValue == nil then
+			return { ok = false, value = nil, reason = "callback_cancelled" }
+		end
+		values[key] = nextValue
+		return { ok = true, value = nextValue }
+	end,
+})
+local written = store.update("profile:1", function(_current)
+	return 5
+end)
+assert(written.ok and written.value == 5)
+local cancelled = store.update("profile:1", function(_current)
+	return nil
+end)
+assert(not cancelled.ok and cancelled.reason == "callback_cancelled")
+local read = store.read("profile:1")
+assert(read.ok and read.value == 5)
 ```
 
 ### State shape
@@ -6070,147 +5675,6 @@ A store from [`store_host`](#persistence) `real` or `memory` already is one, and
 The backend must return what the store committed, and must return a key's UserIds and metadata from its update callback, or the engine clears them.
 The update callback must not yield, and the engine may run it more than once.
 
-This server bootstrap binds a real data store, the port and a [profile store](#roblox-profile-store).
-The [data store bootstrap example](examples/datastore-bootstrap.md) runs these lines for two servers over fake engine services.
-In a server script, `DataStoreService`, `HttpService` and `Players` come from `game:GetService`. `game`, `Instance` and `task` are the engine's globals.
-`Codec`, `PersistenceStore` and `ProfileStore` are `kernel/codec`, `roblox/persistence/store` and `roblox/profile-store`, required in the [Roblox form](adoption.md#distribute-to-roblox).
-`DataStoreKeyInfo` and `Player` are the engine's types.
-The lines are the body of `start` in [server.luau](../examples/datastore-bootstrap/server.luau):
-
-```luau
-	local raw = DataStoreService:GetDataStore("Profiles")
-	local uncached = Instance.new("DataStoreGetOptions")
-	uncached.UseCache = false
-
-	local store = PersistenceStore.new({
-		getUncachedOutcome = function(key)
-			local ok, value = pcall(raw.GetAsync, raw, key, uncached)
-			if not ok then
-				return { ok = false, value = nil, reason = "read_failed" }
-			end
-			return { ok = true, value = value }
-		end,
-		updateOutcome = function(key, transform)
-			local cancelled = false
-			local ok, value = pcall(
-				raw.UpdateAsync,
-				raw,
-				key,
-				function(current: unknown, keyInfo: DataStoreKeyInfo?): ...unknown
-					local nextValue = transform(current)
-					cancelled = nextValue == nil
-					if nextValue == nil then
-						return nil
-					end
-					if keyInfo == nil then
-						return nextValue
-					end
-					return nextValue, keyInfo:GetUserIds(), keyInfo:GetMetadata()
-				end
-			)
-			if not ok then
-				return { ok = false, value = nil, reason = "store_failure" }
-			end
-			if cancelled or value == nil then
-				return { ok = false, value = nil, reason = "callback_cancelled" }
-			end
-			return { ok = true, value = value }
-		end,
-	})
-
-	type Profile = { coins: number }
-	local profiles = ProfileStore.create({
-		store = store,
-		sessionId = if game.JobId ~= "" then game.JobId else HttpService:GenerateGUID(false),
-		keyFor = function(subjectId)
-			return "profile:" .. subjectId
-		end,
-		schedule = function(seconds, run)
-			local cancelled = false
-			task.delay(seconds, function()
-				if not cancelled then
-					run()
-				end
-			end)
-			return function()
-				cancelled = true
-			end
-		end,
-		spawn = function(run)
-			task.spawn(run)
-			return function() end
-		end,
-		wait = function()
-			task.wait(0.1)
-		end,
-		leaseSeconds = 120,
-		renewalSeconds = 40,
-		retrySeconds = 5,
-		drainSeconds = 20,
-		onLost = function(subjectId)
-			local userId = tonumber(subjectId)
-			local player = if userId ~= nil then Players:GetPlayerByUserId(userId) else nil
-			if player ~= nil then
-				player:Kick("Your saved data is in use on another server. Rejoin in a moment.")
-			end
-		end,
-		schema = {
-			version = 1,
-			migrate = Codec.migrations({ version = 1, steps = {} }),
-			decode = function(row): (Profile?, string?)
-				local coins = row.coins
-				if type(coins) ~= "number" then
-					return nil, "profile_invalid"
-				end
-				return { coins = coins }, nil
-			end,
-			encode = function(profile: Profile)
-				return { schemaVersion = 1, coins = profile.coins }
-			end,
-			create = function(): Profile
-				return { coins = 0 }
-			end,
-		},
-	})
-
-	local function arrive(player: Player)
-		local subjectId = tostring(player.UserId)
-		local loaded = profiles.load(subjectId)
-		if not loaded.ok then
-			player:Kick("Your saved data could not be loaded. Rejoin in a moment.")
-		elseif player.Parent == nil then
-			profiles.release(subjectId)
-		end
-	end
-
-	local function addCoins(player: Player, amount: number): boolean
-		local result = profiles.commit(tostring(player.UserId), function(profile)
-			profile.coins += amount
-			return profile, nil
-		end)
-		return result.ok
-	end
-
-	Players.PlayerAdded:Connect(arrive)
-	for _, player in Players:GetPlayers() do
-		task.spawn(arrive, player)
-	end
-	Players.PlayerRemoving:Connect(function(player)
-		profiles.release(tostring(player.UserId))
-	end)
-	game:BindToClose(function()
-		profiles.drain()
-	end)
-```
-
-The profile store omits `clock`, so it uses `os.time()`, which is [shared time](#shared-time).
-`drainSeconds` stays below the engine's shutdown window of about 30 seconds, so the drain returns before the server is stopped.
-The bootstrap passes no `owner`. The profile store then keeps its own, which cancels a subject's scheduled renewal when that subject is released or lost.
-`schedule` cancels by a flag, so a timer that has already started is never stopped half way through a save.
-This backend has no retry and no request budget. Build it over `store_host.real` to add them.
-After a crash the lock lasts until `leaseSeconds` pass. A player who rejoins sooner gets `session_held`.
-`addCoins` shows a change. Treat it as saved only when `commit` answers `ok = true`.
-
 ### Runnable example
 
 ```sh
@@ -6218,191 +5682,10 @@ lute run tools/gate.luau --file src/roblox/persistence/store.verify.luau
 ```
 
 The [executable specification](../src/roblox/persistence/store.verify.luau) covers both operations, each fallback reason and the reason bound.
-The [persistence example](examples/persistence.md) runs the port and two profile stores over one memory store.
 
 ### Invariants
 
 The port never retries and never reports a write that the backend did not confirm. A cancelled transform is a refusal, not a failure. The port adds nothing to stored values.
-
-## roblox-profile-store
-
-Load, migrate, lock, commit, renew and drain player profiles through one assembly.
-Import [roblox/profile-store](../src/roblox/profile-store.luau). It wires the session lock, [profile sessions](#roblox-profile-sessions), [profile transactions](#roblox-profile-transaction), [codec migrations](#kernel-codec) and a [profile layout](#stored-formats-and-rolling-releases) over one kernel store port.
-The [server bootstrap](#roblox-persistence-store) binds it to a real data store.
-
-[roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau) begins with its requires:
-
-```luau
-local Codec = require("@play/src/kernel/codec")
-local ProfileStore = require("@play/src/roblox/profile-store")
-local Result = require("@play/src/kernel/result")
-local Store = require("@play/src/kernel/store")
-local Value = require("@play/src/kernel/value")
-```
-
-The game writes the decoder and the `schema`, and the other fields bind the host, as in [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau):
-
-```luau
-local function decode(row: Value.Raw): (Profile?, string?)
-	local coins = Value.whole(row.coins, 0, 1000000)
-	return if coins ~= nil then { coins = coins } else nil, "profile_invalid"
-end
-
-local profiles = ProfileStore.create({
-	store = store,
-	sessionId = "server-a",
-	keyFor = function(subjectId: string): string
-		return "profile:" .. subjectId
-	end,
-	schedule = schedule,
-	spawn = spawn,
-	wait = wait,
-	leaseSeconds = 120,
-	renewalSeconds = 40,
-	retrySeconds = 5,
-	drainSeconds = 20,
-	onLost = function(subjectId: string, reason: string, _profile: Profile)
-		table.insert(lost, subjectId .. ":" .. reason)
-	end,
-	schema = {
-		version = 2,
-		migrate = Codec.migrations({
-			version = 2,
-			steps = {
-				[1] = function(row: Value.Raw): (unknown, string?)
-					row.coins, row.gold = row.gold, nil
-					return row, nil
-				end,
-			},
-		}),
-		decode = decode,
-		encode = function(profile: Profile): unknown
-			return { schemaVersion = 2, coins = profile.coins }
-		end,
-		create = function(_subjectId: string): Profile
-			return { coins = 0 }
-		end,
-	},
-})
-```
-
-The same [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau) loads, commits and drains:
-
-```luau
-local loaded = Result.unwrap(profiles.load("player-1"))
-local paid = profiles.commit("player-1", function(profile: Profile): (Profile?, string?)
-	profile.coins += 25
-	return profile, nil
-end)
-assert(loaded.created and paid.ok and paid.outcome == "committed")
-assert(profiles.drain()["player-1"].ok)
-```
-
-### State shape
-
-The default layout stores `{ kind = "play.profile", version = 1, lock, revision, data, ext }` at each key.
-`lock` is the session lock, `revision` rises by one on every write, `data` is the game's record with its version field, and `ext` is an optional table kept unchanged.
-The adapter keeps one live profile per loaded subject. `Loaded<P>` carries a detached `profile`, `created`, `imported`, `migratedFrom` and `revision`.
-
-### Operations
-
-| Component | Operations | Exported types |
-| --- | --- | --- |
-| [profile-store](../src/roblox/profile-store.luau) | `create` | `Imported`, `Schema<P>`, `Config<P>`, `Loaded<P>`, `Outcome`, `Commit`, `API` |
-
-`create(config)` returns these operations:
-
-| Operation | Result |
-| --- | --- |
-| `load(subjectId)` | A kernel result with `Loaded<P>`. One atomic write takes the lock, migrates the stored record and saves it; the profile comes from the committed readback. |
-| `read(subjectId)` | A detached copy of the live profile, or nil. |
-| `commit(subjectId, change)` | A frozen `{ ok, outcome, restoration, reason, saveReason }`. `ok` is true only when `outcome` is `committed`; branch on it. The other fields are the [profile transaction](#roblox-profile-transaction) result: `committed` after the save and a matching readback, `rejected` when `change` refuses or the subject is not loaded, otherwise `rolled_back` or `ambiguous`. |
-| `save(subjectId)` | Writes the live profile and renews the lock now. |
-| `release(subjectId)` | Writes the live profile, frees the lock and forgets the subject. A release that fails keeps the subject loaded and is tried again every `retrySeconds`. |
-| `drain()` | Refuses later loads, releases every loaded subject within `drainSeconds` and returns an outcome per subject. A release still unanswered at the deadline reports `drain_held`. It then waits, until the same deadline, for each load in flight to finish, including the write that frees its lock. It also frees each lock that a failed load could not free, and tries again every `retrySeconds`. When the store never answers before the deadline, such a lock lasts until its lease ends. |
-| `isLoaded(subjectId)`, `revision(subjectId)` | Whether the subject is loaded, and its last committed revision. |
-| `dispose()` | Cancels renewals and forgets every subject without writing. Locks then last until they expire. |
-
-`save` and `release` answer `{ ok, reason, lost }`, and `not_admitted` for a subject that is not loaded.
-
-`load` refuses with these reasons. A refusal leaves the stored value as it was, unless its row says otherwise:
-
-| Reason | Meaning |
-| --- | --- |
-| `session_held` | Another session holds a live lock. `detail` is its session id. |
-| `already_loaded`, `subject_invalid`, `draining`, `disposed` | The call was not admitted. A load that was already writing when `drain` began writes its lock free again and answers `draining`. `drain` waits for both writes, until its deadline. |
-| `record_invalid`, `envelope_unsupported`, `layout_failed`, `layout_invalid` | The stored value is not this layout, is a newer envelope, or the layout does not round trip. |
-| `import_refused`, `import_failed` | `schema.import` declined or threw; `detail` carries its reason. |
-| `schema_unsupported`, `migration_refused`, `normalize_refused`, `migration_failed`, `normalize_failed`, `decode_failed`, the decoder's own reason | The record could not be brought to the current schema; `detail` carries the cause. |
-| `encode_invalid`, `encode_failed`, `create_failed` | The schema's own output is not storable, has the wrong version or threw. |
-| `revision_max`, `clock_invalid` | The stored revision is at its ceiling, or the clock stepped back further than `clockTolerance`. |
-| `readback_mismatch` | The store did not return the value that was written, or that value does not decode. The lock is freed again when it was taken. |
-| a store reason, `store_failed` or `load_failed` | The store failed. If the lock write landed and its reply was lost, `load` recognises its own lock by a read and succeeds. If that read fails too, `load` writes the lock free before it answers. |
-| `load_failed` with a `detail` | Admitting the loaded profile raised, for example in a supplied `owner` or in `schedule`. `load` writes the lock free again, and `detail` carries the error. |
-
-Lock loss. A write that finds another session's lock reports `lock_lost` with `lost = true`.
-A stored value that has become unreadable reports `record_invalid` or `envelope_unsupported` with `lost = true` in the same way.
-The subject is dropped at once, `onLost(subjectId, reason, profile)` runs with the live in-memory profile, and `load` can be called again.
-After a store outage longer than the lease, a write takes the lock back when the stored lock is still this session's.
-A save or release whose reply was lost is confirmed by one read; a save that the record proves is `committed`, and the old value is not restored.
-A commit whose save failed answers `ambiguous`, not `rolled_back`, when another write of the session started before the commit ended, because that write may carry the change.
-A release that landed without its reply ends the session with `ok = true`, without `onLost`, when it is tried again. This holds after another session has loaded the profile, as long as the record still holds the released data or the old lease has not yet lapsed.
-A store may run a transform again after its own write has landed, as a store host does when it retries.
-The second run finds the value the first run wrote and keeps it.
-`load` then answers the `created`, `imported`, `migratedFrom` and `revision` of the first run, and a save, `release` or `drain` reports no `lock_lost` for it.
-
-Renewal. The lock is renewed every `renewalSeconds`. A renewal that comes due while a save is in flight waits for it, for at most `retrySeconds`; then it runs and the slower save reports `operation_cancelled`.
-So a renewal starts no later than `renewalSeconds + retrySeconds` after the last successful write, and configuration requires that sum to be below `leaseSeconds`.
-A renewal that fails is tried again every `retrySeconds`.
-Lock expiries are whole seconds: the expiry is rounded up.
-
-Layouts and imports.
-`layout` is a [profile layout](../src/core/persistence/profile-layout.luau): `read(raw)` returns `{ lock, revision, data, ext }` or `nil, reason`, and `write(stored)` returns the value to store.
-A custom layout keeps an existing stored shape: it may add no top-level field, store no revision and write no lock field after release. Old and new servers can then share a record through a rolling release.
-Every write checks that `read(write(stored))` returns the same lock, data and extension, and refuses `layout_invalid` otherwise.
-`schema.import(subjectId, stored)` runs when the layout answers `record_foreign`, that is, for a value saved without the layout.
-It returns `{ data, lock }` or `nil, reason`. A live `lock` from the old format refuses `session_held`, exactly as a lock in the layout does.
-Without `schema.import` such a value refuses `record_invalid` and is left as it is.
-Give [character profile admission](#roblox-character-profile-admission) and the [lobby assembly](#roblox-roster-lobby-assembly) the same `layout`, so a profile saved here loads there.
-When this store uses the default, pass them `profile_layout.envelope`.
-Built without a layout, they refuse a stored envelope with `layout_required` instead of reading it as profile data.
-
-### Required host operations
-
-Supply `store`, a kernel store port from [`persistence/store.new`](#roblox-persistence-store).
-Supply `schedule`, `spawn` and `wait`; all three are required. `spawn` and `wait` let `drain` keep to `drainSeconds`.
-`schedule(seconds, run)` and `spawn(run)` each return a cancel function. `wait()` yields for a short time.
-`owner` is optional. It holds the cancel function of each scheduled renewal, under the [`Owner` contract](#roblox-profile-sessions).
-Without one, the store builds its own with `Sessions.scope()` and disposes it in `dispose()`.
-A supplied owner is checked at `create`: a value without the four functions raises `invalid owner`. `dispose()` leaves a supplied owner to the game.
-Supply a `sessionId` unique to this server process, `keyFor`, `leaseSeconds`, `renewalSeconds`, `retrySeconds` and `drainSeconds`.
-`clock` is optional and defaults to `os.time()`. A supplied clock must be [shared time](#shared-time); `clockTolerance` (default 5 seconds) is how far it may step back before writes refuse `clock_invalid`.
-`schema.version` is the current version, `schema.versionField` names the field that holds it (default `schemaVersion`), `schema.migrate` is a `Codec.migrations` function, `schema.decode` admits the current record, `schema.encode` writes it and `schema.create` builds a new profile.
-Give `Codec.migrations` the same `versionField`. Its `normalize` hook runs on load only and must be idempotent.
-The layout runs inside the store's update callback on every write, and on `load` the schema functions do too. They must not yield and may run more than once.
-`limits` bounds the encoded record; the default bounds total bytes and does not limit nested key length.
-`report(kind, subjectId, reason)` is optional and hears of a failed `write`, a failed `drain` release and a release `held` past the deadline.
-`jitter` and `jitterFraction` are optional. `jitter()` returns a number from 0 up to 1, and `jitterFraction` is the largest share it takes off a renewal or retry delay.
-The game owns the profile shape, the migration steps, key names and when to load, release and drain.
-Set `drainSeconds` below the engine's shutdown window, and call `drain` from the shutdown hook.
-
-### Runnable example
-
-```sh
-lute run tools/gate.luau --file src/roblox/profile-store.verify.luau --name "keeps an existing flat record readable by older servers through a custom layout"
-```
-
-The [cross specification](../src/roblox/profile-store-admission.verify.luau) runs one character through the profile store and through admission.
-The [persistence example](examples/persistence.md) runs two servers over one store.
-
-### Invariants
-
-A profile is live on one session at a time: a second session gets `session_held` until release or lease expiry.
-Every write checks the lock inside the atomic callback.
-A profile that cannot be read, migrated or decoded is never overwritten.
-A commit answers `ok = true` only after the stored record matches the change.
-A subject whose lock is lost is dropped and reported once; it is never retried forever.
-A drain returns within `drainSeconds`. A load that was in flight when it began does not stay loaded: it writes its lock free and answers `draining`.
 
 ## roblox-profile-sessions
 
@@ -6442,7 +5725,7 @@ assert(closed.ok and host.released and not sessions.isAdmitted("profile-1"))
 | [profile-sessions](../src/roblox/profile-sessions.luau) | `admit`, `dispose`, `drain`, `isAdmitted`, `new`, `ownedTaskCount`, `requestSave`, `save`, `scope`, `unload` | `Owner`, `Outcome`, `Dependencies` |
 
 `Sessions.new(owner, dependencies)` returns a frozen table of the other operations.
-`Sessions.scope()` returns a frozen `Owner` for a caller that has none of its own. [Profile store](#roblox-profile-store) builds one when its `owner` is unset.
+`Sessions.scope()` returns a frozen `Owner` for a caller that has none of its own.
 
 `Owner` is the port that holds the cancel functions of scheduled work. Its fields are read-only. A supplied owner keeps the contract of `scope()`:
 
@@ -6463,8 +5746,6 @@ Inject a clock, a scheduler, the lease-guarded `write`, `keyFor` and `same`, `re
 The host passes the lease expiry to `admit` and calls `requestSave` itself; `write` is the only persistence port.
 `clock` must be [shared time](#shared-time), because lease expiries are compared across servers.
 
-`write` may return `lost = true` with its refusal. The entry is then dropped without further retries, and the optional `lost(context, reason)` dependency is called once.
-With `writeAfterExpiry = true` the adapter calls `write` even after the local lease expiry and lets the store decide; without it a lapsed lease answers `lock_lost` locally.
 A scheduled write that comes due while another write is in flight waits for it, for at most `retryDelay`; then it runs and the slower write reports `operation_cancelled`.
 A `requestSave` made during a write runs as soon as that write ends.
 `drain` keeps to `drainBudget` only when `spawn` and `wait` are supplied; without them it releases one entry after another with no bound.
@@ -6514,7 +5795,7 @@ readback. This coordinator adds no store. Supply owned `copy`, complete-profile 
 for the action's exact expected fields, including revision and receipts where used.
 
 `SessionPort<C>` has two read-only fields, `isAdmitted` and `save`. The frozen table that `Sessions.new` returns can be passed as `sessions`.
-`Result` is `{ outcome, restoration, reason, saveReason }` and has no `ok` field. The [profile store](#roblox-profile-store) adds `ok` to the result of its own `commit`.
+`Result` is `{ outcome, restoration, reason, saveReason }` and has no `ok` field.
 
 `replace(context, expected, candidate)` must atomically compare the complete live state by value
 against `expected`, check the current session, and install `candidate` only on equality. It must not
@@ -6584,7 +5865,6 @@ Read and settle profiles under exact session identity and per-key exclusion.
 Read the profile for the caller's current session and exclude concurrent work on its key.
 Inside the strict settlement, check the funds, save the candidate durably, and only then install it and answer `committed`.
 `save` stands for the game's durable write, one that answers true only after a committed readback.
-With a [profile store](#roblox-profile-store), `commit` does the check, the save and the readback in one call.
 
 [roblox-profile-transfer.luau](../examples/snippets/roblox-profile-transfer.luau) begins with its require:
 
@@ -6840,7 +6120,7 @@ Limits refuse excess senders until the host forgets departed keys.
 
 `Options.cost` sets how many lane tokens one request spends. Without it a request spends 1.
 It needs `Options.lane`; a cost without a lane raises `cost_invalid` at registration.
-A cost is a finite number from 1 to the lane's capacity, the same minimum as a [message registry](#message-registry) cost.
+A cost is a finite number from 1 to the lane's capacity.
 A number is a fixed cost, and one outside that range raises `cost_invalid` at registration.
 A function `cost(player, ...)` is called for each request with the player and the decoded arguments, and returns that request's cost.
 A standalone lane passes it the arguments given to `admit`.
