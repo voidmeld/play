@@ -19,6 +19,7 @@ local function create(policy: Policy.Policy)
 	Record.MAX_CHARACTER_ID_BYTES = 64
 
 	local FIELDS: { [string]: boolean } = { schemaVersion = true, revision = true, registryKey = true, claim = true }
+	local issued: { [unknown]: NameRecord } = setmetatable({}, { __mode = "kv" })
 
 	local function whole(value: unknown, minimum: number, maximum: number): boolean
 		return Value.whole(value, minimum, maximum) ~= nil
@@ -70,7 +71,12 @@ local function create(policy: Policy.Policy)
 		end
 		local value: NameRecord =
 			{ schemaVersion = Record.SCHEMA_VERSION, revision = revision, registryKey = key, claim = claim }
+		issued[value] = value
 		return Value.freezeDeep(value)
+	end
+
+	local function standing(raw: unknown): NameRecord?
+		return issued[raw] or Record.validate(raw)
 	end
 
 	function Record.copy(raw: unknown): NameRecord?
@@ -129,7 +135,7 @@ local function create(policy: Policy.Policy)
 			return nil, "invalid"
 		end
 		local key = (policy.registryKey(requested.displayName))
-		local current = if currentRaw == nil then nil else Record.validate(currentRaw)
+		local current = standing(currentRaw)
 		if currentRaw ~= nil and (current == nil or current.registryKey ~= key) then
 			return nil, "invalid"
 		end
@@ -172,7 +178,7 @@ local function create(policy: Policy.Policy)
 		then
 			return nil, "invalid"
 		end
-		local current = if currentRaw == nil then nil else Record.validate(currentRaw)
+		local current = standing(currentRaw)
 		if currentRaw ~= nil and (current == nil or current.registryKey ~= key) then
 			return nil, "invalid"
 		end

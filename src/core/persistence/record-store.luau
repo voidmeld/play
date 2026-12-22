@@ -34,7 +34,7 @@ local function configure<R>(config: Config<R>): API<R>
 	): Outcome<R>
 		local got = store.read(keyFor(partitionId, subjectId))
 		if not got.ok then
-			return { ok = false, value = nil, reason = got.reason or "read_failed" }
+			return { ok = false, value = nil, reason = got.reason }
 		end
 		local found = got.value ~= nil
 		local value: R?
@@ -94,9 +94,7 @@ local function configure<R>(config: Config<R>): API<R>
 			return {
 				ok = false,
 				value = nil,
-				reason = if result.reason == nil or result.reason == "callback_cancelled"
-					then "readback_conflict"
-					else result.reason,
+				reason = if result.reason == "callback_cancelled" then "readback_conflict" else result.reason,
 			}
 		end
 		local committed = Atomic.committed(result.value, nextValue, codec)

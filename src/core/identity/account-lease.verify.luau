@@ -89,6 +89,52 @@ return function(suite: Verify.Harness)
 			end
 		)
 
+		it(
+			"answers record_invalid for a stored value that fails validation and absent only when nothing is stored",
+			function()
+				local broken = assert(Value.raw((Lease.acquire(nil, 101, "session", "acquisition", 100, 180))))
+				broken.extra = true
+				local invalid: { unknown } = { broken, false, 0, "lease", {} }
+				for _, stored in invalid do
+					local acquired, acquireStatus = Lease.acquire(stored, 101, "session", "acquisition", 100, 180)
+					expect(acquired):toBeNil()
+					expect(acquireStatus):toBe("record_invalid")
+					local renewed, renewStatus = Lease.renew(stored, 101, "session", "acquisition", 1, 1, 120, 180)
+					expect(renewed):toBeNil()
+					expect(renewStatus):toBe("record_invalid")
+					local released, releaseStatus = Lease.release(stored, 101, "session", "acquisition", 1, 1)
+					expect(released):toBeNil()
+					expect(releaseStatus):toBe("record_invalid")
+				end
+				local renewed, renewStatus = Lease.renew(nil, 101, "session", "acquisition", 1, 1, 120, 180)
+				expect(renewed):toBeNil()
+				expect(renewStatus):toBe("absent")
+				local released, releaseStatus = Lease.release(nil, 101, "session", "acquisition", 1, 1)
+				expect(released):toBeNil()
+				expect(releaseStatus):toBe("absent")
+			end
+		)
+
+		it("checks the fence and revision of a release against a free lease before answering absent", function()
+			local acquired = (Lease.acquire(nil, 101, "session", "acquisition", 100, 180))
+			local free = assert((Lease.release(acquired, 101, "session", "acquisition", 1, 1)))
+			expect(free.revision):toBe(2)
+			expect(free.fence):toBe(1)
+			local function released(userId: number, revision: number, fence: number): string
+				local current, status = Lease.release(free, userId, "session", "acquisition", revision, fence)
+				expect(current):toEqual(free)
+				return status
+			end
+			expect(released(101, 1, 1)):toBe("absent")
+			expect(released(101, 1, 2)):toBe("not_owned")
+			expect(released(101, 0, 2)):toBe("not_owned")
+			expect(released(101, 0, 1)):toBe("stale")
+			expect(released(101, 2, 1)):toBe("stale")
+			expect(released(202, 1, 1)):toBe("identity_mismatch")
+			expect(select(2, Lease.release(Lease.empty(101), 101, "session", "acquisition", 0, 1))):toBe("not_owned")
+			expect(select(2, Lease.renew(free, 101, "session", "acquisition", 1, 1, 120, 180))):toBe("not_owned")
+		end)
+
 		it("exhausts an acquisition on a spent fence and on a spent revision independently", function()
 			local active = (Lease.acquire(nil, 101, "session", "acquisition", 100, 20))
 			local spentFence = assert(Value.raw(active))

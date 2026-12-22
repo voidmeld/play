@@ -87,4 +87,8 @@ return function(suite: Verify.Harness)
 			end):toThrowMatching("different registry keys")
 		end)
 	end)
+
+	it("returns a frozen name claim rule set", function()
+		expect(table.isfrozen(registry)):toBe(true)
+	end)
 end

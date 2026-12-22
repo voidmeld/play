@@ -167,6 +167,42 @@ return function(suite: Verify.Harness)
 			expect(refusal.reason):toBe("intent_malformed")
 			expect(api.decide(policy, setmetatable(request(resolution()), {})).outcome):toBe("refused")
 		end)
+		it("refuses a hand-built policy that lacks a reason row or files a row under another reason", function()
+			local policy = assert(api.projectPolicy(source()))
+			local function handBuilt(refusals: { [string]: Routing.RefusalRow }): unknown
+				return {
+					binding = policy.binding,
+					budget = policy.budget,
+					handoff = policy.handoff,
+					refusals = refusals,
+					destinations = policy.destinations,
+					placeByDestinationId = policy.placeByDestinationId,
+				}
+			end
+			local complete = handBuilt(table.clone(policy.refusals))
+			expect(assert(api.refuse(complete, "attempt", "session_split", 1).refusal).line):toBe("session_split")
+			expect(api.decide(complete, request(resolution())).outcome):toBe("routed")
+			expect(api.boundPlaceIds(complete)):toEqual({ fixtureDestination })
+			for _, reason in api.REASON_IDS do
+				local other = if reason == "intent_stale" then "session_split" else "intent_stale"
+				local missing = table.clone(policy.refusals)
+				missing[reason] = nil
+				local misfiled = table.clone(policy.refusals)
+				misfiled[reason] = policy.refusals[other]
+				for _, refusals in { missing, misfiled } do
+					local broken = handBuilt(refusals)
+					for _, asked in { reason, other } do
+						local refusal = assert(api.refuse(broken, "attempt", asked, 1).refusal)
+						expect(refusal.reason):toBe("binding_invalid")
+						expect(refusal.line):toBe("Choose an available route")
+					end
+					local decision = api.decide(broken, request(resolution()))
+					expect(decision.outcome):toBe("refused")
+					expect(assert(decision.refusal).reason):toBe("binding_invalid")
+					expect(api.boundPlaceIds(broken)):toEqual({})
+				end
+			end
+		end)
 		it("uses the adopter fallback text for unrecognized or unbound refusal policy", function()
 			local refusal = assert(api.refuse(nil, nil, "unknown", nil).refusal)
 			expect(refusal.reason):toBe("binding_invalid")

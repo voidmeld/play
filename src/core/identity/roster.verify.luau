@@ -264,4 +264,8 @@ return function(suite: Verify.Harness)
 			end):toThrowMatching("not owned by roster")
 		end)
 	end)
+
+	it("returns a frozen roster rule set", function()
+		expect(table.isfrozen(roster)):toBe(true)
+	end)
 end

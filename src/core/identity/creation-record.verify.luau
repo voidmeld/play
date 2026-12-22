@@ -4,6 +4,7 @@ local Bdd = require("@verify/src/bdd")
 local Creation = require("./creation")
 local Policy = require("../../../tools/fixtures/identity")
 local Records = require("./creation-record")
+local Roster = require("./roster")
 local Value = require("../../kernel/value")
 local Verify = require("@verify/src/core")
 
@@ -11,6 +12,7 @@ type Raw = { [string]: unknown }
 
 local creation = Creation.create(Policy)
 local records = Records.create(Policy)
+local roster = Roster.create(Policy)
 
 local function identity(): Raw
 	return {
@@ -68,6 +70,54 @@ local function without(source: Raw, key: string): Raw
 	local changed = table.clone(source)
 	changed[key] = nil
 	return changed
+end
+
+local function stateOf(key: string?, value: unknown): Raw
+	local state: Raw = {
+		schemaVersion = 1,
+		userId = 7,
+		operationId = "create",
+		characterId = "actor-a",
+		displayName = "Example",
+		realmId = "red",
+		peopleId = "first",
+		classId = "role",
+		appearancePresetId = "preset",
+		createdAtUnix = 10,
+		phase = "committed",
+		revision = 50,
+		fence = 99,
+		leaseRevision = 99,
+		initialFence = 2,
+		initialLeaseRevision = 1,
+		rollbackNeedsNameRelease = false,
+	}
+	if key ~= nil then
+		state[key] = value
+	end
+	local prepared = table.clone(state)
+	prepared.fence, prepared.leaseRevision = state.initialFence, state.initialLeaseRevision
+	state.fingerprint = creation.fingerprint(prepared) or baseline
+	return state
+end
+
+local function rosterAccepts(key: string, value: string): boolean
+	local character: Raw = {
+		characterId = "actor-a",
+		displayName = "Example",
+		realmId = "red",
+		peopleId = "first",
+		classId = "role",
+		appearancePresetId = "preset",
+		createdAtUnix = 10,
+		lastPlayedAtUnix = 10,
+		level = roster.MIN_LEVEL,
+		lastDestinationId = roster.NEVER_DEPARTED,
+	}
+	character[key] = value
+	return (
+		pcall(roster.validateStored, { schemaVersion = roster.SCHEMA_VERSION, userId = 7, characters = { character } })
+	)
 end
 
 return function(suite: Verify.Harness)
@@ -138,10 +188,17 @@ return function(suite: Verify.Harness)
 				expect(records.validate(seedOf(key, ""))):toBeNil()
 				expect(records.validate(seedOf(key, 7))):toBeNil()
 			end
+			local widest = string.rep("i", records.MAX_ROSTER_ID_BYTES)
 			for _, key in { "characterId", "classId", "appearancePresetId" } do
-				expect(records.validate(seedOf(key, string.rep("i", 64))) ~= nil):toBe(true)
-				expect(records.validate(seedOf(key, string.rep("i", 65)))):toBeNil()
-				expect(records.validateStored(seedOf(key, string.rep("i", 65)))):toBeNil()
+				expect(records.validate(seedOf(key, widest)) ~= nil):toBe(true)
+				expect(records.validate(seedOf(key, widest .. "i"))):toBeNil()
+				expect(records.validateStored(seedOf(key, widest .. "i"))):toBeNil()
+			end
+			for _, key in { "characterId", "realmId", "peopleId", "classId", "appearancePresetId" } do
+				expect(assert(Value.raw(records.validateStored(seedOf(key, widest))))[key]):toBe(widest)
+				expect(records.validateStored(seedOf(key, widest .. "i"))):toBeNil()
+				expect(rosterAccepts(key, widest)):toBe(true)
+				expect(rosterAccepts(key, widest .. "i")):toBe(false)
 			end
 			local invalidNames: { unknown } = { 7, "", "x", " Example", "Reserved", "bad_name" }
 			for _, name in invalidNames do
@@ -196,7 +253,7 @@ return function(suite: Verify.Harness)
 				receiptOf("fence", records.MAX_FENCE),
 				receiptOf("leaseRevision", records.MAX_REVISION),
 				receiptOf("operationId", string.rep("o", records.MAX_ID_BYTES)),
-				receiptOf("characterId", string.rep("c", records.MAX_ID_BYTES)),
+				receiptOf("characterId", string.rep("c", records.MAX_ROSTER_ID_BYTES)),
 				receiptOf("fingerprint", string.rep("f", records.MAX_FINGERPRINT_BYTES)),
 				receiptOf("fingerprint", "opaque"),
 			}
@@ -225,7 +282,8 @@ return function(suite: Verify.Harness)
 				receiptOf("operationId", ""),
 				receiptOf("operationId", string.rep("o", records.MAX_ID_BYTES + 1)),
 				receiptOf("characterId", ""),
-				receiptOf("characterId", string.rep("c", records.MAX_ID_BYTES + 1)),
+				receiptOf("characterId", string.rep("c", records.MAX_ROSTER_ID_BYTES + 1)),
+				receiptOf("characterId", string.rep("c", records.MAX_ID_BYTES)),
 				receiptOf("fingerprint", ""),
 				receiptOf("fingerprint", 7),
 				receiptOf("fingerprint", string.rep("f", records.MAX_FINGERPRINT_BYTES + 1)),
@@ -238,6 +296,21 @@ return function(suite: Verify.Harness)
 			for key in receiptOf() do
 				expect(records.validateReceipt(without(receiptOf(), key))):toBeNil()
 			end
+		end)
+		it("accepts no receipt character id that a seed could not carry", function()
+			local widest = string.rep("c", records.MAX_ROSTER_ID_BYTES)
+			local seed = seedOf("characterId", widest)
+			local receipt = receiptOf("characterId", widest)
+			receipt.fingerprint = seed.fingerprint
+			expect(records.validate(seed) ~= nil):toBe(true)
+			expect(records.receiptMatchesSeed(receipt, seed)):toBe(true)
+			local wider = receiptOf("characterId", widest .. "c")
+			local unmatched = seedOf("characterId", widest .. "c")
+			wider.fingerprint = unmatched.fingerprint
+			expect(records.validateReceipt(wider)):toBeNil()
+			expect(records.copyReceipt(wider)):toBeNil()
+			expect(records.validate(unmatched)):toBeNil()
+			expect(records.receiptMatchesSeed(wider, unmatched)):toBe(false)
 		end)
 		it("matches a receipt only to its own seed committed one revision later", function()
 			local seed, receipt = seedOf(), receiptOf()
@@ -279,19 +352,40 @@ return function(suite: Verify.Harness)
 			expect(records.receiptMatchesSeed(receipt, stored)):toBe(false)
 			expect(records.receiptMatchesSeed(receipt, stored, true)):toBe(true)
 			expect(records.seedMatchesReceipt(stored, receipt)):toBe(false)
-			expect(records.matchesTransaction(stored, stored)):toBe(false)
-			expect(records.matchesTransaction(stored, stored, true)):toBe(true)
+			local state = stateOf("realmId", "closed")
+			expect(creation.validate(state)):toBeNil()
+			expect(creation.validateStored(state) ~= nil):toBe(true)
+			expect(records.matchesTransaction(stored, state)):toBe(false)
+			expect(records.matchesTransaction(stored, state, true)):toBe(true)
+			expect(records.matchesTransaction(seedOf(), stateOf(), true)):toBe(true)
 		end)
-		it("matches a transaction by identity alone and refuses any differing field", function()
+		it("matches a valid transaction by identity alone in any phase", function()
 			local seed = seedOf()
-			local state = seedOf()
-			state.preparedRevision, state.fence, state.leaseRevision = nil, 99, 99
-			state.phase, state.revision = "committed", 50
+			local state = stateOf()
+			expect(creation.validate(state) ~= nil):toBe(true)
 			expect(records.matchesTransaction(seed, state)):toBe(true)
+			for _, phase in
+				{
+					"prepared",
+					"name_owned",
+					"profile_prepared",
+					"committed",
+					"lease_released",
+					"rolling_back",
+					"aborted",
+				}
+			do
+				expect(records.matchesTransaction(seed, stateOf("phase", phase))):toBe(true)
+			end
+			for _, progress in
+				{ { key = "revision", value = 0 }, { key = "fence", value = 1 }, { key = "leaseRevision", value = 1 } }
+			do
+				expect(records.matchesTransaction(seed, stateOf(progress.key, progress.value))):toBe(true)
+			end
+			expect(records.matchesTransaction(seed, stateOf("initialFence", 9))):toBe(true)
 			local changes: Raw = {
 				userId = 8,
 				operationId = "other",
-				fingerprint = "other",
 				characterId = "actor-b",
 				displayName = "Changed",
 				realmId = "green",
@@ -299,18 +393,48 @@ return function(suite: Verify.Harness)
 				classId = "other",
 				appearancePresetId = "other",
 				createdAtUnix = 11,
+				initialLeaseRevision = 2,
 			}
 			for key, value in changes do
-				local differing = table.clone(state)
-				differing[key] = value
+				local differing = stateOf(key, value)
+				expect(creation.validate(differing) ~= nil):toBe(true)
 				expect(records.matchesTransaction(seed, differing)):toBe(false)
-				expect(records.matchesTransaction(seed, without(state, key))):toBe(false)
 			end
-			expect(records.matchesTransaction(seed, nil)):toBe(false)
-			expect(records.matchesTransaction(seed, "state")):toBe(false)
 			expect(records.matchesTransaction(nil, state)):toBe(false)
 			expect(records.matchesTransaction(tampered("classId", "other"), state)):toBe(false)
 			expect(seed):toEqual(seedOf())
+			expect(state):toEqual(stateOf())
+		end)
+		it("matches no candidate that is not a valid transaction, whatever identity it carries", function()
+			local seed = seedOf()
+			local loose = seedOf()
+			loose.preparedRevision, loose.fence, loose.leaseRevision = nil, 99, 99
+			loose.phase, loose.revision = "committed", 50
+			local stale = stateOf()
+			stale.fingerprint = "other"
+			local extended = stateOf()
+			extended.extra = true
+			local candidates: { unknown } = {
+				false,
+				"state",
+				{},
+				seed,
+				loose,
+				stale,
+				extended,
+				stateOf("phase", "unknown"),
+				stateOf("revision", -1),
+				stateOf("fence", 0),
+				stateOf("rollbackNeedsNameRelease", true),
+				without(stateOf(), "phase"),
+				without(stateOf(), "initialFence"),
+				setmetatable(stateOf(), {}),
+			}
+			for _, candidate in candidates do
+				expect(records.matchesTransaction(seed, candidate)):toBe(false)
+				expect(records.matchesTransaction(seed, candidate, true)):toBe(false)
+			end
+			expect(records.matchesTransaction(seed, nil)):toBe(false)
 		end)
 		it("derives no seed or receipt from anything but a transaction in the right phase", function()
 			local prepared = assert(creation.prepare(nil, {
@@ -344,6 +468,7 @@ return function(suite: Verify.Harness)
 			expect(records.MAX_REVISION):toBe(creation.MAX_REVISION)
 			expect(records.MAX_FENCE):toBe(creation.MAX_FENCE)
 			expect(records.MAX_ID_BYTES):toBe(128)
+			expect(records.MAX_ROSTER_ID_BYTES):toBe(64)
 			expect(records.MAX_FINGERPRINT_BYTES):toBe(2048)
 		end)
 	end)

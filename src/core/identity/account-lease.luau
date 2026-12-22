@@ -205,7 +205,7 @@ function Record.renew(
 	end
 	local current = Record.validate(currentRaw)
 	if current == nil then
-		return nil, "absent"
+		return nil, if currentRaw == nil then "absent" else "record_invalid"
 	end
 	if current.userId ~= userId then
 		return current, "identity_mismatch"
@@ -241,16 +241,16 @@ function Record.release(
 	end
 	local current = Record.validate(currentRaw)
 	if current == nil then
-		return nil, "absent"
+		return nil, if currentRaw == nil then "absent" else "record_invalid"
 	end
 	if current.userId ~= userId then
 		return current, "identity_mismatch"
 	end
-	if current.sessionId == false then
-		return current, "absent"
-	end
 	if current.fence ~= expectedFence then
 		return current, "not_owned"
+	end
+	if current.sessionId == false then
+		return current, if current.revision == expectedRevision + 1 then "absent" else "stale"
 	end
 	local released = kernel.release(
 		state(current),

@@ -426,4 +426,8 @@ return function(suite: Verify.Harness)
 			expect(deletion.validate(stateOf(taken))).never:toBeNil()
 		end)
 	end)
+
+	it("returns a frozen deletion rule set", function()
+		expect(table.isfrozen(deletion)):toBe(true)
+	end)
 end

@@ -382,4 +382,8 @@ return function(suite: Verify.Harness)
 			)
 		end)
 	end)
+
+	it("returns a frozen record store", function()
+		expect(table.isfrozen(RecordStore.configure(config()))):toBe(true)
+	end)
 end

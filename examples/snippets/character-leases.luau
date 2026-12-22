@@ -52,14 +52,25 @@ local released = leases.release(port, keyFor, "character-1", "session-a", "claim
 assert(released.ok and released.value.sessionId == nil)
 
 assert(rival.reason == "lease_held")
+local replayed = leases.release(port, keyFor, "character-1", "session-a", "claim-1", 2)
+assert(replayed.ok and replayed.value.revision == 3)
+local bystander = leases.release(port, keyFor, "character-1", "session-b", "claim-2", 2)
+assert(not bystander.ok and bystander.reason == "lease_not_owned")
 local second = leases.acquire(port, keyFor, "character-1", "session-b", "claim-2", 31, 20)
 assert(second.ok and second.value.revision == 4)
+local spent = writes
+local late = leases.acquire(port, keyFor, "character-1", "session-c", "claim-3", 40, 20)
+assert(not late.ok and late.reason == "lease_held" and writes == spent)
+local extended = leases.renew(port, keyFor, "character-1", "session-b", "claim-2", 4, 40, 20)
+assert(extended.ok and extended.value.revision == 5 and extended.value.expiresAt == 60)
+local duplicate = leases.renew(port, keyFor, "character-1", "session-b", "claim-2", 4, 41, 20)
+assert(not duplicate.ok and duplicate.reason == "lease_stale")
 local witness =
-	{ characterId = "character-1", operationId = "retire-1", fingerprint = "identity-1", fence = 4, atUnix = 32 }
+	{ characterId = "character-1", operationId = "retire-1", fingerprint = "identity-1", fence = 4, atUnix = 42 }
 assert(leases.retire(port, keyFor, witness).ok)
 local retired = leases.acquire(port, keyFor, "character-1", "session-c", "claim-3", 60, 20)
 assert(not retired.ok and retired.reason == "character_retired")
-assert(leases.release(port, keyFor, "character-1", "session-b", "claim-2", second.value.revision).ok)
+assert(leases.release(port, keyFor, "character-1", "session-b", "claim-2", extended.value.revision).ok)
 assert(leases.restore(port, keyFor, witness).ok)
 local arrived = leases.acquire(port, keyFor, "character-1", "session-c", "claim-3", 61, 20)
 assert(arrived.ok)
