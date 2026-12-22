@@ -355,30 +355,33 @@ return function(suite: Verify.Harness)
 			client.dispose()
 			scene.dispose()
 		end)
-		it("rechecks recovery after a yielding contact admission observation", function()
+		it("admits one attack when its sender repeats the request during contact observation", function()
 			local scene = Scene.new()
 			local client = scene.connect(11)
 			local equip: Protocol.EquipRequest = { kind = "equip", itemId = "training_sword" }
 			client.request(equip)
 			local held: thread? = nil
+			local observations = 0
 			scene.control.onObserve = function(_userId: number): ()
-				scene.control.onObserve = nil
-				scene.engine.scheduler.block(function(pending)
-					held = pending
-				end)
+				observations += 1
+				if observations == 1 then
+					scene.engine.scheduler.block(function(pending)
+						held = pending
+					end)
+				end
 			end
-			scene.engine.scheduler.spawn(function()
-				client.request({ kind = "attack" })
-			end)
+			client.request({ kind = "attack" })
 			expect(held == nil):toBe(false)
 			client.request({ kind = "attack" })
-			expect(assert(client.latest()).ok):toBe(true)
+			expect(assert(client.latest()).ok):toBe(false)
+			expect(assert(client.latest()).reason):toBe("busy")
+			expect(observations):toBe(1)
 			scene.engine.scheduler.resume(assert(held))
 			scene.clock.advance(0)
-			expect(assert(client.latest()).ok):toBe(false)
-			expect(assert(client.latest()).reason):toBe("recovering")
+			expect(assert(client.latest()).ok):toBe(true)
 			scene.clock.advance(0.25)
 			expect((scene.mount.world.enemy())):toBe(20)
+			expect(observations):toBe(2)
 			client.request({ kind = "attack" })
 			expect(assert(client.latest()).reason):toBe("recovering")
 			scene.clock.advance(0.3)
@@ -618,12 +621,16 @@ return function(suite: Verify.Harness)
 			send(first, { kind = "lock", revision = revision })
 			send(second, { kind = "lock", revision = revision })
 			send(first, { kind = "confirm", revision = revision })
+			local contended: string? = nil
+			local departed: boolean? = nil
 			scene.control.onUpdate = function()
 				first.request({ kind = "offer", revision = revision, offer = { coin = 0, items = {} } })
-				expect(assert(first.latest()).reason):toBe("busy")
-				expect(scene.mount.world.close(11)):toBe(false)
+				contended = assert(first.latest()).reason
+				departed = scene.mount.world.close(11)
 			end
 			local settled = send(second, { kind = "confirm", revision = revision })
+			expect(contended):toBe("busy")
+			expect(departed):toBe(false)
 			expect(assert(settled.trade).phase):toBe("settled")
 			expect(assert(settled.view).inventory["copper_ore"]):toBe(1)
 			expect(assert(scene.mount.world.view(11)).inventory.shield):toBe(2)
