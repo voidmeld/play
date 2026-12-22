@@ -16,11 +16,14 @@ local Verify = require("@verify/src/core")
 
 type Profile = { coins: number, bag: { string } }
 type Lost = { subjectId: string, reason: string, coins: number }
+type Phase = "read" | "sent" | "landed"
+type Hook = (phase: Phase) -> boolean
 type Options = {
 	import: ((subjectId: string, stored: unknown) -> (ProfileStore.Imported?, string?))?,
 	layout: Layout.Layout?,
 	clock: (() -> number)?,
 	before: Port.Before?,
+	hook: Hook?,
 	retried: boolean?,
 	throwingDecode: boolean?,
 	sparse: boolean?,
@@ -78,6 +81,30 @@ local function forged<T>(make: () -> T): T
 	return value
 end
 
+local function hooked(inner: Store.Port, hook: Hook): Store.Port
+	return {
+		read = function(key: string): Result.Result<Store.Readback>
+			local seen = inner.read(key)
+			return if hook("read") then seen else Result.fail("read_failed")
+		end,
+		update = function(key: string, transform: Store.Transform): Result.Result<Store.Readback>
+			local dropped = false
+			local written = inner.update(key, function(current: unknown): unknown
+				local desired = transform(current)
+				if desired ~= nil and not hook("sent") then
+					dropped = true
+					return nil
+				end
+				return desired
+			end)
+			if dropped or (written.ok and not hook("landed")) then
+				return Result.fail("retry_exhausted")
+			end
+			return written
+		end,
+	}
+end
+
 local function add(amount: number): (Profile) -> (Profile?, string?)
 	return function(profile: Profile): (Profile?, string?)
 		profile.coins += amount
@@ -99,6 +126,9 @@ return function(suite: Verify.Harness)
 			local function server(sessionId: string, options: Options?)
 				local settings: Options = options or {}
 				local inner = if settings.before ~= nil then scene.process(settings.before) else scene.port
+				if settings.hook ~= nil then
+					inner = hooked(inner, settings.hook)
+				end
 				local retrying: Store.Port = {
 					read = inner.read,
 					update = function(key: string, transform: Store.Transform): Result.Result<Store.Readback>
@@ -193,13 +223,9 @@ return function(suite: Verify.Harness)
 			expect(f.stored("player-1")):toEqual(
 				f.envelope({ sessionId = "server-a", lockExpiry = 30 }, 1, { schemaVersion = 3, coins = 5, bag = {} })
 			)
-			expect(Layout.KIND):toBe("play.profile")
-			expect(Layout.FORMAT):toBe(1)
 			expect(Layout.inspect(f.scene.values["profile:player-1"])):toEqual({ kind = "play.profile", version = 1 })
 			expect(Layout.inspect({ coins = 5 })):toBe(nil)
 			expect(store.isLoaded("player-1")):toBe(true)
-			expect(store.holdsLock("player-1")):toBe(true)
-			expect(store.holdsLock("player-2")):toBe(false)
 			expect(Result.reason(store.load("player-1"))):toBe("already_loaded")
 			expect(Result.reason(store.load(""))):toBe("subject_invalid")
 			loaded.profile.coins = 999
@@ -277,7 +303,6 @@ return function(suite: Verify.Harness)
 			f.clock.advance(10)
 			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 40 })
 			expect(f.stored("player-1").revision):toBe(3)
-			expect(store.holdsLock("player-1")):toBe(true)
 			local thief = f.stored("player-1")
 			thief.lock = { sessionId = "server-b", lockExpiry = 100000 }
 			thief.revision = 4
@@ -288,7 +313,6 @@ return function(suite: Verify.Harness)
 			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 9, bag = {} })
 			expect(f.lost):toEqual({ { subjectId = "player-1", reason = "lock_lost", coins = 10 } })
 			expect(store.isLoaded("player-1")):toBe(false)
-			expect(store.holdsLock("player-1")):toBe(false)
 			expect(store.read("player-1")):toBe(nil)
 			expect(store.release("player-1").reason):toBe("not_admitted")
 			local updates = f.scene.updates()
@@ -341,34 +365,185 @@ return function(suite: Verify.Harness)
 			end
 			down = false
 			f.scene.heal()
-			expect(store.holdsLock("player-1")):toBe(false)
 			expect(store.isLoaded("player-1")):toBe(true)
 			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 30 })
 			local after = store.commit("player-1", add(2))
 			expect(after.outcome):toBe("committed")
 			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 8, bag = {} })
 			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 75 })
-			expect(store.holdsLock("player-1")):toBe(true)
 			expect(f.lost):toEqual({})
+		end)
 
-			local rival = world()
-			local held = rival.server("server-a")
-			assert(held.load("player-1").ok)
-			rival.clock.advance(5)
-			local other = rival.stored("player-1")
-			other.lock = { sessionId = "server-a", lockExpiry = 30 }
-			other.revision = 9
-			other.data = { schemaVersion = 3, coins = 500, bag = {} }
-			rival.scene.seed("profile:player-1", other)
-			for _ = 1, 40 do
-				rival.scene.failUpdate(1, "dropped")
-				rival.clock.advance(1)
+		it("keeps its own lapsed lock after a slow failed write came back behind a newer one", function()
+			local f = world()
+			local slow: thread? = nil
+			local down = false
+			local store = f.server("server-a", {
+				hook = function(phase: Phase): boolean
+					if coroutine.running() == slow and phase == "sent" then
+						coroutine.yield()
+						return false
+					end
+					return not down
+				end,
+			})
+			assert(store.load("player-1").ok)
+			assert(store.commit("player-1", add(1)).ok)
+			local saving = coroutine.create(function()
+				store.save("player-1")
+			end)
+			slow = saving
+			assert(coroutine.resume(saving))
+			f.clock.advance(5)
+			expect(store.commit("player-1", add(1)).ok):toBe(true)
+			expect(store.revision("player-1")):toBe(3)
+			assert(coroutine.resume(saving))
+			expect(coroutine.status(saving)):toBe("dead")
+			expect(store.revision("player-1")):toBe(3)
+			down = true
+			f.clock.advance(45)
+			down = false
+			expect(store.commit("player-1", add(1)).ok):toBe(true)
+			expect(f.lost):toEqual({})
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 8, bag = {} })
+			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 80 })
+		end)
+
+		it("answers ambiguous when the player leaves while a failed commit reads back", function()
+			local f = world()
+			local buying: thread?, leaving: thread? = nil, nil
+			local reads = 0
+			local store = f.server("server-a", {
+				hook = function(phase: Phase): boolean
+					local running = coroutine.running()
+					if running == buying and phase == "sent" then
+						return false
+					elseif running == buying and phase == "read" then
+						reads += 1
+						if reads == 2 then
+							coroutine.yield()
+						end
+					elseif running == leaving and phase == "landed" then
+						coroutine.yield()
+					end
+					return true
+				end,
+			})
+			assert(store.load("player-1").ok)
+			local answer: ProfileStore.Commit? = nil
+			local released: ProfileStore.Outcome? = nil
+			local commit = coroutine.create(function()
+				answer = store.commit("player-1", add(7))
+			end)
+			buying = commit
+			assert(coroutine.resume(commit))
+			expect(reads):toBe(2)
+			local release = coroutine.create(function()
+				released = store.release("player-1")
+			end)
+			leaving = release
+			assert(coroutine.resume(release))
+			assert(coroutine.resume(commit))
+			assert(coroutine.resume(release))
+			local answered = assert(answer)
+			expect(answered.ok):toBe(false)
+			expect(answered.outcome):toBe("ambiguous")
+			expect(answered.restoration):toBe("superseded")
+			expect(assert(released).ok):toBe(true)
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 12, bag = {} })
+		end)
+
+		it("rolls a failed commit back when no other write of the session started", function()
+			local f = world()
+			local store = f.server("server-a")
+			assert(store.load("player-1").ok)
+			for _ = 1, 2 do
+				f.scene.failUpdate(1, "dropped")
+				local failed = store.commit("player-1", add(7))
+				expect(failed.outcome):toBe("rolled_back")
+				expect(failed.restoration):toBe("restored")
+				expect(store.read("player-1")):toEqual({ coins = 5, bag = {} })
+				expect(store.save("player-1").ok):toBe(true)
 			end
-			rival.scene.heal()
-			local refused = held.commit("player-1", add(2))
-			expect(refused.outcome ~= "committed"):toBe(true)
-			expect(rival.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 500, bag = {} })
-			expect(rival.lost):toEqual({ { subjectId = "player-1", reason = "lock_lost", coins = 7 } })
+			expect(store.commit("player-1", add(7)).ok):toBe(true)
+		end)
+
+		it("ends a session quietly when an earlier try of its release has landed", function()
+			local f = world()
+			local first: thread? = nil
+			local store = f.server("server-a", {
+				hook = function(phase: Phase): boolean
+					if coroutine.running() == first and phase == "landed" then
+						coroutine.yield()
+						return false
+					end
+					return true
+				end,
+			})
+			assert(store.load("player-1").ok)
+			assert(store.commit("player-1", add(1)).ok)
+			local release = coroutine.create(function()
+				store.release("player-1")
+			end)
+			first = release
+			assert(coroutine.resume(release))
+			expect(store.isLoaded("player-1")):toBe(true)
+			expect(store.drain()["player-1"].ok):toBe(true)
+			assert(coroutine.resume(release))
+			expect(store.isLoaded("player-1")):toBe(false)
+			expect(f.lost):toEqual({})
+			expect(f.stored("player-1").revision):toBe(3)
+		end)
+
+		it("ends a session quietly when another server loaded the player after its release landed", function()
+			for _, change in { 0, 3 } do
+				local f = world()
+				local down = false
+				local store = f.server("server-a", {
+					hook = function(phase: Phase): boolean
+						return phase == "sent" or not down
+					end,
+				})
+				assert(store.load("player-1").ok)
+				assert(store.commit("player-1", add(1)).ok)
+				down = true
+				local unanswered = store.release("player-1")
+				expect(unanswered.ok):toBe(false)
+				expect(unanswered.lost):toBeNil()
+				local other = f.server("server-b")
+				assert(other.load("player-1").ok)
+				if change > 0 then
+					assert(other.commit("player-1", add(change)).ok)
+				end
+				down = false
+				f.clock.advance(1)
+				expect(store.isLoaded("player-1")):toBe(false)
+				expect(f.lost):toEqual({})
+				expect(other.isLoaded("player-1")):toBe(true)
+				expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 6 + change, bag = {} })
+			end
+		end)
+
+		it("reports a lost lock when its release never landed and another server took the lapsed lock", function()
+			local f = world()
+			local down = false
+			local store = f.server("server-a", {
+				hook = function(phase: Phase): boolean
+					return phase == "read" or not down
+				end,
+			})
+			assert(store.load("player-1").ok)
+			assert(store.commit("player-1", add(1)).ok)
+			down = true
+			expect(store.release("player-1").ok):toBe(false)
+			f.clock.advance(31)
+			local other = f.server("server-b")
+			assert(other.load("player-1").ok)
+			assert(other.commit("player-1", add(3)).ok)
+			down = false
+			f.clock.advance(1)
+			expect(f.lost):toEqual({ { subjectId = "player-1", reason = "lock_lost", coins = 6 } })
+			expect(f.stored("player-1").data):toEqual({ schemaVersion = 3, coins = 9, bag = {} })
 		end)
 
 		it("treats a save whose reply was lost as committed once the record proves it", function()
@@ -891,7 +1066,6 @@ return function(suite: Verify.Harness)
 				f.clock.advance(1)
 			end
 			f.scene.heal()
-			expect(store.holdsLock("player-1")):toBe(false)
 			expect(store.commit("player-1", add(4)).outcome):toBe("committed")
 			expect(oldServerReads("player-1")):toBe(70)
 			expect(store.release("player-1").ok):toBe(true)
@@ -1109,7 +1283,6 @@ return function(suite: Verify.Harness)
 			local lock = assert(Value.raw(assert(Value.raw(f.scene.values["wall:player-1"])).lock))
 			local expiry = assert(Value.whole(lock.lockExpiry, 0, 1e15))
 			expect(expiry >= before + 30 and expiry <= os.time() + 30):toBe(true)
-			expect(store.holdsLock("player-1")):toBe(true)
 			store.dispose()
 			expect(function()
 				build(function(config)
@@ -1207,7 +1380,6 @@ return function(suite: Verify.Harness)
 			f.clock.advance(10)
 			expect(f.stored("player-1").revision):toBe(3)
 			expect(f.stored("player-1").lock):toEqual({ sessionId = "server-a", lockExpiry = 40 })
-			expect(store.holdsLock("player-1")):toBe(true)
 
 			local released = store.release("player-1")
 			expect(released.ok):toBe(true)
@@ -1282,13 +1454,11 @@ return function(suite: Verify.Harness)
 			end
 			down = false
 			f.scene.heal()
-			expect(store.holdsLock("player-1")):toBe(false)
 			expect(store.isLoaded("player-1")):toBe(true)
 			local after = store.commit("player-1", add(1))
 			expect(after.outcome):toBe("committed")
 			expect(f.lost):toEqual({})
 			expect(assert(Value.raw(f.stored("player-1").lock)).sessionId):toBe("server-a")
-			expect(store.holdsLock("player-1")):toBe(true)
 			expect(f.stored("player-1").data):toEqual({
 				schemaVersion = 3,
 				coins = assert(store.read("player-1")).coins,
@@ -1516,7 +1686,6 @@ return function(suite: Verify.Harness)
 			expect(failed.reason):toBe("load_failed")
 			expect(failed.detail):toBe("owner exploded")
 			expect(store.isLoaded("player-1")):toBe(false)
-			expect(store.holdsLock("player-1")):toBe(false)
 			local kept = f.stored("player-1")
 			expect(assert(Value.raw(kept.lock)).sessionId):toBeNil()
 			expect(assert(Value.raw(kept.data)).coins):toBe(9)
@@ -1528,7 +1697,6 @@ return function(suite: Verify.Harness)
 			broken = false
 			local again = Result.unwrap(store.load("player-1"))
 			expect(again.profile.coins):toBe(9)
-			expect(store.holdsLock("player-1")):toBe(true)
 		end)
 	end)
 end

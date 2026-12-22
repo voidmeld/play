@@ -163,7 +163,7 @@ local function start<P, F>(config: Config<F>, deps: Dependencies<P, F>): Runtime
 		assert(Value.finite(seconds) and seconds > 0, "invalid admission interval")
 	end
 	assert(
-		config.retrySeconds <= config.renewSeconds and config.renewSeconds < config.leaseSeconds,
+		config.retrySeconds <= config.renewSeconds and config.renewSeconds + config.retrySeconds < config.leaseSeconds,
 		"invalid admission renewal cadence"
 	)
 	local CONTEXT_FIELDS = {

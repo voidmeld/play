@@ -58,7 +58,15 @@ export type Commit = {
 }
 
 type Context = { read subjectId: string, read epoch: number }
-type Entry<P> = { context: Context, profile: P, revision: number, expiresAt: number, uncertain: unknown }
+type Released = { read revision: number, read data: unknown, read leaseExpiry: number }
+type Entry<P> = {
+	context: Context,
+	profile: P,
+	revision: number,
+	writes: number,
+	installedAt: number?,
+	released: Released?,
+}
 
 local MAX_REVISION = 9007199254740991
 local DEFAULT_TOLERANCE = 5
@@ -211,6 +219,18 @@ local function create<P>(config: Config<P>)
 		return if entry ~= nil and entry.context == context then entry else nil
 	end
 
+	local function releaseLanded(entry: Entry<P>, stored: Layout.Stored, now: number): boolean
+		local released = entry.released
+		local holder = stored.lock.sessionId
+		if released == nil or holder == sessionId then
+			return false
+		end
+		if Codec.equalData(stored.data, released.data) then
+			return holder ~= nil or stored.revision == nil or stored.revision == released.revision
+		end
+		return holder ~= nil and now + tolerance < released.leaseExpiry
+	end
+
 	local function write(
 		profile: P,
 		context: Context,
@@ -223,6 +243,7 @@ local function create<P>(config: Config<P>)
 		if entry == nil then
 			return { ok = false, reason = "not_admitted" }
 		end
+		entry.writes += 1
 		local data, invalid = encoded(profile)
 		if data == nil then
 			return { ok = false, reason = invalid }
@@ -250,20 +271,13 @@ local function create<P>(config: Config<P>)
 			local known = stored.revision
 			base = known
 			local lock = stored.lock
-			local landed = entry.uncertain ~= nil
-				and Codec.equalData(stored.data, entry.uncertain)
-				and (known == nil or known == entry.revision + 1)
 			if lock.sessionId ~= sessionId then
-				if releaseAfterSave and lock.sessionId == nil and landed and Codec.equalData(stored.data, data) then
+				if releaseAfterSave and releaseLanded(entry, stored, now) then
 					expiresAt = now
 					refused = "already_released"
 				else
 					refused = "lock_lost"
 				end
-				return nil, refused
-			end
-			if lock.lockExpiry <= now and known ~= nil and known ~= entry.revision and not landed then
-				refused = "lock_lost"
 				return nil, refused
 			end
 			if not stillCurrent() then
@@ -289,14 +303,15 @@ local function create<P>(config: Config<P>)
 				return nil, refused
 			end
 			wrote = revision
+			if releaseAfterSave then
+				entry.released = { revision = revision, data = data, leaseExpiry = lock.lockExpiry }
+			end
 			sealedBefore, baseBefore, wroteBefore, expiresBefore = sealed, base, wrote, expiresAt
 			return sealed, nil
 		end)
 		local decided = refused
 		if result.ok then
-			entry.revision = wrote
-			entry.uncertain = nil
-			entry.expiresAt = expiresAt
+			entry.revision = math.max(entry.revision, wrote)
 			return { ok = true, expiresAt = expiresAt }
 		end
 		if decided == "already_released" then
@@ -312,24 +327,21 @@ local function create<P>(config: Config<P>)
 			return { ok = false, reason = result.reason }
 		end
 		local seen = base
-		entry.revision = seen or entry.revision
-		entry.uncertain = data
+		entry.revision = math.max(entry.revision, seen or 0)
 		local read = store.read(key)
 		local stored = if read.ok then Layout.open(layout, read.value) else nil
-		if stored ~= nil then
-			local holder = stored.lock.sessionId
-			local expected = if releaseAfterSave
-				then holder == nil
-				else holder == sessionId and stored.lock.lockExpiry == expiresAt
-			local advanced = stored.revision == nil or seen == nil or stored.revision == seen + 1
-			if advanced and expected and Codec.equalData(stored.data, data) then
-				entry.revision = wrote
-				entry.uncertain = nil
-				entry.expiresAt = if releaseAfterSave then clock() else expiresAt
-				return { ok = true, expiresAt = entry.expiresAt }
+		if stored ~= nil and releaseAfterSave then
+			local now = clock()
+			if releaseLanded(entry, stored, now) then
+				entry.revision = math.max(entry.revision, wrote)
+				return { ok = true, expiresAt = now }
 			end
-			if seen ~= nil and stored.revision == seen and holder == sessionId then
-				entry.uncertain = nil
+		elseif stored ~= nil then
+			local held = stored.lock.sessionId == sessionId and stored.lock.lockExpiry == expiresAt
+			local advanced = stored.revision == nil or seen == nil or stored.revision == seen + 1
+			if held and advanced and Codec.equalData(stored.data, data) then
+				entry.revision = math.max(entry.revision, wrote)
+				return { ok = true, expiresAt = expiresAt }
 			end
 		end
 		return { ok = false, reason = result.reason }
@@ -405,6 +417,12 @@ local function create<P>(config: Config<P>)
 		replace = function(context: Context, expected: P, nextProfile: P): boolean
 			local entry = entryOf(context)
 			if entry == nil or not equal(entry.profile, expected) then
+				return false
+			end
+			local installedAt = entry.installedAt
+			if installedAt == nil then
+				entry.installedAt = entry.writes
+			elseif entry.writes > installedAt + 1 then
 				return false
 			end
 			entry.profile = nextProfile
@@ -563,8 +581,9 @@ local function create<P>(config: Config<P>)
 			context = context,
 			profile = kept,
 			revision = stored.revision or 1,
-			expiresAt = stored.lock.lockExpiry,
-			uncertain = nil,
+			writes = 0,
+			installedAt = nil,
+			released = nil,
 		}
 		entries[subjectId] = entry
 		local admitted, raised = pcall(sessions.admit, context, stored.lock.lockExpiry, function(): P?
@@ -622,7 +641,10 @@ local function create<P>(config: Config<P>)
 		local entry = entries[subjectId]
 		local result: Transaction.Result = if entry == nil
 			then { outcome = "rejected", restoration = "not_applied", reason = "not_admitted" }
-			else transactions.commit(entry.context, change)
+			else transactions.commit(entry.context, function(profile: P): (P?, string?)
+				entry.installedAt = nil
+				return change(profile)
+			end)
 		local answer: Commit = {
 			ok = result.outcome == "committed",
 			outcome = result.outcome,
@@ -663,11 +685,6 @@ local function create<P>(config: Config<P>)
 		return entries[subjectId] ~= nil
 	end
 
-	local function holdsLock(subjectId: string): boolean
-		local entry = entries[subjectId]
-		return entry ~= nil and clock() < entry.expiresAt
-	end
-
 	local function revisionOf(subjectId: string): number?
 		local entry = entries[subjectId]
 		return if entry ~= nil then entry.revision else nil
@@ -693,7 +710,6 @@ local function create<P>(config: Config<P>)
 		release = release,
 		drain = drain,
 		isLoaded = isLoaded,
-		holdsLock = holdsLock,
 		revision = revisionOf,
 		dispose = dispose,
 	})
