@@ -17,6 +17,10 @@ local function text(value: unknown): (unknown?, string?)
 	return if type(value) == "string" then value else nil, "text_invalid"
 end
 
+local function facing(value: unknown): (unknown?, string?)
+	return if typeof(value) == "vector" then value else nil, "aim_invalid"
+end
+
 local bounds: Net.PayloadBounds = { maxArguments = 1, maxEntries = 4, maxDepth = 2, maxString = 32, maxKey = 8 }
 local notices: { string } = {}
 local spent: { [string]: number } = {}
@@ -52,12 +56,12 @@ admission.register("step", function(player: string, args: Net.PayloadArguments)
 		steps[player] = message.value.value
 		spent[player] = (spent[player] or 0) + message.value.cost
 	end
-end, { lane = { capacity = 2, refillPerSec = 1 } })
+end, { lane = { capacity = 2, refillPerSec = 1 }, cost = assert(messages.describe("step")).cost })
 admission.receive("step", "player-1", packet.payload)
 
 assert(packet.wire == "step" and messages.fingerprint() == Net.messages
 	.registry({
-		{ name = "step", direction = "client_to_server", decode = step },
+		{ name = "step", direction = "client_to_server", decode = step, cost = 2 },
 		{ name = "notice", direction = "server_to_client", decode = text },
 	}, { bounds = bounds })
 	.fingerprint())
@@ -72,3 +76,17 @@ assert(Result.reason(messages.decode("server", "notice", "hall")) == "direction_
 assert(Result.reason(messages.decode("server", "missing", 1)) == "message_unknown")
 admission.receive("step", "player-1", packet.payload)
 assert(spent["player-1"] == 2 and notices[1] == "lane_limited")
+
+local priced = assert(messages.describe(packet.wire))
+assert(priced.cost == 2 and messages.describe(priced.id) == priced and messages.describe("missing") == nil)
+local aims = Net.messages.registry({
+	{ name = "aim", direction = "client_to_server", decode = facing },
+}, {
+	bounds = bounds,
+	atom = function(value: unknown): boolean
+		return typeof(value) == "vector"
+	end,
+})
+local aimed = Result.unwrap(aims.decode("server", "aim", vector.create(0, 0, 1)))
+assert(aimed.value == vector.create(0, 0, 1))
+assert(Result.reason(messages.decode("server", "step", vector.create(0, 0, 1))) == "payload_refused")

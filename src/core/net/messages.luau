@@ -13,9 +13,10 @@ export type Definition = {
 	read decode: (unknown) -> (unknown?, string?),
 	read encode: ((unknown) -> (unknown?, string?))?,
 	read bounds: Payload.Bounds?,
+	read atom: ((unknown) -> boolean)?,
 	read cost: number?,
 }
-export type Options = { read bounds: Payload.Bounds?, read compact: boolean? }
+export type Options = { read bounds: Payload.Bounds?, read atom: ((unknown) -> boolean)?, read compact: boolean? }
 export type Description = {
 	read id: number,
 	read name: string,
@@ -50,7 +51,9 @@ end
 local function registry(definitions: { Definition }, options: Options?)
 	local compact = options ~= nil and options.compact == true
 	local shared = if options ~= nil then options.bounds else nil
+	local sharedAtom = if options ~= nil then options.atom else nil
 	assert(#definitions <= MAX_MESSAGES, "messages_full")
+	assert(Value.dense(definitions, math.huge) ~= nil, "messages_invalid")
 	local rows: { Row } = {}
 	local byName: { [string]: Row } = {}
 	local ordered: { string } = {}
@@ -65,24 +68,28 @@ local function registry(definitions: { Definition }, options: Options?)
 			"message_direction_invalid"
 		)
 		assert(type(definition.decode) == "function", "message_decode_invalid")
+		assert(definition.encode == nil or type(definition.encode) == "function", "message_encode_invalid")
 		local cost = if definition.cost ~= nil then definition.cost else 1
 		assert(Value.finite(cost) and cost >= 0, "message_cost_invalid")
 		local supplied = definition.bounds or shared
 		assert(supplied ~= nil, "message_bounds_required")
+		local atom = definition.atom or sharedAtom
+		assert(atom == nil or type(atom) == "function", "message_atom_invalid")
 		local bounds = Value.freezeDeep(table.clone(supplied))
 		local row: Row = {
 			description = table.freeze({ id = id, name = name, direction = direction, cost = cost, bounds = bounds }),
 			decode = definition.decode,
 			encode = definition.encode,
-			admit = Payload.create({ bounds = table.clone(supplied) }).decode,
+			admit = Payload.create({ bounds = table.clone(supplied), atom = atom }).decode,
 		}
 		rows[id], byName[name], ordered[id] = row, row, name
 		parts[id] = string.format(
-			"%d:%d:%s:%s:%d,%d,%d,%d,%d",
+			"%d:%d:%s:%s:%s:%d,%d,%d,%d,%d",
 			id,
 			#name,
 			name,
 			direction,
+			tostring(cost),
 			bounds.maxArguments,
 			bounds.maxEntries,
 			bounds.maxDepth,
@@ -97,15 +104,6 @@ local function registry(definitions: { Definition }, options: Options?)
 		return ordered
 	end
 
-	local function describe(name: string): Description?
-		local row = byName[name]
-		return if row ~= nil then row.description else nil
-	end
-
-	local function fingerprint(): string
-		return mark
-	end
-
 	local function find(wire: unknown): Row?
 		if type(wire) == "string" then
 			return byName[wire]
@@ -113,6 +111,15 @@ local function registry(definitions: { Definition }, options: Options?)
 			return rows[wire]
 		end
 		return nil
+	end
+
+	local function describe(wire: unknown): Description?
+		local row = find(wire)
+		return if row ~= nil then row.description else nil
+	end
+
+	local function fingerprint(): string
+		return mark
 	end
 
 	local function single(row: Row, ...: unknown): Result.Result<unknown>

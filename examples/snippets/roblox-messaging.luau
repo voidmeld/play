@@ -7,9 +7,10 @@ type Notice = { room: string }
 
 local listeners: { [string]: { (unknown) -> () } } = {}
 local warnings: { string } = {}
+local online = true
 local host: Messaging.Host<Notice> = {
 	available = function(): boolean
-		return true
+		return online
 	end,
 	spawn = function(callback: () -> ())
 		callback()
@@ -53,3 +54,9 @@ for _, receive in listeners.rooms do
 	receive("malformed")
 end
 assert(#received == 1 and #warnings == 0)
+
+online = false
+rooms.publish({ room = "cellar" })
+assert(rooms.subscribe(function(_notice: Notice) end) == nil)
+assert(#warnings == 2 and warnings[1] == "publish:messaging_unavailable")
+assert(warnings[2] == "subscribe:messaging_unavailable" and #received == 1)

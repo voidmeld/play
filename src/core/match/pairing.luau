@@ -40,11 +40,11 @@ export type Config<E> = {
 	create: (Pair<E>) -> Effect,
 }
 export type API<E> = {
-	enqueue: (E) -> Reply<E>,
-	get: (number, string) -> Reply<E>,
-	cancel: (number, string) -> Reply<E>,
-	claim: (string, { string }, number) -> Reply<E>,
-	repair: (string) -> Reply<E>,
+	read enqueue: (E) -> Reply<E>,
+	read get: (number, string) -> Reply<E>,
+	read cancel: (number, string) -> Reply<E>,
+	read claim: (string, { string }, number) -> Reply<E>,
+	read repair: (string) -> Reply<E>,
 }
 
 local Pairing = {}
@@ -342,6 +342,6 @@ function Pairing.new<E>(config: Config<E>): API<E>
 		end
 		return resume(row)
 	end
-	return { enqueue = enqueue, get = get, cancel = cancel, claim = claim, repair = repair }
+	return table.freeze({ enqueue = enqueue, get = get, cancel = cancel, claim = claim, repair = repair })
 end
 return table.freeze(Pairing)

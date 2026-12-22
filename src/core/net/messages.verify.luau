@@ -30,6 +30,23 @@ local function shout(value: unknown): (unknown?, string?)
 	return string.upper(value), nil
 end
 
+local function pass(value: unknown): (unknown?, string?)
+	return value, "value_missing"
+end
+
+local function vectors(value: unknown): boolean
+	return typeof(value) == "vector"
+end
+
+local function buffers(value: unknown): boolean
+	return typeof(value) == "buffer"
+end
+
+local function forged<T>(make: () -> T): T
+	local _, value = pcall(make)
+	return value
+end
+
 local function definitions(): { Messages.Definition }
 	return {
 		{ name = "step", direction = "client_to_server", decode = step, cost = 2 },
@@ -67,6 +84,18 @@ return function(suite: Verify.Harness)
 				expect(Result.reason(registry.decode("server", wire, 1))):toBe("message_unknown")
 			end
 			expect(Result.reason(registry.decode("server", nil, 1))):toBe("message_unknown")
+		end)
+
+		it("refuses a call without a valid side before it looks at the message", function()
+			local registry = Messages.registry(definitions(), { bounds = bounds() })
+			local sides: { [string]: Messages.Side } = { client = "client", server = "server" }
+			expect(sides.observer):toBeNil()
+			expect(registry.decode(sides.observer, "echo", "hall")):toEqual({ ok = false, reason = "side_invalid" })
+			expect(registry.encode(sides.observer, "echo", "hall")):toEqual({ ok = false, reason = "side_invalid" })
+			expect(Result.reason(registry.decode(sides.observer, "missing", "hall"))):toBe("side_invalid")
+			expect(Result.reason(registry.encode(sides.observer, "missing", "hall"))):toBe("side_invalid")
+			expect(registry.decode(sides.server, "echo", "hall").ok):toBe(true)
+			expect(registry.encode(sides.client, "echo", "hall").ok):toBe(true)
 		end)
 
 		it("refuses the wrong direction for the sending and the receiving side", function()
@@ -119,6 +148,71 @@ return function(suite: Verify.Harness)
 			expect(decoded):toBe(1)
 		end)
 
+		it("lets a definition's own bounds replace the shared bounds", function()
+			local wide, narrow = bounds(), bounds()
+			wide.maxString = 16
+			narrow.maxString = 2
+			local registry = Messages.registry({
+				{ name = "wide", direction = "both", decode = text, bounds = wide },
+				{ name = "narrow", direction = "both", decode = text, bounds = narrow },
+				{ name = "plain", direction = "both", decode = text },
+			}, { bounds = bounds() })
+			expect(assert(registry.describe("wide")).bounds):toEqual(wide)
+			expect(assert(registry.describe("narrow")).bounds):toEqual(narrow)
+			expect(assert(registry.describe("plain")).bounds):toEqual(bounds())
+			local refused = { ok = false, reason = "payload_refused", detail = "string_exceeded" }
+			expect(registry.decode("server", "wide", string.rep("a", 16)).ok):toBe(true)
+			expect(registry.decode("server", "wide", string.rep("a", 17))):toEqual(refused)
+			expect(registry.encode("client", "wide", string.rep("a", 16)).ok):toBe(true)
+			expect(registry.decode("server", "narrow", "ab").ok):toBe(true)
+			expect(registry.decode("server", "narrow", "abc")):toEqual(refused)
+			expect(registry.encode("client", "narrow", "abc")):toEqual(refused)
+			expect(registry.decode("server", "plain", string.rep("a", 8)).ok):toBe(true)
+			expect(registry.decode("server", "plain", string.rep("a", 9))):toEqual(refused)
+			wide.maxString = 0
+			expect(registry.decode("server", "wide", string.rep("a", 16)).ok):toBe(true)
+			expect(assert(registry.describe("wide")).bounds.maxString):toBe(16)
+		end)
+
+		it("admits vectors and buffers only through the shared or the definition's own atom", function()
+			local point, blob = vector.create(1, 2, 3), buffer.create(4)
+			local refused = { ok = false, reason = "payload_refused", detail = "value_invalid" }
+			local plain = Messages.registry(
+				{ { name = "aim", direction = "both", decode = pass } },
+				{ bounds = bounds() }
+			)
+			expect(plain.decode("server", "aim", point)):toEqual(refused)
+			expect(plain.decode("server", "aim", blob)):toEqual(refused)
+			expect(plain.encode("client", "aim", point)):toEqual(refused)
+			local registry = Messages.registry({
+				{ name = "aim", direction = "both", decode = pass },
+				{ name = "blob", direction = "both", decode = pass, atom = buffers },
+			}, { bounds = bounds(), atom = vectors })
+			expect(Result.unwrap(registry.decode("server", "aim", point)).value):toBe(point)
+			expect(Result.unwrap(registry.encode("client", "aim", point)).payload):toBe(point)
+			local nested = Result.unwrap(registry.decode("server", "aim", { at = point }))
+			expect(nested.value):toEqual({ at = point })
+			expect(registry.decode("server", "aim", blob)):toEqual(refused)
+			expect(Result.unwrap(registry.decode("server", "blob", blob)).value):toBe(blob)
+			expect(Result.unwrap(registry.encode("client", "blob", blob)).payload):toBe(blob)
+			expect(registry.decode("server", "blob", point)):toEqual(refused)
+			expect(registry.encode("client", "blob", point)):toEqual(refused)
+			local own = Messages.registry({
+				{ name = "blob", direction = "both", decode = pass, bounds = bounds(), atom = buffers },
+				{ name = "aim", direction = "both", decode = pass, bounds = bounds() },
+			})
+			expect(Result.unwrap(own.decode("server", "blob", blob)).value):toBe(blob)
+			expect(own.decode("server", "aim", blob)):toEqual(refused)
+			local open = Messages.registry({ { name = "aim", direction = "both", decode = pass } }, {
+				bounds = bounds(),
+				atom = function(_value: unknown): boolean
+					return true
+				end,
+			})
+			expect(open.decode("server", "aim", function() end)):toEqual(refused)
+			expect(open.fingerprint()):toBe(plain.fingerprint())
+		end)
+
 		it("reports decoder and encoder refusals with their own reasons", function()
 			local registry = Messages.registry(definitions(), { bounds = bounds() })
 			expect(registry.decode("server", "step", { x = 1 })):toEqual({
@@ -164,6 +258,77 @@ return function(suite: Verify.Harness)
 			end):toThrow("message_cost_invalid")
 		end)
 
+		it("asserts a dense definition list at declaration", function()
+			local sparse = definitions()
+			sparse[5] = { name = "late", direction = "both", decode = text }
+			local holed = definitions()
+			holed[1] = nil
+			local keyed: { [unknown]: Messages.Definition } = {}
+			for index, definition in definitions() do
+				keyed[index] = definition
+			end
+			keyed.extra = { name = "extra", direction = "both", decode = text }
+			local fractional: { [number]: Messages.Definition } = definitions()
+			fractional[1.5] = { name = "half", direction = "both", decode = text }
+			local dressed = setmetatable(definitions(), {})
+			for _, rows in { sparse, holed, fractional, dressed } do
+				expect(function()
+					Messages.registry(rows, { bounds = bounds() })
+				end):toThrow("messages_invalid")
+			end
+			expect(function()
+				Messages.registry(
+					forged(function(): { Messages.Definition }
+						error(keyed, 0)
+					end),
+					{ bounds = bounds() }
+				)
+			end):toThrow("messages_invalid")
+			expect(Messages.registry({}, { bounds = bounds() }).names()):toEqual({})
+		end)
+
+		it("asserts callable codecs and a known direction at declaration and refuses an unknown side", function()
+			local sideways = forged(function(): Messages.Direction
+				error("sideways", 0)
+			end)
+			local codec = forged(function(): (unknown) -> (unknown?, string?)
+				error("codec", 0)
+			end)
+			local atom = forged(function(): (unknown) -> boolean
+				error(true, 0)
+			end)
+			local observer = forged(function(): Messages.Side
+				error("observer", 0)
+			end)
+			expect(function()
+				Messages.registry({ { name = "step", direction = sideways, decode = text } }, { bounds = bounds() })
+			end):toThrow("message_direction_invalid")
+			expect(function()
+				Messages.registry({ { name = "step", direction = "both", decode = codec } }, { bounds = bounds() })
+			end):toThrow("message_decode_invalid")
+			expect(function()
+				Messages.registry(
+					{ { name = "step", direction = "both", decode = text, encode = codec } },
+					{ bounds = bounds() }
+				)
+			end):toThrow("message_encode_invalid")
+			expect(function()
+				Messages.registry(
+					{ { name = "step", direction = "both", decode = text, atom = atom } },
+					{ bounds = bounds() }
+				)
+			end):toThrow("message_atom_invalid")
+			expect(function()
+				Messages.registry(
+					{ { name = "step", direction = "both", decode = text } },
+					{ bounds = bounds(), atom = atom }
+				)
+			end):toThrow("message_atom_invalid")
+			local registry = Messages.registry(definitions(), { bounds = bounds() })
+			expect(registry.decode(observer, "echo", "hall")):toEqual({ ok = false, reason = "side_invalid" })
+			expect(registry.encode(observer, "echo", "hall")):toEqual({ ok = false, reason = "side_invalid" })
+		end)
+
 		it("assigns stable ids from declaration order and speaks the compact wire form", function()
 			local registry = Messages.registry(definitions(), { bounds = bounds(), compact = true })
 			expect(registry.names()):toEqual({ "step", "notice", "echo" })
@@ -181,6 +346,30 @@ return function(suite: Verify.Harness)
 			expect(packet.wire):toBe(2)
 			expect(Result.unwrap(registry.decode("client", packet.wire, packet.payload)).name):toBe("notice")
 			expect(Result.unwrap(registry.decode("client", "notice", "hall")).name):toBe("notice")
+		end)
+
+		it("describes a message by name or id, so a malformed message is priced before it is decoded", function()
+			for _, compact in { true, false } do
+				local registry = Messages.registry(definitions(), { bounds = bounds(), compact = compact })
+				local step = assert(registry.describe("step"))
+				expect(registry.describe(1)):toBe(step)
+				expect(assert(registry.describe(2)).name):toBe("notice")
+				expect(assert(registry.describe(3)).cost):toBe(0)
+				expect(table.isfrozen(step)):toBe(true)
+				for _, wire in { "missing", "", 0, 4, 1.5, -1, math.huge, math.nan, true, {} } do
+					expect(registry.describe(wire)):toBeNil()
+				end
+				expect(registry.describe(nil)):toBeNil()
+				local packet = Result.unwrap(registry.encode("client", "step", { x = 3, z = -4 }))
+				expect(assert(registry.describe(packet.wire)).cost):toBe(2)
+				for _, wire in { "step", 1 } do
+					local malformed = registry.decode("server", wire, { x = 1 })
+					local oversized = registry.decode("server", wire, { x = 1, z = 2, note = "far too long" })
+					expect(Result.reason(malformed)):toBe("decode_refused")
+					expect(Result.reason(oversized)):toBe("payload_refused")
+					expect(assert(registry.describe(wire)).cost):toBe(2)
+				end
+			end
 		end)
 
 		it("derives one fingerprint per declaration and changes it when a definition changes", function()
@@ -205,9 +394,44 @@ return function(suite: Verify.Harness)
 			local shorter = definitions()
 			table.remove(shorter)
 			distinct(shorter, bounds())
-			local tighter = bounds()
-			tighter.maxString = 7
-			distinct(definitions(), tighter)
+			for _, change in
+				{
+					function(changed: Payload.Bounds)
+						changed.maxArguments = 2
+					end,
+					function(changed: Payload.Bounds)
+						changed.maxEntries = 3
+					end,
+					function(changed: Payload.Bounds)
+						changed.maxDepth = 1
+					end,
+					function(changed: Payload.Bounds)
+						changed.maxString = 7
+					end,
+					function(changed: Payload.Bounds)
+						changed.maxKey = 7
+					end,
+				}
+			do
+				local tighter = bounds()
+				change(tighter)
+				distinct(definitions(), tighter)
+				local own = definitions()
+				own[3] =
+					{ name = "echo", direction = "both", decode = text, encode = shout, cost = 0, bounds = tighter }
+				distinct(own, bounds())
+			end
+			for _, cost in { 0, 0.5, 2, 9 } do
+				local priced = definitions()
+				priced[2] = { name = "notice", direction = "server_to_client", decode = text, cost = cost }
+				distinct(priced, bounds())
+			end
+			local repriced = definitions()
+			repriced[1] = { name = "step", direction = "client_to_server", decode = step, cost = 1 }
+			distinct(repriced, bounds())
+			local defaulted = definitions()
+			defaulted[2] = { name = "notice", direction = "server_to_client", decode = text, cost = 1, atom = vectors }
+			expect(Messages.registry(defaulted, { bounds = bounds(), compact = true }).fingerprint()):toBe(base)
 		end)
 
 		it("keeps its declaration and never mutates or aliases borrowed input", function()
@@ -231,5 +455,9 @@ return function(suite: Verify.Harness)
 			expect(Result.reason(registry.decode("server", "notice", "abcdefgh"))):toBe("direction_refused")
 			expect(registry.decode("client", "notice", "abcdefgh").ok):toBe(true)
 		end)
+	end)
+
+	it("returns a frozen message registry", function()
+		expect(table.isfrozen(Messages.registry(definitions(), { bounds = bounds() }))):toBe(true)
 	end)
 end

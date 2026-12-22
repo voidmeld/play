@@ -9,55 +9,93 @@ export type Config = {
 	maximumIdLength: number,
 	teams: number?,
 }
-export type Check = { id: string, deadline: number, accepted: { [string]: boolean } }
-export type Launch = { read checkId: string, read at: number, read roster: { string }, read teams: { { string } }? }
+export type Check = { read id: number, read deadline: number, read accepted: { [string]: boolean } }
+export type Launch = { read checkId: number, read at: number, read roster: { string }, read teams: { { string } }? }
 export type State = {
-	members: { string },
-	ready: { [string]: boolean },
-	host: string?,
-	check: Check?,
-	launched: Launch?,
-	revision: number,
+	read members: { string },
+	read ready: { [string]: boolean },
+	read host: string?,
+	read check: Check?,
+	read launched: Launch?,
+	read sequence: number,
+	read revision: number,
 }
 export type Outcome =
-	{ status: "idle" }
-	| { status: "waiting", checkId: string, deadline: number, pending: { string } }
-	| { status: "launched", launch: Launch }
-	| { status: "declined", checkId: string, memberId: string }
-	| { status: "expired", checkId: string, idle: { string } }
-export type Step = { state: State, outcome: Outcome }
+	{ read status: "idle" }
+	| { read status: "waiting", read checkId: number, read deadline: number, read pending: { string } }
+	| { read status: "launched", read launch: Launch }
+	| { read status: "declined", read checkId: number, read memberId: string }
+	| { read status: "expired", read checkId: number, read idle: { string } }
+export type Step = { read state: State, read outcome: Outcome }
 export type Refusal =
-	"member_invalid"
-	| "already_member"
-	| "lobby_full"
-	| "not_member"
-	| "not_host"
-	| "below_minimum"
-	| "check_open"
-	| "check_invalid"
-	| "check_reused"
-	| "check_stale"
-	| "check_expired"
+	"MEMBER_INVALID"
+	| "ALREADY_MEMBER"
+	| "FULL"
+	| "NOT_MEMBER"
+	| "NOT_HOST"
+	| "BELOW_MINIMUM"
+	| "CHECK_OPEN"
+	| "LAUNCH_PENDING"
+	| "CHECK_STALE"
+	| "CHECK_EXPIRED"
+	| "STATE_INVALID"
+	| "MEMBERS_INVALID"
+	| "CHECK_INVALID"
+	| "LAUNCH_INVALID"
 export type API = {
 	read empty: () -> State,
 	read join: (state: State, memberId: string) -> (State?, Refusal?),
 	read leave: (state: State, memberId: string) -> (State?, Refusal?),
 	read setReady: (state: State, memberId: string, ready: boolean) -> (State?, Refusal?),
-	read begin: (state: State, memberId: string, checkId: string, now: number) -> (State?, Refusal?),
+	read begin: (state: State, memberId: string, now: number) -> (State?, Refusal?),
 	read respond: (
 		state: State,
 		memberId: string,
-		checkId: string,
+		checkId: number,
 		accept: boolean,
 		now: number
 	) -> (Step?, Refusal?),
 	read settle: (state: State, now: number) -> Step,
-	read copy: (raw: unknown) -> State?,
+	read clearLaunch: (state: State, checkId: number) -> (State?, Refusal?),
+	read copy: (raw: unknown) -> (State?, Refusal?),
+}
+type Draft = {
+	members: { string },
+	ready: { [string]: boolean },
+	host: string?,
+	check: Check?,
+	launched: Launch?,
+	sequence: number,
+	revision: number,
 }
 
-local MAXIMUM_REVISION = 2 ^ 53
+local MAXIMUM_WHOLE = 2 ^ 53
 
 local Lobby = {}
+
+local function held<K, V>(source: { [K]: V }): { [K]: V }
+	return if table.isfrozen(source) then source else table.freeze(table.clone(source))
+end
+
+local function draft(state: State): Draft
+	return {
+		members = state.members,
+		ready = state.ready,
+		host = state.host,
+		check = state.check,
+		launched = state.launched,
+		sequence = state.sequence,
+		revision = state.revision + 1,
+	}
+end
+
+local function step(state: State, outcome: Outcome): Step
+	return table.freeze({ state = state, outcome = table.freeze(outcome) })
+end
+
+local function waitingFor(check: Check, pending: { string }): Outcome
+	return { status = "waiting", checkId = check.id, deadline = check.deadline, pending = table.freeze(pending) }
+end
 
 function Lobby.rules(config: Config): API
 	assert(Value.whole(config.capacity, 1, math.huge) ~= nil, "invalid lobby capacity")
@@ -68,12 +106,6 @@ function Lobby.rules(config: Config): API
 	assert(teamCount == nil or Value.whole(teamCount, 1, config.minimum) ~= nil, "invalid lobby team count")
 	local capacity, minimum, checkSeconds, idLength =
 		config.capacity, config.minimum, config.checkSeconds, config.maximumIdLength
-
-	local function advance(state: State): State
-		local result = table.clone(state)
-		result.revision = state.revision + 1
-		return result
-	end
 
 	local function assign(roster: { string }): { { string } }?
 		if teamCount == nil then
@@ -92,9 +124,27 @@ function Lobby.rules(config: Config): API
 		return table.freeze(teams)
 	end
 
-	local function pending(state: State, check: Check): { string }
+	local function record(checkId: number, at: number, members: { string }): Launch
+		local roster = table.freeze(table.clone(members))
+		return table.freeze({ checkId = checkId, at = at, roster = roster, teams = assign(roster) })
+	end
+
+	local function seal(result: Draft): State
+		result.members = held(result.members)
+		result.ready = held(result.ready)
+		local check, launched = result.check, result.launched
+		if check ~= nil and not table.isfrozen(check) then
+			result.check = table.freeze({ id = check.id, deadline = check.deadline, accepted = held(check.accepted) })
+		end
+		if launched ~= nil and not table.isfrozen(launched) then
+			result.launched = record(launched.checkId, launched.at, launched.roster)
+		end
+		return table.freeze(result)
+	end
+
+	local function pending(members: { string }, check: Check): { string }
 		local waiting: { string } = {}
-		for _, memberId in state.members do
+		for _, memberId in members do
 			if check.accepted[memberId] ~= true then
 				table.insert(waiting, memberId)
 			end
@@ -102,152 +152,163 @@ function Lobby.rules(config: Config): API
 		return waiting
 	end
 
-	local function launch(state: State, check: Check, now: number): Step
-		local roster = table.freeze(table.clone(state.members))
-		local record: Launch = { checkId = check.id, at = now, roster = roster, teams = assign(roster) }
-		table.freeze(record)
-		local result = advance(state)
+	local function launch(state: State, ready: { [string]: boolean }, check: Check, now: number): Step
+		local made = record(check.id, now, state.members)
+		local result = draft(state)
+		result.ready = ready
 		result.check = nil
-		result.launched = record
-		return { state = result, outcome = { status = "launched", launch = record } }
+		result.launched = made
+		return step(seal(result), { status = "launched", launch = made })
 	end
 
 	local function empty(): State
-		return { members = {}, ready = {}, revision = 0 }
+		local members: { string } = {}
+		local ready: { [string]: boolean } = {}
+		return table.freeze({ members = table.freeze(members), ready = table.freeze(ready), sequence = 0, revision = 0 })
 	end
 
 	local function join(state: State, memberId: string): (State?, Refusal?)
 		if Value.opaque(memberId, idLength) == nil then
-			return nil, "member_invalid"
+			return nil, "MEMBER_INVALID"
 		end
 		if state.ready[memberId] ~= nil then
-			return nil, "already_member"
+			return nil, "ALREADY_MEMBER"
 		end
 		if state.check ~= nil then
-			return nil, "check_open"
+			return nil, "CHECK_OPEN"
 		end
 		if #state.members >= capacity then
-			return nil, "lobby_full"
+			return nil, "FULL"
 		end
-		local result = advance(state)
-		result.members = table.clone(state.members)
-		table.insert(result.members, memberId)
-		result.ready = table.clone(state.ready)
-		result.ready[memberId] = false
-		result.host = result.members[1]
-		return result, nil
+		local members = table.clone(state.members)
+		table.insert(members, memberId)
+		local ready = table.clone(state.ready)
+		ready[memberId] = false
+		local result = draft(state)
+		result.members = table.freeze(members)
+		result.ready = table.freeze(ready)
+		result.host = members[1]
+		return seal(result), nil
 	end
 
 	local function leave(state: State, memberId: string): (State?, Refusal?)
 		local index = table.find(state.members, memberId)
 		if index == nil then
-			return nil, "not_member"
+			return nil, "NOT_MEMBER"
 		end
-		local result = advance(state)
-		result.members = table.clone(state.members)
-		table.remove(result.members, index)
-		result.ready = table.clone(state.ready)
-		result.ready[memberId] = nil
-		result.host = result.members[1]
+		local members = table.clone(state.members)
+		table.remove(members, index)
+		local ready = table.clone(state.ready)
+		ready[memberId] = nil
+		local result = draft(state)
+		result.members = table.freeze(members)
+		result.ready = table.freeze(ready)
+		result.host = members[1]
 		result.check = nil
-		return result, nil
+		return seal(result), nil
 	end
 
 	local function setReady(state: State, memberId: string, ready: boolean): (State?, Refusal?)
 		local current = state.ready[memberId]
 		if current == nil then
-			return nil, "not_member"
+			return nil, "NOT_MEMBER"
 		end
-		if current == ready then
+		local flag = ready == true
+		if current == flag then
 			return state, nil
 		end
-		local result = advance(state)
-		result.ready = table.clone(state.ready)
-		result.ready[memberId] = ready
-		return result, nil
+		local flags = table.clone(state.ready)
+		flags[memberId] = flag
+		local result = draft(state)
+		result.ready = table.freeze(flags)
+		local check = state.check
+		if not flag and check ~= nil and check.accepted[memberId] == true then
+			local accepted = table.clone(check.accepted)
+			accepted[memberId] = nil
+			result.check = table.freeze({ id = check.id, deadline = check.deadline, accepted = table.freeze(accepted) })
+		end
+		return seal(result), nil
 	end
 
-	local function begin(state: State, memberId: string, checkId: string, now: number): (State?, Refusal?)
+	local function begin(state: State, memberId: string, now: number): (State?, Refusal?)
 		assert(Value.finite(now), "invalid time")
 		if state.ready[memberId] == nil then
-			return nil, "not_member"
+			return nil, "NOT_MEMBER"
 		end
 		if state.host ~= memberId then
-			return nil, "not_host"
+			return nil, "NOT_HOST"
 		end
 		if state.check ~= nil then
-			return nil, "check_open"
+			return nil, "CHECK_OPEN"
 		end
-		if Value.opaque(checkId, idLength) == nil then
-			return nil, "check_invalid"
-		end
-		local launched = state.launched
-		if launched ~= nil and launched.checkId == checkId then
-			return nil, "check_reused"
+		if state.launched ~= nil then
+			return nil, "LAUNCH_PENDING"
 		end
 		if #state.members < minimum then
-			return nil, "below_minimum"
+			return nil, "BELOW_MINIMUM"
 		end
-		local result = advance(state)
-		result.ready = table.clone(state.ready)
-		result.ready[memberId] = true
-		result.check = { id = checkId, deadline = now + checkSeconds, accepted = { [memberId] = true } }
-		return result, nil
+		local flags = table.clone(state.ready)
+		flags[memberId] = true
+		local accepted: { [string]: boolean } = { [memberId] = true }
+		local result = draft(state)
+		result.sequence = state.sequence + 1
+		result.ready = table.freeze(flags)
+		result.check =
+			table.freeze({ id = result.sequence, deadline = now + checkSeconds, accepted = table.freeze(accepted) })
+		return seal(result), nil
 	end
 
 	local function respond(
 		state: State,
 		memberId: string,
-		checkId: string,
+		checkId: number,
 		accept: boolean,
 		now: number
 	): (Step?, Refusal?)
 		assert(Value.finite(now), "invalid time")
 		local launched = state.launched
 		if launched ~= nil and launched.checkId == checkId and table.find(launched.roster, memberId) ~= nil then
-			return { state = state, outcome = { status = "launched", launch = launched } }, nil
+			return step(state, { status = "launched", launch = launched }), nil
 		end
 		if state.ready[memberId] == nil then
-			return nil, "not_member"
+			return nil, "NOT_MEMBER"
 		end
 		local check = state.check
 		if check == nil or check.id ~= checkId then
-			return nil, "check_stale"
+			return nil, "CHECK_STALE"
 		end
 		if now >= check.deadline then
-			return nil, "check_expired"
+			return nil, "CHECK_EXPIRED"
 		end
 		if not accept then
-			local result = advance(state)
-			result.ready = table.clone(state.ready)
-			result.ready[memberId] = false
+			local flags = table.clone(state.ready)
+			flags[memberId] = false
+			local result = draft(state)
+			result.ready = table.freeze(flags)
 			result.check = nil
-			return { state = result, outcome = { status = "declined", checkId = checkId, memberId = memberId } }, nil
+			return step(seal(result), { status = "declined", checkId = check.id, memberId = memberId }), nil
 		end
-		local marked = table.clone(state)
-		marked.ready = table.clone(state.ready)
-		marked.ready[memberId] = true
-		local accepted = table.clone(check.accepted)
-		accepted[memberId] = true
-		local open: Check = { id = check.id, deadline = check.deadline, accepted = accepted }
-		marked.check = open
-		local waiting = pending(marked, open)
+		local repeated = check.accepted[memberId] == true
+		local open, flags = check, state.ready
+		if not repeated then
+			local accepted = table.clone(check.accepted)
+			accepted[memberId] = true
+			open = table.freeze({ id = check.id, deadline = check.deadline, accepted = table.freeze(accepted) })
+			local marked = table.clone(state.ready)
+			marked[memberId] = true
+			flags = table.freeze(marked)
+		end
+		local waiting = pending(state.members, open)
 		if #waiting == 0 then
-			return launch(marked, open, now), nil
+			return launch(state, flags, open, now), nil
 		end
-		if check.accepted[memberId] == true and state.ready[memberId] == true then
-			return {
-				state = state,
-				outcome = { status = "waiting", checkId = checkId, deadline = check.deadline, pending = waiting },
-			},
-				nil
+		if repeated then
+			return step(state, waitingFor(open, waiting)), nil
 		end
-		marked.revision = state.revision + 1
-		return {
-			state = marked,
-			outcome = { status = "waiting", checkId = checkId, deadline = check.deadline, pending = waiting },
-		},
-			nil
+		local result = draft(state)
+		result.ready = flags
+		result.check = open
+		return step(seal(result), waitingFor(open, waiting)), nil
 	end
 
 	local function settle(state: State, now: number): Step
@@ -256,27 +317,35 @@ function Lobby.rules(config: Config): API
 		if check == nil then
 			local launched = state.launched
 			if launched ~= nil then
-				return { state = state, outcome = { status = "launched", launch = launched } }
+				return step(state, { status = "launched", launch = launched })
 			end
-			return { state = state, outcome = { status = "idle" } }
+			return step(state, { status = "idle" })
 		end
-		local waiting = pending(state, check)
+		local waiting = pending(state.members, check)
 		if #waiting == 0 then
-			return launch(state, check, now)
+			return launch(state, state.ready, check, now)
 		end
 		if now < check.deadline then
-			return {
-				state = state,
-				outcome = { status = "waiting", checkId = check.id, deadline = check.deadline, pending = waiting },
-			}
+			return step(state, waitingFor(check, waiting))
 		end
-		local result = advance(state)
-		result.ready = table.clone(state.ready)
+		local flags = table.clone(state.ready)
 		for _, memberId in waiting do
-			result.ready[memberId] = false
+			flags[memberId] = false
 		end
+		local result = draft(state)
+		result.ready = table.freeze(flags)
 		result.check = nil
-		return { state = result, outcome = { status = "expired", checkId = check.id, idle = waiting } }
+		return step(seal(result), { status = "expired", checkId = check.id, idle = table.freeze(waiting) })
+	end
+
+	local function clearLaunch(state: State, checkId: number): (State?, Refusal?)
+		local launched = state.launched
+		if launched == nil or launched.checkId ~= checkId then
+			return nil, "CHECK_STALE"
+		end
+		local result = draft(state)
+		result.launched = nil
+		return seal(result), nil
 	end
 
 	local function ids(raw: unknown, low: number): { string }?
@@ -295,114 +364,121 @@ function Lobby.rules(config: Config): API
 		return out
 	end
 
-	local function copyCheck(raw: unknown, members: { string }): Check?
+	local function copyCheck(raw: unknown, members: { string }, ready: { [string]: boolean }, sequence: number): Check?
 		local data = Value.record(raw, { id = true, deadline = true, accepted = true }, true)
-		if data == nil or #members < minimum then
+		if data == nil or #members < minimum or sequence < 1 or data.id ~= sequence then
 			return nil
 		end
-		local id = Value.opaque(data.id, idLength)
 		local deadline = data.deadline
-		local marks = Value.raw(data.accepted)
-		if id == nil or type(deadline) ~= "number" or not Value.finite(deadline) or marks == nil then
+		if type(deadline) ~= "number" or not Value.finite(deadline) then
 			return nil
 		end
 		if Value.hasMetatable(data.accepted) then
 			return nil
 		end
+		local marks = Value.raw(data.accepted)
+		if marks == nil then
+			return nil
+		end
 		local accepted: { [string]: boolean } = {}
 		for key, mark in marks do
-			if type(key) ~= "string" or table.find(members, key) == nil or mark ~= true then
+			if type(key) ~= "string" or ready[key] ~= true or mark ~= true then
 				return nil
 			end
 			accepted[key] = true
 		end
-		return { id = id, deadline = deadline, accepted = accepted }
+		return { id = sequence, deadline = deadline, accepted = accepted }
 	end
 
-	local function copyLaunch(raw: unknown): Launch?
+	local function copyLaunch(raw: unknown, sequence: number): Launch?
 		local data = Value.record(raw, { checkId = true, at = true, roster = true, teams = true })
 		if data == nil then
 			return nil
 		end
-		local checkId = Value.opaque(data.checkId, idLength)
+		local checkId = Value.whole(data.checkId, 1, sequence)
 		local at = data.at
 		local roster = ids(data.roster, minimum)
 		if checkId == nil or type(at) ~= "number" or not Value.finite(at) or roster == nil then
 			return nil
 		end
-		local teams = assign(roster)
+		local made = record(checkId, at, roster)
+		local teams = made.teams
 		if teams == nil then
-			if data.teams ~= nil then
+			return if data.teams == nil then made else nil
+		end
+		local stored = Value.dense(data.teams, #teams)
+		if stored == nil then
+			return nil
+		end
+		for index, team in teams do
+			local listed = Value.dense(stored[index], #team)
+			if listed == nil then
 				return nil
 			end
-		else
-			local stored = Value.dense(data.teams, #teams)
-			if stored == nil or #stored ~= #teams then
-				return nil
-			end
-			for index, team in teams do
-				local listed = Value.dense(stored[index], #team)
-				if listed == nil or #listed ~= #team then
+			for position, memberId in team do
+				if listed[position] ~= memberId then
 					return nil
 				end
-				for position, memberId in team do
-					if listed[position] ~= memberId then
-						return nil
-					end
-				end
 			end
 		end
-		local record: Launch = { checkId = checkId, at = at, roster = table.freeze(roster), teams = teams }
-		table.freeze(record)
-		return record
+		return made
 	end
 
-	local function copy(raw: unknown): State?
-		local data = Value.record(
-			raw,
-			{ members = true, ready = true, host = true, check = true, launched = true, revision = true }
-		)
+	local function copy(raw: unknown): (State?, Refusal?)
+		local data = Value.record(raw, {
+			members = true,
+			ready = true,
+			host = true,
+			check = true,
+			launched = true,
+			sequence = true,
+			revision = true,
+		})
 		if data == nil then
-			return nil
+			return nil, "STATE_INVALID"
+		end
+		local revision = Value.whole(data.revision, 0, MAXIMUM_WHOLE)
+		local sequence = Value.whole(data.sequence, 0, MAXIMUM_WHOLE)
+		if revision == nil or sequence == nil or (data.check ~= nil and data.launched ~= nil) then
+			return nil, "STATE_INVALID"
 		end
 		local members = ids(data.members, 0)
-		local flags = Value.raw(data.ready)
-		local revision = Value.whole(data.revision, 0, MAXIMUM_REVISION)
-		if members == nil or flags == nil or revision == nil or Value.hasMetatable(data.ready) then
-			return nil
+		if members == nil or data.host ~= members[1] or Value.hasMetatable(data.ready) then
+			return nil, "MEMBERS_INVALID"
 		end
-		if data.host ~= members[1] then
-			return nil
+		local flags = Value.raw(data.ready)
+		if flags == nil then
+			return nil, "MEMBERS_INVALID"
 		end
 		local ready: { [string]: boolean } = {}
 		local count = 0
 		for key, flag in flags do
 			if type(key) ~= "string" or type(flag) ~= "boolean" or table.find(members, key) == nil then
-				return nil
+				return nil, "MEMBERS_INVALID"
 			end
 			ready[key] = flag
 			count += 1
 		end
 		if count ~= #members then
-			return nil
+			return nil, "MEMBERS_INVALID"
 		end
-		local state: State = { members = members, ready = ready, host = members[1], revision = revision }
+		local state: Draft =
+			{ members = members, ready = ready, host = members[1], sequence = sequence, revision = revision }
 		if data.launched ~= nil then
-			local launched = copyLaunch(data.launched)
+			local launched = copyLaunch(data.launched, sequence)
 			if launched == nil then
-				return nil
+				return nil, "LAUNCH_INVALID"
 			end
 			state.launched = launched
 		end
 		if data.check ~= nil then
-			local check = copyCheck(data.check, members)
-			local launched = state.launched
-			if check == nil or (launched ~= nil and launched.checkId == check.id) then
-				return nil
+			local check = copyCheck(data.check, members, ready, sequence)
+			if check == nil then
+				return nil, "CHECK_INVALID"
 			end
 			state.check = check
 		end
-		return state
+		return Value.freezeDeep(state), nil
 	end
 
 	return table.freeze({
@@ -413,6 +489,7 @@ function Lobby.rules(config: Config): API
 		begin = begin,
 		respond = respond,
 		settle = settle,
+		clearLaunch = clearLaunch,
 		copy = copy,
 	})
 end

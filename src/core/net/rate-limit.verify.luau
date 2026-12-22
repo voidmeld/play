@@ -41,5 +41,25 @@ return function(suite: Verify.Harness)
 			local later = Rate.tryConsume(after, config, 101)
 			expect(later):toBe(true)
 		end)
+
+		it("refuses a negative or non-number cost without charging or crediting the bucket", function()
+			local config = { capacity = 5, refillPerSec = 1 }
+			local _, bucket = Rate.tryConsume(Rate.newBucket(config, 100), config, 100, 3)
+			for _, cost in { -1, -0.5, -math.huge, math.nan, math.huge } do
+				local allowed, after = Rate.tryConsume(bucket, config, 101, cost)
+				expect(allowed):toBe(false)
+				expect(after):toEqual({ tokens = 3, lastRefill = 101 })
+				local keyed, state = Rate.consume({ one = bucket }, "one", config, 101, cost)
+				expect(keyed):toBe(false)
+				expect(state.one):toEqual({ tokens = 3, lastRefill = 101 })
+			end
+			expect(bucket):toEqual({ tokens = 2, lastRefill = 100 })
+			local free, kept = Rate.tryConsume(bucket, config, 100, 0)
+			expect(free):toBe(true)
+			expect(kept):toEqual({ tokens = 2, lastRefill = 100 })
+			local exact, emptied = Rate.tryConsume(bucket, config, 100, 2)
+			expect(exact):toBe(true)
+			expect(emptied.tokens):toBe(0)
+		end)
 	end)
 end

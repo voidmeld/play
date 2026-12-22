@@ -102,7 +102,77 @@ return function(suite: Verify.Harness)
 			expect(transport.subscribe(function(_value: string) end)):toBeNil()
 			transport.publish("ignored")
 			clock.advance(0)
-			expect(#warnings):toBe(1)
+			expect(warnings):toEqual({ "publish", "subscribe", "publish" })
+			expect(received):toEqual({ "notice" })
+		end)
+		it("reports an unavailable publication once without spawning, publishing or queueing it", function()
+			local available = false
+			local spawned: { () -> () } = {}
+			local published: { string } = {}
+			local warnings: { string } = {}
+			local transport = Messaging.bind(
+				{
+					available = function(): boolean
+						return available
+					end,
+					spawn = function(callback: () -> ())
+						table.insert(spawned, callback)
+					end,
+					publish = function(_topic: string, value: string)
+						table.insert(published, value)
+					end,
+					subscribe = function(_topic: string, _callback: (unknown) -> ()): () -> ()
+						return function() end
+					end,
+					warn = function(operation: string, failure: string)
+						table.insert(warnings, `{operation}:{failure}`)
+					end,
+				},
+				"topic",
+				function(raw: unknown): string?
+					return if type(raw) == "string" then raw else nil
+				end
+			)
+			transport.publish("lost")
+			expect(warnings):toEqual({ "publish:messaging_unavailable" })
+			expect(#spawned):toBe(0)
+			transport.publish("lost again")
+			expect(warnings):toEqual({ "publish:messaging_unavailable", "publish:messaging_unavailable" })
+			available = true
+			transport.publish("sent")
+			expect(#spawned):toBe(1)
+			spawned[1]()
+			expect(published):toEqual({ "sent" })
+			expect(#warnings):toBe(2)
+		end)
+		it("reports an unavailable subscription and never asks the host to subscribe", function()
+			local subscriptions = 0
+			local warnings: { string } = {}
+			local transport = Messaging.bind(
+				{
+					available = function(): boolean
+						return false
+					end,
+					spawn = function(callback: () -> ())
+						callback()
+					end,
+					publish = function(_topic: string, _value: string) end,
+					subscribe = function(_topic: string, _callback: (unknown) -> ()): () -> ()
+						subscriptions += 1
+						return function() end
+					end,
+					warn = function(operation: string, failure: string)
+						table.insert(warnings, `{operation}:{failure}`)
+					end,
+				},
+				"topic",
+				function(raw: unknown): string?
+					return if type(raw) == "string" then raw else nil
+				end
+			)
+			expect(transport.subscribe(function(_value: string) end)):toBeNil()
+			expect(warnings):toEqual({ "subscribe:messaging_unavailable" })
+			expect(subscriptions):toBe(0)
 		end)
 		it("subscription and unsubscribe errors remain contained", function()
 			local warnings: { string } = {}
@@ -124,8 +194,8 @@ return function(suite: Verify.Harness)
 							error("disconnect", 0)
 						end
 					end,
-					warn = function(operation: string, _failure: string)
-						table.insert(warnings, operation)
+					warn = function(operation: string, failure: string)
+						table.insert(warnings, `{operation}:{failure}`)
 					end,
 				},
 				"topic",
@@ -136,7 +206,7 @@ return function(suite: Verify.Harness)
 			expect(transport.subscribe(function(_value: string) end)):toBeNil()
 			failSubscribe = false
 			assert(transport.subscribe(function(_value: string) end))()
-			expect(warnings):toEqual({ "subscribe", "unsubscribe" })
+			expect(warnings):toEqual({ "subscribe:offline", "unsubscribe:disconnect" })
 		end)
 	end)
 end

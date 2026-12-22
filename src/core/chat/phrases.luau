@@ -5,8 +5,8 @@ local Value = require("../../kernel/value")
 
 export type Phrase = { id: string, text: string, category: string?, channels: { string }? }
 export type Config = { phrases: { Phrase }, maximumPhrases: number, maximumLength: number }
-export type Admitted = { id: string, channel: string, text: string, category: string? }
-export type Refusal = "phrase_unknown" | "channel_not_allowed" | "rate_limited"
+export type Admitted = { read id: string, read channel: string, read text: string, read category: string? }
+export type Refusal = "phrase_unknown" | "channel_invalid" | "channel_not_allowed" | "rate_limited"
 export type API = {
 	read catalog: (channel: string?) -> { Phrase },
 	read admit: (
@@ -68,6 +68,9 @@ function Phrases.rules(config: Config): API
 
 	local function catalog(channel: string?): { Phrase }
 		local rows: { Phrase } = {}
+		if channel ~= nil and Value.opaque(channel, limit) == nil then
+			return rows
+		end
 		for _, phrase in ordered do
 			if channel == nil or allowed(phrase, channel) then
 				table.insert(rows, duplicate(phrase))
@@ -84,9 +87,13 @@ function Phrases.rules(config: Config): API
 		channel: string,
 		cost: number?
 	): (Admitted?, Refusal?, Channels.Bucket?)
+		assert(cost == nil or (Value.finite(cost) and cost >= 0), "invalid phrase cost")
 		local phrase = byId[phraseId]
 		if phrase == nil then
 			return nil, "phrase_unknown", bucket
+		end
+		if Value.opaque(channel, limit) == nil then
+			return nil, "channel_invalid", bucket
 		end
 		if not allowed(phrase, channel) then
 			return nil, "channel_not_allowed", bucket
@@ -95,7 +102,8 @@ function Phrases.rules(config: Config): API
 		if not spent then
 			return nil, "rate_limited", remaining
 		end
-		return { id = phrase.id, channel = channel, text = phrase.text, category = phrase.category }, nil, remaining
+		local admitted: Admitted = { id = phrase.id, channel = channel, text = phrase.text, category = phrase.category }
+		return table.freeze(admitted), nil, remaining
 	end
 
 	return table.freeze({ catalog = catalog, admit = admit })

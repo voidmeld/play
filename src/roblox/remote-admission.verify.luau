@@ -417,5 +417,260 @@ return function(suite: Verify.Harness)
 			expect(ok):toBe(false)
 			expect(f.service.served("channel")):toBe(2)
 		end)
+		it("spends a declared lane cost per request while the channel still spends one token", function()
+			local f = fixture(4)
+			local seen: { string } = {}
+			local reasons: { string } = {}
+			f.service.register("channel", f.handler, {
+				lane = { capacity = 3, refillPerSec = 0 },
+				cost = function(player: string, ...: unknown): number
+					local weight = ...
+					table.insert(seen, player .. ":" .. select("#", ...) .. ":" .. tostring(weight))
+					return if type(weight) == "number" then weight else 1
+				end,
+				refusedRecord = function(record: Admission.Refusal<string>)
+					table.insert(reasons, record.reason)
+				end,
+			})
+			expect(f.service.receive("channel", "a", 2, "x").accepted):toBe(1)
+			expect(f.service.receive("channel", "a", 2).refused):toBe(1)
+			expect(f.service.receive("channel", "a", 1).accepted):toBe(1)
+			expect(f.service.receive("channel", "a").refused):toBe(1)
+			expect(f.state.calls):toBe(2)
+			expect(reasons):toEqual({ "lane_limited", "lane_limited" })
+			expect(seen):toEqual({ "a:2:2", "a:1:2", "a:1:1", "a:0:nil" })
+			expect(f.service.receive("channel", "a", 1).reason):toBe("channel_limited")
+			expect(#seen):toBe(4)
+			expect(f.service.receive("channel", "b", 3, nil).accepted):toBe(1)
+			expect(f.service.receive("channel", "b", 1).refused):toBe(1)
+			expect(f.state.calls):toBe(3)
+			expect(seen[5]):toBe("b:2:3")
+		end)
+		it("refuses a lane cost outside one to the lane capacity without spending or running the handler", function()
+			local f = fixture(20)
+			local declared, throws, weighed = 0, false, 0
+			local reasons: { string } = {}
+			f.service.register("channel", function(_player: string, _args: Payload.Arguments)
+				weighed += 1
+			end, {
+				lane = { capacity = 3, refillPerSec = 0 },
+				cost = function(_player: string): number
+					if throws then
+						error(1, 0)
+					end
+					return declared
+				end,
+				refusedRecord = function(record: Admission.Refusal<string>)
+					table.insert(reasons, record.reason)
+				end,
+			})
+			f.service.register("channel", f.handler, nil)
+			for index, invalid in { 0, 0.5, -1, 3.5, 4, math.huge, -math.huge, math.nan } do
+				declared = invalid
+				local outcome = f.service.receive("channel", "a")
+				expect(outcome.accepted):toBe(1)
+				expect(outcome.refused):toBe(1)
+				expect(outcome.reason):toBeNil()
+				expect(reasons[index]):toBe("cost_invalid")
+			end
+			throws = true
+			local thrown = f.service.receive("channel", "a")
+			expect(thrown.accepted):toBe(1)
+			expect(thrown.refused):toBe(1)
+			expect(thrown.reason):toBeNil()
+			expect(reasons[9]):toBe("cost_invalid")
+			expect(weighed):toBe(0)
+			expect(f.state.calls):toBe(9)
+			expect(f.state.notices):toBe(1)
+			throws, declared = false, 3
+			expect(f.service.receive("channel", "a").accepted):toBe(2)
+			expect(weighed):toBe(1)
+			declared = 1
+			expect(f.service.receive("channel", "a").refused):toBe(1)
+			expect(reasons[10]):toBe("lane_limited")
+			expect(f.state.notices):toBe(2)
+			f.state.now = 2
+			declared = 0
+			expect(f.service.receive("channel", "a").refused):toBe(1)
+			expect(f.state.notices):toBe(3)
+		end)
+		it("spends a fixed lane cost and refuses one outside one to the lane capacity at registration", function()
+			local f = fixture(10)
+			f.service.register("channel", f.handler, { lane = { capacity = 3, refillPerSec = 0 }, cost = 2 })
+			expect(f.service.receive("channel", "a").accepted):toBe(1)
+			expect(f.service.receive("channel", "a").refused):toBe(1)
+			expect(f.service.receive("channel", "b").accepted):toBe(1)
+			expect(f.state.calls):toBe(2)
+			for _, invalid in { 0, 0.5, -1, 3.5, 4, math.huge, -math.huge, math.nan } do
+				expect(pcall(function()
+					f.service.register(
+						"channel",
+						f.handler,
+						{ lane = { capacity = 3, refillPerSec = 0 }, cost = invalid }
+					)
+				end)):toBe(false)
+			end
+			expect(pcall(function()
+				f.service.register("channel", f.handler, { cost = 1 })
+			end)):toBe(false)
+			expect(f.service.served("channel")):toBe(1)
+			for _, valid in { 1, 1.5, 3 } do
+				f.service.register("channel", f.handler, { lane = { capacity = 3, refillPerSec = 0 }, cost = valid })
+			end
+			expect(f.service.served("channel")):toBe(4)
+			f.service.forget("a")
+			expect(f.service.receive("channel", "c").accepted):toBe(4)
+			expect(f.service.receive("channel", "c").accepted):toBe(2)
+			expect(f.service.receive("channel", "c").accepted):toBe(1)
+			expect(f.service.receive("channel", "c").accepted):toBe(0)
+		end)
+		it("weighs the decoded arguments of a dispatched request", function()
+			local f = fixture(10, {
+				decode = function(...: unknown): Result.Result<Payload.Arguments>
+					local weight: unknown = if ... == "heavy" then 3 else 1
+					local marker: unknown = "decoded"
+					return Result.ok(table.pack(weight, marker))
+				end,
+			})
+			local seen: { string } = {}
+			f.service.register("channel", f.handler, {
+				lane = { capacity = 3, refillPerSec = 0 },
+				cost = function(_player: string, weight: unknown, marker: unknown): number
+					table.insert(seen, tostring(weight) .. ":" .. tostring(marker))
+					return if type(weight) == "number" then weight else 1
+				end,
+			})
+			expect(f.service.receive("channel", "a", "heavy").accepted):toBe(1)
+			expect(f.service.receive("channel", "a", "light").refused):toBe(1)
+			expect(seen):toEqual({ "3:decoded", "1:decoded" })
+		end)
+		it("deduplicates weighted lane refusals inside the refusal window", function()
+			local f = fixture(10)
+			f.service.register("channel", f.handler, {
+				lane = { capacity = 3, refillPerSec = 1 },
+				cost = function(_player: string): number
+					return 2
+				end,
+				refused = f.refused,
+			})
+			expect(f.service.receive("channel", "a").accepted):toBe(1)
+			expect(f.service.receive("channel", "a").refused):toBe(1)
+			expect(f.service.receive("channel", "a").refused):toBe(1)
+			expect(f.state.notices):toBe(1)
+			f.state.now = 1
+			expect(f.service.receive("channel", "a").accepted):toBe(1)
+			expect(f.service.receive("channel", "a").refused):toBe(1)
+			expect(f.state.notices):toBe(1)
+			f.state.now = 2
+			expect(f.service.receive("channel", "a").refused):toBe(1)
+			expect(f.state.notices):toBe(2)
+			expect(f.state.hooks):toBe(4)
+			expect(f.state.calls):toBe(2)
+		end)
+		it("keeps separate limit and cost refusal streaks for a weighted lane until it admits a request", function()
+			local f = fixture(10, { noticePolicy = "streak" })
+			local declared = 2
+			f.service.register("channel", f.handler, {
+				lane = { capacity = 3, refillPerSec = 1 },
+				cost = function(_player: string): number
+					return declared
+				end,
+			})
+			expect(f.service.receive("channel", "a").accepted):toBe(1)
+			f.service.receive("channel", "a")
+			f.service.receive("channel", "a")
+			expect(f.state.notices):toBe(1)
+			declared = 0
+			f.service.receive("channel", "a")
+			f.service.receive("channel", "a")
+			expect(f.state.notices):toBe(2)
+			f.state.now = 1
+			declared = 2
+			expect(f.service.receive("channel", "a").accepted):toBe(1)
+			f.service.receive("channel", "a")
+			expect(f.state.notices):toBe(3)
+			declared = 0
+			f.service.receive("channel", "a")
+			expect(f.state.notices):toBe(4)
+		end)
+		it("weighs standalone lanes and invoke handlers and refuses a cost without a lane", function()
+			local f = fixture(10)
+			local reasons: { string } = {}
+			local lane = f.service.lane("channel", {
+				lane = { capacity = 2, refillPerSec = 0 },
+				cost = function(player: string, ...: unknown): number
+					local weight = ...
+					assert(player == "a" or player == "b")
+					return if type(weight) == "number" then weight else 1
+				end,
+				refusedRecord = function(record: Admission.Refusal<string>)
+					table.insert(reasons, record.reason)
+				end,
+			})
+			expect(lane.admit("a", 2)):toBe(true)
+			expect(lane.admit("a", 1)):toBe(false)
+			expect(lane.admit("b", 3)):toBe(false)
+			expect(lane.admit("b", 2)):toBe(true)
+			expect(reasons):toEqual({ "lane_limited", "cost_invalid" })
+			expect(f.state.notices):toBe(2)
+			local invoke = f.service.serveInvoke("request", function(_player: string): string
+				return "reply"
+			end, {
+				lane = { capacity = 2, refillPerSec = 0 },
+				cost = function(_player: string): number
+					return 2
+				end,
+				refusedArgs = function(_player: string): string
+					return "refused"
+				end,
+			})
+			expect(invoke.call("a")):toBe("reply")
+			expect(invoke.call("a")):toBe("refused")
+			expect(pcall(function()
+				f.service.register("channel", f.handler, {
+					cost = function(_player: string): number
+						return 1
+					end,
+				})
+			end)):toBe(false)
+			expect(f.service.served("channel")):toBe(0)
+			f.service.register("channel", f.handler, nil)
+			expect(f.service.receive("channel", "a").accepted):toBe(1)
+		end)
+		it("excludes a sender only while dispatch runs, so spawned handlers of earlier requests overlap", function()
+			local threads: { thread } = {}
+			local f = fixture(10, {
+				spawn = function(run: () -> ())
+					local thread = coroutine.create(run)
+					table.insert(threads, thread)
+					coroutine.resume(thread)
+				end,
+			})
+			local running, peak = 0, 0
+			f.service.register("channel", function(_player: string, _args: Payload.Arguments)
+				running += 1
+				peak = math.max(peak, running)
+				coroutine.yield()
+				running -= 1
+			end, nil)
+			for _ = 1, 3 do
+				local outcome = f.service.receive("channel", "a")
+				expect(outcome.accepted):toBe(1)
+				expect(outcome.reason):toBeNil()
+			end
+			expect(running):toBe(3)
+			expect(peak):toBe(3)
+			for _, thread in threads do
+				coroutine.resume(thread)
+			end
+			expect(running):toBe(0)
+			local direct = fixture(10)
+			local nested: string? = nil
+			direct.service.register("channel", function(_player: string, _args: Payload.Arguments)
+				nested = direct.service.receive("channel", "a").reason
+			end, nil)
+			expect(direct.service.receive("channel", "a").accepted):toBe(1)
+			expect(nested):toBe("invocation_busy")
+		end)
 	end)
 end

@@ -24,7 +24,7 @@ local function rl_tryConsume(bucket: Bucket, cfg: Config, now: number, n: number
 	local advanced = now == now and now ~= math.huge and now > bucket.lastRefill
 	local at = if advanced then now else bucket.lastRefill
 	local refilled = math.min(cfg.capacity, bucket.tokens + (at - bucket.lastRefill) * cfg.refillPerSec)
-	if refilled < cost then
+	if cost ~= cost or cost < 0 or refilled < cost then
 		return false, { tokens = refilled, lastRefill = at }
 	end
 	return true, { tokens = refilled - cost, lastRefill = at }
