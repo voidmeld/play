@@ -6,8 +6,8 @@ Run one server and three clients, each with a Compose and Facet screen:
 lute run examples/world/run.luau
 ```
 
-After [tool setup](../quickstart.md#prepare-the-tools), this command fetches the exact development
-pins, mounts the clients in Verify's simulator and drives their controls with simulated pointer
+[Tool setup](../quickstart.md#prepare-the-tools) installs the exact development pins; this command fetches nothing.
+It mounts the clients in Verify's simulator and drives their controls with simulated pointer
 input. Two players accept a quest, equip weapons, defeat an enemy, collect loot and claim rewards.
 One crafts a shield and lists it; the other buys it. The third observes the shared combat and
 market while retaining its own untouched journal and inventory. Chat reaches nearby clients.
@@ -22,6 +22,7 @@ Run the scenarios through Gate:
 ```console
 lute run tools/gate.luau --file examples/world/demo.verify.luau --file examples/world/world.verify.luau
 lute run tools/gate.luau --file examples/world/recovery.verify.luau --file examples/world/chat.verify.luau
+lute run tools/gate.luau --file examples/world/overlap.verify.luau
 ```
 
 All example specifications are in the committed manifest. Gate also runs the standalone command.
@@ -97,8 +98,10 @@ intention. Crafting projects a Play recipe, checks and removes its materials and
 output bag before committing. Combat admits a Play contact plan, waits through anticipation,
 then rechecks the source session, native body epoch and health, equipment, current Part positions
 and the host's obstruction observation. Observation can yield: admission rechecks its session
-and recovery gate before reserving an attack,
+before reserving an attack,
 and resolution uses the current target generation rather than the captured target identity.
+The sender's repeated attack cannot overlap that wait; see
+[overlapping requests](#overlapping-requests).
 Failed native observations refuse admission or cancel contact and finish recovery; they report
 `contact_unavailable` through the host's reporting port.
 One resolved contact applies damage. Recovery blocks repeated attacks; the scene
@@ -120,27 +123,51 @@ The host supplies `spawn`, so each admitted request runs on its own thread as a 
 handler would, and a departing player's budgets are forgotten. Budgets, payload bounds and the
 refusal window are configuration in `roblox-server.luau`; choose your own.
 
+### Overlapping requests
+
+Because the host supplies `spawn`, one sender's requests can overlap whenever a handler yields.
+The authority yields in three places: the store, the text filter and the contact observation.
+Its `request` operation therefore runs one request per sender at a time through
+[`Transfer.exclusive`](../api.md#roblox-profile-transfer), keyed by user id.
+An overlapping request spends its rate token and is answered `busy` without running; other
+senders proceed.
+Saved changes also pass a server-wide gate, because every account shares one world record.
+One transaction runs at a time, its checks read the fresh record inside the commit, and a request from
+any sender that arrives meanwhile is refused `busy` without a write.
+A killing blow that resolves during another commit is refused `busy` instead of being granted late.
+The [overlap specification](../../examples/world/overlap.verify.luau) pauses each wait and repeats
+the sender's trade, purchase, reward, chat and attack requests.
+Each trade, fill, reward, craft and listing is applied once, and a sender's chat lines arrive in
+the order sent.
+Keep the per-sender gate when you copy a handler that yields. Without it, a second chat line can
+overtake the first, and every handler must recheck its own state after each wait.
+
 ## Subscribe from any UI
 
 Play's runtime has no Compose or Facet imports. Its events and network ports remain typed
 callbacks. `client.subscribe(listener)` returns an unsubscribe function and replays the latest
 admitted response. Dispose the subscription with the presentation that owns it.
 
-For a Compose consumer, the bridge is ordinary application code:
+For a Compose consumer, the bridge is ordinary application code, as in [ui.luau](../../examples/world/ui.luau):
 
 ```luau
-local initial: Protocol.View? = nil
-local view = Compose.cell(initial)
-local disconnect = client.subscribe(function(response)
-    if response.view ~= nil then
-        view:set(response.view)
-    end
-end)
+	local initial: Protocol.Response? = client.latest()
+	local response = Compose.cell(initial)
+	local stop = client.subscribe(function(value)
+		local previous = response:peek()
+		response:set({
+			ok = value.ok,
+			reason = value.reason,
+			view = value.view or (if previous ~= nil then previous.view else nil),
+			activity = value.activity or (if previous ~= nil then previous.activity else nil),
+			line = value.line,
+		})
+	end)
 ```
 
-A component reads `view` through `use(view)`. Its teardown calls `disconnect()` before disposing
-the screen and cell. [ui.luau](../../examples/world/ui.luau) implements that lifecycle, retains the
-last admitted projection through transient notices and displays refusals without granting state.
+A component reads `response` through `use(response)`. The screen's `dispose` calls `stop()` before
+it disposes the app and the cell. The cell keeps the last admitted `view` and `activity` when a
+response carries only a notice or a refusal, so a refusal is displayed without granting state.
 Another UI can subscribe to exactly the same callback without reactive state.
 
 Compose and `josha/Facet` are exact, example-only development dependencies in

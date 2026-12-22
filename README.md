@@ -48,7 +48,7 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | World | Map geometry, coordinates, exploration, viewports and map updates, a map adapter with waypoints, world prompts | [`map`](docs/api.md#map), [`map` adapter](docs/api.md#roblox-map), [`world-prompts`](docs/api.md#roblox-world-prompts) |
 | Motion | Gait choice without flicker, action timing, an animator adapter and compact pose sync | [`motion`](docs/api.md#motion), [`animator`](docs/api.md#roblox-animator) |
 | Networking | Rate limits, bounded payload graphs, a typed message registry, aggregate remote admission with handler lanes and deduplicated refusal notices | [`net`](docs/api.md#net), [`remote-admission`](docs/api.md#roblox-remote-admission) |
-| Persistence | A packaged profile store with locked load, ordered migrations, committed readback, renewal and drain; writes across a record and its index keys with repair; profile sessions, session locks, record stores, store hosts, generic typed event logs, durable profile transactions with conditional rollback | [`profile-store`](docs/api.md#roblox-profile-store), [`persistence`](docs/api.md#persistence), [`event-log`](docs/api.md#kernel-event-log), [`profile-transaction`](docs/api.md#roblox-profile-transaction) |
+| Persistence | A packaged profile store with locked load, ordered migrations, committed readback, renewal and drain; writes across a record and its index keys with repair; shared rows derived from one record across servers; profile sessions, session locks, record stores, store hosts, generic typed event logs, durable profile transactions with conditional rollback | [`profile-store`](docs/api.md#roblox-profile-store), [`persistence`](docs/api.md#persistence), [`event-log`](docs/api.md#kernel-event-log), [`profile-transaction`](docs/api.md#roblox-profile-transaction) |
 
 Every family lives at `src/core/<family>` and exports an `API` type with its components.
 
@@ -113,7 +113,10 @@ Import only the public entries. Keep authoritative state transitions on the serv
 ## Install
 
 Play installs with Lute's package manager, `lute pkg`, and needs Lute `1.0.1-nightly.20261120`
-or newer. Add it to your `pkg.luau`, pinned to an exact commit:
+or newer. This repository pins Lute in [rokit.toml](rokit.toml) as `luau-lang/lute@1.0.1-nightly.20261120`.
+Put the same entry under `[tools]` in your own `rokit.toml` and run `rokit install`.
+Add Play to your `pkg.luau`, pinned to an exact commit.
+The manifest fragment `consumer-manifest` is a template, so the [snippet check](docs/validation.md#documented-fragments) does not run it:
 
 ```luau
 return {
@@ -127,9 +130,24 @@ return {
 
 Run `lute pkg install --vendor`, commit `pkg.lock.luau` and ignore `.lpm/`. Alias the vendored
 copy in `.config.luau` with `play = "./.lpm/play@<commit>"`, then
-`require("@play/src/core/threat")`. The package ships `src` and `tools/fixtures` without
-specifications. `tools/fixtures/engine.luau` requires `@verify/src/roblox`, so a consumer that
+`require("@play/src/core/threat")`.
+
+The package ships `src`, `tools/fixtures`, `docs`, `examples`, the consumer skill, `README.md`,
+`CHANGELOG.md` and `LICENSE`. It ships no `*.verify.luau` specification; [pkg.luau](pkg.luau) lists the files.
+`tools/fixtures/engine.luau` requires `@verify/src/roblox`, so a consumer that
 uses it also installs [Verify](https://github.com/voidmeld/verify) under the `verify` alias.
+
+The shipped examples run from the installed copy, for example
+`lute run .lpm/play@<commit>/examples/turns/run.luau`. Three need development dependencies that
+the package does not install, and fail there with `@verify is not a valid alias`:
+
+| Example | Needs |
+| --- | --- |
+| `examples/world` | Verify, Compose and Facet |
+| `examples/character-leases` | Verify |
+| `examples/snippets/roblox-profile-sessions.luau` | Verify |
+
+Run those three from a checkout of this repository after [tool setup](docs/quickstart.md#prepare-the-tools).
 
 A Roblox place maps the vendored `src` with Rojo and requires it by instance path.
 [Adoption](docs/adoption.md#distribute-to-roblox) gives the mapping, the require form for each

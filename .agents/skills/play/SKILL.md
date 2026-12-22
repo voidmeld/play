@@ -11,7 +11,8 @@ Play adapter to the engine.
 
 ## Install
 
-1. Pin an exact commit in the game's `pkg.luau` and install it with Lute `1.0.1-nightly.20261120` or newer:
+1. Pin an exact commit in the game's `pkg.luau` and install it with Lute `1.0.1-nightly.20261120` or newer.
+   The manifest fragment `skill-manifest` is a template, so the snippet check does not run it:
 
 ```luau
 return {

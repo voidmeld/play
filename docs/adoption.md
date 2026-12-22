@@ -30,6 +30,7 @@ Install Play as a package; do not copy modules by hand. [Install](../README.md#i
 
 ```json
 {
+  "name": "game",
   "tree": {
     "$className": "DataModel",
     "ReplicatedStorage": {
@@ -52,6 +53,8 @@ Install Play as a package; do not copy modules by hand. [Install](../README.md#i
 - Leave `src/checks` out, as the mapping above does. Its lint rules require `@std` and run only in Lute.
   A project that maps all of `src` with one `$path` excludes it with `"globIgnorePaths": ["**/src/checks/**"]`.
 - Leave `tools/fixtures` out. It serves verification and requires Verify.
+- Leave `examples` out. The examples run under Lute, and [three of them](../README.md#install) need development dependencies.
+- Keep the `"name"` field in the project file. Rojo 7.7.1 crashed on a non-default project file without it.
 - The package ships no `*.verify.luau` files, so the mapped tree holds runtime modules only.
 - Map the parent under a replicated container when client scripts bind input, camera or nameplate adapters.
   Server authority stays in the game's server scripts wherever the modules replicate.

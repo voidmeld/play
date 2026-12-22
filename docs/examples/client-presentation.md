@@ -14,6 +14,7 @@ Run it with `lute run examples/client-presentation/run.luau`; the source is [exa
 | Project and place name plates | [`roblox-nameplates`](../api.md#roblox-nameplates) | An occluded or out-of-range plate is not shown, and an ambient plate yields to the focused one |
 | Pick a gait from speed | [`motion` locomotion](../api.md#motion) | A brief burst of speed does not flicker the gait |
 | Play the gait through an animator | [`roblox-animator`](../api.md#roblox-animator) | Each change stops one track and plays one track, and unchanged frames make no call |
+| Hold an action until its outcome arrives | [`motion` action](../api.md#motion) and [`roblox-animator`](../api.md#roblox-animator) | The clip stops at its contact mark while the outcome is unknown and plays contact and recovery once it is confirmed |
 | Send the pose to a remote observer | [`motion` pose sync](../api.md#motion) | Five bytes carry gait, action, facing and a sequence number; a truncated value is refused, and a stale one is dropped |
 
 ## What the game supplies

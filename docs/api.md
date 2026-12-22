@@ -44,7 +44,7 @@ The sections here explain how to use those declarations.
 
 Each fragment on this page is a contiguous part of a file under `examples/snippets`, named on the line before it.
 `lute run tools/check-snippets.luau` runs every file and compares every fragment with its file.
-A fragment that needs engine services says that it is not run.
+A fragment that needs engine services is named on the line before it, which says that it is not run.
 Fragments require Play through the `@play` alias; [adoption](adoption.md#require-play) gives the form for each context.
 This one is from [threat.luau](../examples/snippets/threat.luau):
 
@@ -69,6 +69,7 @@ Each declaration in the appendix states its return types. A factory returns the 
 Keep the returned object for that configured instance. Do not assume factories have a common interface.
 Pure transitions return new state or a result; the caller installs it under its authority boundary.
 Some transitions reuse unchanged state. Treat all borrowed inputs as read-only.
+Every module table is frozen, so assigning into one raises an error.
 An optional result or `nil, reason` is a refusal. Inspect all declared return values before installing state.
 Kernel result envelopes require `ok` before `value` or `reason`. Other response shapes remain operation-specific.
 Assertions reject invalid trusted configuration or impossible arithmetic. Do not catch them and invent a successful result.
@@ -95,7 +96,7 @@ Read the selected `Config`, `Deps`, `Host` or operation-specific type in the app
 There is no universal native host interface. Supply only its requested capabilities.
 
 - Keep policy callbacks deterministic and stable for one configured instance.
-- Supply monotonic time for elapsed deadlines and the declared timestamps for durable records.
+- Supply monotonic time for elapsed deadlines inside one server, and [shared time](#shared-time) for every time that is stored or compared across servers.
 - Install related state and profile effects atomically. Atomic-store transforms can retry and must have no external effects.
 - Return actual committed readbacks. Retain receipts after missing replies or uncertain writes.
 - Fence yielding work against session, body and operation generations.
@@ -104,6 +105,13 @@ There is no universal native host interface. Supply only its requested capabilit
 Core rules discover no services. Adapters use injected operations.
 The consumer owns authentication, namespaces, content, policy and deployment.
 Headless fixtures prove their configured hosts; they prove no native rendering, live durability or consumer acceptance.
+
+### Shared time
+
+A value that is stored and later compared by another server, or by this server after a restart, needs wall time comparable across servers and restarts.
+That covers lease and lock expiries, lockout and rotation periods, deadlines and receipt times. Use whole UTC seconds such as `os.time()`.
+A per-process clock such as `os.clock()` measures elapsed time inside one server only. Passing it where shared time is needed lets one server take a lock another still holds, or hold a dead lock for hours.
+Every section that stores a time links here.
 
 ## Presentation subscriptions
 
@@ -122,8 +130,10 @@ shows the bridge and the one-command server/three-client simulation.
 ## kernel-event-log
 
 `src/kernel/event-log` exposes `create` with `Config<E, P>`, `State<E>`, `Projection<E, P>`
-and `Change<E, P>`. Supply an optional event ceiling and bounded identity length, an owned event decoder,
+and `Change<E, P>`. Supply the required `maxId`, an optional `maxEvents` ceiling, an owned event decoder,
 identity and complete equality functions, a fresh projection seed and an ordered `apply` callback.
+`maxId` is the longest event ID in bytes, a whole number from 1 to 1000000. `create` raises without it.
+An event whose ID is empty or longer than `maxId` refuses with `event_id_invalid`.
 `apply` receives the projection, decoded event and prior admitted events; it can refuse time
 regression, session ordering, negative balances or other domain invariants. Callbacks are pure and
 must treat borrowed inputs as read-only. Decoder copies must own all mutable event fields.
@@ -192,10 +202,15 @@ the domain decoder decides which fields are optional. Migrations and domain deco
 remain policy supplied by the consumer. Missing migration means current-format data only.
 Migration/decoder exceptions propagate; these are trusted configuration callbacks.
 
-`migrations(config)` builds an ordered upgrade from `version`, `steps` and an optional `normalize` hook and `oldest` version.
+`migrations(config)` builds an ordered upgrade from `version`, `steps`, and optional `normalize`, `oldest` and `versionField`.
 `steps[n]` turns a version `n` record into version `n + 1`; configuration asserts one step for every version from `oldest` to `version - 1`.
-The returned function copies the stored record and reads its `schemaVersion`. It calls `normalize(version, row)` at every version it passes, including the current one, and runs each step in order.
-It returns a kernel result with `value`, `from` and `to`. It refuses `record_invalid`, `schema_unsupported` for a version outside `oldest..version`, `migration_refused` and `normalize_refused`, with the step's reason as `detail`.
+The returned function copies the stored record and reads its version from `versionField` (default `schemaVersion`).
+It calls `normalize(version, row)` at every version it passes, including the current one, and runs each step in order.
+It writes the new version into the version field after each step.
+It returns a kernel result with `value`, `from` and `to`.
+It refuses `record_invalid`, `schema_unsupported` for a version outside `oldest..version`, `migration_refused` and `normalize_refused`, with the step's reason as `detail`.
+A step or `normalize` that throws becomes `migration_failed` or `normalize_failed` with the error text as `detail`, so a bad record never fails the store call it runs in.
+`normalize` must be idempotent: it runs again on every load of a record that is already current.
 The stored input is never mutated. Use it alone, as `versioned`'s `migrate` after unwrapping, or as the `schema.migrate` of the [profile store](#roblox-profile-store).
 
 `copyData` returns the shared Result envelope. It copies nil, booleans, strings, finite
@@ -284,7 +299,9 @@ Unix expiry name and acquisition fence; their adapter maps those fields to the k
 Character leases retain their separate retirement and arrival receipts. The kernel does not
 rewrite saved data or equate an acquisition fence with a write revision.
 
-The caller supplies the clock value and any authoritative liveness observation. Never infer
+The caller supplies the clock value and any authoritative liveness observation.
+Other servers compare the stored expiry, so `now` must be wall time comparable across servers and restarts.
+[Shared time](#shared-time) owns that rule. Never infer
 death from an unavailable host operation. These rules decide a proposed transition; an atomic
 store must still prove committed readback before an adapter grants authority.
 
@@ -377,7 +394,10 @@ configuration supplies that pair as `codec`.
 Readback is untrusted stored data. A successful read may carry nil for absence;
 failure is a refused Result. Decode the payload before using it. An update transform
 may run repeatedly against different snapshots. It must be pure, return a detached
-next value, or return nil to cancel. Only the final committed readback can authorize
+next value, or return nil to cancel.
+A port refuses a cancelled update with the reason `callback_cancelled`. The store host answers it and the native binding passes it on.
+`match.port`, the record store and the character lease store read that reason, so a hand-written port must use the same name.
+Only the final committed readback can authorize
 success; a value calculated during an earlier callback is not a receipt.
 
 `compareAndSwap` checks absence or the entire decoded expected record, then copies
@@ -390,20 +410,24 @@ record against the desired value, refusing valid but divergent readback.
 stored value, including known absence. Invalid snapshots, unavailable reads and
 divergent rows refuse. Social membership, record, ledger and inbox replays share it.
 
-`transactor(writer, clock?)` returns a transaction function for read-modify-write records
+`transactor(writer, clock?, tolerance?)` returns a transaction function for read-modify-write records
 whose next value depends on the stored one, such as leases, admission slots or checkpoints.
 Each call runs `change(current, now)` inside one atomic update. The change returns the next
 value, or nil and a refusal reason to cancel; only the final attempt's refusal counts, since
 the backend may rerun the callback against a newer snapshot. The optional clock is read on
 every attempt. It must be finite and never move backwards across the transactor's calls.
 Otherwise the attempt cancels with `clock_invalid`, so a write never carries an earlier time
-than one the same owner already committed. A refusal wins over the backend's reason; otherwise
+than one the same owner already committed.
+`transactor(writer, clock, tolerance)` takes an optional `tolerance` in the clock's unit, default 0.
+A clock that steps back by no more than `tolerance` is held at its last reading instead of refusing; a larger step back still cancels with `clock_invalid`.
+A clock whose readings are stored and compared by other servers must be [shared time](#shared-time).
+A refusal wins over the backend's reason; otherwise
 a backend refusal keeps its reason and a thrown or malformed reply refuses `store_failed`.
 Success requires the committed readback to equal the final attempt's value as data, else
 `readback_mismatch`; the result carries that readback. Like any uncertain write, a refusal
 after the backend may have committed must be reconciled by reading durable state.
 
-The [native binding](../src/roblox/persistence/store.luau) wraps the existing
+The [native binding](../src/roblox/persistence/store.luau), described under [roblox-persistence-store](#roblox-persistence-store), wraps the existing
 budgeted storage backend's uncached read and atomic update operations. It exposes
 `read` and `update` through the kernel port, refuses malformed backend envelopes and
 gives backend refusals a reason. A write-only backend may omit `getUncachedOutcome`; `read` then
@@ -648,7 +672,7 @@ Types and configuration are exported from [src/core/bank/init.luau](../src/core/
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [vault](../src/core/bank/vault.luau) | `adjust`, `apply`, `default`, `project`, `request`, `sameRequest`, `vault` | `Inventory`, `Request`, `State`, `Config`, `Vault` |
+| [vault](../src/core/bank/vault.luau) | `adjust`, `vault`; `vault(config)` returns `apply`, `default`, `project`, `request`, `sameRequest` | `Inventory`, `Request`, `State`, `Config`, `Vault` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -672,6 +696,8 @@ This example exercises: refuses permanent carried items without moving or duplic
 ### Invariants
 
 A refused transfer moves nothing. Receipt replay cannot move an item twice. Permanent items remain carried.
+A count is a whole number from one to `maxStack`. With `maxStack = math.huge`, a stored or requested count of `math.huge` is accepted.
+The `vault` module table and every `vault(config)` result are frozen; the configuration is not.
 
 ## cast
 
@@ -703,13 +729,13 @@ Types and configuration are exported from [src/core/cast/init.luau](../src/core/
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [queue](../src/core/cast/queue.luau) | `cancel`, `delayFor`, `empty`, `enqueue`, `minimumCadenceSec`, `ready`, `remaining`, `rules`, `shouldQueue`, `take`, `windows` | `Config`, `Entry`, `State`, `Windows` |
+| [queue](../src/core/cast/queue.luau) | `cancel`, `empty`, `ready`, `remaining`, `rules`, `take`, `windows`; `rules(config)` returns `delayFor`, `enqueue`, `minimumCadenceSec`, `shouldQueue` | `Config`, `Entry`, `State`, `Windows` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
-Supply monotonic time, queue-window/retry tuning and immutable payloads. The game schedules wakeups, checks actor identity and executes the cast.
+Supply time from one steady clock of the process that owns the queue, queue-window/retry tuning and immutable payloads. The game schedules wakeups, checks actor identity and executes the cast.
 
 ### Runnable example
 
@@ -769,6 +795,18 @@ Retirement and arrival remain domain receipts, validated by the character record
 
 The [signature appendix](api-signatures.md#signature-appendix) contains every configuration field and result type.
 
+### Refusal reasons
+
+`acquire` refuses with `identity_invalid`, `zone_invalid` or `time_invalid` before it touches storage.
+From storage it refuses with `character_retired`, `identity_mismatch`, `revision_max`, `lease_held`, a codec reason such as `record_invalid` or `schema_unsupported`, the store's own reason, `store_failure` or `readback_mismatch`.
+`renew` refuses with `identity_invalid`, `revision_invalid`, `time_invalid` or `revision_max` before storage.
+From storage it refuses with `lease_missing`, `character_retired`, `identity_mismatch`, `lease_not_owned`, `lease_stale`, `lease_expired`, `revision_max`, a codec reason, the store's own reason, `store_failure` or `readback_mismatch`.
+`release` refuses with `identity_invalid` or `revision_invalid` before storage.
+From storage it refuses with `lease_missing`, `identity_mismatch`, `lease_not_owned`, `lease_stale`, `revision_max`, a codec reason, the store's own reason, `store_failure` or `readback_mismatch`.
+`lease_stale` means the caller still holds the lease at another revision. Read the lease and continue from its revision.
+`lease_not_owned` means the stored lease does not prove the caller holds it. Stop writing for that session.
+`readback_mismatch` and `store_failure` mean storage did not confirm the write. They say nothing about who holds the lease.
+
 ### Required host operations
 
 Supply the saved schema, numeric/string bounds and a pure `migrate(unknown) -> unknown` projector.
@@ -779,11 +817,21 @@ Factories snapshot scalar configuration; retirement also copies its phase maps. 
 Supply the [atomic store port](api.md#kernel-store) and a character-key builder. The port includes
 uncached reads and atomic updates. A canceled callback that observes an apparent replay still
 requires an uncached read confirming the expected record or permitted absence. Transport failures retain their
-actual reason; an earlier callback observation never substitutes for durable readback.
+actual reason; an earlier callback observation never turns into success without durable readback.
+A refusal may come from the read before the update or from the update's last callback run.
+A store failure that carries no reason answers `store_failure`.
 Restoring an absent key confirms uncached absence and returns the unowned empty record without
 a write. Acquisition, retirement and arrival require complete-record receipts.
 
-Pass authoritative timestamps, TTL and session-liveness observations. Optional live-session callbacks
+`acquire` reads the lease through the port's uncached `read` before it updates.
+When that row is retired, at its last revision, or held by a session that counts as live, `acquire` returns the refusal and runs no update.
+In every other case the update decides, as before. That includes a read that fails, raises or returns a row that cannot be decoded.
+The port's `read` must be uncached. A cached read can keep answering `lease_held` after a release until the cache expires.
+A granted `acquire` costs one read and one update. A refusal that the read decides costs one read.
+A refused `retire`, `restore` or `arrive` cancels its update and writes nothing.
+
+Pass authoritative timestamps, TTL and session-liveness observations. The timestamps are stored and compared
+across servers, so they must be [shared time](#shared-time). Optional live-session callbacks
 control early takeover and retention of a lapsed lease. Without an early-liveness callback, an
 unexpired foreign session holds its lease. Use the same identity/zone limits in the store and record policy.
 The game owns the namespace, leases' durable ordering, caller authentication, session scheduling,
@@ -806,11 +854,37 @@ lute run tools/gate.luau --file src/core/identity/character-lease.verify.luau --
 ### Invariants
 
 - Renewal and release require exact character, session, acquisition and revision. Expiry is an exact boundary.
+- Only `acquire`, `renew` and `release` advance `revision`. `retire`, `restore` and `arrive` change their receipt slot and keep `revision`, owner and expiry, so a retired character's holder releases with the revision it already holds.
+- `release` answers success only to the caller that freed the lease. A caller that finds the lease free at `expectedRevision + 1` succeeds only if this repository saw it hold the lease at `expectedRevision` through the same store port.
+- Any other caller that finds the lease free at the next revision gets `lease_not_owned`. The stored row keeps no trace of who released it.
+- A repository keeps that proof in memory for at least the next 1024 releases of other keys. A retry through another repository, another port object or another server gets `lease_not_owned`; the lease is free either way.
+- A `renew` that finds the lease already at `expectedRevision + 1` succeeds when the stored expiry equals `now + ttl`. Otherwise it answers `lease_stale`.
+- `renew` answers `readback_mismatch` only when its own write reads back differently. A late duplicate never gets a storage-fault reason.
+- A cancelled callback with no recorded cause answers `store_failure` in every operation.
+- A row that the record policy cannot decode or build answers the codec's reason, or `record_invalid` when the codec gives none. This holds for mismatched store and record limits too.
 - Arrival requires the acquired revision to exceed its departure fence; another holder cannot reuse a consumed departure.
 - Only the retirement operation with the matching fingerprint and an adequate fence can restore its tombstone.
 - Retired characters cannot acquire or arrive, while their existing owner can drain and release.
 - Replay preserves receipts. Callback retries clear provisional results. Unconfirmed, forged or failed readback does not become success.
 - Saved rows require both receipt slots. Schema, limits and planner phase admission come from caller policy.
+
+The holder's replayed release settles and a bystander's does not; a held lease refuses a late acquire without a write; a late duplicate renewal is stale, as in [character-leases.luau](../examples/snippets/character-leases.luau):
+
+```luau
+local replayed = leases.release(port, keyFor, "character-1", "session-a", "claim-1", 2)
+assert(replayed.ok and replayed.value.revision == 3)
+local bystander = leases.release(port, keyFor, "character-1", "session-b", "claim-2", 2)
+assert(not bystander.ok and bystander.reason == "lease_not_owned")
+local second = leases.acquire(port, keyFor, "character-1", "session-b", "claim-2", 31, 20)
+assert(second.ok and second.value.revision == 4)
+local spent = writes
+local late = leases.acquire(port, keyFor, "character-1", "session-c", "claim-3", 40, 20)
+assert(not late.ok and late.reason == "lease_held" and writes == spent)
+local extended = leases.renew(port, keyFor, "character-1", "session-b", "claim-2", 4, 40, 20)
+assert(extended.ok and extended.value.revision == 5 and extended.value.expiresAt == 60)
+local duplicate = leases.renew(port, keyFor, "character-1", "session-b", "claim-2", 4, 41, 20)
+assert(not duplicate.ok and duplicate.reason == "lease_stale")
+```
 
 The executable character-lease suite owns generic record, receipt, atomic-store and handoff regressions. It rejects
 missing, malformed and foreign receipt fields, fences every holder identity, compares complete records
@@ -895,6 +969,7 @@ assert((channels.consume(drained, budget, 12)))
 ### State shape
 
 `Member` describes audience admission; `Bucket` and `Budget` track consumption; `Audience` and `Rule` describe channel scope.
+`Audiences` is a set of channel names the game declared, each with its `Rule`.
 
 Types and configuration are exported from [src/core/chat/init.luau](../src/core/chat/init.luau).
 
@@ -902,10 +977,38 @@ Types and configuration are exported from [src/core/chat/init.luau](../src/core/
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [channels](../src/core/chat/channels.luau) | `allows`, `consume`, `pairName`, `parse`, `trim`, `window` | `Member`, `Audience`, `Rule`, `Bucket`, `Budget` |
-| [phrases](../src/core/chat/phrases.luau) | `catalog`, `rules` | `Phrase`, `Config`, `Admitted`, `Refusal`, `API` |
+| [channels](../src/core/chat/channels.luau) | `allows`, `audiences`, `consume`, `keep`, `pairName`, `parse`, `trim`, `window`; `audiences(rules)` returns `allows`, `names`, `rule` | `Member`, `Audience`, `Rule`, `Audiences`, `Bucket`, `Budget` |
+| [phrases](../src/core/chat/phrases.luau) | `catalog`, `rules`; `rules(config)` returns `admit`, `catalog` | `Phrase`, `Config`, `Admitted`, `Refusal`, `API` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
+
+`Audience` is a fixed union of six built-in checks: `say`, `realm`, `party`, `guild`, `warband` and `whisper`.
+`channels.audiences(rules)` declares the game's own channel names.
+`rules` maps each name to a `Rule`, and the rule's `audience` picks one of the six built-in checks.
+It returns an `Audiences` value with `names`, `rule` and `allows`.
+`names()` lists the declared names in ascending order, frozen.
+`rule(name)` returns the frozen rule for a declared name and nil for any other value, so it also validates a channel a client sent.
+`allows(name, speaker, listener, reachable, pair)` applies `channels.allows` with that name's rule and returns false for an undeclared name.
+An empty name, an unknown audience or a flag that is not a boolean raises.
+The value keeps its own copy of the rules.
+
+`channels.keep(lines, limit)` returns two fresh lists: the newest `limit` lines, then the older lines it dropped, each in the original order.
+It never changes `lines`, so it accepts a frozen or shared list.
+`channels.trim(lines, limit)` is the in-place form: it removes the oldest lines from the list you pass and returns them.
+Both keep the same lines for the same `limit`.
+Declare channel names and keep a bounded history, as in [chat-phrases.luau](../examples/snippets/chat-phrases.luau):
+
+```luau
+local audiences = Chat.channels.audiences({
+	team = { audience = "party", sameRealm = true, selfDelivery = true },
+	lobby = { audience = "realm", sameRealm = true, selfDelivery = true },
+})
+assert(audiences.rule("team") ~= nil and audiences.rule("spectators") == nil)
+assert(table.concat(audiences.names(), ",") == "lobby,team")
+local history = table.freeze({ "one", "two", "three" })
+local kept, dropped = Chat.channels.keep(history, 2)
+assert(#history == 3 and kept[1] == "two" and dropped[1] == "one")
+```
 
 ### Required host operations
 
@@ -927,6 +1030,7 @@ This example exercises: membership preserves proximity, realm, group and private
 ### Invariants
 
 Private pair identities are deterministic. Realm/group/proximity filters do not leak membership. Rate refusal does not invent budget.
+An undeclared channel name reaches no listener. `keep` and `window` leave their input unchanged; `trim` edits the list it is given.
 The [example chat specification](../examples/world/chat.verify.luau) covers native filter failures
 and sender/recipient session changes during filtering at the consumer's transport boundary.
 
@@ -934,21 +1038,21 @@ and sender/recipient session changes during filtering at the consumer's transpor
 
 Quick phrases let a player send a preset line instead of free text. The game supplies the list. Play checks the requested phrase id against the list and the channel, then spends the same sender budget that free text spends.
 
-`Phrase` holds an id, its `text`, an optional category and an optional list of allowed channels. `text` is opaque to Play: use the line itself or a key the client translates. A phrase without `channels` is allowed in every channel. `Config` holds the list, `maximumPhrases` and `maximumLength`, which bounds each id, text, category and channel name.
+`Phrase` holds an id, its `text`, an optional category and an optional list of allowed channels. `text` is opaque to Play: use the line itself or a key the client translates. A phrase without `channels` is allowed in every channel whose name is a non-empty string of at most `maximumLength`. `Config` holds the list, `maximumPhrases` and `maximumLength`, which bounds each id, text, category and channel name.
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [phrases](../src/core/chat/phrases.luau) | `rules`, `catalog`; the rules return `admit`, `catalog` | `Phrase`, `Config`, `Admitted`, `Refusal`, `API` |
 
-- `admit(bucket, budget, now, phraseId, channel, cost)` returns the admitted phrase, a refusal and the bucket to keep. An admitted phrase carries its id, the channel, its text and its category.
-- It refuses with `phrase_unknown` or `channel_not_allowed` before spending and hands back the bucket it was given. It refuses with `rate_limited` when [`channels.consume`](../src/core/chat/channels.luau) refuses, and returns that refilled bucket.
-- `catalog(channel)` lists fresh copies of the phrases in the supplied order, all of them or only those allowed in one channel. `Phrases.catalog(config, channel)` does the same from a configuration.
+- `admit(bucket, budget, now, phraseId, channel, cost)` returns the admitted phrase, a refusal and the bucket to keep. An admitted phrase carries its id, the channel, its text and its category, and is frozen. `cost` defaults to 1; a negative or non-finite `cost` raises `invalid phrase cost`.
+- It refuses with `phrase_unknown`, `channel_invalid` or `channel_not_allowed`, in that order, before spending and hands back the bucket it was given. `channel_invalid` means the channel is not a non-empty string of at most `maximumLength`. That check applies to every phrase, including one that lists no channels. It refuses with `rate_limited` when [`channels.consume`](../src/core/chat/channels.luau) refuses, and returns that refilled bucket.
+- `catalog(channel)` lists fresh copies of the phrases in the supplied order, all of them or only those allowed in one channel. A channel that `admit` would refuse as `channel_invalid` lists nothing. `Phrases.catalog(config, channel)` does the same from a configuration.
 
 A list past `maximumPhrases`, a duplicate id, an empty or overlong id, text, category or channel name and a repeated channel raise.
 
 #### Required host operations
 
-The game supplies the phrase list, the channel names, each sender's bucket and budget and the clock value. Pass the same bucket and budget that the sender's free text uses, and store the returned bucket. The game authenticates the sender, checks the audience with `channels.allows`, performs platform privacy checks and delivers the admitted phrase. Clients send only a phrase id and a channel.
+The game supplies the phrase list, the channel names, each sender's bucket and budget and the clock value. Pass the same bucket and budget that the sender's free text uses, and store the returned bucket. The game authenticates the sender, checks the audience with `channels.allows`, performs platform privacy checks and delivers the admitted phrase. Clients send only a phrase id and a channel. Play bounds the channel's type and length; the game checks that it is one of its own channels, for example with `channels.audiences(rules).rule(channel)`.
 
 #### Binding
 
@@ -972,7 +1076,7 @@ local _, limited = phrases.admit(bucket, budget, 10, "hello", "lobby")
 
 #### Invariants
 
-Only a listed phrase in an allowed channel is admitted, and its text always comes from the list. A phrase and a free-text line draw from one bucket. A refused phrase never gains budget. The catalog keeps the supplied order and never exceeds `maximumPhrases`. The rules keep their own copy of the list, so later changes to the configuration or to a returned catalog do not alter them.
+Only a listed phrase in an allowed channel is admitted, and its text always comes from the list. A phrase and a free-text line draw from one bucket. A refused phrase never gains budget, and no `cost` adds budget. An admitted phrase never carries a channel that is not a bounded string. The catalog keeps the supplied order and never exceeds `maximumPhrases`. The rules keep their own copy of the list, so later changes to the configuration or to a returned catalog do not alter them.
 
 #### Focused gate
 
@@ -980,7 +1084,7 @@ Only a listed phrase in an allowed channel is admitted, and its text always come
 lute run tools/gate.luau --file src/core/chat/phrases.verify.luau
 ```
 
-The [executable specification](../src/core/chat/phrases.verify.luau) covers an unknown id, a channel restriction, the budget shared with free text, catalog order, invalid configuration and purity.
+The [executable specification](../src/core/chat/phrases.verify.luau) covers an unknown id, a malformed channel, a channel restriction, the budget shared with free text, the bucket returned on refusal, an invalid cost, catalog order, invalid configuration, frozen results and purity.
 
 ## combat
 
@@ -990,6 +1094,10 @@ evidence, and retain recovery until its deadline. `hits` decides what a connecti
 misses, crits, is dodged, parried or blocked, and whether the attacker's weapon skill improves. Import
 `src/core/combat/contact` and use `configure(config)`, or `src/core/combat/hits` and use `rules(config)`.
 Cast retry windows remain a separate [cast](api.md#cast) concern.
+
+The family entry exports every component type under a prefix. Beside the `Hits*` aliases it exports
+`ContactIdentity`, `ContactPlan<P>`, `ContactState<P>`, `ContactStatus`, `ContactTransition<P>`,
+`ContactConfig<P>` and `ContactAPI<P>`.
 
 Configure contact with your payload decoder and the hit rules with your tuning, then admit a swing, reserve and resolve its contact and roll the strike, as in [combat.luau](../examples/snippets/combat.luau):
 
@@ -1026,10 +1134,28 @@ the game names (for example physical and spell), and the `blockFraction` of dama
 It also sets the `flatMiss` chance for attackers that have no weapon skill, and an optional keyed `Roll`.
 
 A `Roll` receives a `Stream` (`miss`, `crit`, `skill`, `avoid`, `block` or `flat`) and the caller's key, and
-returns a number in `[0, 1)`. The default hashes the stream and key with `hash`, so the same attack key always
-produces the same outcome on every machine; inject a different source to share an existing roll stream or to
-force outcomes in tests. Build keys from data that identifies one attack, such as tick, attacker, target,
-ability and current health, so retries and replays agree.
+returns a number in `[0, 1)`. The default passes the stream, a colon and the key to `exactHash`, so the same
+attack key produces the same outcome on every machine. Inject a different source to share an existing roll
+stream or to force outcomes in tests. Build keys from data that identifies one attack, such as tick, attacker,
+target, ability and current health, so retries and replays agree.
+
+`exactHash(key)` is FNV-1a with an avalanche finalizer in exact 32-bit integer arithmetic, divided by 2^32.
+It returns a number in `[0, 1)` that is identical on every host. `hash(key)` is the earlier default and is unchanged.
+It passes a large number through `math.sin`, which hosts may round differently.
+So two machines can disagree on a `hash` roll that falls close to a chance.
+A game that must keep resolving rolls the way it did before passes a `roll` built on `hash`.
+Both rolls appear in [combat.luau](../examples/snippets/combat.luau):
+
+```luau
+local keyed = table.clone(tuning)
+keyed.roll = nil
+assert(Combat.hits.rules(keyed).roll("crit", "swing-1") == Combat.hits.exactHash("crit:swing-1"))
+local earlier = table.clone(tuning)
+earlier.roll = function(stream: Combat.HitsStream, key: string): number
+	return Combat.hits.hash(stream .. ":" .. key)
+end
+assert(Combat.hits.rules(earlier).roll("crit", "swing-1") == Combat.hits.hash("crit:swing-1"))
+```
 
 | Operation | Purpose |
 | --- | --- |
@@ -1056,8 +1182,8 @@ side effects. It stores the skill `train` returns.
 lute run tools/gate.luau --file src/core/combat/hits.verify.luau
 ```
 
-The [specification](../src/core/combat/hits.verify.luau) covers stable keyed rolls, skill caps and favored
-floors, training odds, the miss curve and ceiling, hit bonus, roll order, crit multipliers and rounding,
+The [specification](../src/core/combat/hits.verify.luau) covers golden values of the exact hash, the default roll and the earlier hash.
+It also covers skill caps and favored floors, training odds, the miss curve and ceiling, hit bonus, roll order, crit multipliers and rounding,
 periodic opt-out, avoidance ordering, block fractions, flat misses and construction refusals. A miss consumes
 no crit roll, a dodge or parry consumes no block roll, and rules are pure and keep no state.
 
@@ -1089,7 +1215,7 @@ contact or miss means recovery also completed during that step.
 
 ### Host contract
 
-No native host operations are required. Supply a finite fixed-time delta, monotonic integer tick,
+No native host operations are required. Supply a finite fixed-time delta, an integer tick that never decreases,
 current normalized identities, source equipment/control/liveness, target liveness, current physical
 distance, current line-of-sight evidence and an explicit legality decision. IDs and tokens are opaque.
 Configure identity bounds, epsilon and the payload decoder. Keep catalogs, class/realm legality,
@@ -1139,7 +1265,9 @@ assert(third.grantedSec == 1 and fourth.immune and fourth.grantedSec == 0)
 
 ### State shape
 
-`State` maps families to `Bucket` values; `Category` selects policy and `Result` returns the admitted duration and next state.
+`State` maps both category names and family names to `Bucket` values.
+A category's bucket counts its duration steps until the reset deadline. A family's bucket holds that family's immunity window.
+`Category` selects policy and `Result` returns the admitted duration and next state.
 
 Types and configuration are exported from [src/core/control/init.luau](../src/core/control/init.luau).
 
@@ -1147,7 +1275,7 @@ Types and configuration are exported from [src/core/control/init.luau](../src/co
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [diminishing](../src/core/control/diminishing.luau) | `apply`, `clone`, `empty`, `rules` | `Bucket`, `State`, `Category`, `Config`, `Step`, `Result` |
+| [diminishing](../src/core/control/diminishing.luau) | `clone`, `empty`, `rules`; `rules(config)` returns `apply` | `Bucket`, `State`, `Category`, `Config`, `Step`, `Result` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -1206,7 +1334,7 @@ Types and configuration are exported from [src/core/craft/init.luau](../src/core
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [recipes](../src/core/craft/recipes.luau) | `catalog`, `projectRecipe` | `MaterialStack`, `Recipe`, `SourceRule`, `Config`, `Catalog` |
+| [recipes](../src/core/craft/recipes.luau) | `catalog`; `catalog(config)` returns `projectRecipe` | `MaterialStack`, `Recipe`, `SourceRule`, `Config`, `Catalog` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -1230,6 +1358,7 @@ This example exercises: projects a frozen recipe and rejects malformed authored 
 ### Invariants
 
 Malformed rows refuse. Accepted recipes are detached and frozen. Material requirements come from game data.
+The `recipes` module table and every `catalog(config)` result are frozen; the configuration is not.
 
 ## death
 
@@ -1392,8 +1521,10 @@ the [choice specification](../src/core/dialogue/choice.verify.luau) covers clien
 
 Admission never trusts the wire: malformed required fields refuse the conversation, malformed optional rows are
 dropped, caps hold and counts round down. A service handoff outside the configured list refuses the conversation.
-Selections refuse in a fixed order: out of reach (which closes the session), no open conversation, then an
-invalid index. A conversation without a bound speaker has no reach limit. Each opening issues a new token;
+`select` refuses in a fixed order: `out_of_range` (which closes the session), `no_active_dialogue`, then
+`invalid_choice_index`. `Refusal` has a fourth value, `npc_mismatch`, which only `matches(actor, npcId)` returns.
+`matches` refuses `no_active_dialogue` first, then `npc_mismatch` when the open conversation belongs to another NPC.
+A conversation without a bound speaker has no reach limit. Each opening issues a new token;
 refresh keeps it. `changed` fires once per publish and once per close of an open session.
 
 ## effects
@@ -1427,13 +1558,37 @@ Types and configuration are exported from [src/core/effects/init.luau](../src/co
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [timed](../src/core/effects/timed.luau) | `advance`, `advanceTimes`, `application`, `count`, `dispelFirst`, `expired`, `refresh`, `remainingFraction`, `remainingSec` | `Entry`, `Application`, `Refresh` |
+| [timed](../src/core/effects/timed.luau) | `advance`, `advanceTicks`, `advanceTimes`, `application`, `count`, `dispelFirst`, `expired`, `refresh`, `remainingFraction`, `remainingSec` | `Entry`, `Application`, `Refresh` |
+
+`advanceTicks(effect, dt, intervalSec, epsilon?)` advances an effect as `advance` does.
+It returns the new entry and the number of ticks that came due.
+It rearms `tickInSec` to the time left until the next tick and carries any overshoot, so ticks stay on their schedule.
+A long step counts every tick in it.
+A tick that lands on the effect's last moment counts, and no tick counts after the effect ends.
+An effect without `tickInSec` never ticks.
+A timer that `advance` already brought to zero ticks on the next call, even when `dt` is zero.
+Pass the `epsilon` you pass to `expired`, so rounding cannot drop the tick at the end of the effect.
+Keep it far below the interval. It defaults to zero.
+A negative `dt`, or one that is not a number, counts no tick.
+`intervalSec` must be positive and finite; any other value is a programming error and raises.
+Count periodic ticks and rearm the timer, as in [effects.luau](../examples/snippets/effects.luau):
+
+```luau
+local burn: Effects.TimedApplication = { durationSec = 6, tickInSec = 2 }
+local burning, ticks = timed.advanceTicks(timed.application(nil, burn), 5, 2, 1e-6)
+assert(ticks == 2 and burning.remainingSec == 1 and burning.tickInSec == 1)
+local ended, last = timed.advanceTicks(burning, 5, 2, 1e-6)
+assert(last == 1 and timed.expired(ended, 1e-6))
+local after, none = timed.advanceTicks(ended, 5, 2, 1e-6)
+assert(none == 0 and after.tickInSec == ended.tickInSec)
+```
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
-Supply applications, time/delta, refresh policy and stack caps. The host installs returned timing and applies emitted periodic effects.
+Supply applications, time/delta, refresh policy and stack caps. The host installs returned timing and applies the counted ticks before it removes an expired effect.
+`advance` and `advanceTimes` only count `tickInSec` down to zero; a host that uses them applies and rearms the tick itself.
 
 ### Runnable example
 
@@ -1486,15 +1641,17 @@ Types and configuration are exported from [src/core/events/init.luau](../src/cor
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [catalog](../src/core/events/catalog.luau) | `catalog`, `finite`, `projectEvent`, `validateCatalog` | `Flag`, `Rollout`, `Schedule`, `Event`, `Catalog`, `Config` |
-| [schedule](../src/core/events/schedule.luau) | `resolve`, `schedule`, `stableBucket`, `validateCatalog` | `Event`, `Catalog`, `Context`, `Effect`, `Resolution`, `Config` |
-| [watch](../src/core/events/watch.luau) | `claim`, `emptyState`, `join`, `leave`, `projectEvent`, `protect`, `protectionBindingsValid`, `sync`, `watch`, `work` | `Phase`, `WorkPoint`, `Event`, `State`, `Result`, `Config` |
+| [catalog](../src/core/events/catalog.luau) | `catalog`, `finite`; `catalog(config)` returns `projectEvent`, `validateCatalog` and the constant `SCHEMA_VERSION` | `Flag`, `Rollout`, `Schedule`, `Event`, `Catalog`, `Config` |
+| [schedule](../src/core/events/schedule.luau) | `schedule`; `schedule(config)` returns `resolve`, `stableBucket`, `validateCatalog` and the constants `MAX_REWARD_MULTIPLIER` and `SCHEMA_VERSION` | `Event`, `Catalog`, `Context`, `Effect`, `Resolution`, `Config` |
+| [watch](../src/core/events/watch.luau) | `watch`; `watch(config)` returns `claim`, `emptyState`, `join`, `leave`, `projectEvent`, `protect`, `protectionBindingsValid`, `sync`, `work` | `Phase`, `WorkPoint`, `Event`, `State`, `Result`, `Config` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
 Supply calendars, rollout/admission rules, realm/work/protection definitions, clocks and rewards. Persist grants and acknowledgments in the game.
+Schedule windows compare `nowUnix`, and a stored watch `State` keeps its deadlines.
+Both need wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 ### Runnable example
 
@@ -1512,6 +1669,7 @@ This example exercises: validates supplied schema and content hooks.
 ### Invariants
 
 Resolution preserves priority and unique hooks. Returned content lists are detached. Reward tickets retain identity across recovery.
+The `catalog`, `schedule` and `watch` module tables and every `catalog(config)`, `schedule(config)` and `watch(config)` result are frozen; the configuration and its catalog are not.
 
 ## identity
 
@@ -1552,7 +1710,7 @@ Types and configuration are exported from [src/core/identity/init.luau](../src/c
 | [account](../src/core/identity/account.luau) | `characterCard`, `clearDeletionTerminal`, `clearTerminal`, `copy`, `create`, `empty`, `equal`, `equalStored`, `markCharacterDeparted`, `markCharacterLevel`, `markCharacterPlayed`, `receiptFor`, `removeCharacter`, `transition`, `transitionDeletion`, `validate`, `validateStored` | `DeletionState`, `Base`, `CreationReceipt`, `Account`, `Extension` |
 | [character-lease](../src/core/identity/character-lease.luau) | `create`, `copy`, `equal`, `witness`, `claim`, `retire`, `restore`, `arrive`, receipt readers | `Config`, `API`, `Record`, `Retirement`, `Arrival`, `Witness`, `Claim` |
 | [character-lease-store](../src/core/identity/character-lease-store.luau) | `create`, `acquire`, `renew`, `release`, `retire`, `restore`, `arrive` | `Config`, `API`, `Store`, `StoreOutcome`, `Outcome`, `Accepted`, `Refused` |
-| [creation-record](../src/core/identity/creation-record.luau) | `copy`, `copyReceipt`, `create`, `fromTransaction`, `matchesTransaction`, `receiptFromTransaction`, `receiptMatchesSeed`, `seedMatchesReceipt`, `validate`, `validateReceipt`, `validateStored` | `Seed`, `Receipt` |
+| [creation-record](../src/core/identity/creation-record.luau) | `MAX_ID_BYTES`, `MAX_ROSTER_ID_BYTES`, `copy`, `copyReceipt`, `create`, `fromTransaction`, `matchesTransaction`, `receiptFromTransaction`, `receiptMatchesSeed`, `seedMatchesReceipt`, `validate`, `validateReceipt`, `validateStored` | `Seed`, `Receipt` |
 | [creation](../src/core/identity/creation.luau) | `copy`, `create`, `fingerprint`, `observeLeaseRelease`, `observeName`, `observeProfile`, `observeRollback`, `observeRoster`, `plan`, `prepare`, `requestRollback`, `takeover`, `validate`, `validateStored` | `Completion`, `Receipt`, `Phase`, `State`, `Prepared`, `Rejected`, `Accepted`, `Result`, `Plan` |
 | [deletion](../src/core/identity/deletion.luau) | `copy`, `create`, `fingerprint`, `observeLeaseRelease`, `observeNameRelease`, `observeRollback`, `observeRoster`, `plan`, `prepare`, `requestRollback`, `takeover`, `validate` | `Phase`, `State`, `Prepared`, `Rejected`, `Accepted`, `Result`, `Plan` |
 | [name-claims](../src/core/identity/name-claims.luau) | `availability`, `claim`, `create`, `release`, `validate` | `Claim`, `ClaimStatus`, `ReleaseStatus`, `Availability` |
@@ -1568,6 +1726,21 @@ Exact signatures and returned operations are in the [signature appendix](api-sig
 ### Required host operations
 
 Supply `policy.Policy`, pure extension projectors and identity/key/destination validation. Apply transaction plans through ordered durable operations and return actual readbacks.
+Lease and receipt times such as `expiresAtUnix` are stored and compared across servers, so pass [shared time](#shared-time).
+
+`creation-record` bounds `operationId` at `MAX_ID_BYTES`, which is 128.
+It bounds `characterId`, `realmId`, `peopleId`, `classId` and `appearancePresetId` at `MAX_ROSTER_ID_BYTES`, which is 64 and equals the roster's own limit.
+A receipt's `characterId` has the same 64-byte bound, so every valid receipt names a character that a seed can carry.
+
+`creation-record.matchesTransaction(seed, candidate, stored)` is true only when `candidate` is a valid creation transaction without a metatable and its ten identity fields equal the seed's.
+The transaction may be in any phase. Its revision and fences are not compared.
+With `stored` true, both the seed and the transaction are validated as stored records, so retired realms and peoples are allowed.
+
+`name-record.claim` and `name-record.release` return the new record and a status.
+The statuses `owned`, `taken`, `exhausted`, `absent` and `mismatch` mean nothing changed.
+On those statuses the first result is the caller's own table when this rule set issued it through `validate`, `copy`, `empty`, `claim` or `release`.
+For any other input it is a detached frozen copy. A value read straight from a store is never returned itself.
+Compare the status to detect a change. Compare tables only for records the rule set issued.
 
 `roster-selection.create(policy, accounts)` is the default `selection` port of the
 [roster lobby](#roblox-roster-lobby). `load` projects a settled account into frozen card lists for every realm in
@@ -1601,7 +1774,7 @@ Foreign names survive stale release. Fences reject old owners. Missing or confli
 
 Manage stack capacity, equipment exchanges and wear, plus replay-safe cargo custody, drops, recovery and delivery.
 
-Configure stack, capacity and permanent-item policy, then add and remove through plans that leave the input bag intact, as in [inventory.luau](../examples/snippets/inventory.luau):
+Configure stack, capacity and permanent-item policy. Check the room in the stack and the fit before adding, as in [inventory.luau](../examples/snippets/inventory.luau):
 
 ```luau
 local stacks = Inventory.stacks.stacks({
@@ -1611,14 +1784,23 @@ local stacks = Inventory.stacks.stacks({
 	bagBonus = { satchel = 1 },
 })
 local bag = { keepsake = 1, copper_ore = 18 }
-local filled = stacks.addToBag(bag, "copper_ore", 5)
-assert(filled.copper_ore == 20 and bag.copper_ore == 18)
-local spent, removed = stacks.removeFromBag(filled, "copper_ore", 20)
-assert(removed and spent.copper_ore == nil)
-local kept, refused = stacks.removeFromBag(filled, "keepsake", 1)
-assert(not refused and kept == filled)
-assert(stacks.capacity("satchel") == 3 and stacks.entries(filled) == 1)
+local offered = 5
+local room = stacks.MAX_STACK - (bag.copper_ore or 0)
+local taken = math.min(offered, room)
+local filled = stacks.addToBag(bag, "copper_ore", taken)
+assert(stacks.fits(bag, filled, stacks.capacity()))
+assert(taken == 2 and offered - taken == 3 and filled.copper_ore == 20 and bag.copper_ore == 18)
+assert(stacks.addToBag(bag, "copper_ore", offered).copper_ore == 20)
 ```
+
+`addToBag` clamps: it never raises a stack above `maxStack`, and it does not report what it left out.
+The last line shows it. Offered 5 with room for 2, it returns a stack of 20 and the other 3 are gone.
+So compare the count with the room first, add only what fits, and keep or refuse the rest in the game.
+`addToBag` does not check bag capacity either. Call `fits(before, after, capacity(bagItem))` before installing its result.
+`fits` is true when the new bag is within the limit or uses no more entries than the old one. Permanent items use no entry.
+`addToBag` returns an unchanged copy for a count that is not a whole number of at least 1, and raises for a permanent item.
+`removeFromBag` returns the same bag and false when the item is permanent, the count is invalid or the bag holds too few.
+Every plan leaves its input bag intact.
 
 ### State shape
 
@@ -1632,15 +1814,16 @@ Types and configuration are exported from [src/core/inventory/init.luau](../src/
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [cargo](../src/core/inventory/cargo.luau) | `carriedOf`, `census`, `create`, `emptyState`, `openDrops`, `projectState`, `retireTransient`, `step` | `Status`, `Cause`, `Claim`, `Drop`, `Total`, `Extraction`, `State`, `Intent`, `CommandKind`, `Command`, `Result`, `CensusRow`, `Config` |
+| [cargo](../src/core/inventory/cargo.luau) | `create`; `create` returns `carriedOf`, `census`, `emptyState`, `openDrops`, `projectState`, `retireTransient`, `step` | `Status`, `Cause`, `Claim`, `Drop`, `Total`, `Extraction`, `State`, `Intent`, `CommandKind`, `Command`, `Result`, `CensusRow`, `Config` |
 | [equipment](../src/core/inventory/equipment.luau) | `equipment` configures wear normalization/copy transfers, breakage, repair quotes/plans and equip/unequip exchanges | `Requirements`, `ItemDef`, `ItemLookup`, `Equipment`, `Inventory`, `Wear`, `Decision`, `InventoryPort`, `Config`, `Plan`, `API` |
-| [stacks](../src/core/inventory/stacks.luau) | `addToBag`, `capacity`, `copyBag`, `entries`, `fits`, `hasItem`, `isValidCount`, `normalizeBindings`, `permanent`, `removeFromBag`, `stacks`, `unboundCount` | `Inventory`, `Holdings`, `Config` |
+| [stacks](../src/core/inventory/stacks.luau) | `stacks`; `stacks(config)` returns `addToBag`, `capacity`, `copyBag`, `entries`, `fits`, `hasItem`, `isValidCount`, `normalizeBindings`, `permanent`, `removeFromBag`, `unboundCount` and the constants `BASE_CAPACITY` and `MAX_STACK` | `Inventory`, `Holdings`, `Config` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
 Supply stack/capacity/permanent-item policy and cargo identity, quantity, timestamp and ledger bounds. The game persists inventory and settles emitted credit.
+Cargo drop times and expiries are stored, so supply wall time comparable across servers and restarts; see [shared time](#shared-time).
 Equipment additionally needs stack operations/limits and eligibility/slot policy. Supply item lookup with
 durability bounds, contact/damage wear and repair cost. `repairWear` checks the current quote and funds,
 then returns new wear and the exact debit; the game owns profile currency fields and atomic installation.
@@ -1670,9 +1853,11 @@ per-copy custody, breakage, current repair quotes, insufficient funds and malfor
 
 ### Invariants
 
-Capacity and stack limits hold. Bound/worn/permanent rules are explicit. A claim has one custodian and cannot be deposited twice.
+A stack never passes `maxStack`; `addToBag` clamps to it. Capacity holds only when the caller checks `fits`.
+Bound/worn/permanent rules are explicit. A claim has one custodian and cannot be deposited twice.
+The `stacks` module table and every `stacks(config)` result are frozen; the configuration is not.
 The [cargo regression suite](../src/core/inventory/cargo.verify.luau) covers malformed commands,
-monotonic caller clocks, conflicting identities, terminal carry replays, exact-deadline recovery and loss,
+caller clocks that run backwards, conflicting identities, terminal carry replays, exact-deadline recovery and loss,
 and conservation across death, disconnect, teleport and extraction. Delivery receipts retain their
 original settlement time and deterministic per-material credit identities when replayed. Saved records
 with torn claim/drop membership, missing deliveries, inconsistent totals or contradictory recovery fail
@@ -1687,7 +1872,7 @@ Draw configured loot and settle party need/greed/pass choices.
 Roll a deterministic drop with its receipt, open a party decision on it and settle the declared choices at the deadline, as in [loot.luau](../examples/snippets/loot.luau):
 
 ```luau
-local roll = Loot.roll.roll({ receiptPrefix = "loot" })
+local roll = Loot.roll.roll({ receiptPrefix = "loot", receiptSeparator = ":" })
 local drop = assert(roll.dropFor(tables, "mob-a", "player-1", 7))
 local receipt = roll.receiptFor(drop, "mob-a", "player-1", 7)
 local decisions = Loot.decision.decision({ windowSeconds = 30 })
@@ -1710,14 +1895,26 @@ Types and configuration are exported from [src/core/loot/init.luau](../src/core/
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [decision](../src/core/loot/decision.luau) | `decision`, `declare`, `due`, `open`, `settle` | `Choice`, `Seat`, `Result`, `Decision`, `Refusal`, `Config` |
-| [roll](../src/core/loot/roll.luau) | `dropFor`, `dropsFor`, `receiptFor`, `roll`, `tableForMob`, `validRoll` | `Roll`, `Table`, `Drop`, `Config` |
+| [decision](../src/core/loot/decision.luau) | `decision`; `decision(config)` returns `declare`, `due`, `open`, `settle` | `Choice`, `Seat`, `Result`, `Decision`, `Refusal`, `Config` |
+| [roll](../src/core/loot/roll.luau) | `roll`; `roll(config)` returns `dropFor`, `dropsFor`, `receiptFor`, `tableForMob`, `validRoll` | `Roll`, `Table`, `Drop`, `Config` |
+
+`roll(config)` takes `receiptPrefix` and an optional `receiptSeparator`.
+A receipt ID is the prefix, the separator, an `epoch:<n>:` marker when an epoch is given, then `tableId:mobId:actorId:tick`.
+It ends with `:p<n>` for each pick after the first.
+The separator defaults to the empty string, so IDs made by earlier releases do not change.
+Without a separator, end the prefix with your own delimiter.
+Choose a one-character separator that no prefix contains, such as `:`, so two prefixes cannot produce the same ID.
+`roll(config)` raises when the prefix followed by the separator contains `epoch:`.
+Such an ID could be read as carrying an epoch.
+The prefix and the separator are read once, at configuration.
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
-Supply authored tables, receipt prefix, random samples, decision window and party eligibility. The host selects recipients and persists grants.
+Supply authored tables, the receipt prefix and separator, the decision window, the party cursor and party eligibility. The host selects recipients and persists grants.
+Neither component takes a random sample. A drop is a hash of the table, mob, actor and tick. A contested roll is a hash of the decision ID and the user ID.
+A stored decision keeps its deadline, so its `now` must be wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 ### Runnable example
 
@@ -1767,13 +1964,15 @@ Types and configuration are exported from [src/core/mail/init.luau](../src/core/
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [mailbox](../src/core/mail/mailbox.luau) | `advance`, `attachments`, `credit`, `debit`, `id`, `mailbox`, `pointers`, `prepare`, `read`, `sameRequest`, `valid` | `Inventory`, `Account`, `Stack`, `Attachments`, `Phase`, `Envelope`, `Pointer`, `Config`, `Mailbox` |
+| [mailbox](../src/core/mail/mailbox.luau) | `mailbox`; `mailbox(config)` returns `advance`, `attachments`, `credit`, `debit`, `id`, `pointers`, `prepare`, `read`, `sameRequest`, `valid` | `Inventory`, `Account`, `Stack`, `Attachments`, `Phase`, `Envelope`, `Pointer`, `Config`, `Mailbox` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
 Supply profile/account conversion, bag capacity, item admission, limits, time and identity. Persist mailbox transitions and account effects atomically.
+An envelope stores `createdAt`, `expiresAt` and `returnedAt` as whole numbers.
+Supply wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 ### Runnable example
 
@@ -1791,10 +1990,11 @@ This example exercises: reads detached envelopes and refuses malformed or execut
 ### Invariants
 
 Malformed/executable records refuse. Accepted reads are detached. Attachments cannot be claimed twice or duplicated by return/recovery.
+The `mailbox` module table and every `mailbox(config)` result are frozen; the configuration is not.
 
 ## match
 
-Admit and commit turns in a saved match: idempotent request receipts, revision and seat checks, clock skew, and per-kind turn deadlines. Keep each player's list of saved matches within limits. Rate the two players when a match ends.
+Admit and commit turns in a saved match: idempotent request receipts, revision and seat checks, clock skew, and per-kind turn deadlines. Keep each player's list of saved matches within limits. Rate the two players when a match ends. Bridge one kernel store port to the stores that the leaderboard, pairing and invitations take.
 
 Configure turn rules, admit the seat to move, commit its turn and replay the retried request as applied, as in [match.luau](../examples/snippets/match.luau):
 
@@ -1831,17 +2031,17 @@ Feed descending packed rows to `append` with a single period and scope per index
 
 For invitations, bind your mode, language and viewer-specific game types to `invitations.new`. Validate the actor, request id, display name, cursor and terms before calling. The server alone chooses whether `send` can start immediately. Ordinary offers and rematches need recipient consent. Resolve `source` from a finished match the actor participated in. It supplies the opponent and terms. Another request for that source reuses the active offer or accepted game within retention.
 
-Keep recipient mailboxes and sender outboxes in separate namespaces. Decode version 1 records, check the owner and entry keys, enforce bounds and supply empty records for absent keys. `read` returns a snapshot and a code. `change` applies its callback to a fresh private copy on each atomic retry. A returned refusal string discards that attempt. Return the committed snapshot and code on success, or nil and a failure code on refusal or uncertainty. A missing sender confirmation stops delivery. Sent history reads at most one page of references, newest first with ascending ids for ties. A reference without a matching delivery has no invitation. Only an explicit retry attempts delivery.
+Keep recipient mailboxes and sender outboxes in separate namespaces. Decode version 1 records, check the owner and entry keys, enforce bounds and supply empty records for absent keys. `read` returns a snapshot and a code. `change` applies its callback to a fresh private copy on each atomic retry. A returned refusal string discards that attempt. Return the committed snapshot and code on success, or nil and a failure code on refusal or uncertainty. `port.invitations` over `port.fromKernel` meets this contract with your decoder. A missing sender confirmation stops delivery. Sent history reads at most one page of references, newest first with ascending ids for ties. A reference without a matching delivery has no invitation. Only an explicit retry attempts delivery.
 
 Use one time unit for lifetime, retention and the authoritative clock. Bind `identity` to a fresh match id and private seed. Both players’ blocks prevent new contact. Recipient opt-out stops new delivery. Accepted consent can recover after expiry or a later block. Make `create` idempotent by match id. Return `saved` for durable success, `pending` for uncertainty, and `closed` only on permanent refusal with no game created. `open` must check membership and return only that actor’s view. Keep private entries on the server. The public projection omits seed and readiness.
 
 For durable pairing, call `pairing.new` with two separately namespaced atomic stores and an authoritative clock. Validate actors, ids, seed, dense two-id lists and entries before calling. Project each entry to search facts. Equality must cover every immutable field. Decode version 1 records at the store boundary. A reserved or matched ticket carries its pair id, other states have none. A pair holds two distinct ticket ids in ascending player order. A wrong identity is a corrupt host record and raises an error.
 
-A store returns success and the actual committed row, or nil for absence. An update may retry its pure transform. Nil from the transform cancels a write. Report uncertain writes as unsuccessful. Reuse the same ticket ids, pair id and seed on retry. Never reuse an id for a different transaction. Ticket replies are private to the authenticated owner. Cancellation wins only while open.
+A store returns success and the actual committed row, or nil for absence. An update may retry its pure transform. Nil from the transform cancels a write. Report uncertain writes as unsuccessful. `port.pairing` over `port.fromKernel` meets this contract. Reuse the same ticket ids, pair id and seed on retry. Never reuse an id for a different transaction. Ticket replies are private to the authenticated owner. Cancellation wins only while open.
 
 `claim` reserves both tickets, optionally reserves an opponent guard and checks eligibility again before commit. Keep `compatible` pure and time-aware. Only `eligible` may consult external policy outside transforms. A definitive guard denial aborts the pair, while transient errors leave it repairable. Guard methods and `create` must be idempotent by pair id. Report success only after all creation effects, including indexes, are durable. On an interrupted claim, retry it or call `repair` by pair id. Committed consent survives expiry. Aborts release only their own reservations. Completion requires both matched tickets and a complete pair readback.
 
-`Standing` is one player's rating with games, wins, losses and draws. `rules` takes the initial rating, a floor, the largest factor and a factor chosen from each standing. `pair` returns equal and opposite changes for a win, a loss or a draw (`winner` nil), never below the floor. `read` returns nil for a stored standing that its counts cannot reach.
+`Standing` is one player's rating with games, wins, losses and draws. `rules` takes the initial rating, a floor, `maximumGames`, the largest factor and a factor chosen from each standing. `maximumGames` is required: a whole number of at least 1. `read` returns nil for a standing with more games, and `pair` raises for a standing that has reached it. `pair` returns equal and opposite changes for a win, a loss or a draw (`winner` nil), never below the floor. `read` returns nil for a stored standing that its counts cannot reach.
 
 Types and configuration are exported from [src/core/match/init.luau](../src/core/match/init.luau).
 
@@ -1850,21 +2050,80 @@ Types and configuration are exported from [src/core/match/init.luau](../src/core
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [turns](../src/core/match/turns.luau) | `rules`, `seat`; the rules return `deadline`, `new`, `admit`, `commit`, `expire` | `Config`, `Record`, `Receipt`, `Request`, `Refusal`, `Admission` |
-| [lobby](../src/core/match/lobby.luau) | `rules` | `Config`, `Check`, `Launch`, `State`, `Outcome`, `Step`, `Refusal`, `API` |
+| [lobby](../src/core/match/lobby.luau) | `rules`; the rules return the operations listed under [casual lobby](#casual-lobby) | `Config`, `Check`, `Launch`, `State`, `Outcome`, `Step`, `Refusal`, `API` |
 | [inbox](../src/core/match/inbox.luau) | `rules`; the rules return `reserve`, `project`, `ordered` | `Config`, `Inbox`, `Refusal` |
 | [invitations](../src/core/match/invitations.luau) | `new`, `sameTerms`, `public`. The service supports `send`, `rematch`, `list`, `sent`, `respond`, `cancel`, `allow`, `block` and `contact` | `Config<M,L,G>`, `API<M,L,G>`, `Mailbox<M,L>`, `Outbox<M,L>`, `Store<T>`, `Reply<M,L,G>` |
 | [leaderboard](../src/core/match/leaderboard.luau) | `rules`, `empty`, `index`, `pinned`, `batch`. The rules supply period arithmetic, posting, projection, incremental ranking and paging. | `Config`, `Ledger`, `Contribution`, `Projection<S>`, `Batch`, `Index`, `Page` |
 | [pairing](../src/core/match/pairing.luau) | `new` returns `enqueue`, `get`, `cancel`, `claim` and `repair` | `Config<E>`, `API<E>`, `Ticket<E>`, `Pair<E>`, `Store<T>`, `Guard<E>`, `Effect`, `Reply<E>` |
 | [search](../src/core/match/search.luau) | `rules` returns `active`, `window`, `compatible` and `choose` | `Config<Entry>`, `Ticket` |
 | [rating](../src/core/match/rating.luau) | `rules`, `expected`; the rules return `empty`, `read`, `pair`, `expected` | `Config`, `Standing`, `Change` |
+| [port](../src/core/match/port.luau) | `fromKernel`, `toKernel`, `pairing`, `invitations` | `Store`, `API` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
 The game supplies its rules, the seat whose turn it is, an intent fingerprint and the timeout outcome. Persist each committed record with a compare-and-swap on its revision through the [kernel store](#kernel-store), and read it back before reporting success.
+Records, tickets, invitations and leaderboard contributions store their times and deadlines. Supply wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 For the inbox, reserve the match in every player's list before writing it, write it, then project its summary with the request's token. A crash between the steps leaves a pending entry that the next read confirms or clears. `reserve` changes the list in place and returns a refusal (`PEER_LIMIT`, `ACTIVE_LIMIT` or `FULL`) or the id it evicted, so the game can drop data it keeps for that match.
+
+### Store ports
+
+`port` bridges the [kernel store](#kernel-store) port to the stores the match components take, so one storage backend serves them all.
+Build the kernel port with the [native binding](#roblox-persistence-store) over a budgeted store host, then build one match store per namespace.
+
+`port.fromKernel(port, keyFor?)` returns a `Store` with `get(id)` and `update(id, transform)`.
+This is the store `leaderboard` takes for its ledger, its ordered projection and its batch progress.
+`keyFor` maps an id to its storage key. Without it the id is the key. Give each store its own prefix.
+
+- `get` returns true and the stored value, true and nil for absence, or false when the read failed.
+- `update` returns true and the committed readback. It returns false when the write failed or its reply was lost.
+- Treat false as uncertain: the write may have been committed. Retry the same operation or repair.
+- A transform that returns nil cancels the write. `update` then returns true and the row the transform saw, or nil for absence.
+- `update` reports unchanged only when the port refuses with `callback_cancelled` and the final attempt of the transform returned nil. Any other refusal is false.
+
+`port.pairing(store, decode)` returns typed rows for the `tickets` and `pairs` stores of `pairing.new`.
+`decode(stored)` returns the row for a stored value, or nil when the value is invalid.
+A stored value that `decode` refuses reads as false. It is never passed to a transform and never overwritten.
+A committed readback that `decode` refuses is false too.
+
+`port.invitations(store, open)` returns the `mail` or `sent` store of `invitations.new`. The id is the owner's id as decimal text.
+`open(owner, stored)` returns a fresh record for the stored value, an empty record for nil, or nil when the value is invalid.
+`read` returns the record and `READY`.
+`change` runs its callback on a fresh record in each attempt and returns the committed record and `SAVED`.
+A refusal string from the callback cancels the write and comes back as the code.
+A failed read or write, or a value `open` refuses, returns nil and `PERSISTENCE`.
+
+`port.toKernel(store)` returns a frozen kernel port over a `Store`, for code that takes the kernel port.
+It refuses with `read_failed`, `store_failure` or `callback_cancelled`.
+
+The stores from `fromKernel`, `pairing` and `invitations` are plain frozen tables, as the components' `Store` types require.
+`inbox`, `turns`, `lobby`, `search` and `rating` are pure rules and take no store.
+
+Bridge a kernel port, write through it, read a cancelled transform as unchanged and turn the store back into a kernel port, as in [match-port.luau](../examples/snippets/match-port.luau):
+
+```luau
+local progress = Match.port.fromKernel(port, function(id: string): string
+	return "progress:" .. id
+end)
+local saved, cursor = progress.update("match-1", function(current: unknown): unknown
+	return math.max(if type(current) == "number" then current else 0, 4)
+end)
+assert(saved and cursor == 4)
+local kept, unchanged = progress.update("match-1", function(_current: unknown): unknown
+	return nil
+end)
+assert(kept and unchanged == 4)
+local found, missing = progress.get("match-2")
+assert(found and missing == nil)
+local kernel = Match.port.toKernel(progress)
+assert(Result.unwrap(kernel.read("match-1")) == 4)
+```
+
+Run `lute run tools/gate.luau --file src/core/match/port.verify.luau`.
+The [executable specification](../src/core/match/port.verify.luau) round trips both directions over the fixture port and the store host's kernel binding.
+It also runs the leaderboard writer and batch, pairing and invitations over one kernel port through the adapter, with dropped, lost and unreadable writes.
 
 ### Runnable example
 
@@ -1888,31 +2147,35 @@ An inbox counts open matches and unprojected pending entries against its limits,
 
 A lobby gathers players before an unrated match. Members join up to a capacity and mark themselves ready. The host opens a ready check with a deadline. The check launches a frozen roster once every member accepts, or ends by naming who declined or who did not answer.
 
-`State` holds the member ids in join order, a ready flag per member, the host, the open `Check` if any, the last `Launch` and a revision. `Check` holds its id, its deadline and the set of members who accepted. `Launch` holds the check id, the launch time, the roster in join order and the teams when configured. A launch and its lists are frozen.
+`State` holds the member ids in join order, a ready flag per member, the host, the open `Check` if any, the `Launch` that has not been cleared, a check `sequence` and a revision. `Check` holds its id, its deadline and the set of members who accepted. The lobby assigns check ids: the first check is 1 and each later check is one higher. `sequence` is the id of the last check opened, or 0 before the first. `Launch` holds the check id, the launch time, the roster in join order and the teams when configured. Every state, step, outcome and launch the rules return is frozen, with its lists. The exported types mark those fields `read`.
 
-`rules(config)` takes `capacity`, `minimum`, `checkSeconds`, `maximumIdLength` and optional `teams`. `minimum` is at most `capacity`, and `teams` is at most `minimum`. Member ids and check ids are non-empty strings up to `maximumIdLength`. Use one time unit for `checkSeconds` and every `now`.
+`rules(config)` takes `capacity`, `minimum`, `checkSeconds`, `maximumIdLength` and optional `teams`. `minimum` is at most `capacity`, and `teams` is at most `minimum`. Member ids are non-empty strings up to `maximumIdLength`. Use one time unit for `checkSeconds` and every `now`.
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [lobby](../src/core/match/lobby.luau) | `rules`; the rules return `empty`, `join`, `leave`, `setReady`, `begin`, `respond`, `settle`, `copy` | `Config`, `State`, `Check`, `Launch`, `Outcome`, `Step`, `Refusal`, `API` |
+| [lobby](../src/core/match/lobby.luau) | `rules`; the rules return `empty`, `join`, `leave`, `setReady`, `begin`, `respond`, `settle`, `clearLaunch`, `copy` | `Config`, `State`, `Check`, `Launch`, `Outcome`, `Step`, `Refusal`, `API` |
 
-- `join(state, memberId)` appends a member who is not ready. It refuses with `member_invalid`, `already_member`, `check_open` or `lobby_full`.
-- `leave(state, memberId)` removes a member, passes the host to the next member in join order and cancels an open check. It leaves the other ready flags and the last launch as they were. It refuses with `not_member`.
-- `setReady(state, memberId, ready)` sets one flag. An unchanged flag returns the same state.
-- `begin(state, memberId, checkId, now)` opens a check that closes at `now + checkSeconds`. The host counts as accepted and ready. It refuses with `not_member`, `not_host`, `check_open`, `check_invalid`, `check_reused` or `below_minimum`.
-- `respond(state, memberId, checkId, accept, now)` returns a `Step` with the next state and an `Outcome`. An accept marks the member ready, and the last accept launches. A decline cancels the check, clears the decliner's ready flag and reports `declined` with their id. It refuses with `not_member`, `check_stale` or `check_expired`.
-- `settle(state, now)` never refuses. It reports `idle`, `waiting` with the deadline and the members still pending, `launched` with the launch, or `expired` with the members who did not answer. An expiry closes the check and clears those members' ready flags.
-- `copy(raw)` decodes stored or remote state into fresh tables, or returns nil when any field breaks the rules above.
+- `join(state, memberId)` appends a member who is not ready. It refuses with `MEMBER_INVALID`, `ALREADY_MEMBER`, `CHECK_OPEN` or `FULL`.
+- `leave(state, memberId)` removes a member, passes the host to the next member in join order and cancels an open check. It leaves the other ready flags and an uncleared launch as they were. It refuses with `NOT_MEMBER`.
+- `setReady(state, memberId, ready)` sets one flag. An unchanged flag returns the same state. Clearing the flag during an open check withdraws that member's accept, so the check waits for them again. Setting the flag does not accept a check. It refuses with `NOT_MEMBER`.
+- `begin(state, memberId, now)` opens a check that closes at `now + checkSeconds` and gives it the next check id. Read the id from `check.id` on the returned state. The host counts as accepted and ready. It refuses with `NOT_MEMBER`, `NOT_HOST`, `CHECK_OPEN`, `LAUNCH_PENDING` or `BELOW_MINIMUM`.
+- `respond(state, memberId, checkId, accept, now)` returns a `Step` with the next state and an `Outcome`. An accept marks the member ready, and the last accept launches. A decline cancels the check, clears the decliner's ready flag and reports `declined` with their id. Until the launch is cleared, an answer from a roster member that names the launched check returns the same launch. It refuses with `NOT_MEMBER`, `CHECK_STALE` or `CHECK_EXPIRED`.
+- `settle(state, now)` never refuses. It reports `idle`, `waiting` with the deadline and the members still pending, `launched` with the launch, or `expired` with the members who did not answer. An expiry closes the check and clears those members' ready flags. It reports `launched` on every call until `clearLaunch` removes that launch.
+- `clearLaunch(state, checkId)` acknowledges a launch. It removes the launch with that check id and leaves the members and their ready flags as they were. It refuses with `CHECK_STALE` when the state holds no launch with that id, so a second call for the same id refuses.
+- `copy(raw)` decodes stored or remote state into fresh frozen tables. When a field breaks the rules above it returns nil and `STATE_INVALID`, `MEMBERS_INVALID`, `CHECK_INVALID` or `LAUNCH_INVALID`. A state that holds both an open check and a launch is `STATE_INVALID`. An open check whose id is not `sequence`, or that counts a member who is not ready as accepted, is `CHECK_INVALID`. A launch whose check id is above `sequence` is `LAUNCH_INVALID`.
 
-Refusals return `nil` and a reason. Invalid configuration and a non-finite `now` raise.
+Refusals return `nil` and a reason. Reasons are upper-case codes, as in the rest of the match family. Invalid configuration and a non-finite `now` raise.
 
 #### Required host operations
 
-The game supplies the capacity, the minimum, the check length, the team count, member and check ids and the clock value. The game owns what a launch means: it reads the frozen roster and teams and starts its own match. The game authenticates each member, stores the state, compares revisions when it saves, and calls `settle` on its own schedule. Choose a fresh check id for every check.
+The game supplies the capacity, the minimum, the check length, the team count, member ids and the clock value. The lobby assigns check ids. The game owns what a launch means: it reads the frozen roster and teams and starts its own match. The game authenticates each member, stores the state, compares revisions when it saves, and calls `settle` on its own schedule.
+A stored check keeps its deadline. When the state is saved or shared between servers, `now` must be wall time comparable across servers and restarts; see [shared time](#shared-time).
+
+Poll like this. When `settle` or `respond` reports `launched`, start the match for that launch's check id. Then store the state that `clearLaunch` returns. Until that state is stored, every `settle` reports the same launch, so a crash between the two steps repeats the report and never loses it. Key the match by the check id, so a repeated report starts nothing new. `begin` refuses with `LAUNCH_PENDING` until the launch is cleared.
 
 #### Binding
 
-Two players gather, the host opens a check and the second accept launches two teams, from [match-lobby.luau](../examples/snippets/match-lobby.luau):
+Two players gather, the host opens a check, the second accept launches two teams and the host clears the launch it polled, from [match-lobby.luau](../examples/snippets/match-lobby.luau):
 
 ```luau
 local Match = require("@play/src/core/match")
@@ -1920,19 +2183,22 @@ local lobbies = Match.lobby.rules({ capacity = 4, minimum = 2, checkSeconds = 20
 local lobby = lobbies.empty()
 lobby = assert(lobbies.join(lobby, "player-1"))
 lobby = assert(lobbies.join(lobby, "player-2"))
-lobby = assert(lobbies.begin(lobby, "player-1", "check-1", 100))
-local step = assert(lobbies.respond(lobby, "player-2", "check-1", true, 104))
-local outcome = step.outcome
+lobby = assert(lobbies.begin(lobby, "player-1", 100))
+local check = assert(lobby.check)
+lobby = assert(lobbies.respond(lobby, "player-2", check.id, true, 104)).state
+local outcome = lobbies.settle(lobby, 105).outcome
 assert(outcome.status == "launched")
 local teams = assert(outcome.launch.teams)
 assert(teams[1][1] == "player-1" and teams[2][1] == "player-2")
+lobby = assert(lobbies.clearLaunch(lobby, outcome.launch.checkId))
+assert(lobbies.settle(lobby, 106).outcome.status == "idle")
 ```
 
 The [casual lobby example](examples/casual-lobby.md) runs a full session with `lute run examples/casual-lobby/run.luau`.
 
 #### Invariants
 
-No operation changes the state it is given. Every change adds one to the revision. The host is always the first member in join order. A check stays open only while every member who was present when it opened remains, and nobody joins while it is open. A member can answer strictly before the deadline; at the deadline the check expires unless everyone has accepted. A check id launches at most once: `settle`, or `respond` from a roster member, returns the same launch afterwards, and `begin` refuses that id with `check_reused`. Teams deal the roster in join order, one member to each team in turn, so team sizes differ by at most one and the same roster always gives the same teams.
+No operation changes the state it is given. Every change adds one to the revision. The host is always the first member in join order. A check stays open only while every member who was present when it opened remains, and nobody joins while it is open. A member can answer strictly before the deadline; at the deadline the check expires unless everyone has accepted. A check id launches at most once: every check gets an id one higher than the last, and no id opens twice. A launch stays in the state until `clearLaunch` removes it, and no check opens before then, so a launch is never replaced unseen. Every accepted member is ready, and a check launches only when every member is accepted. Teams deal the roster in join order, one member to each team in turn, so team sizes differ by at most one and the same roster always gives the same teams.
 
 #### Focused gate
 
@@ -1940,7 +2206,7 @@ No operation changes the state it is given. Every change adds one to the revisio
 lute run tools/gate.luau --file src/core/match/lobby.verify.luau
 ```
 
-The [executable specification](../src/core/match/lobby.verify.luau) covers each refusal, host succession, the launch replay, a decline, the deadline boundary, a leave during a check, team assignment, the decoder and purity.
+The [executable specification](../src/core/match/lobby.verify.luau) covers each refusal, host succession, the launch replay, the polling pattern, check ids, a withdrawn accept, a decline, the deadline boundary, a leave during a check, team assignment, the decoder and its reasons, frozen results and purity.
 
 ## map
 
@@ -1979,8 +2245,8 @@ Types and configuration are exported from [src/core/map/init.luau](../src/core/m
 | [geometry](../src/core/map/geometry.luau) | `imagePan`, `projectMarker`, `projectTrackedWaypoint` | `PanOffset`, `MarkerProjection` |
 | [grid-path](../src/core/map/grid-path.luau) | `find` | `Cell`, `Point`, `Grid`, `Options` |
 | [polyline](../src/core/map/polyline.luau) | `simplifyPolyline`, `smoothPolyline` | `PixelPoint` |
-| [renderer](../src/core/map/renderer.luau) | `compose`, `new` | `PreferredInput`, `Surface`, `Input`, `Result` |
-| [updates](../src/core/map/updates.luau) | `emptyState`, `new`, `transition` | `NormalizedPoint`, `Sample`, `State`, `PanUpdate`, `MarkerUpdate`, `Output`, `Result` |
+| [renderer](../src/core/map/renderer.luau) | `new`; `new` returns `compose` | `PreferredInput`, `Surface`, `Input`, `Result` |
+| [updates](../src/core/map/updates.luau) | `new`; `new` returns `emptyState`, `transition` | `NormalizedPoint`, `Sample`, `State`, `PanUpdate`, `MarkerUpdate`, `Output`, `Result` |
 | [viewport](../src/core/map/viewport.luau) | `build` | `NormalizedPoint`, `MarkerRow`, `TrackedWaypoint`, `Input`, `PoiMarker`, `Viewport` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
@@ -2006,6 +2272,35 @@ This example exercises: reveals the configured boundary once without mutating pr
 
 A discovery presents once. Zones do not share mutable discoveries. Coordinates clamp to valid bounds; only tracked waypoints clamp to the viewport edge.
 A grid path starts at the start cell and ends at the goal cell, or is empty. It moves in eight directions and never cuts a diagonal past a closed corner. Its cost is the lowest available within the search budget, which defaults to every cell. A closed goal moves to the nearest open cell within `snap` rings, which default to none.
+
+Markers are due on the first sample and whenever `markerRevision` rises above the revision last drawn.
+A sample with an older revision is still accepted and can still pan. It emits no markers, and the stored revision does not move.
+To draw again after a revision counter restarts, pass `emptyState()`.
+
+`simplifyPolyline` and `smoothPolyline` return a new list of new point tables.
+Editing a returned point never changes the input route, and neither function freezes its result.
+Route copies and marker revisions appear in [map.luau](../examples/snippets/map.luau):
+
+```luau
+local route = Map.polyline.simplifyPolyline(path, 0.5)
+assert(#route == 4 and route[1] ~= path[1] and route[1].x == 1)
+route[1].x = 0.5
+assert(path[1].x == 1)
+local smooth = Map.polyline.smoothPolyline(route)
+assert(#smooth == 6 and smooth[1] ~= route[1] and smooth[1].x == 0.5)
+local updates = Map.updates.new(4)
+local shown = assert(updates.transition(updates.emptyState(), { atSeconds = 0, player = marker, markerRevision = 2 }))
+local stale = assert(updates.transition(shown.state, { atSeconds = 0.1, player = marker, markerRevision = 1 }))
+assert(shown.output.markers ~= nil and stale.output.markers == nil and stale.state.markerRevision == 2)
+```
+
+`compose` asks the surface policy first.
+For a disabled surface it returns the surface, a copy of the prior update state and no viewport.
+It does not call the update policy then.
+So a disabled surface accepts a missing or malformed sample, catalog, zone and image scale.
+It still refuses an unknown input field, a declined surface and a prior state that is not a table of numbers.
+The update state does not advance while the surface is disabled.
+The first enabled sample is therefore compared with the state from before the surface was hidden.
 
 ## motion
 
@@ -2043,7 +2338,30 @@ Types and configuration are exported from [src/core/motion/init.luau](../src/cor
 | --- | --- | --- |
 | [action](../src/core/motion/action.luau) | `phase`, `position` | `Timing`, `Phase`, `Marks` |
 | [locomotion](../src/core/motion/locomotion.luau) | `advance`, `classify`, `new`, `settle`, `step` | `Gait`, `Config`, `Settle` |
-| [pose](../src/core/motion/pose.luau) | `codec`, `following`, `newer` | `Config`, `Sample`, `Codec` |
+| [pose](../src/core/motion/pose.luau) | `codec`, `following`, `newer` and the constants `SEQUENCE_MODULUS` and `STALE_WINDOW`; see [pose sync](#pose-sync) | `Config`, `Sample`, `Codec` |
+
+`phase(timing, elapsed, confirmed?, refused?)` names the part of the action.
+`position(timing, elapsed, marks, confirmed?, refused?)` returns the clip position in seconds and the playback speed for the same inputs.
+While the outcome is unknown, the position stays at `marks.contact` with speed zero once anticipation ends.
+With `confirmed`, contact and recovery play from the moment of confirmation.
+With `refused` and no `confirmed`, only the recovery part of the clip plays, starting at `elapsed` zero.
+`confirmed` wins when both are given. Pass a `confirmed` of zero or more.
+For a negative one, `position` counts it as zero and `phase` reports `anticipation`.
+
+`position(timing, elapsed, marks)` with exactly three arguments is unchanged.
+It treats the outcome as known from the start, the same as passing `elapsed` as `confirmed`.
+A fourth argument, even nil, selects the rule above, so `position(timing, elapsed, marks, nil)` holds at the contact mark.
+Hold, strike and refusal appear in [motion.luau](../examples/snippets/motion.luau):
+
+```luau
+local pending: number? = nil
+local heldAt, heldSpeed = Motion.action.position(swing, 0.5, marks, pending)
+assert(Motion.action.phase(swing, 0.5, pending) == "hold" and heldAt == 0.4 and heldSpeed == 0)
+local struckAt = Motion.action.position(swing, 0.55, marks, 0.05)
+assert(Motion.action.phase(swing, 0.55, 0.05) == "contact" and math.abs(struckAt - 0.45) < 1e-9)
+local refusedAt = Motion.action.position(swing, 0.15, marks, nil, true)
+assert(Motion.action.phase(swing, 0.15, nil, true) == "recovery" and math.abs(refusedAt - 0.75) < 1e-9)
+```
 
 `settle` and `step` update the caller-owned `Settle` in place and return the gait shown; use them for a per-frame tracker that one owner holds.
 `advance(config, state, candidate, now)` leaves `state` untouched and returns a new `Settle` with the gait shown, for replicated or replayed state.
@@ -2052,7 +2370,7 @@ Exact signatures and returned operations are in the [signature appendix](api-sig
 
 ### Required host operations
 
-Supply the character's speed and the time each frame, gaits in rising speed with the first one as rest, and any airborne state such as jump or fall as a `settle` candidate. For an action, supply the seconds since it started and, once the outcome is known, the seconds since then; a game whose simulation already decided the outcome passes the elapsed time. The game plays the clips on its own animator at the returned position and speed.
+Supply the character's speed and the time each frame, gaits in rising speed with the first one as rest, and any airborne state such as jump or fall as a `settle` candidate. For an action, supply the seconds since it started and, once the outcome is known, the seconds since then; a game whose simulation already decided the outcome passes the elapsed time. Pass the same `confirmed` and `refused` values to `phase` and to `position`. The game plays the clips on its own animator at the returned position and speed.
 
 ### Runnable example
 
@@ -2069,7 +2387,7 @@ This example exercises: holds a gait through a brief flicker and switches once t
 
 ### Invariants
 
-A gait changes only after the new one is seen for the settle time, except a return to rest, which is immediate. When several candidates compete, the one seen longest wins, and a tie goes to the first name in order. An action waits in `hold` until its outcome is confirmed, then plays contact and recovery for their full lengths; a refused action plays recovery only. A held action stays in contact after recovery. During anticipation the clip reaches its contact mark exactly as anticipation ends, and the clip position never passes its end.
+A gait changes only after the new one is seen for the settle time, except a return to rest, which is immediate. When several candidates compete, the one seen longest wins, and a tie goes to the first name in order. An action waits in `hold` until its outcome is confirmed, then plays contact and recovery for their full lengths; a refused action plays recovery only. While `phase` reports `hold`, `position` with the same inputs stays at the contact mark with speed zero. For the same inputs with a `confirmed` of zero or more, the position lies in the part of the clip that `phase` names. A held action stays in contact after recovery. During anticipation the clip reaches its contact mark exactly as anticipation ends, and the clip position never passes its end.
 
 ### Pose sync
 
@@ -2086,9 +2404,9 @@ Import [core/motion/pose](../src/core/motion/pose.luau), or use `motion.pose`. I
 | 4, or 4 and 5 | Facing yaw | One turn in 256 or 65536 steps, low byte first |
 | Last | Sequence number | 0 to 255, wrapping |
 
-`encode(sample)` returns the string, or nil and a reason: `gait_unknown`, `action_unknown`, `elapsed_invalid`, `yaw_invalid` or `seq_invalid`. Yaw is in radians and wraps into one turn; `seq` is any whole number from zero and is sent modulo `SEQUENCE_MODULUS` (256). `decode(value)` returns a `Sample`, or nil and a reason: `pose_not_string`, `pose_wrong_length`, `gait_unknown`, `action_unknown` or `elapsed_without_action`. It accepts any value and never raises.
+`encode(sample)` returns the string, or nil and a reason: `gait_unknown`, `action_unknown`, `elapsed_invalid`, `yaw_invalid` or `seq_invalid`. Yaw is in radians and wraps into one turn; `seq` is any whole number from zero and is sent modulo `SEQUENCE_MODULUS` (256). `decode(value)` returns a frozen `Sample`, or nil and a reason: `pose_not_string`, `pose_wrong_length`, `gait_unknown`, `action_unknown` or `elapsed_without_action`. It accepts any value and never raises.
 
-`changed(previous, sample)` is true when the gait, action, quantized elapsed time or quantized yaw differ, or when there is no previous sample; the sequence number is ignored. `newer(previous, seq)` is true when `seq` is 1 to 127 steps ahead of `previous` around the wrap, or when there is no previous one. `following(seq)` is the next sequence number.
+`changed(previous, sample)` is true when the gait, action, quantized elapsed time or quantized yaw differ, or when there is no previous sample; the sequence number is ignored. `newer(previous, seq)` is false only when `seq` is the last number shown or one of the 7 sent before it, counted around the wrap. It is true for every other number and when there is no previous one. `STALE_WINDOW` (8) is the count of numbers treated as not newer. `following(seq)` is the next sequence number.
 
 A sender skips unchanged poses and numbers the rest, as in [motion-pose.luau](../examples/snippets/motion-pose.luau):
 
@@ -2122,7 +2440,7 @@ end
 
 #### State shape
 
-`Sample` is `{ gait, action?, elapsed, yaw, seq }`. `Config` is `{ gaits, actions, elapsedStep, yawBytes? }`. A `Codec` keeps its own copy of the configured names and holds no per-character state; the sender keeps its last sent sample and next sequence number, and the receiver keeps the last sequence number shown.
+`Sample` is `{ gait, action?, elapsed, yaw, seq }` with read-only fields. `Config` is `{ gaits, actions, elapsedStep, yawBytes? }`. A `Codec` keeps its own copy of the configured names and holds no per-character state; the sender keeps its last sent sample and next sequence number, and the receiver keeps the last sequence number shown.
 
 Types are exported from [src/core/motion/pose.luau](../src/core/motion/pose.luau), and as `PoseConfig`, `PoseSample` and `PoseCodec` from [src/core/motion/init.luau](../src/core/motion/init.luau).
 
@@ -2130,11 +2448,11 @@ Types are exported from [src/core/motion/pose.luau](../src/core/motion/pose.luau
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [pose](../src/core/motion/pose.luau) | `codec`, `encode`, `decode`, `changed`, `newer`, `following` | `Config`, `Sample`, `Codec` |
+| [pose](../src/core/motion/pose.luau) | `codec`, `newer`, `following` and the constants `SEQUENCE_MODULUS` and `STALE_WINDOW`; `codec(config)` returns `encode`, `decode`, `changed` and the number `size` | `Config`, `Sample`, `Codec` |
 
 #### Required host operations
 
-Supply the same ordered gait names and action ids on every client and the server. Supply the character's gait, action, elapsed time and facing yaw each time it sends, and the transport. The game decides the send rate, who receives a pose, and whether the server relays or rewrites it. Admit the value through the game's remote admission and rate limit before decoding. With one sequence byte, a receiver that misses more than 127 sent poses in a row treats the next ones as stale until the sequence comes round. A sender that pauses for long should resend at a steady low rate.
+Supply the same ordered gait names and action ids on every client and the server. Supply the character's gait, action, elapsed time and facing yaw each time it sends, and the transport. The game decides the send rate, who receives a pose, and whether the server relays or rewrites it. Admit the value through the game's remote admission and rate limit before decoding. A sender that starts over, for example after a respawn, may begin from any sequence number. A receiver hears it at once unless the new number is the last one shown or one of the 7 before it. In that case it hears the sender after at most `STALE_WINDOW` (8) dropped poses. A receiver that knows a sender started over should pass nil as `previous`. A gap of any length in received poses is treated the same way. A pose that arrives 8 or more sent poses late is shown as new until the next pose replaces it. A sender that pauses for long should resend at a steady low rate.
 
 #### Runnable example
 
@@ -2156,6 +2474,8 @@ This example exercises: refuses malformed, truncated, oversize and out-of-range 
 - Every accepted string re-encodes to itself, so equal strings mean equal poses.
 - `encode`, `decode` and `changed` leave their inputs untouched, and the same configuration and sample always give the same string.
 - A configuration with no gait, more than 255 gaits or actions, a repeated or empty name, a step that is not positive, or a yaw width other than 1 or 2 is rejected when the codec is built.
+- A sender that starts over from any sequence number is heard after at most `STALE_WINDOW` dropped poses.
+- A decoded `Sample` is frozen.
 
 ## market
 
@@ -2185,16 +2505,17 @@ Types and configuration are exported from [src/core/market/init.luau](../src/cor
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [book](../src/core/market/book.luau) | `apply`, `book`, `emptyState`, `knowsOperation`, `projectState`, `receiptsFor`, `search` | `Listing`, `ReceiptKind`, `Receipt`, `Operation`, `State`, `Result`, `Command`, `Search`, `Config` |
-| [conservation](../src/core/market/conservation.luau) | `audit`, `conservation`, `measure` | `Totals`, `Audit`, `Config` |
-| [goods](../src/core/market/goods.luau) | `bookFor`, `bookIds`, `catalog`, `isCategoryBook`, `matches`, `tradeableCount` | `ItemFacts`, `Class`, `Config`, `Filters` |
-| [wallet](../src/core/market/wallet.luau) | `beginBuy`, `beginConsign`, `claim`, `compose`, `emptyLedger`, `emptyState`, `heal`, `ledgerOf`, `npcTrade`, `projectLedger`, `projectState`, `refund`, `settleConsign`, `wallet` | `Pending`, `State`, `Ledger`, `Result`, `Config` |
+| [book](../src/core/market/book.luau) | `book`; `book(config)` returns `apply`, `emptyState`, `knowsOperation`, `projectState`, `receiptsFor`, `search` | `Listing`, `ReceiptKind`, `Receipt`, `Operation`, `State`, `Result`, `Command`, `Search`, `Config` |
+| [conservation](../src/core/market/conservation.luau) | `conservation`; `conservation(config)` returns `audit`, `measure` | `Totals`, `Audit`, `Config` |
+| [goods](../src/core/market/goods.luau) | `catalog`; `catalog(config)` returns `bookFor`, `bookIds`, `isCategoryBook`, `matches`, `tradeableCount` | `ItemFacts`, `Class`, `Config`, `Filters` |
+| [wallet](../src/core/market/wallet.luau) | `wallet`; `wallet(config)` returns `beginBuy`, `beginConsign`, `claim`, `compose`, `emptyLedger`, `emptyState`, `heal`, `ledgerOf`, `npcTrade`, `projectLedger`, `projectState`, `refund`, `settleConsign` | `Pending`, `State`, `Ledger`, `Result`, `Config` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
 Supply book/fee/expiry rules, goods classification, account conversion, identifiers, clocks and durable coordination. The game provides realm admission and storage.
+Listings store their expiry and every server compares it. Supply wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 ### Runnable example
 
@@ -2247,7 +2568,7 @@ Types and configuration are exported from [src/core/net/init.luau](../src/core/n
 | Component | Operations | Exported types |
 | --- | --- | --- |
 | [rate-limit](../src/core/net/rate-limit.luau) | `consume`, `newBucket`, `tryConsume` | `Config`, `Bucket`, `KeyedState` |
-| [payload](../src/core/net/payload.luau) | `create`, `decode` | `Bounds`, `Arguments`, `Config` |
+| [payload](../src/core/net/payload.luau) | `create`; `create(config)` returns `decode` | `Bounds`, `Arguments`, `Config` |
 
 `payload.create` captures bounds and returns a `decode(...unknown)` kernel result. It bounds argument
 count, unique graph entries, table depth, each string and string key. It copies plain acyclic tables,
@@ -2261,7 +2582,9 @@ Exact signatures and returned operations are in the [signature appendix](api-sig
 
 ### Required host operations
 
-Supply token capacity/refill policy, monotonic time, sender identity and requested cost. The host decodes requests and decides when to disconnect.
+Supply token capacity/refill policy, the time, sender identity and requested cost. The host decodes requests and decides when to disconnect.
+A bucket compares `now` with its own `lastRefill`. Any steady clock of one process serves a bucket held in memory.
+A bucket that is stored or moves between servers needs wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 ### Runnable example
 
@@ -2278,7 +2601,9 @@ This example exercises: keyed budgets isolate senders and preserve the input sta
 
 ### Invariants
 
-One sender cannot spend another sender's budget. Refusal preserves state. Reversed or invalid time cannot manufacture tokens.
+One sender cannot spend another sender's budget. Reversed or invalid time cannot manufacture tokens.
+`tryConsume` and `consume` never change the bucket or keyed state they are given.
+A refusal returns a new bucket with the refill applied and no token spent. Install the returned value after a refusal as well as after a success.
 
 ### Message registry
 
@@ -2286,16 +2611,26 @@ Declare each named message once so both ends encode and decode with the same cod
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [messages](../src/core/net/messages.luau) | `decode`, `describe`, `encode`, `fingerprint`, `names`, `registry` | `Direction`, `Side`, `Wire`, `Definition`, `Options`, `Description`, `Packet`, `Message`, `Registry` |
+| [messages](../src/core/net/messages.luau) | `registry`; `registry(definitions, options?)` returns `decode`, `describe`, `encode`, `fingerprint`, `names` | `Direction`, `Side`, `Wire`, `Definition`, `Options`, `Description`, `Packet`, `Message`, `Registry` |
 
 `messages.registry(definitions, options?)` takes an ordered list. Each `Definition` has a unique `name`, a
 `direction` (`client_to_server`, `server_to_client` or `both`), a `decode(unknown) -> (value?, reason?)`, an
-optional `encode(unknown) -> (wire?, reason?)`, optional payload `bounds` and an optional `cost` (default 1).
-`options.bounds` is the default for definitions without their own; `options.compact` makes `encode` emit the
-numeric id instead of the name. Declaration asserts unique non-empty names, a valid direction, a finite
-non-negative cost and valid bounds for every message. Ids are 1-based declaration positions, so appending a
-message keeps earlier ids and reordering changes them.
+optional `encode(unknown) -> (wire?, reason?)`, optional payload `bounds`, an optional `atom` and an optional
+`cost` (default 1). `options.bounds` and `options.atom` are the defaults for definitions without their own,
+and a definition's own value replaces the shared one. `options.compact` makes `encode` emit the numeric id
+instead of the name.
 
+`atom(value) -> boolean` is the [payload](../src/core/net/payload.luau) predicate for a value that is not a
+table, string, number, boolean or nil. Return true for the native values a message may carry, such as vectors
+and buffers. Without an atom such a value refuses with `payload_refused` and the detail `value_invalid`.
+Functions and threads never pass. An admitted native value reaches the decoder as it arrived, not as a copy.
+
+Declaration asserts unique non-empty names, a valid direction, a callable `decode`, `encode` and `atom`, a
+finite non-negative cost and valid bounds for every message. Ids are 1-based declaration positions, so
+appending a message keeps earlier ids and reordering changes them.
+
+`side` is `client` or `server`. `encode` and `decode` refuse any other value with `side_invalid` before they
+look at the message.
 `encode(side, name, value)` returns a `Packet` (`name`, `wire`, `payload`) or refuses `message_unknown`,
 `direction_refused` when that side may not send it, `encode_refused` with the encoder's reason as `detail`, or
 `payload_refused` when the outgoing value would not pass the receiver's bounds. `decode(side, wire, ...)`
@@ -2303,14 +2638,18 @@ accepts a name or an id and returns a `Message` (`name`, `value`, `cost`). It re
 `direction_refused` when that side may not receive it, then `payload_refused` with the
 [payload](../src/core/net/payload.luau) reason as `detail` (more than one argument is `arguments_exceeded`),
 then `decode_refused` with the decoder's reason as `detail`. The decoder only ever sees an admitted, owned
-copy. `names()` lists names in id order and `describe(name)` returns the frozen `id`, `name`, `direction`,
-`cost` and `bounds`. `fingerprint()` is a short string over every id, name, direction and bounds; exchange it
-at connect and refuse a peer whose value differs.
+copy. `names()` lists names in id order. `describe(wire)` takes a name or a numeric id, whichever wire form
+arrived, and returns the frozen `id`, `name`, `direction`, `cost` and `bounds`. It returns nil for any other
+value. Call it before `decode` to charge a message's `cost` even when its payload or its decoder then refuses.
+`fingerprint()` is a short string over every id, name, direction and bounds; exchange it at connect and refuse
+a peer whose value differs. It does not cover `cost`, `atom` or `compact`.
 
 The registry composes with [remote admission](api.md#roblox-remote-admission) without changing it: admission
 keeps channel budgets, handler lanes and graph admission, and the handler decodes through the registry. The
-message `cost` is the declared weight for a game-owned [rate limit](../src/core/net/rate-limit.luau) bucket.
-The fragment declares two messages and serves one through an admission lane, from [net-messages.luau](../examples/snippets/net-messages.luau):
+message `cost` is the declared weight of one message. Pass it as the lane's `Options.cost` and the handler lane
+spends it. A cost below one needs a game-owned [rate limit](../src/core/net/rate-limit.luau) bucket instead.
+`decode` returns the cost only on success, so read it from `describe(wire)` when a refused message must still be paid for.
+The fragment declares two messages and serves one through an admission lane that spends the declared cost, from [net-messages.luau](../examples/snippets/net-messages.luau):
 
 ```luau
 local messages = Net.messages.registry({
@@ -2324,8 +2663,25 @@ admission.register("step", function(player: string, args: Net.PayloadArguments)
 		steps[player] = message.value.value
 		spent[player] = (spent[player] or 0) + message.value.cost
 	end
-end, { lane = { capacity = 2, refillPerSec = 1 } })
+end, { lane = { capacity = 2, refillPerSec = 1 }, cost = assert(messages.describe("step")).cost })
 admission.receive("step", "player-1", packet.payload)
+```
+
+Price a wire value before decoding and admit a native value through `atom`, as in [net-messages.luau](../examples/snippets/net-messages.luau):
+
+```luau
+local priced = assert(messages.describe(packet.wire))
+assert(priced.cost == 2 and messages.describe(priced.id) == priced and messages.describe("missing") == nil)
+local aims = Net.messages.registry({
+	{ name = "aim", direction = "client_to_server", decode = facing },
+}, {
+	bounds = bounds,
+	atom = function(value: unknown): boolean
+		return typeof(value) == "vector"
+	end,
+})
+local aimed = Result.unwrap(aims.decode("server", "aim", vector.create(0, 0, 1)))
+assert(aimed.value == vector.create(0, 0, 1))
 ```
 
 Run `lute run tools/gate.luau --only specs --file src/core/net/messages.verify.luau`.
@@ -2361,7 +2717,7 @@ Types and configuration are exported from [src/core/orders/init.luau](../src/cor
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [patron](../src/core/orders/patron.luau) | `allowance`, `catalog`, `emptyState`, `patron`, `projectState`, `turnIn`, `weekOf` | `Order`, `Catalog`, `State`, `Result`, `Config` |
+| [patron](../src/core/orders/patron.luau) | `patron`; `patron(config)` returns `allowance`, `catalog`, `emptyState`, `projectState`, `turnIn`, `weekOf` | `Order`, `Catalog`, `State`, `Result`, `Config` |
 | [work](../src/core/orders/work.luau) | `emptyState`, `projectOrder`, `projectState`, `step` | `Phase`, `WorkOrderStep`, `WorkOrder`, `State`, `CommandKind`, `Command`, `Result` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
@@ -2369,6 +2725,7 @@ Exact signatures and returned operations are in the [signature appendix](api-sig
 ### Required host operations
 
 Supply catalog, payout/cap/calendar policy, command identity, clocks and reward settlement. The host persists accepted state with rewards.
+A patron turn-in places `atSec` in a calendar week, and the stored state keeps that week. Supply wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 ### Runnable example
 
@@ -2389,8 +2746,10 @@ Malformed definitions refuse. Progress follows declared steps. Claims replay wit
 
 ## persistence
 
-Provide session exclusion, profile save lifetime, ordered stores, bounded shutdown and writes that span a record and its index keys.
-The [persistence example](examples/persistence.md) runs the family end to end. This fragment is from [persistence.luau](../examples/snippets/persistence.luau):
+Provide session exclusion, profile save lifetime, ordered stores, bounded shutdown, writes that claim index keys with a record, and shared rows derived from a record.
+The [persistence example](examples/persistence.md) and the [shared inbox example](examples/async-inbox.md) run the family end to end.
+
+Configure an indexed write over a kernel store port, as in [persistence.luau](../examples/snippets/persistence.luau):
 
 ```luau
 local writes = Persistence.indexed_write.configure({
@@ -2400,7 +2759,13 @@ local writes = Persistence.indexed_write.configure({
 	end,
 	maxIndexes = 4,
 	maxIdBytes = 64,
+	maxHistory = 8,
 })
+```
+
+Commit one record with the name it claims, fenced by the caller's lock, from the same [persistence.luau](../examples/snippets/persistence.luau):
+
+```luau
 local outcome = writes.commit({
 	id = "rename-1",
 	owner = "player-1",
@@ -2409,7 +2774,7 @@ local outcome = writes.commit({
 	expected = nil,
 	desired = { name = "ash", revision = 1 },
 	set = { { key = "name:ash", value = "player-1" } },
-})
+}, holdsLock)
 assert(outcome.ok and not outcome.replayed)
 ```
 
@@ -2428,20 +2793,62 @@ Types and configuration are exported from [src/core/persistence/init.luau](../sr
 | [profile-session](../src/core/persistence/profile-session.luau) | `begin`, `close`, `create`, `dirty`, `due`, `finish`, `open`, `openAcquired` | `FlightKind`, `State`, `Outcome`, `Config` |
 | [session-lock](../src/core/persistence/session-lock.luau) | `copy`, `isLocked`, `release`, `tryAcquire` | `LockState`, `AcquireResult` |
 | [record-store](../src/core/persistence/record-store.luau) | `configure`, `read`, `update` | `Accepted<R>`, `Refused`, `Outcome<R>`, `View`, `Config<R>`, `API<R>`, `Store`, `StoreOutcome` |
-| [indexed-write](../src/core/persistence/indexed-write.luau) | `configure` | `Store`, `Entry`, `Transaction`, `Fence`, `Committed`, `Refused`, `Outcome`, `Repair`, `Holder`, `Config`, `API` |
-| [store-host](../src/core/persistence/store-host.luau) | `create`, `drain`, `memory`, `real` | `Outcome`, `DrainOutcome`, `Operation`, `Observation`, `Observer`, `BudgetKind`, `QueuedWrite`, `Circuit`, `RawStore`, `RealDependencies`, `MemoryStore`, `TestOptions`, `Store`, `Config` |
+| [indexed-write](../src/core/persistence/indexed-write.luau) | `configure`, `deleted`, `inspect`; `configure` returns `commit`, `repair`, `lookup`, `pending`, `record`, `erase` | `Store`, `Entry`, `Transaction`, `Fence`, `Committed`, `Refused`, `Outcome`, `Repair`, `Holder`, `Remove`, `Inspection`, `Config`, `API` |
+| [projected-write](../src/core/persistence/projected-write.luau) | `configure`; it returns `commit`, `repair` | `Store`, `Change<R>`, `Outcome<R>`, `Config<R>`, `API<R>` |
+| [profile-layout](../src/core/persistence/profile-layout.luau) | `KIND`, `FORMAT`, `envelope`, `inspect`, `open`, `seal` | `Stored`, `Layout`, `Inspection`, `API` |
+| [store-host](../src/core/persistence/store-host.luau) | `create`, `drain`, `memory`, `real` | `Outcome`, `DrainOutcome`, `Operation`, `Observation`, `Observer`, `BudgetKind`, `QueuedWrite`, `Circuit`, `RawKeyInfo`, `RawTransform`, `RawStore`, `RealDependencies`, `MemoryStore`, `TestOptions`, `Store`, `Config` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
 Supply clocks, retry/backoff/jitter, backend read/write/update, budgets, circuit policy, lease authority and schema/readback validation. The game owns partition keys.
+A clock whose reading is stored, such as a lock or lease expiry, must be [shared time](#shared-time).
 
 `record_store.configure` takes a detached record codec, empty-record constructor, equality, identity/revision
 projection and pure revision replacement. Its `read` distinguishes absence from failed reads; `update`
 checks the exact captured record inside every atomic callback and verifies the committed readback.
 Configure the revision ceiling. Record layouts, migrations, payload validation and partition namespaces
 remain in the adopter. Codec functions must reject invalid records and never mutate input or perform effects.
+
+`indexed_write.configure` and `projected_write.configure` take kernel store ports.
+Build them with [`persistence/store.new`](#roblox-persistence-store) over a budgeted store host, so every step inherits its budget, retry and circuit.
+Each port's `update` must be atomic for its key and return the stored value.
+For a projected write the game owns the record and row formats, their decoders, the key names, the token and its receipt, and when a reader repairs a mark.
+
+### UserIds and metadata on stored keys
+
+Roblox clears a key's UserIds and metadata on every write that does not pass them again.
+The real store from `store_host.real` passes them again on every `update` and `updateOutcome`.
+
+Its `UpdateAsync` callback is a `RawTransform`. It takes the current value and the key info, and returns the next value, the key's UserIds and its metadata.
+It reads the existing tags with `GetUserIds` and `GetMetadata` inside a protected call. A key info whose readers are missing or raise still writes the value.
+When the callback gets no key info and has no UserIds to write, it returns the value alone, as it did before.
+Roblox passes no key info for a key in an ordered data store. A key that does not exist yet has no tags to keep.
+A transform that returns nil still cancels. The callback then returns one nil and never asks for UserIds.
+
+Set `userIdsOf(key, value)` in `RealDependencies` to choose the UserIds yourself.
+It receives the key and the value about to be written.
+A list it returns is written in place of the key's UserIds. Nil keeps the existing ones. Metadata is kept either way.
+Use it to tag new keys and to correct old ones.
+`userIdsOf` runs inside the update callback, so it must not yield and may run once per attempt.
+If it raises, that attempt fails like any other storage error. The store never writes a key without the UserIds you asked for.
+Leave `userIdsOf` unset for an ordered data store, which accepts no UserIds.
+
+`set` calls `SetAsync(key, value)`, so it clears both tags.
+With `userIdsOf`, `set` calls `SetAsync(key, value, userIds)` when the function returns a list. Metadata is still cleared.
+No Play module calls `set`. Every write Play makes goes through `update` or `updateOutcome`, so only your own `set` calls can clear tags.
+The memory store keeps no tags.
+
+`RawStore.UpdateAsync` takes a `RawTransform` and may return more than one value; the store reads the first.
+`RawStore.SetAsync` takes an optional list of UserIds after the value.
+A `RawStore` that calls the callback with one argument and reads one result still satisfies the type and still works.
+A `RawStore` that wraps the native data store must hand the callback both of its arguments and return every value the callback returns.
+Passing the callback straight to the native `UpdateAsync` does both.
+A hand-written backend for [`persistence/store.new`](#roblox-persistence-store) must do the same.
+
+`updateOutcome` never runs a write again after it reports a failure.
+`set` and `update` report a failed attempt and keep the write queued in key order. `hasPendingWrite` shows it and `flushQueuedWrites` retries it.
 
 ### Runnable example
 
@@ -2471,41 +2878,262 @@ The [world recovery scenario](../examples/world/recovery.verify.luau) restores t
 checkpoints into isolated stores and checks value and receipt replay. It uses explicit detached
 snapshots; native backup history and production restore policy remain with the host.
 
+An indexed write never replaces a record that differs from `expected`, and never overwrites an index or intent value that is not its own format.
+A projected write never saves a record that names a row its `mark` did not accept.
+It never overwrites a concurrent writer's record with a stale one: the save always runs `change` on the stored value.
+It never overwrites a record it cannot decode, and never writes a value the game's rules did not return.
+Stopping after any store call leaves the record as the truth and marks on every row that may be behind.
+Replaying the commit, or repairing the marks, ends in the state of an unbroken run.
+
+A store host update never drops a key's UserIds or metadata. A cancelled transform writes nothing and changes no tags.
+The [store host specification](../src/core/persistence/store-host.verify.luau) records the values the update callback returns to a fake data store.
+It checks kept tags, replaced UserIds, a new key, a key info without readers, a cancelled transform and a plain `set`.
+Run it with `lute run tools/gate.luau --file src/core/persistence/store-host.verify.luau`.
+
+### Choose a write tool
+
+| Need | Tool | Why |
+| --- | --- | --- |
+| One player's own data, loaded on one server at a time | [`ProfileStore`](#roblox-profile-store) | A session lock, migrations, committed readback, renewal and drain |
+| A record that claims keys nobody else may hold, such as a unique name | [`indexed_write`](#writes-across-keys) | Exclusive claims with an intent, rollback and repair |
+| A record several servers write, with a row per participant, such as a match and each player's inbox | [`projected_write`](#shared-rows-derived-from-a-record) | The record is the truth; rows are re-derived; no lock, intent or rollback |
+
+`indexed_write` compares a whole record, so it cannot cover a key that `ProfileStore` renews.
+
 ### Writes across keys
 
-`indexed_write.configure(config)` writes one record and up to `maxIndexes` secondary index keys as one transaction over a kernel store port.
-Build the port with [`persistence/store.new`](#roblox-profile-store) over a budgeted store host, so every step inherits its budget, retry and circuit.
-It returns `commit(transaction, fence?)`, `repair(recordKey, fence?)`, `lookup(indexKey)` and `pending(recordKey)`.
+`indexed_write.configure(config)` writes one record and up to `maxIndexes` index keys as one transaction over a kernel store port.
+Build the port with [`persistence/store.new`](#roblox-persistence-store) over a store host, so every step inherits its budget and retry.
+An index key is an exclusive claim: one key, one owner, one value.
+
+`Config` fields:
+
+| Field | Meaning |
+| --- | --- |
+| `store` | The port that holds records and index keys. |
+| `intents` | Optional second port for intent keys. Default `store`. Use it when a record key leaves no room for a prefix. |
+| `intentKey(recordKey)` | The key of the record's intent. One record has one intent key. |
+| `maxIndexes` | The most `set` plus `clear` keys in one transaction, 0 to 4096. |
+| `maxIdBytes` | The longest transaction `id` and `owner`, 1 to 1024. |
+| `maxKeyBytes` | The longest record, intent or index key. Default 50, the engine's data store limit. |
+| `maxHistory` | How many closed transactions each record remembers, 1 to 256. |
+| `limits` | Optional `Codec.Limits` for record and index values. The default bounds total bytes, not nested key length. |
+| `unfenced` | `true` allows calls without a fence. See the condition below. |
+| `applied(record, id)` | Optional proof that the stored record already contains transaction `id`. |
+| `remove`, `removeIntent` | Optional key removal, used only by `erase`. `removeIntent` defaults to `remove` when `intents` is unset. |
+
+`store`, `intentKey`, `maxIndexes`, `maxIdBytes` and `maxHistory` are required. A limit outside its range raises.
 
 A `Transaction` names an `id`, the `owner` of its index entries, the `recordKey`, whether the record was `found`, the `expected` record, the `desired` record, index entries to `set` and index keys to `clear`.
-Records and index values are plain storable data. Give the record a revision so an expected value never recurs.
+Records and index values are plain storable data: string keys or dense arrays. A table with sparse numeric keys is refused, because a store would return it changed.
+Give the record a revision so that it never returns to an earlier value. The compare is by content.
+`found = true` needs an `expected` record, and `found = false` needs `expected = nil`.
+`desired = nil` with `found = true` deletes the record.
 
-`commit` works in this order:
+`commit(transaction, fence)` works in this order:
 
-1. It writes the transaction as an intent under `intentKey(recordKey)`. One record has one pending intent.
-2. It reserves each `set` key for the owner. A key held by another owner refuses with `index_taken`.
-3. It replaces the record only while it still equals `expected`.
-4. It frees each `clear` key, settles the reserved keys and closes the intent with the outcome.
-5. It reads the record back and returns it as `record`.
+1. It writes the transaction as an intent under `intentKey(recordKey)`.
+2. It reads the record. A record that is neither `expected` nor already the result ends the transaction with `expected_mismatch`.
+3. It reserves each `set` key for the owner. A reserved value stays hidden from `lookup`.
+4. It replaces the record only while the record still equals `expected`. This write is the commit point.
+5. It frees each `clear` key that the owner holds, settles the reserved keys and closes the intent with the outcome.
+
+Every write checks its own readback. The returned `record` is a copy of `desired`, which the record write proved; no further read is needed.
 
 | Result | Meaning |
 | --- | --- |
-| `ok = true` | The record and every index key are committed. `replayed` reports a repeat of the same `id`; `repaired` reports that an earlier stranded transaction was finished first. |
-| `ok = false`, `pending = false` | Nothing of this transaction remains. `index_taken` and `expected_mismatch` undo every reservation; `key` names the conflict. `transaction_invalid`, `indexes_exceeded` and `transaction_conflict` write nothing. |
-| `ok = false`, `pending = true` | A write failed or its reply was lost, or `fence` returned false. The intent stays. Call `commit` with the same transaction or `repair(recordKey)`. |
+| `ok = true` | The record and every index key are committed. `replayed` reports a repeat of an `id`. `repaired` reports that another stranded transaction was finished first. `superseded` reports that a later transaction has closed since. |
+| `ok = false`, `pending = false` | This call applied nothing and left no intent of its own. |
+| `ok = false`, `pending = true` | The intent is, or may be, stored. Call `commit` with the same transaction, or `repair(recordKey)`. |
 
-`repair` reads the intent and finishes it: forward when the record still equals `expected` or already equals `desired`, back otherwise.
-It reports `repaired`, the `outcome` (`committed` or `rolled_back`) and `pending` when a store step failed again.
-A `commit` for a record with another transaction pending repairs that one first.
-`lookup` returns the committed `owner` and `value` of an index key, or nil. A reserved value stays hidden until its record commits.
-`pending` returns the id of the stranded transaction, if any.
+Refusals with `pending = false`:
 
-Pass `fence` to stop before the next write once the caller's authority ends, for example `session_lock.isLocked` on the subject's lock.
-Two processes that hold no common lock can both repair one intent; hold the subject's lock or lease while committing.
-The closed intent remembers the latest transaction per record. A repeat of an older `id` is treated as a new transaction and refuses with `expected_mismatch` once the record has moved on.
+| Reason | Meaning |
+| --- | --- |
+| `transaction_invalid`, `indexes_exceeded` | The transaction was not admitted. `detail` names the part: `id`, `key_length`, `found`, `kind`, `set`, `clear`, or `desired:` and `expected:` with the storable reason. |
+| `index_taken` | Another owner holds or is claiming `key`. Every reservation of this transaction was undone. |
+| `index_reserved` | Another transaction of the same owner has reserved `key`. `blocker` is that transaction's record key. Repair it, then try again with a new `id`. |
+| `expected_mismatch` | The record was not applied by this call, or has been overwritten since. It does not prove that nothing was ever saved under this `id`. |
+| `transaction_conflict` | The `id` is known with other content. `pending` is true when that other content is still stranded; repair the record. |
+| `intent_pending` | Another transaction of this record is stranded and could not be repaired; `detail` says why. |
+| `intent_superseded` | A later transaction of this record overtook this one. Its intent has left the history, or a later transaction already wrote one of its keys. |
+| `outcome_conflict` | Two unfenced processes finished one transaction differently. |
+| `sequence_exhausted` | The record's transaction counter reached its ceiling. |
+| `index_invalid`, `index_unsupported`, `intent_invalid`, `intent_unsupported`, `record_invalid`, `record_unsupported` | A key holds a value that is not this format, or a newer version of it. The value is never overwritten. |
+
+Refusals with `pending = true` are `store_failed`, `readback_mismatch`, `fence_lost` and a read failure's own reason.
+After the commit point they also include `index_taken`, `index_reserved`, `index_invalid`, `index_unsupported` and `index_unsettled` with the `key`.
+The record is then saved, and that key must be put right before `repair` can close the transaction.
+
+Replays are answered from the intent's history. The record is read first only when `applied` is configured.
+A repeat of a committed `id` returns `ok = true, replayed = true` with the record that transaction wrote.
+A repeat of a rolled-back `id` returns the recorded refusal; use a new `id` to try again.
+An `id` that has left the history is a new transaction, and usually refuses `expected_mismatch`.
+With `applied`, a record that proves the `id` answers `ok = true, replayed = true, superseded = true` for the life of the record.
+
+`repair(recordKey, fence)` finishes a stranded transaction: forward when the record still equals `expected`, already equals `desired`, or proves the `id` through `applied`; back otherwise.
+It reports `repaired`, the `outcome` (`committed` or `rolled_back`), and `pending` when a step failed again.
+A `commit` that finds another transaction pending repairs it first.
+
+`lookup`, `pending` and `record` answer kernel results.
+`lookup(indexKey)` returns the committed `owner` and `value`, or nil.
+`pending(recordKey)` returns the id of a stranded transaction, or nil.
+`record(recordKey)` returns the stored record, or nil when it is absent or deleted.
+
+Rules for callers:
+
+- **Fence.** `commit`, `repair` and `erase` raise unless they get a fence or the configuration says `unfenced = true`. A fence is a function that returns whether the caller still holds its authority, for example one that returns `profiles.holdsLock(subjectId)`. It is read before every write and again inside the store's transform, so it must not yield.
+- **Unfenced mode.** It is supported when the record never returns to an earlier value and processes that share a record only ever finish the same pending transaction. A step that arrives after a later transaction of the same record is refused.
+- **Outside writers.** Never write a record outside `indexed_write` while its intent is pending. Supply `applied` when other writers exist, so a stranded transaction they overtook still rolls forward.
+- **Shared keys.** Reservation applies to these claim rows only. When two records of one owner set the same key, the transaction that settles last owns it, and a stranded transaction that had not reserved the key yet takes it when repaired. Write a shared key from one record, or use [`projected_write`](#shared-rows-derived-from-a-record).
+- **Size and writes.** While an intent is pending it holds both `expected` and `desired`. A record must therefore fit twice, with its index entries, inside the store's size limit for one key. One transaction costs one read of the record, one write per `set` key twice, one per `clear` key, one for the record and two for the intent. Count those against the store's write budget.
+
+Deleting. `desired = nil` writes `{ kind = "play.deleted", version = 1, id, seq }` at the record key and frees the `clear` keys in the same transaction.
+A later transaction with `found = false` treats that value as absent, and `indexed_write.deleted(value)` tells a reader the same.
+This is one deletion format, not the only one: a game may instead commit its own tombstone as `desired`.
+The kernel port cannot remove a key conditionally, so true removal is a separate step.
+`erase(recordKey, indexKeys, fence)` removes the deleted record, each listed index key that is free, and the intent key, through `Config.remove`.
+It refuses `record_present`, `index_held`, `intent_pending` or `remove_unavailable` before removing anything, with the key as `detail`.
+It returns the keys it removed. A removal that fails answers `store_failed` or `fence_lost` with the key; call `erase` again.
+Run it under the subject's fence or with writers stopped.
 
 Run `lute run tools/gate.luau --file src/core/persistence/indexed-write.verify.luau`.
-The [executable specification](../src/core/persistence/indexed-write.verify.luau) fails each of the eight writes of a rename in turn, once dropped and once with a lost reply, then replays or repairs and compares the store with a clean run.
+The [executable specification](../src/core/persistence/indexed-write.verify.luau) fails each write of a rename and of a delete in turn, dropped and with a lost reply, then replays or repairs and compares the store with a clean run.
+It also interleaves two processes over a yielding store at every step, with and without a fence.
+
+### Shared rows derived from a record
+
+`projected_write.configure(config)` saves one record and derives any number of shared rows from it over kernel store ports.
+The record is the truth. A row is a view of it, for example each participant's inbox, and can always be derived again.
+There is no owner, lock, intent row or rollback, so servers that share no lock can write the same record.
+Use it for records with several participants written from different servers: asynchronous two-player matches, shared houses and group orders.
+It returns `commit(id, token, change)` and `repair(id, token?, keys?)`.
+This fragment is from [persistence-projected-write.luau](../examples/snippets/persistence-projected-write.luau):
+
+```luau
+local writes = Persistence.projected_write.configure({
+	records = store,
+	views = store,
+	recordKey = function(id: string): string
+		return "house:" .. id
+	end,
+	decode = decode,
+	encode = encode,
+	viewKeys = viewKeys,
+	mark = mark,
+	project = project,
+})
+local outcome = writes.commit("oak", "admit-1", admit("admit-1", "ash"))
+assert(outcome.ok and outcome.saved and outcome.projected)
+```
+
+The game supplies every rule in `Config<R>`, where `R` is its own record type:
+
+| Field | What it returns |
+| --- | --- |
+| `records`, `views` | The kernel store ports for records and for rows. They may be the same port. |
+| `recordKey(id)` | The key of the record. |
+| `decode(raw)` | The record held in a stored value, or nil and a reason. It never receives nil. |
+| `encode(record)` | The value to store for a record. It never returns nil. |
+| `viewKeys(record)` | The key of every row derived from this record. Order and repeats do not matter. |
+| `mark(raw, key, id, token, record)` | The row with a mark for `id` and `token` added, or nil and a reason to refuse. |
+| `project(raw, key, id, record, token)` | The row derived from `record`, with the mark of `token` cleared. |
+
+`change(current)` returns the next record, or nil and a reason to refuse. `current` is nil when no record exists.
+`mark` and `project` receive the row as stored now, or nil, and return the whole new row.
+`project` receives a nil `record` when no record exists. The game's rule then removes the row for `id`.
+`project` clears a mark only for the `token` it receives. A repair that names no token passes nil.
+Returning nil with no reason keeps the stored value as it is. This holds for `change`, `mark` and `project`.
+`change`, `mark` and `project` run inside the store's transform. They must be pure, and the store may run them again.
+The module calls them only there, plus one call of `change` on the record it read, to learn the view keys.
+`decode` and `encode` must agree: decoding a stored record and encoding it again gives the value `encode` gave.
+
+`commit` works in this order:
+
+1. It reads the record and runs `change` on it. A refusal returns that reason and writes nothing.
+2. It collects the view keys of the proposed record and of the current record, and sorts them.
+3. It marks each key in sorted order. A mark that refuses saves nothing.
+4. It saves the record. The transform decodes the stored value, runs `change` on it and encodes the result.
+5. It projects the saved record into every marked key and every key the record names, in sorted order.
+
+Step 4 is where two servers meet. The second writer's `change` runs on the first writer's record.
+The game's own rule merges it, or refuses it, and a refusal there writes no record.
+Step 5 passes the token, so each row clears its mark.
+A commit of a record with `n` rows costs one read and `2n + 1` updates.
+
+These rules hold:
+
+- `change` is idempotent by its own receipt. When the record already holds `token`, it returns the record unchanged.
+- A repeated token changes nothing. `commit` reads the record, sees no change, projects it into its rows and answers `ok`.
+- A mark is a hint, not a lock. It says a commit for `id` with `token` may be unfinished.
+- A mark can also reserve room. A `mark` that refuses, for example on a full inbox, is definite: nothing is saved.
+- The record is saved only when every view key of the stored record and of its replacement carries this commit's mark.
+- When another writer changes those keys before the save, `commit` marks the new keys and tries the save again.
+- After four save attempts that each found new keys, `commit` refuses with `views_changed` and saves nothing.
+- After a definite refusal, `commit` reads the record again and projects it into the keys it marked, to clear its marks.
+- That clearing is best effort. A mark it could not clear stays as a hint.
+- A row never goes back to an older revision. `project` receives the stored row, so it is where the game keeps the newer one.
+- The module adds no field, envelope or metadata to any stored value. Stored bytes belong to the game.
+- It compares records only through `decode` and `encode`, never as raw stored values.
+- A stored record that `decode` refuses is never overwritten. The result carries the decoder's reason.
+- The module never deletes a key and needs no clock.
+
+`commit` and `repair` return an `Outcome<R>`:
+
+| Result | Meaning |
+| --- | --- |
+| `ok = true`, `saved = true`, `projected = true` | The record is stored and every row is derived. `record` is the stored record. |
+| `ok = true`, `saved = true`, `projected = false` | The record is stored and a row is behind. `key` names the first such row and `reason` says why. |
+| `ok = true`, `saved = false` | No record exists. For `commit`, `change` asked for none. `projected` reports the rows of `keys`. |
+| `ok = false`, reason `store_failed` or `readback_mismatch` | Uncertain. The record may or may not be saved. `key` names the key that failed. |
+| `ok = false`, any other reason | Definite. Nothing was saved. `key` names the record key, or the row whose mark refused. |
+
+When `ok` is false, `saved` and `projected` are false and `record` is nil.
+After an uncertain result, call `commit` again with the same `id` and `token`. The game's receipt makes the repeat safe.
+An uncertain result leaves this commit's marks in place, because the record may be saved.
+The module's own reasons are `store_failed`, `readback_mismatch`, `views_changed` and `record_invalid`.
+`record_invalid` means `decode` refused with no reason, or `encode` returned nil. Every other reason is the game's.
+
+`repair(id, token?, keys?)` reads the record and projects it into every key it names, plus `keys`.
+Without a record it projects nil into `keys`, so the game's rule clears those rows and the marks of `token`.
+Call it after `projected = false`, with the commit's token and the `key` the result named.
+Call it when a reader finds a mark in its row, with the mark's `id` and token and the reader's own key.
+A row the record no longer names is reached only through `keys`.
+
+Three limits follow from having no lock:
+
+- A repair that runs while the marked commit is still in flight clears its hint early. Give a mark time before repairing it. The game can keep the time in the mark.
+- A row that two writers can mark at once should hold one mark per token, so one commit cannot erase another's hint.
+- A change that removes a view key leaves that row to this commit alone. If the writer stops after the save, the mark stays until that row's reader repairs it.
+
+The [`match` inbox](#match) rules fit these hooks. Decode the row, call `reserve` in `mark` and `project` in `project`, then encode it.
+
+Run `lute run tools/gate.luau --file src/core/persistence/projected-write.verify.luau`.
+The [executable specification](../src/core/persistence/projected-write.verify.luau) drops and loses each write in turn and replays the commit.
+It runs two commits of one record through every interleaving of their store calls, and checks that no row moves back.
+It also lets a writer that uses no marks change the record and a row at every step.
+The [shared inbox example](examples/async-inbox.md) plays one match from two servers with `lute run examples/async-inbox/run.luau`.
+
+### Stored formats and rolling releases
+
+Every value Play writes on its own account carries a `kind` and a `version`. A reader refuses an unknown version and never treats another value as its own.
+
+| Key | Stored value |
+| --- | --- |
+| Profile key, default layout | `{ kind = "play.profile", version = 1, lock, revision, data, ext }`. `ext` is an optional table that this version keeps unchanged. |
+| Profile key, custom layout | The game's own bytes; see the [profile store](#roblox-profile-store). |
+| `indexed_write` record key | The game's own bytes, or `{ kind = "play.deleted", version = 1, id, seq }` after a delete. |
+| `indexed_write` intent key | `{ kind = "play.intent", version = 1, state, seq, recent, … }`. |
+| `indexed_write` index key | `{ kind = "play.index", version = 1, owner, value, record, seq, reserve }`. |
+| `projected_write` record and view keys | The game's own bytes. |
+
+`indexed_write.inspect(value)` and `profile_layout.inspect(value)` classify a stored value for an audit or erasure tool.
+Each returns the `kind` and `version` of a value in its own formats, and nil for any other value.
+`indexed_write.inspect` also returns the transaction `id`, the `owner` and the `recordKey` where the value holds them, and the index `keys` an intent names.
+
+A rolling release is safe only when Play's own metadata is absent from every key that older servers also read.
+Older code reads an envelope, an index entry or a deletion marker as corrupt, and may drop fields it does not know when it saves.
+For a key that older servers share, use a custom profile layout or `projected_write`, which store only the game's bytes, and add Play's formats only on keys that are new.
 
 ## professions
 
@@ -2544,7 +3172,9 @@ Record receipts only after validated gameplay. A receipt alone does not authoriz
 
 `professions.workOrders` exposes the same reducer as `orders.work`; both paths share one implementation.
 Supply unique step IDs, unique tags, positive targets and a reward ID. Accept the order and apply validated progress.
-Complete every step before claiming with a stable event ID and a monotonic clock.
+Complete every step before claiming with a stable event ID.
+The saved state keeps its last clock value and refuses an earlier one.
+So supply wall time comparable across servers and restarts; see [shared time](#shared-time).
 A replay reports the original reward with `replayed = true`. Grant rewards only for fresh claims.
 Commit consumed items, progress, the claim receipt and the reward together through the authoritative host.
 
@@ -2564,9 +3194,85 @@ lute run tools/gate.luau --file src/core/professions/progression.verify.luau
 
 Run skills, recipe transactions, harvesting, fishing and gathering sessions.
 
+### Skills
+
+`skills.create(config)` copies `config.catalogue`, each of its rows and `config.skillUpChance`.
+Your tables stay unfrozen, and editing them later does not change the rules.
+`core.catalogue`, `core.byId` and `core.SKILL_UP_CHANCE` are frozen copies.
+`normalize(raw)` keeps a skill only when it is a finite whole number from `startSkill` to `skillCap`.
+`sameState(left, right)` is true when `skills`, `recipes` and `questInputs` hold the same keys with equal values.
+An absent `questInputs` equals only another absent one; it differs from an empty table.
+`freezeState(state)` returns a frozen deep copy of `skills`, `recipes` and `questInputs` and leaves `state` unchanged.
+
+### Sessions
+
+Advance a session and keep what it returns, as in [professions.luau](../examples/snippets/professions.luau):
+
+```luau
+local started = assert(session.begin("gather", "copper_ore", 2, sampleAt(10, 0)))
+local kept, verdict, interruption = session.advance(started, sampleAt(11, 40))
+assert(verdict == "interrupt" and interruption == "moved" and kept.verdict == "interrupt")
+assert(session.check(kept, sampleAt(12, 0)) == "interrupt")
+assert(session.check(started, sampleAt(12, 0)) == "complete")
+assert(select(2, session.check(started, sampleAt(math.nan, 0))) == "invalid_sample")
+assert(select(2, session.begin("gather", "copper_ore", math.huge, sampleAt(10, 0))) == "invalid_sample")
+```
+
+`session.create({ moveTolerance, blocked })` raises `invalid move tolerance` unless `moveTolerance` is zero or greater.
+Pass `math.huge` to allow any movement.
+`begin(kind, key, durationSec, sample)` returns a session or `nil, reason`.
+It refuses with `invalid_sample` when the duration is not positive and finite, or when `now`, `x`, `z` or `health` is not finite.
+It gives the same reason when the end time would not be finite.
+It then refuses with `dead`, the reason your `blocked` policy returns, or `in_combat`, in that order.
+`check(session, sample)` returns `continue`, `complete` or `interrupt` with a reason.
+It interrupts with `invalid_session` when the session's `endsAt`, `startX`, `startZ` or `startHealth` is not finite.
+It interrupts with `invalid_sample` when the sample's `now`, `x`, `z` or `health` is not finite.
+Both come before `dead`, the `blocked` reason, `in_combat`, `damaged` and `moved`, and neither asks the `blocked` policy.
+`check` reads only the session and the sample you pass and keeps nothing.
+A host that calls only `check` must drop the session on the first verdict other than `continue`.
+Checked again with a later sample, a session that was interrupted can still answer `complete`.
+`advance(session, sample)` returns the session to keep, then the same verdict and reason as `check`.
+While the verdict is `continue` it returns the session you passed.
+On `interrupt` or `complete` it returns a frozen copy that records the answer in `verdict` and `reason`.
+`check` and `advance` repeat a recorded answer for every later sample, without reading the sample or asking the `blocked` policy.
+
+### Fishing
+
+`fishing.create(config)` raises unless `waitMin` and `waitMax` are finite and zero or greater and `biteWindow` is finite and greater than zero.
+The wait runs from `waitMin` at a roll of 0 to `waitMax` at a roll of 1.
+It reads those three values once, so editing the configuration table later does not change them.
+`cast(line, state, now, waitRoll)` returns a waiting line or `nil, reason`.
+It refuses with `invalid_sample` when `now` or `waitRoll` is not finite, then with `line_in_water`, then with `profession_not_known`.
+It also refuses with `invalid_sample` when the clock is too large to hold the bite window.
+A finite `waitRoll` outside 0 to 1 is clamped to the nearer bound.
+`hook(line, now)` returns `true, "bite"` from the bite time up to the miss time.
+Otherwise it returns `false` with a reason.
+The reasons are `invalid_sample` for a clock that is not finite, `not_cast` for an idle line, `too_early` before the bite, and `too_slow` at or after the miss time.
+`pick(zoneId, skill, roll)` returns nil when nothing can bite or when `roll` is not finite; a finite roll outside 0 to 1 is clamped.
+`reel(state, zoneId, rng)` refuses with `invalid_sample` when the catch roll is not finite, and grants nothing.
+A skill roll that is not finite lands the catch without a skill point.
+
+### Harvesting
+
+`canAttempt`, `harvestNode` and `skinCorpse` give the same reason for the same refusal.
+They refuse with `unknown_profession` when the profession is not in the catalogue, then `profession_not_known` when the character has not learned it, then `skill_too_low`.
+Each raises for an invalid row before it looks at the profession or draws a roll.
+A row needs a whole `minYield` of at least 1, a whole `maxYield` of at least `minYield`, and a whole `quantity` of at least 1 on every extra.
+`harvest.create` receives no rows, so the check runs each time a row is used.
+`harvestNode` and `skinCorpse` refuse with `invalid_sample` when a yield or extra roll is not finite, and grant nothing.
+A finite yield or extra roll below 0 counts as 0, so a yield is never below `minYield`.
+A skill roll that is not finite yields without a skill point.
+
+### Gathering nodes
+
+`gathering.create(config)` copies `config.realms`; your table stays unfrozen and `REALMS` is a frozen copy.
+`step` and `computeYield` accept the amount `resolveYield` returns only when it is a whole number of at least 1.
+For any other amount `step` returns nil and records no claim, and `computeYield` returns nil.
+
 ### State shape
 
 Skill `State` holds learned professions/recipes. Crafting `Plan` captures reagents/output. Fishing `Line`, session `Session` and gathering `State` carry timing and claim identity.
+A `Session` that `session.advance` returns after it ends also carries `verdict` and `reason`.
 
 Types and configuration are exported from [src/core/professions/init.luau](../src/core/professions/init.luau).
 
@@ -2574,13 +3280,17 @@ Types and configuration are exported from [src/core/professions/init.luau](../sr
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [crafting](../src/core/professions/crafting.luau) | `craft`, `create`, `plan` | `Plan`, `Outcome`, `Config` |
-| [fishing](../src/core/professions/fishing.luau) | `cast`, `create`, `hook`, `idle`, `isJunk`, `observe`, `pick`, `reel` | `Phase`, `Line`, `Catch`, `Config` |
-| [gathering](../src/core/professions/gathering.luau) | `computeYield`, `create`, `emptyState`, `projectNode`, `step` | `RealmId`, `SpaceKind`, `Phase`, `Node`, `State`, `CommandKind`, `Command`, `Result` |
-| [harvest](../src/core/professions/harvest.luau) | `canAttempt`, `create`, `harvestNode`, `skinCorpse` | `Yield`, `Outcome`, `Config` |
-| [session](../src/core/professions/session.luau) | `begin`, `check`, `create` | `Kind`, `Session`, `Sample` |
-| [skills](../src/core/professions/skills.luau) | `canLearn`, `canLearnRecipe`, `copy`, `create`, `default`, `freezeState`, `knownRecipes`, `knows`, `learn`, `learnFromItem`, `learnRecipe`, `normalize`, `primaryCount`, `primarySlotsFree`, `profession`, `rollSkillUp`, `sameState`, `skillOf`, `skillUpChance`, `trainerRoster`, `unlearn` | `Kind`, `Profession`, `State`, `Color`, `Config` |
+| [crafting](../src/core/professions/crafting.luau) | `create`; `create(config)` returns `craft`, `plan` and the constant `MAX_STACK` | `Plan`, `Outcome`, `Config` |
+| [fishing](../src/core/professions/fishing.luau) | `create`; `create(config)` returns `cast`, `hook`, `idle`, `isJunk`, `observe`, `pick`, `reel` | `Phase`, `Line`, `Catch`, `Config` |
+| [gathering](../src/core/professions/gathering.luau) | `create`; `create(config)` returns `computeYield`, `emptyState`, `projectNode`, `step` and the constants `MAX_YIELD_MULTIPLIER`, `MIN_YIELD_MULTIPLIER` and `REALMS` | `RealmId`, `SpaceKind`, `Phase`, `Node`, `State`, `CommandKind`, `Command`, `Result` |
+| [harvest](../src/core/professions/harvest.luau) | `create`; `create(config)` returns `canAttempt`, `harvestNode`, `skinCorpse` | `Yield`, `Outcome`, `Config` |
+| [milestones](../src/core/professions/milestones.luau) | `create`; `create(definitions)` returns `normalize`, `receipt` | `Receipt`, `Definition`, `Config`, `State` |
+| [progression](../src/core/professions/progression.luau) | `create` and the constant `MAX_INTEGER`; `create(config)` returns `default`, `milestone`, `normalize`, `tokens` | `Tokens`, `WorkOrder`, `State`, `Config` |
+| [session](../src/core/professions/session.luau) | `create`; `create(config)` returns `advance`, `begin`, `check` and the constant `MOVE_TOLERANCE` | `Kind`, `Session`, `Sample` |
+| [skills](../src/core/professions/skills.luau) | `create`; `create(config)` returns `canLearn`, `canLearnRecipe`, `colorFor`, `copy`, `default`, `freezeState`, `knownRecipes`, `knows`, `learn`, `learnFromItem`, `learnRecipe`, `normalize`, `primaryCount`, `primarySlotsFree`, `profession`, `rollSkillUp`, `sameState`, `skillOf`, `skillUpChance`, `trainerRoster`, `unlearn`, the tables `catalogue` and `byId` and the constants `PRIMARY_SLOTS`, `SKILL_CAP`, `SKILL_UP_CHANCE` and `START_SKILL` | `Kind`, `Profession`, `State`, `Color`, `Config` |
+| [tokens](../src/core/professions/tokens.luau) | `create`; `create(config)` returns `matches`, `normalize` | `Tokens`, `Config` |
 | [types](../src/core/professions/types.luau) |  | `Sustain`, `Reagent`, `QuestInput`, `Thresholds`, `Source`, `Descriptor`, `Recipe`, `Extra`, `NodeKind`, `SkinRow`, `FishRow` |
+| [workOrders](../src/core/orders/work.luau) | `emptyState`, `projectOrder`, `projectState`, `step`; the same module as `orders.work` | `Phase`, `WorkOrderStep`, `WorkOrder`, `State`, `CommandKind`, `Command`, `Result` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -2606,7 +3316,9 @@ This example exercises: admits configured skills and releases recipes without ch
 
 ### Invariants
 
-Failed crafting spends nothing. Interrupted sessions cannot complete. Node claims replay safely. Catalogs and game rewards remain caller-owned.
+Failed crafting spends nothing. Node claims replay safely. Catalogs and game rewards remain caller-owned.
+A session that `session.advance` returned with `interrupt` cannot complete.
+`session.check` alone keeps no state, so drop a session on its first verdict other than `continue`.
 
 ## progression
 
@@ -2642,19 +3354,23 @@ Types and configuration are exported from [src/core/progression/init.luau](../sr
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [actionbar](../src/core/progression/actionbar.luau) | `actionbar`, `apply`, `assign`, `clear`, `contextFor`, `copy`, `decodeWire`, `default`, `effective`, `encodeWire`, `itemAction`, `itemId`, `layerEntries`, `normalize`, `placed`, `project`, `resolvePress`, `slotFor`, `swap` | `State`, `Context`, `Layout`, `Intent`, `Config` |
-| [achievements](../src/core/progression/achievements.luau) | `empty`, `rules` | `Criterion`, `Achievement`, `Config`, `Record`, `Outcome`, `Progress`, `Row`, `Projection` |
-| [consumables](../src/core/progression/consumables.luau) | `activeStats`, `advance`, `begin`, `copy`, `create`, `eligibility`, `interrupt`, `interruptActor`, `item`, `register`, `registerAll` | `Buff`, `Item`, `Channel`, `ActiveBuff`, `State`, `Actor`, `ActorView`, `Mob`, `Config` |
-| [grants](../src/core/progression/grants.luau) | `compileProductionRegistry`, `forClass`, `gateFor`, `grantedIds`, `grants`, `indexOf`, `isGranted`, `problemsFor`, `problemsForClassSchema` | `Grant`, `GrantIndex`, `ProductionRegistry`, `ProductionRegistryResult`, `Config` |
-| [hearth](../src/core/progression/hearth.luau) | `arrived`, `bind`, `destination`, `hearth`, `homeZone`, `normalize` | `Destination`, `Bind`, `State`, `BoundState`, `Config` |
+| [actionbar](../src/core/progression/actionbar.luau) | `actionbar`; `actionbar(config)` returns `apply`, `assign`, `clear`, `contextFor`, `copy`, `decodeWire`, `default`, `effective`, `encodeWire`, `itemAction`, `itemId`, `layerEntries`, `normalize`, `placed`, `project`, `resolvePress`, `slotFor`, `swap` and the constants `BAR_COUNT`, `BAR_SIZE`, `MAX_WIRE_BYTES` and `SLOT_COUNT` | `State`, `Context`, `Layout`, `Intent`, `Config` |
+| [achievements](../src/core/progression/achievements.luau) | `empty`, `rules`; the rules return the operations listed under [achievements](#achievements) | `Criterion`, `Achievement`, `Config`, `Record`, `Outcome`, `Progress`, `Row`, `Projection` |
+| [consumables](../src/core/progression/consumables.luau) | `create`; `create(config)` returns `activeStats`, `advance`, `begin`, `copy`, `eligibility`, `interrupt`, `interruptActor`, `item`, `register`, `registerAll` | `Buff`, `Item`, `Channel`, `ActiveBuff`, `State`, `Actor`, `ActorView`, `Mob`, `Config` |
+| [grants](../src/core/progression/grants.luau) | `grants`, `trainedKit`; `grants(config)` returns `compileProductionRegistry`, `forClass`, `gateFor`, `grantedIds`, `indexOf`, `isGranted`, `problemsFor`, `problemsForClassSchema` and the constants `CLASS_KITS`, `MAX_LEVEL` and `SLOT_COUNT` | `Grant`, `GrantIndex`, `ProductionRegistry`, `ProductionRegistryResult`, `Config`, `Lesson` |
+| [hearth](../src/core/progression/hearth.luau) | `hearth`; `hearth(config)` returns `arrived`, `bind`, `destination`, `hearth`, `homeZone`, `normalize` | `Destination`, `Bind`, `State`, `BoundState`, `Config` |
 | [hearth-host](../src/core/progression/hearth-host.luau) | `new`, `debounce`; hosts return `bind`, `hearth`, `resume`, `status`, `recover`, `forget` | `Point`, `Anchor`, `Observation`, `Status`, `Rules`, `Dependencies`, `Host` |
-| [levels](../src/core/progression/levels.luau) | `awardXp`, `levelForXp`, `levels`, `resolveLevel`, `rewardProjection`, `snapshotFromValues`, `validateCurve`, `xpBracket`, `xpForLevel` | `CurveRow`, `Curve`, `Config`, `Progression`, `Snapshot`, `RewardProjection` |
-| [recovery](../src/core/progression/recovery.luau) | `anchorPosition`, `anchoredLastPosition`, `decodeEcho`, `die`, `echoDistance`, `encodeEcho`, `lowHealth`, `recover`, `recovery`, `release` | `Point`, `Cost`, `Death`, `Position`, `AnchoredPosition`, `Config` |
-| [reputation](../src/core/progression/reputation.luau) | `apply`, `create`, `emptyState`, `pointsFor`, `projectEvent`, `projectLadder`, `projectState`, `rankFor`, `standings` | `EventKind`, `Event`, `State`, `ApplyResult`, `Ladder`, `Standing`, `Config` |
-| [season](../src/core/progression/season.luau) | `apply`, `claim`, `claimIn`, `definition`, `emptyState`, `projectState`, `projectTracks`, `projection`, `projectionIn`, `recordIn`, `season` | `Event`, `State`, `Result`, `PlaySource`, `Objective`, `Reward`, `AuthoredDefinition`, `Definition`, `ProjectionObjective`, `Projection`, `Config` |
-| [settlement](../src/core/progression/settlement.luau) | `applyPersonalReward`, `emptyRewardHistory`, `settlement` | `RewardReceipt`, `RewardHistory`, `RewardRequest`, `RewardGrant`, `RewardApplied`, `RewardRejected`, `RewardResult`, `GrantResult`, `Config` |
-| [standing-credit](../src/core/progression/standing-credit.luau) | `create` | `Outcome`, `Config` |
+| [levels](../src/core/progression/levels.luau) | `levels`; `levels(config)` returns `awardXp`, `levelForXp`, `resolveLevel`, `rewardProjection`, `snapshotFromValues`, `validateCurve`, `xpBracket`, `xpForLevel` and the constant `MAX_LEVEL` | `CurveRow`, `Curve`, `Config`, `Progression`, `Snapshot`, `RewardProjection` |
+| [recovery](../src/core/progression/recovery.luau) | `recovery`; `recovery(config)` returns `anchorPosition`, `anchoredLastPosition`, `decodeEcho`, `die`, `echoDistance`, `encodeEcho`, `lowHealth`, `recover`, `release` | `Point`, `Cost`, `Death`, `Position`, `AnchoredPosition`, `Config` |
+| [reputation](../src/core/progression/reputation.luau) | `create`; `create(config)` returns `apply`, `emptyState`, `pointsFor`, `projectEvent`, `projectLadder`, `projectState`, `rankFor`, `standings` | `EventKind`, `Event`, `State`, `ApplyResult`, `Ladder`, `Standing`, `Config` |
+| [season](../src/core/progression/season.luau) | `season`; `season(config)` returns `apply`, `claim`, `claimIn`, `definition`, `emptyState`, `projectState`, `projectTracks`, `projection`, `projectionIn`, `recordIn` | `Event`, `State`, `Result`, `PlaySource`, `Objective`, `Reward`, `AuthoredDefinition`, `Definition`, `ProjectionObjective`, `Projection`, `Config` |
+| [settlement](../src/core/progression/settlement.luau) | `settlement`, `rewardQueue`; `settlement(config)` returns `applyPersonalReward`, `emptyRewardHistory`; `rewardQueue(deps)` returns `drain`, `settled`, `stage` | `RewardReceipt`, `RewardHistory`, `RewardRequest`, `RewardGrant`, `RewardApplied`, `RewardRejected`, `RewardResult`, `GrantResult`, `Config`, `QueueNotice`, `QueueConfig` |
+| [standing-credit](../src/core/progression/standing-credit.luau) | `create`; `create(config)` returns `accrue`, `flush`, `pending`, `recoverNext`, `retire`, `seed`, `settle`, `total`, `writeReady` | `Outcome`, `Config` |
 | [talent-ranks](../src/core/progression/talent-ranks.luau) | `FULL_RANK`, `INVALID_STATE`, `NO_POINTS`, `TIER_LOCKED`, `UNKNOWN_TALENT`, `addRank`, `availablePoints`, `bucketOf`, `rankRefusal`, `respecRole`, `spendByLine`, `spentPoints`, `stateProblem`, `specForRole` | `Loadout`, `Result`, `Node`, `Tier`, `Line`, `Spec`, `Bucket`, `RoleReason` |
+| [talents](../src/core/progression/talents.luau) | `change`, `decodeIntent`, `default`, `fromLoadout`, `rules`, `toLoadout`; `rules(runtimeClass, compile)` returns `load`, `normalize` | `State`, `Loadout`, `Intent`, `Result` |
+| [tracking](../src/core/progression/tracking.luau) | `tracking`; `tracking(config)` returns `canTrack` | `Config` |
+| [transactions](../src/core/progression/transactions.luau) | `transactions`; `transactions(config)` returns `commit`, `isRecorded`, `ledgerKey`, `recordedKeys` and the constants `LEDGER_PREFIX`, `MAX_RECORDS`, `MAX_TRANSACTION_ID` and `Reason` | `CollectionSet`, `Outcome`, `Result`, `Config` |
+| [fingerprinted-transactions](../src/core/progression/fingerprinted-transactions.luau) | `create`, `createWithReceipts`, `fingerprint`; both factories return `commit` | `Bounds`, `Receipts`, `ReceiptCodec`, `ReceiptConfig`, `Result`, `Config` |
 
 `grants.trainedKit(roster, level)` returns eligible ability IDs ordered by unlock level and ID, plus a rank-one map. The supplied lesson roster keeps its original order.
 
@@ -2664,10 +3380,6 @@ the caller's enriched spec type and nested fields. It returns `nil, "unknown rol
 does not mutate the catalog; correcting a catalog permits a subsequent lookup. Rank and respec
 operations use this same lookup. Run
 `lute run tools/gate.luau --only specs --file src/core/progression/talent-ranks.verify.luau`.
-| [talents](../src/core/progression/talents.luau) | `change`, `decodeIntent`, `default`, `fromLoadout`, `load`, `normalize`, `rules`, `toLoadout` | `State`, `Loadout`, `Intent`, `Result` |
-| [tracking](../src/core/progression/tracking.luau) | `canTrack`, `tracking` | `Config` |
-| [transactions](../src/core/progression/transactions.luau) | `commit`, `isRecorded`, `ledgerKey`, `recordedKeys`, `transactions` | `CollectionSet`, `Outcome`, `Result`, `Config` |
-| [fingerprinted-transactions](../src/core/progression/fingerprinted-transactions.luau) | `create`, `createWithReceipts`, `commit`, `fingerprint` | `Bounds`, `Receipts`, `ReceiptCodec`, `ReceiptConfig`, `Result`, `Config` |
 
 `fingerprinted_transactions.create` supplies bounded payload receipts alongside the existing boolean
 `transactions` API. `fingerprint` produces an exact canonical encoding, with typed keys, sorted table
@@ -2705,6 +3417,7 @@ Supply `observe` for
 the body's position, life and combat state, and optional `restriction` for game refusals such as instance exits,
 optional `departsFrom` for zones that may hearth across zones. Supply `anchor`, `place` and `depart` for arrival and
 cross-zone travel, `clock`, optional `resumes` to accept a rejoined lease, and optional `notify` for player notices.
+The saved travel value stores `hearthReadyAt`, so `clock` must be wall time comparable across servers and restarts; see [shared time](#shared-time).
 Each request runs once per subject at a time; a failed save rolls the travel value back and a thrown host operation
 reports `request_failed`. Call `resume` after a cross-zone arrival, `recover` when a departure must be undone and
 `forget` when the subject leaves. See the [hearth host specification](../src/core/progression/hearth-host.verify.luau).
@@ -2735,6 +3448,7 @@ This example exercises: skips malformed and unearned loadout rows while retainin
 ### Invariants
 
 Refused transitions preserve caller state. Talent budgets and tier gates hold. Recovery deadlines do not pay twice. Personal grants must agree with both settlement ledgers.
+The `levels` module table and every `levels(config)` result are frozen; the configuration and its curve are not.
 
 ### Achievements
 
@@ -2746,14 +3460,17 @@ met. It holds rules only. The game supplies the catalog, the events and their re
 `{ key, threshold }`, and optional `points`, `requires` and `hidden`. Every criterion must be met.
 `requires` lists achievements that must unlock first. An achievement with no criteria needs a prerequisite.
 `order` lists every ID once and sets the catalog order. Without it the order is by ID.
-`maxAchievements` bounds the catalog. `maxCounter` is where counters stop and the largest threshold.
+`maxAchievements` bounds the catalog. It also bounds the unlocks one record may hold for achievements the
+catalog does not list. `maxCounter` is where `record` and `set` stop raising a counter and the largest
+threshold. An achievement has at most 32 criteria.
 `maxReceipts` bounds the stored receipt IDs and is at most 4096. IDs and keys are at most 128 bytes.
 Invalid configuration raises, including an unknown prerequisite and a prerequisite cycle.
 
 | Operation | Result |
 | --- | --- |
 | `empty()` | A frozen record with no counters, unlocks or receipts. |
-| `copy(raw)` | `(Record?, reason?)`. Admits stored data into a new frozen record. Refuses `record_invalid`, `counter_invalid`, `unlocked_invalid` or `receipts_invalid`. |
+| `copy(raw)` | `(Record?, reason?)`. Admits stored data into a new frozen record. Refuses `record_invalid`, `counter_invalid`, `counters_full`, `unlocked_invalid`, `unlocked_full` or `receipts_invalid`. |
+| `prune(record)` | A new frozen record without the counters the catalog does not track and the unlocks it does not list. Receipt IDs are kept. |
 | `record(record, key, amount, receiptId)` | `(Outcome?, reason?)`. Adds a whole `amount` of at least 1 to a counter, once per receipt ID. |
 | `set(record, key, value, receiptId)` | `(Outcome?, reason?)`. Raises a counter to `value`. A lower value changes nothing. |
 | `project(record)` | A `Projection` with `rows` in catalog order, `points`, `possible`, `unlocked` and `total`. |
@@ -2774,21 +3491,53 @@ with `key`, `value`, `threshold` and `met`. `available` says the prerequisites a
 achievement that is still locked is masked: its row has no `id`, no criteria and 0 points, and `possible`
 leaves its points out.
 
-`copy` drops counters for keys the catalog no longer tracks and unlocks for achievements it no longer lists.
-It lowers a counter above `maxCounter` to that maximum and keeps the newest `maxReceipts` receipt IDs.
+`copy` keeps counters for keys the catalog does not track and unlocks for achievements it does not list.
+`record` and `set` carry them into every record they return. `points` and `project` read only the catalog,
+so an unlisted unlock adds no points and no row. A server with an older catalog can load and save a record
+without losing what a newer catalog earned.
+
+`copy` refuses `unlocked_full` when a record holds more than `maxAchievements` unlisted unlocks. It refuses
+`counters_full` when a record holds more than 32 × `maxAchievements` untracked counters. Listed unlocks and
+tracked counters do not count toward these bounds. `record` and `set` add only those, so a record that `copy`
+admitted is admitted again after any operation. A malformed entry is reported before a full record.
+
+`copy` drops a counter of 0 and keeps a counter above `maxCounter` as stored. It keeps the newest
+`maxReceipts` receipt IDs. Only `prune` drops untracked counters and unlisted unlocks.
+An older catalog keeps what it does not know, as in [progression-achievements.luau](../examples/snippets/progression-achievements.luau):
+
+```luau
+local older = Progression.achievements.rules({
+	catalog = { miner = { criteria = { { key = "copper_ore", threshold = 3 } }, points = 5 } },
+	maxAchievements = 16,
+	maxCounter = 1000000,
+	maxReceipts = 32,
+})
+local loaded = assert(older.copy(second.record))
+local saved = assert(older.record(loaded, "copper_ore", 1, "event-3")).record
+local returned = assert(achievements.copy(saved))
+
+assert(loaded.unlocked.veteran == "event-2" and older.points(loaded) == 5 and #older.project(loaded).rows == 1)
+assert(returned.unlocked.veteran == "event-2" and achievements.points(returned) == 15)
+assert(older.prune(loaded).unlocked.veteran == nil and older.prune(loaded).unlocked.miner == "event-1")
+```
 
 #### Required host operations
 
 Supply one stable receipt ID per counted event and each player's stored record. Decode a stored record with
 `copy`. Save the returned record and grant rewards for `Outcome.unlocked` under one storage authority.
-Keep an achievement in the catalog for as long as its unlocks should be kept.
+An achievement removed from the catalog keeps its unlock in stored records until the game calls `prune`.
+Call `prune` only when no running server still lists what it drops. Leave room in `maxAchievements` for the
+achievements another release adds or retires.
 
 #### Invariants
 
 - No operation mutates a configuration or a record. Returned values are new and frozen.
 - An event with a stored receipt ID counts once and unlocks once.
 - A replay older than the newest `maxReceipts` events counts again. Size the window for the game's retries.
-- A counter never passes `maxCounter` and never falls. An unlock is never taken back by an operation.
+- `record` and `set` never raise a counter past `maxCounter`. No operation lowers a counter.
+- `copy`, `record` and `set` keep untracked counters and unlisted unlocks unchanged. `points` and `project`
+  ignore them. Only `prune` removes them, and it removes nothing the catalog knows.
+- An unlock is never taken back by `copy`, `record` or `set`.
 - An achievement unlocks only after every prerequisite. A newly added achievement whose criteria are already
   met unlocks on the next applied event.
 - Rows and unlock lists follow the catalog order.
@@ -2856,17 +3605,17 @@ Types and configuration are exported from [src/core/quest/init.luau](../src/core
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [claims](../src/core/quest/claims.luau) | `carrierFor`, `claimTransform`, `claims`, `closeTransform`, `createTransform`, `inviteReplacementTransform`, `isReservedServer`, `newRecord`, `readRecord`, `readReplacementIdentity`, `rejoinTarget`, `renewTransform`, `replaceRosterTransform`, `retryDelaysSec`, `runKey`, `serverKey`, `teleportData`, `userKey`, `validRecord`, `writeThroughTransform` | `Invitation`, `ReplacementIdentity`, `Member`, `Record`, `Target`, `Transform`, `Config` |
-| [counter](../src/core/quest/counter.luau) | `count`, `counter`, `label`, `questIdFromMarkerName` | `Band`, `Counts`, `Config` |
-| [index](../src/core/quest/index.luau) | `bindingsForEvent`, `byTarget`, `index`, `objectiveBindings` | `Config`, `TargetBinding` |
+| [claims](../src/core/quest/claims.luau) | `claims`; `claims(config)` returns `carrierFor`, `claimTransform`, `closeTransform`, `createTransform`, `inviteReplacementTransform`, `isReservedServer`, `newRecord`, `readRecord`, `readReplacementIdentity`, `rejoinTarget`, `renewTransform`, `replaceRosterTransform`, `retryDelaysSec`, `runKey`, `serverKey`, `teleportData`, `userKey`, `validRecord`, `writeThroughTransform` | `Invitation`, `ReplacementIdentity`, `Member`, `Record`, `Target`, `Transform`, `Config` |
+| [counter](../src/core/quest/counter.luau) | `counter`; `counter(config)` returns `count`, `label`, `questIdFromMarkerName` | `Band`, `Counts`, `Config` |
+| [index](../src/core/quest/index.luau) | `index`; `index(config)` returns `bindingsForEvent`, `byTarget`, `objectiveBindings` | `Config`, `TargetBinding` |
 | [journal](../src/core/quest/journal.luau) | `journal` configures creation, decoding, bounded copying, saved-quest conversion and identity keys | `QuestProgress`, `Record`, `Config`, `API` |
-| [lifecycle](../src/core/quest/lifecycle.luau) | `bindingForObjective`, `lifecycle`, `projectObjective`, `validateObjective` | `Objective`, `Binding`, `Event`, `Quest`, `Problem`, `Config` |
-| [lockout](../src/core/quest/lockout.luau) | `empty`, `rules`, `window` | `Calendar`, `Schedule`, `Activity`, `Config`, `Entry`, `Record`, `Scope`, `Window`, `Status`, `Subject`, `Request`, `Admitted`, `Refused`, `Admission` |
-| [markers](../src/core/quest/markers.luau) | `colorForState`, `isActionable`, `markers`, `shownState`, `stateForEntry`, `stateForGiver` | `QuestStatus`, `MarkerState`, `QuestEntry`, `Config` |
-| [objectives](../src/core/quest/objectives.luau) | `binding`, `bindings`, `bindingsFor`, `catalog`, `contract`, `eventOf`, `events`, `kinds`, `known`, `matches`, `targetsOf`, `validate` | `Targets`, `KindSpec`, `Objective`, `Quest`, `Event`, `Binding`, `Problem`, `EventContract`, `Aliases`, `Config`, `Catalog` |
+| [lifecycle](../src/core/quest/lifecycle.luau) | `lifecycle`; `lifecycle(config)` returns `bindingForObjective`, `projectObjective`, `validateObjective` and the supplied `catalog` | `Objective`, `Binding`, `Event`, `Quest`, `Problem`, `Config` |
+| [lockout](../src/core/quest/lockout.luau) | `empty`, `rules`, `window`; the rules return the operations listed under [lockouts](#lockouts-and-reset-periods) | `Calendar`, `Schedule`, `Activity`, `Config`, `Entry`, `Record`, `Scope`, `Window`, `Status`, `Subject`, `Request`, `Admitted`, `Refused`, `Admission` |
+| [markers](../src/core/quest/markers.luau) | `markers`; `markers(config)` returns `colorForState`, `isActionable`, `shownState`, `stateForEntry`, `stateForGiver` | `QuestStatus`, `MarkerState`, `QuestEntry`, `Config` |
+| [objectives](../src/core/quest/objectives.luau) | `absorbDefeats`, `catalog`, `nextRoom`, `projectedRoom`, `resumeRooms`; `catalog(config)` returns `binding`, `bindings`, `bindingsFor`, `contract`, `eventOf`, `events`, `kinds`, `known`, `matches`, `targetsOf`, `validate` | `Targets`, `KindSpec`, `Objective`, `Quest`, `Event`, `Binding`, `Problem`, `EventContract`, `Aliases`, `Config`, `Catalog`, `RoomProgress`, `Placement`, `RoomStep`, `RunProjection` |
 | [progress](../src/core/quest/progress.luau) | `progress` configures admission, prerequisites, exclusive paths, objective lookup, ordered counts and replay status | `QuestProgress`, `Rule`, `Branch`, `Statuses`, `ObjectiveView`, `QuestView`, `ActorView`, `ContentView`, `Config`, `API` |
-| [rotation](../src/core/quest/rotation.luau) | `empty`, `pick`, `rules` | `Calendar`, `Schedule`, `Window`, `Pick`, `Index`, `Pool`, `Config`, `Offers`, `Record`, `Roll` |
-| [run](../src/core/quest/run.luau) | `run` | `Package`, `RunStatus`, `Member`, `RunState`, `StartEvent`, `CompletePhaseEvent`, `MemberEvent`, `WipeEvent`, `Event`, `Recovery`, `TransitionApplied`, `TransitionRejected`, `TransitionResult`, `Core`, `Config` |
+| [rotation](../src/core/quest/rotation.luau) | `empty`, `pick`, `rules`; the rules return the operations listed under [rotations](#periodic-quest-rotations) | `Calendar`, `Schedule`, `Window`, `Pick`, `Index`, `Pool`, `Config`, `Offers`, `Record`, `Roll` |
+| [run](../src/core/quest/run.luau) | `encounters`, `newTracker`, `run`, `sharedCycle`; `run(config)` returns `transition`, `projectRunState` and the table `Reason`; `encounters(config)` returns `addSpawns`, `advance`, `calledSpawns`, `enterRoom`, `observe`, `reachedCheckpoint`, `waveSpawns`; `sharedCycle(config)` returns `callDue`, `moved`, `occupiedRetreat`, `presenceActive`, `repopulation`, `respawnAt`, `rollCount` | `Package`, `RunStatus`, `Member`, `RunState`, `StartEvent`, `CompletePhaseEvent`, `MemberEvent`, `WipeEvent`, `Event`, `Recovery`, `TransitionApplied`, `TransitionRejected`, `TransitionResult`, `Core`, `Config`, `Tracker`, `WaveReading`, `WaveRoom`, `WaveConfig`, `Decision`, `Health`, `Reinforcement`, `Repopulation`, `Retreat`, `CycleConfig` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -2876,6 +3625,21 @@ Supply objective kinds/targets, quest definitions, level/marker policy, package/
 Journals additionally need the current saved version, bounds, status vocabulary, receipt status and literal
 namespace plus semantic-event identity policy. The game owns the known quest catalog, leases, schema migration,
 authoritative installation, storage keys and ordered persistence. Journal parsing does not write storage.
+
+`storageQuests(record, knownQuestIds?)` and `fromStorageQuests(zoneId, characterId, stored, knownQuestIds?, repair?)`
+apply one shared rule set. `storageQuests` refuses every journal that `fromStorageQuests` would refuse, so a
+journal it returns always loads back. Both refuse `quest_progress_counts_missing:<questId>` for a claimable
+status at a step above 0 with no counts or with empty counts. `storageQuests` refuses
+`reserved_quest_id:<questId>` for a quest ID that starts with the event prefix. Both refuse
+`unknown_quest_id:<questId>` when `knownQuestIds` is given and does not hold `true` for the ID. When several
+quests are refused, the reason names the first in ID order.
+
+`repair` is `(questId, progress) -> counts?`. `fromStorageQuests` calls it once for each stored quest that
+lacks its counts, in ID order, with a frozen `{ status, step }`. The returned counts pass the same bounds as
+stored counts and fill the returned record. `nil` or an empty table keeps
+`quest_progress_counts_missing:<questId>`. Invalid counts refuse `counts_not_a_table:<questId>`,
+`too_many_counts:<questId>` or `invalid_objective_count:<questId>`. Without `repair` the refusal stays.
+The journal never guesses counts.
 
 Progress uses four typed content/quest/objective/actor projections, a realm-admission policy and six status
 names. Definitions and objectives remain generic: lookups return their original game types. Metadata
@@ -2924,6 +3688,8 @@ lute run tools/gate.luau --file src/core/quest/journal.verify.luau
 
 It uses version seven, a three-record budget, a two-status vocabulary and a namespace containing a pattern
 character to prove literal receipt separation, round trips, copied state and strict recovery validation.
+It also proves that every journal it stores loads back, that an unloadable journal is refused before it is
+stored and that repair uses only the counts the caller supplies.
 
 The [progress fixture](../src/core/quest/progress.verify.luau) uses a different model layout and status
 vocabulary. Run it with:
@@ -2939,7 +3705,11 @@ claims, ordered draft reconciliation and malformed/conflicting exclusive paths.
 
 Objective metadata cannot become unintended event targets. Bindings retain authored order. Accepted phases replay safely; conflicting phase identities refuse.
 Saved journals refuse unsupported versions, malformed counts, unknown quests and over-budget records.
-Semantic receipts have a separate validated shape. Resumed active steps require objective counts.
+Semantic receipts have a separate validated shape. A step above 0 in a claimable status requires objective
+counts, when a journal is stored and when it is loaded. A journal that `storageQuests` returns loads back through
+`fromStorageQuests` with the same `knownQuestIds`. A quest ID never starts with the event prefix in storage.
+The `counter`, `index` and `lifecycle` module tables and their factory results are frozen.
+`lifecycle(config).catalog` is the caller's own catalog table, returned as supplied and never frozen by Play.
 Quest admission requires known matching realms, current eligibility, satisfied prerequisites, a compatible
 exclusive path and no existing progress. Ordered reconciliation advances only the completed prefix and
 preserves replay identity. Conflicting or incomplete branch metadata fails closed.
@@ -2949,12 +3719,13 @@ preserves replay identity. Conflicting or incomplete branch metadata fails close
 `lockout` limits how many distinct runs of an activity a character or a party may enter in one period.
 It answers whether a roster may enter, who is locked and when entry opens again. It holds rules only.
 The game supplies activities, limits, periods, the clock and any calendar. Every operation takes `now` in seconds.
+Entries store their period, so `now` must be wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 A `Schedule` is either a fixed period `{ length, offset }` or `{ calendar }`. A day is `length = 86400` and a
 week is `length = 604800`; `offset` places the reset instant. A period runs from its start up to, but not
 including, its reset. `calendar(now)` returns `(periodStart, nextReset)` for irregular periods.
-`lockout.window(schedule, now)` returns `{ periodStart, resetsAt }`, or `nil, "clock_invalid"` for a
-non-finite clock. A calendar answer that is not finite or does not hold `periodStart <= now < nextReset`
+`lockout.window(schedule, now)` returns a frozen `{ periodStart, resetsAt }`. It returns `nil, "clock_invalid"` for a
+non-finite clock, and for a clock too large to place inside a fixed period. A calendar answer that is not finite or does not hold `periodStart <= now < nextReset`
 is refused with `calendar_invalid`.
 
 `lockout.rules(config)` takes `activities` keyed by ID, optional shared `schedules` keyed by ID, `maxEntries`
@@ -2966,27 +3737,62 @@ run IDs in one entry and every limit. IDs are at most 128 bytes. Invalid configu
 | --- | --- |
 | `empty()` | A frozen record with no entries. |
 | `copy(raw)` | `(Record?, reason?)`. Admits stored data into a new frozen record. Refuses `record_invalid`, `entry_invalid` or `entries_full`. |
-| `prune(record, now)` | A new record without entries from elapsed periods, emptied entries or activities the rules no longer know. |
+| `prune(record, now)` | A new frozen record without lapsed entries and emptied entries. A live entry is kept even when the rules no longer know its activity. A clock that is not finite lapses no entry. |
 | `window(activityId, now)` | `(Window?, reason?)` for a configured activity. |
-| `status(record, activityId, now, runId?, scope?)` | `(Status?, reason?)` with `used`, `limit`, `remaining`, `periodStart`, `resetsAt` and `saved` for `runId`. |
+| `status(record, activityId, runId?, now, scope?)` | `(Status?, reason?)` with `used`, `limit`, `remaining`, `periodStart`, `resetsAt` and `saved` for `runId`. Pass `nil` as `runId` to ask about no run. |
 | `admit(request)` | `Admitted` or `Refused`. Reads records and never spends. |
-| `commit(record, activityId, runId, now, scope?)` | `(Record?, reason?)`. Counts the run once in the current period. |
-| `release(record, activityId, runId, now)` | `(Record?, reason?)`. Gives the entry back for a run that never started. |
+| `commit(record, activityId, runId, now, scope?)` | `(Record?, reason?)`. Counts the run once in the entry's period. |
+| `release(record, activityId, runId, now)` | `(Record?, reason?)`. Takes one run ID out of the entry, for a run that never started. |
 
-A `Record` is `{ entries = { [activityId] = { periodStart, runIds } } }`. Keep one per subject: a character or a
-party. `scope` is `"character"` by default and uses `limit`; `"party"` uses `partyLimit`.
+Every operation takes its arguments in one order: record, activity ID, run ID, `now`, scope.
+Every returned window, status and admission is frozen.
+
+A `Record` is `{ entries = { [activityId] = { periodStart, resetsAt, runIds } } }`. Keep one per subject: a character
+or a party. An entry keeps the period it was stamped with. `periodStart` and `resetsAt` come from the schedule at the
+first commit of that period. An entry with no run IDs counts as absent.
+`scope` is `"character"` by default and uses `limit`; `"party"` uses `partyLimit`.
 A party operation on an activity without a party limit is refused with `party_unlimited`.
 
-`admit` takes `activityId`, `runId`, `now`, a `roster` of subject IDs in the caller's order, `members` records
-keyed by subject ID and an optional `party = { id, record }`. It checks the members in roster order, then the
-party. A refusal carries `reason`, the first refused `subjectId` and `resetsAt` when the period is known.
-Reasons are `run_invalid`, `activity_unknown`, `clock_invalid`, `calendar_invalid`, `roster_invalid`,
-`member_missing`, `locked`, `party_locked` and `entries_full`. A subject that already holds the run ID is
-admitted without spending. An admission lists `spends`, the roster IDs that still need a commit, and `partySpends`.
+An entry is live from its `periodStart` until `now` reaches its `resetsAt`, whatever the schedule now says.
+Moving `offset`, changing `length` or editing a calendar never reopens or shortens a live entry.
+The first commit after an entry lapses stamps a new entry from the current schedule.
+So the first period after a schedule change can be shorter than a full period.
 
-`commit` refuses `locked` when the limit is spent and `entries_full` when a new entry would pass `maxEntries`
-after elapsed entries are dropped. It also refuses `run_invalid`, `activity_unknown`, `clock_invalid`,
-`calendar_invalid` and `party_unlimited`.
+A clock earlier than an entry's `periodStart` is refused with `period_ahead`, and nothing changes.
+`status`, `commit`, `release` and `admit` refuse it, and `prune` keeps the entry.
+This protects a newer period from a clock that stepped back and from a server that runs behind.
+`commit` and `admit` still accept a run the entry already names, because that changes nothing.
+
+A subject that holds the run ID is admitted without spending, in any period.
+This covers a run that crosses the reset. The lapsed entry still names the run.
+`admit` lists no spend for that subject, `commit` of that run returns an equal record and `status` reports
+`saved = true`. `saved` is true whenever the subject's entry names `runId`, live or lapsed.
+A lapsed entry counts nothing toward other runs: `used` is 0 and another run starts a new entry.
+The subject's first commit of another run replaces the lapsed entry. `prune` drops it, and so does a commit into a
+full record. After that the old run counts as a new run.
+`release` of a run named by a lapsed entry takes that run out and keeps the rest.
+
+`admit` takes `activityId`, `runId`, `now`, a `roster` of subject IDs in the caller's order, `members` records
+keyed by subject ID and `party = { id, record }`. `party` is required when the activity has a `partyLimit`.
+A request without it is refused with `party_missing` before any member is checked.
+`party` is ignored when the activity has no `partyLimit`.
+`admit` checks the members in roster order, then the party.
+A refusal carries `reason`, the first refused `subjectId` and `resetsAt` when the period is known.
+For `locked`, `party_locked` and `period_ahead`, `resetsAt` is the reset of the refused subject's own entry.
+For the other reasons it is the schedule's next reset.
+Reasons are `run_invalid`, `activity_unknown`, `clock_invalid`, `calendar_invalid`, `roster_invalid`,
+`party_missing`, `member_missing`, `locked`, `party_locked`, `period_ahead` and `entries_full`.
+A subject that already holds the run ID is admitted without spending.
+An admission lists `spends`, the roster IDs that still need a commit, and `partySpends`.
+Its `periodStart` and `resetsAt` are the schedule's period for `now`.
+
+`commit` refuses `locked` when the limit of a live entry is spent, and `period_ahead` when the entry is stamped
+ahead of `now`. It refuses `entries_full` when a new entry would pass `maxEntries` after lapsed entries are dropped.
+That sweep drops only lapsed and emptied entries, as `prune` does.
+It also refuses `run_invalid`, `activity_unknown`, `clock_invalid`, `calendar_invalid` and `party_unlimited`.
+`status` refuses `activity_unknown`, `party_unlimited`, `clock_invalid`, `calendar_invalid` and `period_ahead`.
+`release` refuses `activity_unknown`, `clock_invalid`, `calendar_invalid` and `period_ahead`.
+`copy` refuses an entry without a finite `periodStart` and a later finite `resetsAt` with `entry_invalid`.
 
 #### Required host operations
 
@@ -2996,12 +3802,18 @@ Decode every stored record with `copy` before use. Commit each ID in `spends`, a
 Admission and commit are separate steps. Serialize them per subject, or commit inside the atomic store transform
 and treat a commit refusal as the final answer. Release a committed entry only for a run that never started.
 A calendar must be pure and must return the same period for every instant inside it.
+Use one server clock for every operation on a record. A clock that runs ahead lapses entries early and stamps
+new ones in a later period; honest servers then answer `period_ahead` until their clocks reach that period.
+Call `prune` only when the subject can no longer be inside a run from a lapsed period.
 
 #### Invariants
 
 - No operation mutates a record it is given. Returned records are new and frozen.
 - A run ID counts at most once per subject and period. Replaying a commit or a release changes nothing.
-- An entry from another period counts as unused. The first commit in a new period replaces it.
+- A lapsed entry counts as unused and still admits the runs it names. The first commit of another run replaces it.
+- No operation erases, reopens or adds to an entry stamped ahead of `now`.
+- A schedule change never reopens or shortens a live entry.
+- `prune` and the sweep of a full record drop only lapsed and emptied entries, never a live one.
 - A refusal for a spent limit names the first locked subject in roster order and the reset instant.
 - A record never holds more than `maxEntries` entries or more than `maxRuns` run IDs in one entry.
 - A lowered limit keeps stored runs: `remaining` is never negative and entry stays refused until the reset.
@@ -3025,20 +3837,37 @@ assert(not second.ok and second.reason == "locked" and second.subjectId == "acto
 assert(second.resetsAt == 176400)
 ```
 
+The same file goes on to a run that crosses the reset and to a clock that runs behind, in [quest-lockout.luau](../examples/snippets/quest-lockout.luau):
+
+```luau
+local again = lockout.admit({ activityId = "hall", runId = "run-1", now = 90001, roster = roster, members = saved })
+assert(again.ok and #again.spends == 0)
+local status = assert(lockout.status(saved["actor-a"], "hall", "run-1", 176400))
+assert(status.used == 0 and status.remaining == 1 and status.resetsAt == 262800 and status.saved)
+local rejoin = lockout.admit({ activityId = "hall", runId = "run-1", now = 176400, roster = roster, members = saved })
+assert(rejoin.ok and #rejoin.spends == 0)
+local _, behind = lockout.commit(saved["actor-a"], "hall", "run-2", 3600)
+assert(behind == "period_ahead")
+```
+
 Run the [lockout specification](../src/core/quest/lockout.verify.luau) with:
 
 ```sh
 lute run tools/gate.luau --file src/core/quest/lockout.verify.luau
 ```
 
-It exercises period boundaries and offsets, calendars, spending and refusals, party records, re-entry,
-replayed commits and releases, rollover, pruning, stored-data admission, the entry bound and invalid configuration.
+It exercises period boundaries and offsets, calendars, oversized clocks, spending and refusals, lowered limits,
+party records and a missing party record.
+It also covers re-entry within a period and across a reset, an earlier clock, moved and shortened schedules,
+replayed commits and releases, rollover and pruning.
+Stored-data admission, the entry bound, frozen results, copied schedules and invalid configuration have cases too.
 
 ### Periodic quest rotations
 
 `rotation` chooses which quests from each pool are on offer in a period, and tracks which of them a player
 accepted, completed and claimed in that period. It decides eligibility only. Objective counting stays with
 `counter` and `progress`. The game grants rewards. Every operation takes `now` in seconds.
+Records store their period number and reset, so `now` must be wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 `rotation.rules(config)` takes a `seed`, a `schedule`, `pools` keyed by ID, `maxQuests`, and optional `cap`,
 `index` and `pick`. The `schedule` is a lockout `Schedule`: a fixed period `{ length, offset }` or `{ calendar }`.
@@ -3046,45 +3875,81 @@ A week is `length = 604800`. A period runs from its start up to, but not includi
 Each pool is `{ quests, count }` with `count` between 1 and the number of quests. A quest belongs to one pool.
 `maxQuests` bounds the quest IDs in one record and the total offered in a period. `cap` limits completions in
 one period. A calendar schedule needs `index(periodStart)`, which returns a whole period number that rises by
-one each period. A fixed schedule numbers its periods from `offset`. IDs are at most 128 bytes.
-Invalid configuration raises.
+one each period. A fixed schedule numbers its periods from `offset`.
+The period number is the identity of a period: offers and records are keyed by it.
+`rules` copies the schedule and the pools, so a later edit of the configuration changes nothing.
+IDs are at most 128 bytes. Invalid configuration raises.
 
 | Operation | Result |
 | --- | --- |
 | `empty()` | A frozen record with no period. |
 | `copy(raw)` | `(Record?, reason?)`. Admits stored data into a new frozen record. Refuses `record_invalid`, `quest_invalid` or `quests_full`. |
 | `offers(now)` | `(Offers?, reason?)` with `period`, `periodStart`, `resetsAt`, `pools` of quest IDs keyed by pool ID, and `quests`, every offered ID. |
-| `roll(record, now)` | `(Roll?, reason?)` with the `record` for the current period, `rolled`, `lapsed`, `abandoned`, `periodStart` and `resetsAt`. |
-| `accept(record, questId, now)` | `(Record?, reason?)`. Adds an offered quest to `accepted`. |
-| `complete(record, questId, now)` | `(Record?, reason?)`. Moves an accepted quest to `completed`. |
-| `claim(record, questId, now)` | `(Record?, reason?)`. Moves a completed quest to `claimed`. |
+| `roll(record, now)` | `(Roll?, reason?)` with the `record` for the current period, `rolled`, `lapsed`, `abandoned`, `period`, `periodStart` and `resetsAt`. |
+| `accept(record, questId, now)` | `(Record?, reason?)`. Adds a quest that is on offer now to `accepted`. |
+| `complete(record, questId, now)` | `(Record?, reason?)`. Moves an accepted quest to `completed`. Reads the record, not the offer. |
+| `claim(record, questId, now)` | `(Record?, reason?)`. Moves a completed quest to `claimed`. Reads the record, not the offer. |
 
-The selection is a function of the seed, the pool ID and the period number only. It does not depend on the
-order of `quests` in the configuration. Even periods pick first. An odd period picks around the picks of
-both neighbouring periods. A pool with at least twice its `count` never repeats a quest in the next period.
-A smaller pool repeats as few quests as it must, and a pool whose `count` equals its size offers all of it.
-`rotation.pick(seed, poolId, period, slot)` is the default hash. It uses exact 32-bit integer arithmetic.
+The selection is a function of the seed, the pool ID, the pool's quests and `count`, and the period number only.
+It does not depend on the order of `quests` in the configuration.
+Each pool is dealt like a deck, `count` quests a period. A lap is `ceil(size / count)` periods.
+Every lap offers every quest of the pool at least once, so every quest comes round within any two laps.
+
+A pool with at least three times its `count` is shuffled afresh each lap.
+When `count` does not divide the size, the last period of a lap fills up with quests from earlier in that lap.
+A pool with fewer than three times its `count` turns through one seeded order, `count` quests at a time, and
+wraps round.
+
+A pool with at least twice its `count` never repeats a quest in the next period.
+A pool with fewer than twice its `count` repeats exactly `2 * count - size` quests in the next period, the fewest
+possible.
+A pool of exactly twice its `count` alternates between its two halves, because nothing else avoids a repeat.
+A pool whose `count` equals its size offers all of it.
+
+`rotation.pick(seed, poolId, lap, slot)` is the default hash. It uses exact 32-bit integer arithmetic.
+`lap` is the lap number, and 0 for the one order of a pool with fewer than three times its `count`.
 A game may pass its own `pick`. It must return a whole number of at least 0 and be pure.
+The selection is fixed. The specification holds golden offer lists, because a change would alter live offers.
 
-A `Record` is `{ periodStart, accepted, completed, claimed }`. A quest ID is in at most one list.
-`roll` on a record from another period returns a fresh record. `lapsed` lists completions that were never
-claimed. `abandoned` lists quests that were accepted and not completed. `roll` inside the same period
-returns an equal record with `rolled = false`.
+A `Record` is `{ period, resetsAt, accepted, completed, claimed }`. `period` is the period number the lists
+belong to. `resetsAt` is that period's reset when the record was rolled. A quest ID is in at most one list.
+A record is current while the schedule gives its period number for `now`.
+`roll` on a current record returns an equal record with `rolled = false`.
+`roll` on an empty record, or on a record with an earlier period number, returns a fresh record with `rolled = true`.
+`lapsed` lists completions that were never claimed. `abandoned` lists quests that were accepted and not completed.
+`copy` refuses `record_invalid` for a record with only one of `period` and `resetsAt`, or with quests and neither.
 
-`accept`, `complete` and `claim` refuse `period_stale` when the record is not from the current period,
-and `not_offered` when the quest is not on offer. `accept` also refuses `already_accepted`,
-`already_completed` and `quests_full`. `complete` refuses `already_completed`, `not_accepted` and
-`cap_reached`. `claim` refuses `already_claimed` and `not_completed`. `offers`, `roll` and the transitions
-refuse `clock_invalid` or `calendar_invalid` for a bad clock or calendar. `offers` and the transitions refuse
-`period_invalid` when `index` does not return a whole number, and `pick_invalid` for a bad `pick` result.
+A record with a later period number than the schedule gives is ahead.
+While `now` is before the record's `resetsAt`, `roll` and every transition refuse `period_ahead` and change nothing.
+This protects a newer record from a clock that stepped back and from a server that runs behind.
+From the record's `resetsAt` on, `roll` replaces a record that is still ahead.
+That happens only after the schedule was renumbered, and it bounds the wait to the record's own period.
+Moving `offset` by less than one period shifts each period and keeps its number.
+The record stays current for the moved period, so that period's quests cannot be claimed twice.
+
+`accept`, `complete` and `claim` refuse `period_stale` when the record is empty or from an earlier period, and
+`period_ahead` when it is ahead. Call `roll` after `period_stale`.
+`accept` checks the record first and refuses `already_accepted` or `already_completed`.
+Then it refuses `not_offered` when the quest is not on offer now, and `quests_full` at the bound.
+`complete` and `claim` read the record only, never the current offer.
+A quest accepted before its pool changed can still be completed and claimed in that period.
+`complete` refuses `already_completed`, `not_accepted` and `cap_reached`.
+`claim` refuses `already_claimed` and `not_completed`.
+`offers`, `roll` and the transitions refuse `clock_invalid` or `calendar_invalid` for a bad clock or calendar.
+They refuse `period_invalid` when `index` does not return a whole number in range.
+`offers` and `accept` refuse `pick_invalid` for a bad `pick` result.
+Every returned offers table, roll and record is frozen.
 
 #### Required host operations
 
 Supply a server clock in seconds and each player's stored record. Decode a stored record with `copy`.
 Call `roll` before any transition, save the returned record, and settle `lapsed` under the game's own policy.
 Call `complete` when the game's objective counting says the quest is done. Grant the reward and save the
-claimed record under one storage authority. Keep the seed, the pools and the schedule the same on every
-server. Changing them inside a period changes that period's offers.
+claimed record under one storage authority.
+Keep the seed, the pools and the schedule the same on every server, and use one server clock.
+Changing a pool inside a period changes that period's offers for the pool.
+Quests already accepted stay completable and claimable until the reset.
+Keep period numbers rising. A schedule change that lowers them holds records ahead until their stored reset.
 
 #### Invariants
 
@@ -3093,6 +3958,9 @@ server. Changing them inside a period changes that period's offers.
 - Every instant of a period gives the same offers. The next period starts exactly at `resetsAt`.
 - A quest is accepted, completed and claimed at most once per period, in that order.
 - A record never holds more than `maxQuests` quest IDs. Completions in a period never pass `cap`.
+- Every quest of a pool is offered at least once in any two consecutive laps of `ceil(size / count)` periods.
+- No operation erases a record that is ahead of `now` before that record's own reset.
+- Moving `offset` by less than one period never lets one period's quests be claimed twice.
 
 This fragment is from [quest-rotation.luau](../examples/snippets/quest-rotation.luau):
 
@@ -3114,15 +3982,30 @@ saved = assert(rotation.claim(saved, offers.pools.hunt[1], now))
 local _, twice = rotation.claim(saved, offers.pools.hunt[1], now)
 ```
 
+The cap, the next roll and a clock that runs behind follow in [quest-rotation.luau](../examples/snippets/quest-rotation.luau):
+
+```luau
+saved = assert(rotation.accept(saved, offers.pools.hunt[2], now))
+local _, capped = rotation.complete(saved, offers.pools.hunt[2], now)
+assert(capped == "cap_reached")
+local rolled = assert(rotation.roll(saved, offers.resetsAt))
+assert(rolled.rolled and rolled.abandoned[1] == offers.pools.hunt[2] and #rolled.lapsed == 0)
+local _, behind = rotation.roll(rolled.record, now)
+assert(behind == "period_ahead" and rolled.record.period == 2)
+```
+
 Run the [rotation specification](../src/core/quest/rotation.verify.luau) with:
 
 ```sh
 lute run tools/gate.luau --file src/core/quest/rotation.verify.luau
 ```
 
-It exercises the default hash, determinism, seed and period changes, the no-repeat rule, small pools, the
-reset boundary, calendars and custom picks, rolling and lapses, every refusal, the cap, stored-data admission,
-the quest bound, invalid configuration and purity.
+It exercises the default hash, golden offer lists, determinism, seed and period changes, the no-repeat rule,
+coverage of every pool, small pools and exact halves.
+It also covers the reset boundary, period numbering, calendars and custom picks, the largest period numbers,
+rolling and lapses, an earlier clock, and moved and renumbered schedules.
+Pool changes inside a period, every refusal, the cap, stored-data admission, the quest bound, invalid configuration,
+frozen results and purity have cases too.
 
 ## roblox-animator
 
@@ -3130,16 +4013,33 @@ Play a character's gait and one-shot actions through an animator with clips the 
 Import [roblox/animator](../src/roblox/animator.luau). It is presentation only: it holds no clip catalog, rig, joint model or asset id, and it never changes simulation.
 
 `create(config)` returns an `Animator` for one character. `config.gaits` maps each gait name and `config.actions` maps each action id to an opaque clip handle; `config.host` turns a clip into a track and drives it. Tracks load the first time they are needed and are cached per clip, so two names that share a clip share a track.
+A clip that fails to load is tried again on the first request that needs it at least `config.retrySeconds` after the failure (default `DEFAULT_RETRY_SECONDS`, 5).
+A clip is tried at most `config.loadAttempts` times in all (default `DEFAULT_LOAD_ATTEMPTS`, 3); after the last failure it stays unloaded for that animator.
+`create` raises `animator_fade_must_not_be_negative`, `animator_retry_seconds_must_not_be_negative` or `animator_load_attempts_must_be_positive` for a bad setting.
 
-`locomotion(gait)` shows a gait and reports whether its clip is showing. A change stops the previous gait track and plays the new one, both with `config.fade` seconds (default `DEFAULT_FADE`, 0.2); the same gait again, or a gait that shares the showing clip, makes no host call. A gait with no clip, or one whose clip fails to load, leaves the previous gait playing and returns false.
+`locomotion(gait)` shows a gait and reports whether its clip is showing. A change stops the previous gait track and plays the new one, both with `config.fade` seconds (default `DEFAULT_FADE`, 0.2); the same gait again, or a gait that shares the showing clip, makes no host call. A gait with no clip, or one whose clip has not loaded, leaves the previous gait playing and returns false.
+When a retry loads the clip, that request cross-fades to it and returns true.
 
-`action(actionId, phase, position, speed?)` drives a one-shot clip from [`motion` action](#motion) and reports whether it is playing. Pass the phase from `phase` and the clip position and speed from `position` each frame. The first call with a phase other than `done` plays the clip with `config.actionFade` seconds (default `DEFAULT_ACTION_FADE`, 0.1), sets its speed and sets its time. Later calls set the speed only when it changes and set the time again when the phase or the speed changes; between those points the track runs at the speed it was given. In `hold`, or at speed zero, the track is frozen and its time follows each supplied position. Positions are kept within the clip's length once the host reports one. Phase `done` stops the clip with the action fade; pass it when the action ends or when the game cuts a refused action short. `done` for an action that is not playing does nothing and loads nothing. A different action id stops the playing action and starts the new one.
+`action(actionId, phase, position, speed?)` drives a one-shot clip from [`motion` action](#motion) and reports whether it is playing. Pass the phase from `phase` and the clip position and speed from `position` each frame, both with the same `confirmed` and `refused` values.
+An action that waits for its outcome then holds at its contact mark. The first call with a phase other than `done` plays the clip with `config.actionFade` seconds (default `DEFAULT_ACTION_FADE`, 0.1), sets its speed and sets its time. Later calls set the speed only when it changes.
+They set the time again when the phase or the speed changes or when the position moves back; between those points the track runs at the speed it was given.
+In `hold`, or at speed zero, the track is frozen and its time follows each supplied position.
+When the animator is about to set the time and `host.playing` reports that the track has stopped, it plays the track again first, then sets its speed and time.
+So an action that starts over after its clip ran to the end plays again.
+A running action that asks for the end of a measured clip is never played again, so an ended clip is not restarted on its last frame.
+A position below zero or not a number counts as zero, and positions are kept within the clip's length once the host reports one. Phase `done` stops the clip with the action fade; pass it when the action ends or when the game cuts a refused action short. `done` for an action that is not playing does nothing and loads nothing. A different action id stops the playing action and starts the new one.
+
+A gait and an action may share a clip.
+While the action plays it drives the shared track: a gait change neither stops nor restarts that track.
+When the action ends, a track that the showing gait uses is played again with `config.fade` instead of being stopped.
+`stopAll` and `dispose` stop a shared track once.
 
 `stopAll()` stops the gait and the action with their fades and forgets them, so the next request plays again. `dispose()` stops what is playing without a fade and destroys every loaded track; afterwards every operation is a no-op that returns false. `loaded()` counts the tracks currently held.
 
-`config.report(reason, name)` is optional and is called once per name with `clip_missing` or `load_failed`.
+`config.report(reason, name)` is optional and is called once per name with `clip_missing` or `load_failed`; a retry that fails is not reported again.
 
-A binding creates one animator per character, then feeds it the gait and the action each frame, as in [roblox-animator.luau](../examples/snippets/roblox-animator.luau):
+A binding creates one animator per character, then feeds it the gait and the action each frame.
+The action holds at its contact mark until its outcome is confirmed, as in [roblox-animator.luau](../examples/snippets/roblox-animator.luau):
 
 ```luau
 local animator = Animator.create({
@@ -3149,16 +4049,20 @@ local animator = Animator.create({
 })
 local timing: MotionAction.Timing = { anticipation = 0.25, contact = 0.125, recovery = 0.5 }
 local marks: MotionAction.Marks = { contact = 0.5, recovery = 0.75, ending = 1.25 }
+local function show(elapsed: number, confirmed: number?): boolean
+	local at, speed = MotionAction.position(timing, elapsed, marks, confirmed)
+	return animator.action("swing", MotionAction.phase(timing, elapsed, confirmed), at, speed)
+end
 animator.locomotion("idle")
 animator.locomotion("run")
-local at, speed = MotionAction.position(timing, elapsed, marks)
-local playing = animator.action("swing", MotionAction.phase(timing, elapsed, elapsed), at, speed)
-animator.dispose()
+local held = show(0.5, nil)
+local struck = show(0.5625, 0.0625)
 ```
 
 ### State shape
 
-An `Animator` holds the loaded track per clip in load order, the clips that failed to load, the names already reported, the gait requested and its track, and the playing action's id, track, phase, speed and last position.
+An `Animator` holds the loaded track per clip in load order, and the attempt count and last failure time of each clip that failed to load.
+It also holds the names already reported, the gait requested and its track, and the playing action's id, track, phase, speed and last position.
 
 Types and configuration are exported from [src/roblox/animator.luau](../src/roblox/animator.luau).
 
@@ -3166,13 +4070,19 @@ Types and configuration are exported from [src/roblox/animator.luau](../src/robl
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [animator](../src/roblox/animator.luau) | `create`, `locomotion`, `action`, `stopAll`, `dispose`, `loaded` | `Phase`, `Host`, `Config`, `Animator` |
+| [animator](../src/roblox/animator.luau) | `create` and the constants `DEFAULT_FADE`, `DEFAULT_ACTION_FADE`, `DEFAULT_RETRY_SECONDS` and `DEFAULT_LOAD_ATTEMPTS`; `create(config)` returns `locomotion`, `action`, `stopAll`, `dispose`, `loaded` | `Phase`, `Host`, `Config`, `Animator` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
-`Host` supplies `load` (clip to track, or nil when it cannot load), `play` and `stop` (track and fade seconds), `setSpeed`, `setTime`, `length` (seconds, or zero while unknown) and `destroy`. A Roblox client binds them thinly over one `Animator` instance; this engine fragment is not run by the snippet check:
+`Host` supplies `load` (clip to track, or nil when it cannot load), `play` and `stop` (track and fade seconds), `setSpeed`, `setTime`, `length` (seconds, or zero while unknown), `playing`, `destroy` and `clock`.
+`play` starts the track at its normal speed.
+`playing` reports whether the track is still playing; it is false once a clip that does not loop has ended.
+`clock` returns seconds from a steady clock of this client. The value never leaves the animator.
+It is read only when a load fails and while a failed clip waits for its retry.
+A Roblox client binds the operations thinly over one `Animator` instance.
+The engine fragment `animator-track-host` is not run by the snippet check:
 
 ```luau
 local host = {
@@ -3195,9 +4105,13 @@ local host = {
 	length = function(track: AnimationTrack)
 		return track.Length
 	end,
+	playing = function(track: AnimationTrack)
+		return track.IsPlaying
+	end,
 	destroy = function(track: AnimationTrack)
 		track:Destroy()
 	end,
+	clock = os.clock,
 }
 ```
 
@@ -3219,7 +4133,10 @@ This example exercises: cross-fades from the previous gait track to the new one 
 ### Invariants
 
 - Only the supplied host operations touch tracks; the adapter names no clip, rig or asset.
-- Each clip is loaded at most once, and a failed load is never retried.
+- Each clip loads successfully at most once. A failed load is retried only on a request at least `retrySeconds` after the last failure, and at most `loadAttempts` times in all.
+- An action that starts over after its clip ended is played again, and a running clip that rests at its end is not restarted.
+- An action that ends on a clip the showing gait uses leaves that gait playing.
+- A clip that a gait and an action share is stopped once by `stopAll` and by `dispose`.
 - An unchanged gait makes no host call, and a gait change stops one track and plays one track.
 - A missing clip or failed load never raises and is reported once per name.
 - An action that ends or is refused is stopped once, and one that is refused before it plays is never loaded.
@@ -3343,7 +4260,7 @@ Types and configuration are exported from [src/roblox/camera.luau](../src/roblox
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [camera](../src/roblox/camera.luau) | `chooseFit`, `create`, `encounterYaws`, `fitDistance`, `fovTarget`, `isCameraStructure`, `newSpring`, `obstructedDistance`, `shoulderOffset`, `smoothObstruction`, `springStep`, `sprintWiden`, `yields`, `zoomLimits` | `Spring`, `Obstruction`, `Tuning`, `Subject` |
+| [camera](../src/roblox/camera.luau) | `chooseFit`, `create`, `encounterYaws`, `fitDistance` and the constants `ENCOUNTER_YAWS` and `ENCOUNTER_FALLBACK`; `create(tuning)` returns `fovTarget`, `isCameraStructure`, `newSpring`, `obstructedDistance`, `shoulderOffset`, `smoothObstruction`, `springStep`, `sprintWiden`, `yields`, `zoomLimits` | `Spring`, `Obstruction`, `Tuning`, `Subject` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -3418,6 +4335,8 @@ native cleanup is suspended returns false without starting another cleanup pass.
 Supply authenticated carrier/routing, roster/character lease, profile, session, actor, body, movement,
 player-presence/subscription and receipt ports. Supply the clock and owned renewal scheduler, optional
 wait/reclaim and group-authority/reconnect operations, and optional timeline publication/store observation.
+The clock is compared with the stored lease expiry and stamps the roster's last-played time.
+It must be wall time comparable across servers and restarts, in whole seconds; see [shared time](#shared-time).
 Native operations may yield; return actual outcomes and maintain the supplied acquisition identity.
 The game retains authentication, namespaces, native object lifetime and all gameplay authority.
 
@@ -3499,7 +4418,9 @@ The key functions own store keys and scoping; a nil or throwing key refuses as `
 - `acquireAccountLease`, `renewAccountLease` and `releaseAccountLease` fence, renew, expire, take over and release
   the account lease, refusing as `lease_held`, `lease_not_owned`, `lease_expired`, `lease_absent` or `lease_stale`.
 
-`authority({ repository, now, identity, approveName })` returns `submit` and `lookup`. `submit(userId, request)`
+`authority({ repository, now, identity, approveName })` returns `submit` and `lookup`.
+`now` stamps the account lease that other servers compare, so it must be wall time comparable across servers and restarts; see [shared time](#shared-time).
+`submit(userId, request)`
 takes `{ name, realmId, peopleId, classId, appearancePresetId }`, normalizes the name with `catalog.name` or the
 policy, and checks `catalog.offered` and `approveName` before any write. It then takes the account lease, prepares the
 transaction, claims the name, prepares the profile, commits the roster entry, releases the lease and clears the
@@ -3542,6 +4463,8 @@ the configured account aggregate (`identity.account.create(policy, extension)`),
 store kernel (`identity.character-lease-store.create`) and the lease duration. The family is generic over the
 account extension and your profile shape, and its `binding(...)` supplies the `character` and `fence` ports that
 [character admission](#roblox-character-admission) consumes, so the runtime admits your profiles unchanged.
+When [profile store](#roblox-profile-store) saves the same key, give `binding(...)` the store's `layout`.
+Admission then reads and creates the profile in the shape the store saves.
 
 Create the family from your account aggregate, seed hooks and lease store, bind it to one atomic store and admit a committed character under its lease, as in [roblox-character-profile-admission.luau](../examples/snippets/roblox-character-profile-admission.luau):
 
@@ -3564,7 +4487,10 @@ assert(binding.release(101, "character.a", "session.1", "acquire.1", assert(admi
 ### State shape
 
 The family keeps no state. Each admission reads the account (or uses one the caller already holds), the character
-lease record under `leaseKey(characterId)` and the profile record under `profiles.key(characterId)`. An admitted
+lease record under `leaseKey(characterId)` and the profile record under `profiles.key(characterId)`.
+With a `layout`, the binding opens and writes that record through the profile layout, and your hooks receive
+only the layout's `data`.
+Without a `layout`, the record is the bare profile, as before. An admitted
 outcome carries the profile, the exact lease `{ characterId, sessionId, acquisitionId, revision }` and the frozen
 context `{ userId, characterId, key, sessionId, acquisitionId, leaseRevision }` that profile sessions bind.
 
@@ -3585,17 +4511,38 @@ still belong to this seed). Profile ports supply `key`, `context` (accept or ref
   lease is held every refusal releases it exactly once and reports `releaseReason = "release_failed"` when that
   release is not confirmed: `context_invalid`, `clock_invalid`, `profile_read_failed`, `profile_invalid`,
   `profile_mismatch`, `profile_projection_failed`, `profile_create_failed` and `profile_collision`. Only
-  `not_found` seeds a profile; any other read refusal never becomes a create. A create that answers
+  `not_found` seeds a profile; any other read refusal never becomes a create.
+  A profile port may answer a layout refusal: `record_foreign`, `record_invalid`, `envelope_unsupported`,
+  `layout_failed` or `layout_invalid`.
+  Admission then refuses with that same reason instead of `profile_read_failed`, `profile_create_failed` or
+  `profile_collision`, and releases the lease once. A create that answers
   `already_exists` rereads the winner and admits it.
-- `binding({ loadAccount, store, leaseKey, profiles, liveHolder, clock })` runs the admitter over one atomic store
-  (`kernel.store` port) and returns `admit`, `release`, `fence` (consume a departure fence once through the lease
-  store's `arrive`) and `lease` (`acquire`, `renew`, `release`). A lapsed lease is kept while `liveHolder(profile,
+- `binding({ loadAccount, store, layout?, leaseKey, profiles, liveHolder, clock })` runs the admitter over one
+  atomic store (`kernel.store` port).
+  It returns `admit`, `release`, `fence` (consume a departure fence once through the lease store's `arrive`) and
+  `lease` (`acquire`, `renew`, `release`). A lapsed lease is kept while `liveHolder(profile,
   now)` names its holder's session as still live (or throws), and taken over once it does not. The holder's profile is read
   before the atomic lease update, never inside it. A create writes only into an empty key and answers
   `already_exists` when a concurrent writer won.
+- `layout` is optional. It is the profile layout (`core.persistence.profile_layout`) that
+  [profile store](#roblox-profile-store) saves through; pass both the same layout.
+  Without it the binding stores the bare profile.
+  With it, a read opens the stored value and hands `normalize` and `liveHolder` only its `data`.
+  A stored value the layout cannot open refuses admission with the layout's reason: `record_foreign`,
+  `envelope_unsupported`, `layout_failed` or `record_invalid`.
+  That value is never treated as absent and never overwritten.
+  A custom layout's own refusal text reads as `record_invalid`.
+  A create seals the new profile with a free lock and `revision = 1`, and writes nothing when sealing fails;
+  admission then refuses `layout_invalid` or `layout_failed`.
+  A lapsed lease is also kept while the stored `lock` names a session and its `lockExpiry` is later than `now`,
+  whichever session holds that lock.
+  A stored value the layout cannot open keeps a lapsed lease too.
+  The lock expiry is compared with the binding's `clock`, so give the binding and the profile store the same
+  clock. It must be [shared time](#shared-time) in whole seconds.
+  Admission never imports an older shape; a layout whose `read` also opens that shape admits it unchanged.
 - `carrier(account, profile)` derives `{ userId, characterId }` from a settled account and a frozen stored profile
   that matches exactly one seed, refusing `account_invalid`, `account_unsettled`, `profile_invalid` or
-  `selection_invalid`.
+  `selection_invalid`. With a `layout`, pass the admitted profile, not the stored value.
 
 Keep store names, key scoping, profile schemas, migrations and content catalogs in the game.
 
@@ -3603,7 +4550,13 @@ Keep store names, key scoping, profile schemas, migrations and content catalogs 
 
 ```sh
 lute run tools/gate.luau --file src/roblox/character-profile-admission.verify.luau
+lute run tools/gate.luau --file src/roblox/profile-store-admission.verify.luau
 ```
+
+The [cross fixture](../src/roblox/profile-store-admission.verify.luau) runs one character through the profile
+store, the store binding and the lobby assembly over one key.
+It does so in the default envelope and in a flat layout, in both orders.
+It also carries a bare profile forward through a layout that reads both shapes.
 
 The [executable fixture](../src/roblox/character-profile-admission.verify.luau) commits characters through the
 neutral [account fixture](../tools/fixtures/character-accounts.luau), whose profile ports describe a small
@@ -3656,7 +4609,7 @@ A deleted character's lease record carries a retirement, so no session can lease
 ### Operations and host requirements
 
 `persistence({ store, leaseKeyFor, tombstoneKeyFor, clock })` binds the ledger and lease records to one atomic
-`Store`. `retireCharacter` and `restoreCharacter` stamp or lift the lease retirement. `entombCharacter` records a
+`Store`. Its `clock` stamps stored leases and tombstones, so it must be wall time comparable across servers and restarts; see [shared time](#shared-time). `retireCharacter` and `restoreCharacter` stamp or lift the lease retirement. `entombCharacter` records a
 tombstone, answering an exact replay without writing. `tombstoneFor`, `recentlyDeleted` and `exhumeCharacter` purge
 expired rows before they answer. `reconcile(account, characterId)` repairs the lease record from the account alone:
 it retires a row whose deletion is live and restores a row whose retirement no roster or deletion explains.
@@ -3791,7 +4744,8 @@ direct launch channels.
 Bind the persistence half of a [roster lobby](#roblox-roster-lobby) in one call. Import
 [roblox/roster-lobby-assembly](../src/roblox/roster-lobby-assembly.luau) and call `assemble(config)` with your account
 repository, one atomic store for lease records, tombstones and profiles, the character lease store and record
-kernels, your profile admission, creation and deletion factories, and the roster kernel. It returns the lobby's
+kernels, your profile admission, creation and deletion factories, and the roster kernel.
+When [profile store](#roblox-profile-store) saves the profiles, also pass the store's `layout`. It returns the lobby's
 `accounts` and `admission` ports, the creation `submit`, and the deletion `recent`, `delete` and `restore`
 operations, so your game writes only its wire format, catalogs, destinations, channels and telemetry. The assembly
 is generic over the account extension, the creation selection and your profile shape.
@@ -3817,7 +4771,8 @@ assert(admitted.ok and assert(admitted.lease).acquisitionId == "acquire-1")
 
 The assembly keeps no state of its own. Character leases live under `keys.lease(characterId)` and the tombstone
 ledger under `keys.tombstone(userId)` in `store`; profiles are read and created through `records` (default
-`store`) under `profiles.key(characterId)`. Identities it mints are `character:<guid>` with operation
+`store`) under `profiles.key(characterId)`, in the shape of `layout` when one is configured and as the bare
+profile otherwise. Identities it mints are `character:<guid>` with operation
 `create:<guid>` for creation, `delete:<guid>` for a player's deletion and `<retirement.prefix><guid>` for a
 catalog retirement.
 
@@ -3833,6 +4788,19 @@ catalog retirement.
   answers the time left on a held lease for the client's retry hint.
 - A profile read failure answers `store_failure`, never `not_found`, so admission never seeds over an
   unreadable profile. A create writes only into an empty key.
+- `layout` is optional. It is the profile layout (`core.persistence.profile_layout`) that
+  [profile store](#roblox-profile-store) saves through; pass both the same layout.
+  With it, `readProfile` opens the stored value and answers only its `data`, and `profiles.live` and
+  `profiles.arrived` receive only that `data`.
+  A stored value the layout cannot open answers the layout's reason from `readProfile`: `record_foreign`,
+  `envelope_unsupported`, `layout_failed` or `record_invalid`.
+  The [profile admission](#roblox-character-profile-admission) admitter refuses admission with that reason.
+  That value is never seeded over, counts as a live session and never counts as an arrival.
+  `createProfile` seals the new profile with a free lock and `revision = 1` and writes nothing when sealing
+  fails, answering `layout_invalid` or `layout_failed`.
+  A stored `lock` that names a session and whose `lockExpiry` is later than `clock()` is a live profile session.
+  A lapsed lease is then kept and an arrival is not settled, whatever `profiles.live` and `profiles.arrived`
+  answer. Give the assembly and the profile store the same clock; it must be [shared time](#shared-time).
 - `accounts.load` runs the retirement loader when `retirement` is configured. `accounts.acknowledgeRetirement`
   clears the account's `retirementNotice` with one revision-checked compare and swap.
 - `retiring(deps)` is the retirement loader on its own: before the roster is read it retires every character
@@ -3842,6 +4810,10 @@ catalog retirement.
   `retirement.retired` once. It answers `retirement_incomplete` after `accountLimit + 1` passes.
 - `deletion.recent` lists recently deleted characters with only `characterId`, `displayName`, `realmId`, `level`
   and `daysRemaining`; sealed retirements stay hidden.
+- `deletion.delete(userId, characterId)` returns the deletion authority's `SubmitResult`:
+  `{ ok = true, deletion = { deleted, characterId, name } }` or `{ ok = false, error }`.
+  `deletion.restore(userId, characterId)` returns its `RestoreResult`:
+  `{ ok = true, restoration = { restored, characterId, name } }` or `{ ok = false, error }`.
 - `destinations(config)` returns the lobby's `destinations` port over your destination rows, a
   `resolve(selected, unlockIds, destinationId)` check and a `homeZone(profile)` reader. A never-departed
   character goes where it asked; a returning one goes back to its saved door when it still resolves, else to
@@ -3858,14 +4830,17 @@ lute run tools/gate.luau --file src/roblox/roster-lobby-assembly.verify.luau
 
 The [executable fixture](../src/roblox/roster-lobby-assembly.verify.luau) assembles the neutral
 [account fixture](../tools/fixtures/character-accounts.luau) over one in-memory store. It admits and seeds a
-committed character, keeps and takes over lapsed and arrived leases, refuses unreadable profiles, acknowledges a
-retirement notice, retires and refuses retirements, deletes and restores, chooses destinations and names the
-collaborator that could not be assembled.
+committed character, keeps and takes over lapsed and arrived leases and refuses unreadable profiles.
+It reads and seeds through the default envelope and a flat layout.
+It acknowledges a retirement notice, retires and refuses retirements, deletes and restores, chooses destinations
+and names the collaborator that could not be assembled.
 
 ### Invariants
 
 - A lease held by a live session, or by an arrival not yet settled into the profile, is never taken over.
-- An unreadable profile is never replaced by a seeded one.
+- An unreadable profile, or a stored value the layout cannot open, is never replaced by a seeded one.
+- With a layout, a live lock in the stored profile is a live session for both the lapsed and the arrived
+  takeover.
 - A retired character leaves the roster only through a sealed, tombstoned deletion.
 
 ## roblox-party-run
@@ -3917,13 +4892,17 @@ replacement. Nothing is persisted by the journey; `restore` rebuilds a run from 
   (`reconnect_reserved`, `clock_invalid`, `run_not_settled`).
 - `journey(config)` takes the ledger, `returnId`, `recoveryWindowSec`, `instanced`, the ordered `phaseIds`, a
   `runPrefix`, and ports for the party projection, member records, seat accessors, readiness, saved rows,
-  admission, replacement members, projection, publishing, recovery moves and the clock. Optional hooks:
+  admission, replacement members, projection, publishing, recovery moves and the clock.
+  Run state stores disconnect times and can be restored on another server.
+  So the clock must be wall time comparable across servers and restarts; see [shared time](#shared-time). Optional hooks:
   `replacementSafe` and `commitReplacement` gate and persist a seat replacement. `beforeComplete` holds a phase
   until your settlement is durable. `completed` runs once when the last phase completes and `pending` keeps a
   finished run from retiring while your settlement still owes something.
-- `start` admits the party leader's party through `admit`, refuses when any member already runs
-  (`run_already_active`, `party_member_run_active`) and publishes the refusal to the requester. `readiness`
-  previews the same admission without starting.
+- `start` admits the party leader's party through `admit`. It refuses `run_already_active` when the requester
+  already runs and `party_member_run_active` when another member does. It returns every refusal.
+  It publishes only an admission refusal to the requester, and only when `admit` returned a readiness.
+  The two run-active refusals and a refusal from the ledger's `accept` or `enter` are returned without a publish.
+  `readiness` previews the same admission without starting.
 - `wipe`, `disconnect`, `reconnect` and `depart` move members through the run core. A disconnecting leader
   departs and leadership passes to the next connected member; a reconnect after the recovery window departs the
   member. `expireLapsed` and `verifyParty` depart lapsed seats and connected members who left the party, and keep
@@ -4037,7 +5016,7 @@ Types and configuration are exported from [src/roblox/consumables.luau](../src/r
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [consumables](../src/roblox/consumables.luau) | `create`, `decodeUseRequest`, `enforce`, `forget`, `status`, `use` | `Actor`, `Snapshot`, `Status`, `CommitResult`, `Rules`, `Dependencies`, `Handle`, `UseRequest` |
+| [consumables](../src/roblox/consumables.luau) | `create`, `decodeUseRequest`; `create` returns `enforce`, `forget`, `status`, `use` | `Actor`, `Snapshot`, `Status`, `CommitResult`, `Rules`, `Dependencies`, `Handle`, `UseRequest` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -4090,7 +5069,7 @@ Types and configuration are exported from [src/roblox/contact-markers.luau](../s
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [contact-markers](../src/roblox/contact-markers.luau) | `confirmed`, `create`, `onContact`, `retrigger`, `watch` | `Host` |
+| [contact-markers](../src/roblox/contact-markers.luau) | `create`; `create` returns `confirmed`, `onContact`, `retrigger`, `watch` | `Host` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -4119,10 +5098,10 @@ Old tracks cannot confirm a new action. A contact presents once per stamp. The l
 
 Own conversation framing while allowing temporary obstruction and player override.
 
-Create the conversation camera over your spring operations and tuning, frame the speaker in the space the card leaves free and release ownership on a player camera gesture, as in [roblox-conversation-camera.luau](../examples/snippets/roblox-conversation-camera.luau):
+Create the conversation camera over the camera's spring operations and your tuning, frame the speaker in the space the card leaves free and release ownership on a player camera gesture, as in [roblox-conversation-camera.luau](../examples/snippets/roblox-conversation-camera.luau):
 
 ```luau
-local conversation = Conversation.create(springs, tuning)
+local conversation = Conversation.create(dynamics, tuning)
 local state = conversation.new()
 local region = assert(conversation.space(safe, card))
 local views = conversation.views(speaker, listener, safe.width, safe.height, 70, region)
@@ -4145,26 +5124,28 @@ Types and configuration are exported from [src/roblox/conversation-camera.luau](
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [conversation-camera](../src/roblox/conversation-camera.luau) | `cameraGesture`, `choose`, `create`, `new`, `space`, `step`, `views` | `Point`, `Rect`, `View`, `State`, `Tuning` |
+| [conversation-camera](../src/roblox/conversation-camera.luau) | `create`; `create(springs, tuning)` returns `cameraGesture`, `choose`, `new`, `space`, `step`, `views` | `Point`, `Rect`, `View`, `State`, `Tuning` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
 Supply spring operations, tuning, conversation/speaker identity, UI bounds and sightline results; apply native transforms.
+`create` only reads `newSpring` and `springStep`, so the frozen table that `camera.create(tuning)`
+returns can be passed directly.
 
 ### Runnable example
 
 From the repository root after [tool setup](validation.md#tools):
 
 ```sh
-lute run tools/gate.luau --file src/roblox/camera.verify.luau --name "waits for streaming, survives temporary obstruction and releases until the next conversation"
+lute run tools/gate.luau --file src/roblox/conversation-camera.verify.luau --name "snaps the blend to rest and releases the subject on an override"
 ```
 
-The [executable specification](../src/roblox/camera.verify.luau) supplies complete configured inputs, fake host
+The [executable specification](../src/roblox/conversation-camera.verify.luau) supplies complete configured inputs, fake host
 operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
 
-This example exercises: waits for streaming, survives temporary obstruction and releases until the next conversation.
+This example exercises: snaps the blend to rest and releases the subject on an override.
 
 ### Invariants
 
@@ -4202,7 +5183,7 @@ Types and configuration are exported from [src/roblox/cue-mixer.luau](../src/rob
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [cue-mixer](../src/roblox/cue-mixer.luau) | `activeVoices`, `admit`, `duckGain`, `gate`, `new`, `setVoiceActive` | `MixSpec`, `DuckSpec`, `CueSource`, `Mixer` |
+| [cue-mixer](../src/roblox/cue-mixer.luau) | `new`; `new` returns `activeVoices`, `admit`, `duckGain`, `gate`, `setVoiceActive` | `MixSpec`, `DuckSpec`, `CueSource`, `Mixer` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -4372,7 +5353,7 @@ Types and configuration are exported from [src/roblox/equipment-queue.luau](../s
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [equipment-queue](../src/roblox/equipment-queue.luau) | `create`, `dispose`, `forget`, `generation`, `invalidate`, `request`, `running` | `Deps`, `Queue` |
+| [equipment-queue](../src/roblox/equipment-queue.luau) | `create`; `create(deps)` returns `dispose`, `forget`, `generation`, `invalidate`, `request`, `running` | `Deps`, `Queue` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -4396,6 +5377,7 @@ This example exercises: returns before stalled gear resolves and fences a stale 
 ### Invariants
 
 Pending requests coalesce. Generations fence stale completion. Invalidate/forget/dispose revoke owned work.
+The module table and every `create(deps)` queue are frozen; the dependencies are not.
 
 ## roblox-equipment-rig
 
@@ -4430,7 +5412,12 @@ Types and configuration are exported from [src/roblox/equipment-rig.luau](../src
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [equipment-rig](../src/roblox/equipment-rig.luau) | `afterExternal`, `applyBatch`, `assertCurrent`, `attempt`, `disposeLoose`, `isInFlight`, `isRefused`, `lifetime`, `meshCache`, `refuse`, `refusedCount`, `reset`, `resolve`, `withOwner` | `Ownership`, `MeshCache`, `Failure`, `BatchState`, `BatchHost` |
+| [equipment-rig](../src/roblox/equipment-rig.luau) | `applyBatch`, `lifetime`, `meshCache`; `lifetime(ownership, adopt, report)` returns `afterExternal`, `assertCurrent`, `attempt`, `disposeLoose`, `withOwner` and the sentinel `stale`; `meshCache` returns `isInFlight`, `isRefused`, `refuse`, `refusedCount`, `reset`, `resolve` | `Ownership`, `MeshCache`, `Failure`, `BatchState`, `BatchHost` |
+
+`stale` is a unique table that each `lifetime` creates.
+`assertCurrent(fence)` raises it with `error(stale, 0)` when the fence answers false.
+`afterExternal(fence, ok, value)` raises it when the fence answers false. A successful stale value is adopted and disposed first.
+Catch the error with `pcall` and compare it with `stale` to tell stale work from a failure.
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -4499,6 +5486,8 @@ Configure ledger transitions, profile copy/inventory/ledger/capacity projections
 stack/transfer/display limits and matching recovery/receipt retention. Dependencies supply bank
 read/atomic-apply ports, material labels, current/fresh membership, profile read/update/save, clock
 and unique operation identities. Profile transforms must complete before returning and may retry.
+Holds and receipts store the clock's value for retention.
+Supply wall time comparable across servers and restarts; see [shared time](#shared-time).
 The final callback acceptance governs saving; a missing callback cannot authorize a bank write.
 Store replies must describe committed readback and distinguish uncertainty from definitive refusal.
 Keep catalogs, profile schema, storage scope, role policy, session authority and native UI in the game.
@@ -4563,13 +5552,14 @@ Types and configuration are exported from [src/roblox/hit-pause.luau](../src/rob
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [hit-pause](../src/roblox/hit-pause.luau) | `classify`, `create`, `flasher`, `hit`, `release`, `held` | `HitClass`, `Durations`, `Host`, `Pause`, `Rgb`, `FlashStyle`, `FlashHost` |
+| [hit-pause](../src/roblox/hit-pause.luau) | `classify`, `create`, `flasher` and the constants `DEFAULT_DURATIONS` and `DEFAULT_FLASH`; `create` returns `held`, `hit`, `release`; `flasher` returns one function | `HitClass`, `Durations`, `Host`, `Pause`, `Rgb`, `FlashStyle`, `FlashHost` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
-`Host` supplies `clock`, a frame-step `connect` that returns its disconnect, `tracks` (the playing tracks of a body), `speed`, `adjust` and `playing`. `FlashHost` supplies `present`, `mount` (target, colour and starting fill; returns a handle or nil and its dispose), `fade` and `schedule`. A Roblox client binds them thinly; this engine fragment is not run by the snippet check:
+`Host` supplies `clock`, a frame-step `connect` that returns its disconnect, `tracks` (the playing tracks of a body), `speed`, `adjust` and `playing`. `FlashHost` supplies `present`, `mount` (target, colour and starting fill; returns a handle or nil and its dispose), `fade` and `schedule`. `clock` returns seconds from a steady clock of this client; the value is never stored or sent. A Roblox client binds them thinly.
+The engine fragment `hit-pause-host` is not run by the snippet check:
 
 ```luau
 local pause = HitPause.create({
@@ -4646,7 +5636,7 @@ Types and configuration are exported from [src/roblox/input-bindings.luau](../sr
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [input-bindings](../src/roblox/input-bindings.luau) | `create`, `forContext`, `gamepad`, `gamepadLabel`, `get`, `keyboardLabel`, `keyboardNames`, `matches`, `matchesCode`, `matchesInput`, `primaryKeyboard` | `Action` |
+| [input-bindings](../src/roblox/input-bindings.luau) | `create`; `create` returns `forContext`, `gamepad`, `gamepadLabel`, `get`, `keyboardLabel`, `keyboardNames`, `matches`, `matchesCode`, `matchesInput`, `primaryKeyboard` | `Action` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -4694,7 +5684,7 @@ Types and configuration are exported from [src/roblox/input-contexts.luau](../sr
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [input-contexts](../src/roblox/input-contexts.luau) | `action`, `context`, `create`, `mount` | `Template`, `Surfaces`, `Mounted` |
+| [input-contexts](../src/roblox/input-contexts.luau) | `create`, `mount`; `create` returns `action`, `context` | `Template`, `Surfaces`, `Mounted` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -4752,7 +5742,19 @@ Types and configuration are exported from [src/roblox/input-profile.luau](../src
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [input-profile](../src/roblox/input-profile.luau) | `coverage`, `create`, `parity`, `profile`, `reach`, `start` | `Device`, `TouchAffordance`, `Action`, `Profile`, `Session` |
+| [input-profile](../src/roblox/input-profile.luau) | `create`; returned operations `coverage`, `deviceOfInputName`, `parity`, `profile`, `reach`, `start` and the constant `DEVICES` | `Device`, `TouchAffordance`, `Action`, `Profile`, `Session` |
+
+`DEVICES` is the frozen list `keyboard`, `gamepad`, `touch`. `deviceOfInputName(name)` maps a native input type
+name to a device. A name starting with `Gamepad` is `gamepad` and one starting with `Touch` is `touch`.
+`Keyboard` and any name starting with `Mouse` are `keyboard`. Any other value, including a non-string, returns nil.
+
+`start` checks in a fixed order and returns the first refusal.
+First it refuses `dependencies_invalid` when the dependency table has a metatable or an unknown field.
+It gives the same reason when any of `profile`, `owns`, `bind`, `thumbstick`, `dispatch` and `intent` is missing.
+So a missing dependency is reported before an unknown profile.
+Next it refuses `profile_unknown`, then `device_parity_broken`.
+Then it refuses `dependencies_invalid` when `owns` is not a table or an operation is not a function.
+Last come `owned_actions_invalid`, then `thumbstick_mount_failed` or `action_bind_failed` while mounting.
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -4825,7 +5827,7 @@ lute run tools/gate.luau --file src/roblox/inventory.verify.luau
 
 The [executable fixture](../src/roblox/inventory.verify.luau) supplies a profile cell, context,
 inventory policy and reward projector. It exercises active and lost authority, retries, capacity,
-malformed rewards and receipt replay. See the [API reference](api.md) for exact generic contracts.
+malformed rewards and receipt replay. See the [signature appendix](api-signatures.md#signature-appendix) for exact generic contracts.
 
 ### Invariants
 
@@ -4877,7 +5879,7 @@ An old lease without a known partition requires the host's complete partition fa
 
 `savePayload` marks the configured dirty reason, begins a save, renews the lease, checks the captured
 snapshot and game-provided payload replacement, then runs record compare-and-swap and completes the
-session. Supply a monotonic clock and store read/atomic-update operations. These may yield; the stored
+session. Supply a clock that is [shared time](#shared-time) and store read/atomic-update operations. These may yield; the stored
 expiry and session completion rules fence late replies. Backend transforms must be side-effect free.
 
 Keep storage scope, schemas/migrations, payload policy, subject projection, duration and dirty-reason
@@ -4956,7 +5958,8 @@ duplicating effects and report the actual durability outcome. Update callbacks m
 Per-instance dependencies supply envelope reads/atomic updates, active contexts, recipient lookup,
 tradeability and send policy, inbox reservation/release, clock, TTL and session fencing selection.
 Store updates must return the committed readback; uncertain writes are reconciled by reading.
-Use comparable persisted timestamps. Keep native player decoding, names, schemas and storage scope
+Envelope timestamps are stored and compared on every server.
+Supply wall time comparable across servers and restarts; see [shared time](#shared-time). Keep native player decoding, names, schemas and storage scope
 in the game. When session fencing is enabled, both profile and envelope character identities must match.
 
 `inbox(dependencies)` returns an `Inbox` over one atomic `Store`: envelopes under `envelopeKey(id)`
@@ -5035,7 +6038,7 @@ Types and configuration are exported from [src/roblox/map.luau](../src/roblox/ma
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [map](../src/roblox/map.luau) | `arrived`, `clear`, `create`, `dispose`, `get`, `mounted`, `sample`, `set`, `tracked`, `updateState`, `waypoint` | `ScreenPoint`, `MarkerRow`, `WaypointView`, `Host`, `Sample`, `Config`, `WorldPoint`, `Waypoint` |
+| [map](../src/roblox/map.luau) | `create`, `waypoint`; `create` returns `dispose`, `mounted`, `sample`, `updateState`; `waypoint` returns `arrived`, `clear`, `get`, `set`, `tracked` | `ScreenPoint`, `MarkerRow`, `WaypointView`, `Host`, `Sample`, `Config`, `WorldPoint`, `Waypoint` |
 
 `create({ compose, host })` takes the `compose` of a configured [map renderer](#map). `sample(input)`
 composes with the adapter's own update state and returns `true`. It returns `false, "sample_refused"` when the
@@ -5095,6 +6098,9 @@ A quiet sample and a due sample that changes nothing make no host call. An uncha
 moved one costs one move, a removed one is unmounted once. A failed mount is not retried until its row changes
 or it leaves and returns. A disabled surface is hidden once and keeps its markers. `dispose` unmounts every
 marker, clears the waypoint and hides the surface once; later samples are refused without a host call.
+The pan, the player point, a marker and the waypoint are each sent again when either coordinate changes.
+The waypoint is also sent again when only its `edgeClamped` flag changes.
+`tracked(zoneId)` is nil for a waypoint set in another zone even when `normalize` could place it.
 
 ## roblox-market-profile-wallet
 
@@ -5193,7 +6199,8 @@ acknowledgment. `heal` resolves pending operations by writing a durable known/vo
 
 Supply configured wallet transitions, book receipt projection and the wallet's matching recovery
 retention. Bind the book's atomic `apply` and `read` ports, authoritative wallet read/durable write,
-optional per-item room, comparable clock and unique operation identities. A definitive refusal may
+optional per-item room, a clock and unique operation identities.
+The clock must give wall time comparable across servers and restarts; see [shared time](#shared-time). A definitive refusal may
 refund; an uncertain outcome must remain pending. Only one coordinator may own a session's wallet.
 Wallet writes must report settled durability and preserve the profile transaction/lease policy.
 The game retains catalog policy, realm admission, storage namespaces, wallet projection and native UI.
@@ -5269,7 +6276,8 @@ calling settlement. `npcSell` and `npcBuy` make a single durable wallet transiti
 
 Configure item facts, item-category policy, filter matching, settlement, book search, merchant wallet
 transition, fee display and bounds. The instance supplies catalog, book ports, authoritative wallets,
-subject realm lookup, trading permission, comparable clock and operation identities. Wallets must expose
+subject realm lookup, trading permission, a clock and operation identities.
+The clock must give wall time comparable across servers and restarts; see [shared time](#shared-time). Wallets must expose
 available room as well as durable reads/writes. Use one host per owning profile lifetime.
 Keep actual catalogs, class/equipment policy, authentication, storage scope and UI in the game.
 
@@ -5316,7 +6324,8 @@ assert(#received == 1)
 
 ### State shape
 
-`Host` carries publication/subscription/decode capabilities; bind returns scoped lifetime operations.
+`Host` carries `available`, `spawn`, `publish`, `subscribe` and `warn`. The notice decoder is the third argument of `bind`, not a `Host` field.
+`bind` returns `publish` and `subscribe` for one topic.
 
 Types and configuration are exported from [src/roblox/messaging.luau](../src/roblox/messaging.luau).
 
@@ -5324,15 +6333,32 @@ Types and configuration are exported from [src/roblox/messaging.luau](../src/rob
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [messaging](../src/roblox/messaging.luau) | `bind`, `native`, `publish`, `subscribe` | `Host` |
+| [messaging](../src/roblox/messaging.luau) | `bind`, `native`; `bind(host, topic, decode)` and `native(resolve)` each return `publish`, `subscribe` | `Host` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
-Inject publish, subscribe, notice decode and error reporting; own the returned disconnect.
+Inject `available`, `spawn`, `publish`, `subscribe` and the `warn` error report in `Host`, and pass the notice decoder to `bind`; own the returned disconnect.
 
 `native(resolve)` provides the publish and subscribe operations for `bind`. It resolves MessagingService on each operation, passes through the original message and returns a disconnect function that runs at most once. Direct users receive host errors. The bound transport reports them through the configured warning handler.
+
+The bound transport asks `host.available()` on every `publish` and `subscribe`.
+When it is false, `publish` calls `host.warn("publish", "messaging_unavailable")` once and returns.
+It does not call `spawn` or the host's `publish`, queues nothing and does not throw.
+`subscribe` then calls `host.warn("subscribe", "messaging_unavailable")` and returns nil without asking the host to subscribe.
+A failed host publish reports `warn("publish", failure)` from the spawned call.
+A failed host subscribe reports `warn("subscribe", failure)` and returns nil.
+A failed disconnect reports `warn("unsubscribe", failure)`.
+Both unavailable reports appear in [roblox-messaging.luau](../examples/snippets/roblox-messaging.luau):
+
+```luau
+online = false
+rooms.publish({ room = "cellar" })
+assert(rooms.subscribe(function(_notice: Notice) end) == nil)
+assert(#warnings == 2 and warnings[1] == "publish:messaging_unavailable")
+assert(warnings[2] == "subscribe:messaging_unavailable" and #received == 1)
+```
 
 ### Runnable example
 
@@ -5349,7 +6375,8 @@ This example exercises: fanout decodes notices, isolates unavailable service and
 
 ### Invariants
 
-Unavailable publication is observable. Malformed notices do not dispatch. Cleanup disconnects the subscription.
+An unavailable publication or subscription is reported through `warn` with `messaging_unavailable`, once per call.
+An unavailable publication is dropped, never queued. Malformed notices do not dispatch. Cleanup disconnects the subscription.
 
 ## roblox-movement-intake
 
@@ -5383,6 +6410,10 @@ Types and configuration are exported from [src/roblox/movement-intake.luau](../s
 | --- | --- | --- |
 | [movement-intake](../src/roblox/movement-intake.luau) | `start` | `Point`, `State`, `Observation`, `Normalized`, `Ack`, `Dependencies`, `StopResult`, `Started`, `Refused` |
 
+`start` returns a frozen `Started` with `admitPlayer`, `removePlayer`, `stop` and `dispose`, or a frozen `Refused`.
+`dispose` is the same function as `stop`. Either disconnects both ports, revokes every admitted player and returns
+one frozen `StopResult`; every later call to either returns that same result.
+
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
@@ -5404,7 +6435,15 @@ This example exercises: refuses and restores a same-body frontier displacement.
 
 ### Invariants
 
-Displacement/sustained-speed violations revoke authority. A stale body or epoch cannot move a replacement. Refusals restore the authoritative baseline.
+A stale body or epoch cannot move a replacement. Distances are planar, over the observed `x` and `z`.
+A step revokes a player whose body moved more than 24 studs from the last accepted position.
+It also revokes one that moved more than 24 studs plus 48 studs per second from the start of the speed window.
+A changed travel revision accepts the step instead and restarts the window.
+The window starts at admission and restarts at the first accepted step one second or more after it began.
+A displacement revoke calls `control.restore(body, x, z)` with the window start, not the last accepted position.
+The body can therefore move back by everything it travelled in that window.
+When `restore` returns true the final snapshot is the body's position after the restore.
+When it returns false or throws, no final snapshot is written. No other revoke calls `restore`.
 
 ## roblox-movement-sender
 
@@ -5551,7 +6590,7 @@ Types and configuration are exported from [src/roblox/npc-motion.luau](../src/ro
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [npc-motion](../src/roblox/npc-motion.luau) | `anchoredSurfaceY`, `distance`, `groundedPivotY`, `insideLeash`, `moveToward`, `movement`, `plan`, `projection` | `Planar`, `Point`, `Observed`, `Projection`, `Changes` |
+| [npc-motion](../src/roblox/npc-motion.luau) | `distance`, `movement`, `projection`; `movement` returns `insideLeash`, `moveToward`; `projection` returns `anchoredSurfaceY`, `groundedPivotY`, `plan` | `Planar`, `Point`, `Observed`, `Projection`, `Changes` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -5610,7 +6649,7 @@ Types and configuration are exported from [src/roblox/party.luau](../src/roblox/
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [party](../src/roblox/party.luau) | `mount`, `party` | `StoreOutcome`, `Store`, `Dependencies`, `PartyOutcome`, `Service`, `MountResult`, `Config` |
+| [party](../src/roblox/party.luau) | `party`; `party` returns `mount` | `StoreOutcome`, `Store`, `Dependencies`, `PartyOutcome`, `Service`, `MountResult`, `Config` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -5671,7 +6710,7 @@ Types and configuration are exported from [src/roblox/professions.luau](../src/r
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [professions](../src/roblox/professions.luau) | `decodeIntent`, `forget`, `handle`, `harvestedSlots`, `interrupt`, `new`, `step` | `Fields`, `CommitResult`, `ProfilePort`, `SkinTarget`, `World`, `WorkKind`, `GatherPayload`, `SkinPayload`, `CraftPayload`, `WorkPayload`, `WorkMetadata`, `GatherEntry`, `SkinEntry`, `CraftEntry`, `WorkEntry`, `RecipeView`, `RecipeItemView`, `ProfessionView`, `ProfessionLesson`, `RecipeLesson`, `SupplyView`, `TrainerBook`, `Book`, `ResultExtras`, `ResultMessage`, `Message`, `Handle`, `CorePort`, `Policy`, `Deps`, `IntentPayload` |
+| [professions](../src/roblox/professions.luau) | `decodeIntent`, `new`; `new(deps)` returns `forget`, `handle`, `harvestedSlots`, `interrupt`, `step` | `Fields`, `CommitResult`, `ProfilePort`, `SkinTarget`, `World`, `WorkKind`, `GatherPayload`, `SkinPayload`, `CraftPayload`, `WorkPayload`, `WorkMetadata`, `GatherEntry`, `SkinEntry`, `CraftEntry`, `WorkEntry`, `RecipeView`, `RecipeItemView`, `ProfessionView`, `ProfessionLesson`, `RecipeLesson`, `SupplyView`, `TrainerBook`, `Book`, `ResultExtras`, `ResultMessage`, `Message`, `Handle`, `CorePort`, `Policy`, `Deps`, `IntentPayload` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -5684,23 +6723,243 @@ Inject skill/craft/gather rules, profile read/commit, world target/session obser
 From the repository root after [tool setup](validation.md#tools):
 
 ```sh
-lute run tools/gate.luau --file src/core/professions/professions.verify.luau --name "admits configured skills and releases recipes without changing the prior snapshot"
+lute run tools/gate.luau --file src/roblox/professions.verify.luau --name "reports why a fishing line was interrupted during a step"
 ```
 
-The [executable specification](../src/core/professions/professions.verify.luau) supplies complete configured inputs, fake host
+The [executable specification](../src/roblox/professions.verify.luau) supplies complete configured inputs, fake host
 operations where needed and expected results. The gate runs it through Verify; a module load alone is not a test.
 
-This example exercises: admits configured skills and releases recipes without changing the prior snapshot.
+This example exercises: reports why a fishing line was interrupted during a step.
 
 ### Invariants
 
 Durable consumption precedes success. Interrupted sessions cannot grant. Replayed node claims do not pay twice.
+The host drops a session on its first verdict other than `continue`.
+A fishing line interrupted during `step` reports the session's own reason: `damaged`, `moved`, your `blocked` reason or `invalid_sample`.
+Work and fishing whose sample stops being finite end with `invalid_sample` instead of running on.
+A `gather` or `skin` request for a row whose profession is not in the catalogue reports `unknown_profession`.
+
+## roblox-persistence-store
+
+Turn a data store backend into the kernel store port that the persistence family writes through.
+Import [roblox/persistence/store](../src/roblox/persistence/store.luau).
+
+### State shape
+
+`Backend` is `{ getUncachedOutcome, updateOutcome }`. Each returns `{ ok, value, reason }` and no other field.
+The port it returns has `read(key)` and `update(key, transform)`, both answering kernel results. It holds no state.
+
+### Operations
+
+| Component | Operations | Exported types |
+| --- | --- | --- |
+| [persistence/store](../src/roblox/persistence/store.luau) | `new` | `Port`, `Backend`, `API` |
+
+`new(backend)` returns the frozen port.
+`read` calls `getUncachedOutcome(key)` and `update` calls `updateOutcome(key, transform)`. Each answer becomes a kernel result.
+A transform that returns nil cancels the write. The backend must then answer `ok = false` with the reason `callback_cancelled`, and the port passes it on.
+A backend without `getUncachedOutcome` answers `read_unavailable` to every read.
+A malformed backend answer becomes `read_failed` or `store_failure`. A refusal with no reason, or with a reason longer than 128 bytes, gets the same fallback.
+
+### Required host operations
+
+Supply a backend that reads without the engine's cache and updates atomically.
+A store from [`store_host`](#persistence) `real` or `memory` already is one, and adds request budgets, retries and a circuit.
+The backend must return what the store committed, and must return a key's UserIds and metadata from its update callback, or the engine clears them.
+The update callback must not yield, and the engine may run it more than once.
+
+This server bootstrap binds a real data store, the port and a [profile store](#roblox-profile-store). The engine fragment `datastore-bootstrap` is not run by the snippet check:
+
+```luau
+local DataStoreService = game:GetService("DataStoreService")
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local Play = game:GetService("ReplicatedStorage").Packages.Play
+local Codec = require(Play.kernel.codec)
+local PersistenceStore = require(Play.roblox.persistence.store)
+local ProfileStore = require(Play.roblox["profile-store"])
+
+local raw = DataStoreService:GetDataStore("Profiles")
+local uncached = Instance.new("DataStoreGetOptions")
+uncached.UseCache = false
+
+local store = PersistenceStore.new({
+	getUncachedOutcome = function(key)
+		local ok, value = pcall(raw.GetAsync, raw, key, uncached)
+		if not ok then
+			return { ok = false, value = nil, reason = "read_failed" }
+		end
+		return { ok = true, value = value }
+	end,
+	updateOutcome = function(key, transform)
+		local cancelled = false
+		local ok, value = pcall(raw.UpdateAsync, raw, key, function(current, keyInfo)
+			local nextValue = transform(current)
+			cancelled = nextValue == nil
+			if nextValue == nil then
+				return nil
+			end
+			if keyInfo == nil then
+				return nextValue
+			end
+			return nextValue, keyInfo:GetUserIds(), keyInfo:GetMetadata()
+		end)
+		if not ok then
+			return { ok = false, value = nil, reason = "store_failure" }
+		end
+		if cancelled or value == nil then
+			return { ok = false, value = nil, reason = "callback_cancelled" }
+		end
+		return { ok = true, value = value }
+	end,
+})
+
+local function newOwner()
+	local cleanups = {}
+	local owner = {}
+	function owner.own(cleanup)
+		local token = {}
+		cleanups[token] = cleanup
+		return function()
+			if cleanups[token] ~= nil then
+				cleanups[token] = nil
+				cleanup()
+			end
+		end
+	end
+	function owner.createChild()
+		local child = newOwner()
+		child.dispose = owner.own(child.dispose)
+		return child
+	end
+	function owner.dispose()
+		for token, cleanup in cleanups do
+			cleanups[token] = nil
+			cleanup()
+		end
+	end
+	function owner.size()
+		local count = 0
+		for _ in cleanups do
+			count += 1
+		end
+		return count
+	end
+	return owner
+end
+
+local profiles = ProfileStore.create({
+	store = store,
+	owner = newOwner(),
+	sessionId = if game.JobId ~= "" then game.JobId else HttpService:GenerateGUID(false),
+	keyFor = function(subjectId)
+		return "profile:" .. subjectId
+	end,
+	schedule = function(seconds, run)
+		local cancelled = false
+		task.delay(seconds, function()
+			if not cancelled then
+				run()
+			end
+		end)
+		return function()
+			cancelled = true
+		end
+	end,
+	spawn = function(run)
+		task.spawn(run)
+		return function() end
+	end,
+	wait = function()
+		task.wait(0.1)
+	end,
+	leaseSeconds = 120,
+	renewalSeconds = 40,
+	retrySeconds = 5,
+	drainSeconds = 20,
+	onLost = function(subjectId)
+		local player = Players:GetPlayerByUserId(tonumber(subjectId))
+		if player ~= nil then
+			player:Kick("Your saved data is in use on another server. Rejoin in a moment.")
+		end
+	end,
+	schema = {
+		version = 1,
+		migrate = Codec.migrations({ version = 1, steps = {} }),
+		decode = function(row)
+			if type(row.coins) ~= "number" then
+				return nil, "profile_invalid"
+			end
+			return { coins = row.coins }
+		end,
+		encode = function(profile)
+			return { schemaVersion = 1, coins = profile.coins }
+		end,
+		create = function()
+			return { coins = 0 }
+		end,
+	},
+})
+
+local function arrive(player)
+	local subjectId = tostring(player.UserId)
+	local loaded = profiles.load(subjectId)
+	if not loaded.ok then
+		player:Kick("Your saved data could not be loaded. Rejoin in a moment.")
+	elseif player.Parent == nil then
+		profiles.release(subjectId)
+	end
+end
+
+local function addCoins(player, amount)
+	local result = profiles.commit(tostring(player.UserId), function(profile)
+		profile.coins += amount
+		return profile
+	end)
+	return result.outcome == "committed"
+end
+
+Players.PlayerAdded:Connect(arrive)
+for _, player in Players:GetPlayers() do
+	task.spawn(arrive, player)
+end
+Players.PlayerRemoving:Connect(function(player)
+	profiles.release(tostring(player.UserId))
+end)
+game:BindToClose(function()
+	profiles.drain()
+end)
+```
+
+The profile store omits `clock`, so it uses `os.time()`, which is [shared time](#shared-time).
+`drainSeconds` stays below the engine's shutdown window of about 30 seconds, so the drain returns before the server is stopped.
+The `owner` is a plain table. It cancels a subject's scheduled renewal when that subject is released or lost.
+`schedule` cancels by a flag, so a timer that has already started is never stopped half way through a save.
+This backend has no retry and no request budget. Build it over `store_host.real` to add them.
+After a crash the lock lasts until `leaseSeconds` pass. A player who rejoins sooner gets `session_held`.
+`addCoins` shows a change. Treat it as saved only when `commit` answers `committed`.
+Pass `function() return profiles.holdsLock(subjectId) end` as the fence of an [indexed write](#writes-across-keys) for the same player.
+
+### Runnable example
+
+From the repository root after [tool setup](validation.md#tools):
+
+```sh
+lute run tools/gate.luau --file src/roblox/persistence/store.verify.luau
+```
+
+The [executable specification](../src/roblox/persistence/store.verify.luau) covers both operations, each fallback reason and the reason bound.
+The [persistence example](examples/persistence.md) runs the port, two profile stores and an indexed write over one memory store.
+
+### Invariants
+
+The port never retries and never reports a write that the backend did not confirm. A cancelled transform is a refusal, not a failure. The port adds nothing to stored values.
 
 ## roblox-profile-store
 
 Load, migrate, lock, commit, renew and drain player profiles through one assembly.
-Import [roblox/profile-store](../src/roblox/profile-store.luau). It wires the session lock, [profile sessions](#roblox-profile-sessions), [profile transactions](#roblox-profile-transaction) and [codec migrations](#kernel-codec) over one kernel store port.
-This fragment is from [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau):
+Import [roblox/profile-store](../src/roblox/profile-store.luau). It wires the session lock, [profile sessions](#roblox-profile-sessions), [profile transactions](#roblox-profile-transaction), [codec migrations](#kernel-codec) and a [profile layout](#stored-formats-and-rolling-releases) over one kernel store port.
+The [server bootstrap](#roblox-persistence-store) binds it to a real data store. This fragment is from [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau):
 
 ```luau
 local profiles = ProfileStore.create({
@@ -5710,15 +6969,16 @@ local profiles = ProfileStore.create({
 	keyFor = function(subjectId: string): string
 		return "profile:" .. subjectId
 	end,
-	clock = os.clock,
 	schedule = schedule,
-	leaseSeconds = 30,
-	renewalSeconds = 10,
-	retrySeconds = 2,
+	spawn = spawn,
+	wait = wait,
+	leaseSeconds = 120,
+	renewalSeconds = 40,
+	retrySeconds = 5,
 	drainSeconds = 20,
 ```
 
-The same [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau) loads, commits and drains:
+The same [roblox-profile-store.luau](../examples/snippets/roblox-profile-store.luau) loads, commits, checks the lock and drains:
 
 ```luau
 local loaded = Result.unwrap(profiles.load("player-1"))
@@ -5727,13 +6987,15 @@ local paid = profiles.commit("player-1", function(profile: Profile): (Profile?, 
 	return profile, nil
 end)
 assert(loaded.created and paid.outcome == "committed")
+assert(profiles.holdsLock("player-1"))
 assert(profiles.drain()["player-1"].ok)
 ```
 
 ### State shape
 
-Each key stores an envelope: `lock` (the session lock), `revision` (a whole number that rises by one on every write) and `data` (the game's record with its `schemaVersion`).
-The adapter keeps one live profile per loaded subject. `Loaded<P>` carries a detached `profile`, `created`, `migratedFrom` and `revision`.
+The default layout stores `{ kind = "play.profile", version = 1, lock, revision, data, ext }` at each key.
+`lock` is the session lock, `revision` rises by one on every write, `data` is the game's record with its version field, and `ext` is an optional table kept unchanged.
+The adapter keeps one live profile per loaded subject. `Loaded<P>` carries a detached `profile`, `created`, `imported`, `migratedFrom` and `revision`.
 
 Types and configuration are exported from [src/roblox/profile-store.luau](../src/roblox/profile-store.luau).
 
@@ -5741,48 +7003,98 @@ Types and configuration are exported from [src/roblox/profile-store.luau](../src
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [profile-store](../src/roblox/profile-store.luau) | `create` | `Schema<P>`, `Config<P>`, `Loaded<P>`, `Outcome`, `Commit`, `API` |
+| [profile-store](../src/roblox/profile-store.luau) | `create` | `Imported`, `Schema<P>`, `Config<P>`, `Loaded<P>`, `Outcome`, `Commit`, `API` |
 
 `create(config)` returns these operations:
 
 | Operation | Result |
 | --- | --- |
-| `load(subjectId)` | A kernel result with `Loaded<P>`. One atomic write takes the lock, migrates the stored record to the current schema and saves it; the profile comes from the committed readback. Refuses `session_held`, `already_loaded`, `subject_invalid`, `record_invalid`, `schema_unsupported`, `migration_refused`, `normalize_refused`, the decoder's reason, `disposed` or a store reason. A refused load writes nothing. |
+| `load(subjectId)` | A kernel result with `Loaded<P>`. One atomic write takes the lock, migrates the stored record and saves it; the profile comes from the committed readback. |
 | `read(subjectId)` | A detached copy of the live profile, or nil. |
-| `commit(subjectId, change)` | The [profile transaction](#roblox-profile-transaction) result: `committed` after the save and a matching readback, `rejected` when `change` refuses, otherwise `rolled_back` or `ambiguous`. |
+| `commit(subjectId, change)` | The [profile transaction](#roblox-profile-transaction) result: `committed` after the save and a matching readback, `rejected` when `change` refuses or the subject is not loaded, otherwise `rolled_back` or `ambiguous`. |
 | `save(subjectId)` | Writes the live profile and renews the lock now. |
-| `release(subjectId)` | Writes the live profile, frees the lock and forgets the subject. |
-| `drain()` | Releases every loaded subject within `drainSeconds` and returns an outcome per subject. |
-| `isLoaded(subjectId)`, `revision(subjectId)` | Whether the subject is loaded and its last committed revision. |
-| `dispose()` | Cancels renewals and forgets every subject without writing. |
+| `release(subjectId)` | Writes the live profile, frees the lock and forgets the subject. A release that fails keeps the subject loaded and is tried again every `retrySeconds`. |
+| `drain()` | Refuses later loads, releases every loaded subject within `drainSeconds` and returns an outcome per subject. A release still unanswered at the deadline reports `drain_held`. |
+| `holdsLock(subjectId)` | Whether this server's last confirmed lock on the subject has not expired. It does not yield, so it serves as a fence. |
+| `isLoaded(subjectId)`, `revision(subjectId)` | Whether the subject is loaded, and its last committed revision. |
+| `dispose()` | Cancels renewals and forgets every subject without writing. Locks then last until they expire. |
 
-Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
+`save` and `release` answer `{ ok, reason, lost }`, and `not_admitted` for a subject that is not loaded.
+
+`load` refuses with these reasons. A refusal leaves the stored value as it was, unless its row says otherwise:
+
+| Reason | Meaning |
+| --- | --- |
+| `session_held` | Another session holds a live lock. `detail` is its session id. |
+| `already_loaded`, `subject_invalid`, `draining`, `disposed` | The call was not admitted. A load that was already writing when `drain` began frees its lock again and answers `draining`. |
+| `record_invalid`, `envelope_unsupported`, `layout_failed`, `layout_invalid` | The stored value is not this layout, is a newer envelope, or the layout does not round trip. |
+| `import_refused`, `import_failed` | `schema.import` declined or threw; `detail` carries its reason. |
+| `schema_unsupported`, `migration_refused`, `normalize_refused`, `migration_failed`, `normalize_failed`, `decode_failed`, the decoder's own reason | The record could not be brought to the current schema; `detail` carries the cause. |
+| `encode_invalid`, `encode_failed`, `create_failed` | The schema's own output is not storable, has the wrong version or threw. |
+| `revision_max`, `clock_invalid` | The stored revision is at its ceiling, or the clock stepped back further than `clockTolerance`. |
+| `readback_mismatch` | The store did not return the value that was written, or that value does not decode. The lock is freed again when it was taken. |
+| a store reason, `store_failed` or `load_failed` | The store failed. If the lock write landed and its reply was lost, `load` recognises its own lock by a read and succeeds; if that read fails too, retry on the same server. |
+
+Lock loss. A write that finds another session's lock, or its own expired lock under a changed revision, reports `lock_lost` with `lost = true`.
+A stored value that has become unreadable reports `record_invalid` or `envelope_unsupported` with `lost = true` in the same way.
+The subject is dropped at once, `onLost(subjectId, reason, profile)` runs with the live in-memory profile, and `load` can be called again.
+After a store outage longer than the lease, a write takes the lock back when the stored lock is still this session's and nobody else wrote.
+A save or release whose reply was lost is confirmed by one read; a save that the record proves is `committed`, and the old value is not restored.
+
+Renewal. The lock is renewed every `renewalSeconds`. A renewal that comes due while a save is in flight waits for it, for at most `retrySeconds`; then it runs and the slower save reports `operation_cancelled`.
+So a renewal starts no later than `renewalSeconds + retrySeconds` after the last successful write, and configuration requires that sum to be below `leaseSeconds`.
+A renewal that fails is tried again every `retrySeconds`.
+Lock expiries are whole seconds: the expiry is rounded up.
+
+Layouts and imports.
+`layout` is a [profile layout](../src/core/persistence/profile-layout.luau): `read(raw)` returns `{ lock, revision, data, ext }` or `nil, reason`, and `write(stored)` returns the value to store.
+A custom layout keeps an existing stored shape: it may add no top-level field, store no revision and write no lock field after release. Old and new servers can then share a record through a rolling release.
+Without a stored revision, a write takes an expired lock back whenever the stored lock is still this session's.
+Every write checks that `read(write(stored))` returns the same lock, data and extension, and refuses `layout_invalid` otherwise.
+`schema.import(subjectId, stored)` runs when the layout answers `record_foreign`, that is, for a value saved without the layout.
+It returns `{ data, lock }` or `nil, reason`. A live `lock` from the old format refuses `session_held`, exactly as a lock in the layout does.
+Without `schema.import` such a value refuses `record_invalid` and is left as it is.
+Give [character profile admission](#roblox-character-profile-admission) and the [lobby assembly](#roblox-roster-lobby-assembly) the same `layout`, so a profile saved here loads there.
+When this store uses the default, pass them `profile_layout.envelope`.
 
 ### Required host operations
 
-Supply `store`, a kernel store port: `persistence/store.new(backend)` over a [store host](#persistence) gives budgets, retries and a circuit.
-Supply an `owner` for scheduled work, a `clock`, `schedule`, and for a parallel drain `spawn` and `wait`.
-Supply a `sessionId` unique to this server process, `keyFor`, `leaseSeconds`, `renewalSeconds` inside the lease, `retrySeconds` and `drainSeconds`.
-`schema.migrate` is a `Codec.migrations` function, `schema.decode` admits the current record, `schema.encode` writes it with the current `schemaVersion`, and `schema.create` builds a new profile.
+Supply `store`, a kernel store port from [`persistence/store.new`](#roblox-persistence-store).
+Supply `owner`, `schedule`, `spawn` and `wait`; all four are required. `spawn` and `wait` let `drain` keep to `drainSeconds`.
+`owner` holds the cancel function of each scheduled renewal. `own(cleanup)` returns a function that runs `cleanup` once and forgets it.
+`createChild()` returns an owner for one subject, `dispose()` runs every cleanup the owner still holds, and `size()` counts them.
+`schedule(seconds, run)` and `spawn(run)` each return a cancel function. `wait()` yields for a short time.
+Supply a `sessionId` unique to this server process, `keyFor`, `leaseSeconds`, `renewalSeconds`, `retrySeconds` and `drainSeconds`.
+`clock` is optional and defaults to `os.time()`. A supplied clock must be [shared time](#shared-time); `clockTolerance` (default 5 seconds) is how far it may step back before writes refuse `clock_invalid`.
+`schema.version` is the current version, `schema.versionField` names the field that holds it (default `schemaVersion`), `schema.migrate` is a `Codec.migrations` function, `schema.decode` admits the current record, `schema.encode` writes it and `schema.create` builds a new profile.
+Give `Codec.migrations` the same `versionField`. Its `normalize` hook runs on load only and must be idempotent.
+The layout runs inside the store's update callback on every write, and on `load` the schema functions do too. They must not yield and may run more than once.
+`limits` bounds the encoded record; the default bounds total bytes and does not limit nested key length.
+`report(kind, subjectId, reason)` is optional and hears of a failed `write`, a failed `drain` release and a release `held` past the deadline.
+`jitter` and `jitterFraction` are optional. `jitter()` returns a number from 0 up to 1, and `jitterFraction` is the largest share it takes off a renewal or retry delay.
 The game owns the profile shape, the migration steps, key names and when to load, release and drain.
+Set `drainSeconds` below the engine's shutdown window, and call `drain` from the shutdown hook.
 
 ### Runnable example
 
 From the repository root after [tool setup](validation.md#tools):
 
 ```sh
-lute run tools/gate.luau --file src/roblox/profile-store.verify.luau --name "migrates a stored profile through ordered steps and saves the current schema"
+lute run tools/gate.luau --file src/roblox/profile-store.verify.luau --name "keeps an existing flat record readable by older servers through a custom layout"
 ```
 
 The [executable specification](../src/roblox/profile-store.verify.luau) supplies complete configured inputs, fake host
-operations where needed and expected results. The [persistence example](examples/persistence.md) runs two servers over one store.
+operations where needed and expected results. The [cross specification](../src/roblox/profile-store-admission.verify.luau) runs one character through the profile store and through admission.
+The [persistence example](examples/persistence.md) runs two servers over one store.
 
 ### Invariants
 
 A profile is live on one session at a time: a second session gets `session_held` until release or lease expiry.
-Every write checks the lock inside the atomic callback and refuses `lock_lost` after a takeover.
+Every write checks the lock inside the atomic callback.
 A profile that cannot be read, migrated or decoded is never overwritten.
 A commit reports `committed` only after the stored record matches the change.
+A subject whose lock is lost is dropped and reported once; it is never retried forever.
+A drain returns within `drainSeconds`, and a load that was in flight when it began frees its lock.
 
 ## roblox-profile-sessions
 
@@ -5805,7 +7117,7 @@ assert(closed.ok and host.released and not sessions.isAdmitted("profile-1"))
 
 ### State shape
 
-`Owner` binds profile/session identity; outcomes report save/renew/close state.
+`Owner` holds the cancel functions of scheduled work through `own`, `createChild`, `dispose` and `size`. `Outcome` is `{ ok, reason, expiresAt, lost }`.
 
 Types and configuration are exported from [src/roblox/profile-sessions.luau](../src/roblox/profile-sessions.luau).
 
@@ -5819,7 +7131,15 @@ Exact signatures and returned operations are in the [signature appendix](api-sig
 
 ### Required host operations
 
-Inject lease operations, profile reads, persistence, scheduling, dirty observation and shutdown budget.
+Inject a clock, a scheduler, the lease-guarded `write`, `keyFor` and `same`, `report`, jitter, delays and the shutdown budget.
+The host passes the lease expiry to `admit` and calls `requestSave` itself; `write` is the only persistence port.
+`clock` must be [shared time](#shared-time), because lease expiries are compared across servers.
+
+`write` may return `lost = true` with its refusal. The entry is then dropped without further retries, and the optional `lost(context, reason)` dependency is called once.
+With `writeAfterExpiry = true` the adapter calls `write` even after the local lease expiry and lets the store decide; without it a lapsed lease answers `lock_lost` locally.
+A scheduled write that comes due while another write is in flight waits for it, for at most `retryDelay`; then it runs and the slower write reports `operation_cancelled`.
+A `requestSave` made during a write runs as soon as that write ends.
+`drain` keeps to `drainBudget` only when `spawn` and `wait` are supplied; without them it releases one entry after another with no bound.
 
 ### Runnable example
 
@@ -5878,8 +7198,9 @@ yield. Callbacks receive borrowed inputs; `change` receives an owned copy. Per-k
 yielding saves/readbacks. Change-time interleavings refuse before installation.
 
 `commit` applies the candidate, saves through the admitted session, reads storage and verifies both
-live and durable expected fields. `committed` requires successful save and verification under the same
-session. On failure it restores the prior live profile only while the full live profile still equals
+live and durable expected fields. `committed` requires that verification under the same session,
+after a successful save or after a refused save that was not overtaken.
+On failure it restores the prior live profile only while the full live profile still equals
 the candidate. `rolled_back` additionally requires readback equal to the complete prior profile;
 `ambiguous` reports uncertain durability or superseded live state, even when live restoration succeeds.
 `rejected` means no candidate was installed. `restoration` explicitly reports `not_applied`, `restored`,
@@ -5888,9 +7209,12 @@ this coordinator never rewrites storage to erase an uncertain transaction. Confi
 a corrected retry. Host exceptions return explicit uncertainty and release exclusion.
 Cancelled, unadmitted or lock-lost saves supersede conditional restoration even while logical
 session custody remains. Their outcome stays `ambiguous`; another writer can still hold the
-candidate after an immediate read sees the baseline. Thrown saves and `save_failed` replies also
-remain uncertain rather than confirming rollback from that read alone. Reconciliation covers
+candidate after an immediate read sees the baseline. Thrown saves and `save_failed` replies whose
+readback shows the baseline also remain uncertain rather than confirming rollback from that read alone. Reconciliation covers
 scheduled saves as well as the next explicit mutation.
+A save that is refused or throws, but whose readback matches the candidate while the session is still admitted, is `committed`: the record proves it, and the old value is not restored. `saveReason` still carries the save's refusal.
+A save that was overtaken (`operation_cancelled`, `not_admitted`, `lock_lost`) stays `ambiguous` even when the record matches.
+`finalize` is unchanged: it restores before readback on a refused save.
 `finalize` accepts a baseline captured before installation and the actual already-installed candidate.
 It snapshots both, verifies the expected fields against live state before saving, saves without
 reinstalling, reads back on successful save, and verifies both live and stored state. It shares the
@@ -5926,7 +7250,11 @@ assert(refused.outcome == "rejected" and refused.reason == "cannot_afford")
 
 Read and settle profiles under exact session identity and per-key exclusion.
 
-Read the profile for the caller's current session, exclude concurrent work on its key and settle one write under strict session identity, as in [roblox-profile-transfer.luau](../examples/snippets/roblox-profile-transfer.luau):
+Read the profile for the caller's current session and exclude concurrent work on its key.
+Inside the strict settlement, check the funds, save the candidate durably, and only then install it and answer `committed`.
+`save` stands for the game's durable write, one that answers true only after a committed readback.
+With a [profile store](#roblox-profile-store), `commit` does the check, the save and the readback in one call.
+A refused save answers `not_durable` and leaves the live profile unchanged, as in [roblox-profile-transfer.luau](../examples/snippets/roblox-profile-transfer.luau):
 
 ```luau
 local function spend(userId: number, amount: number): Transfer.Result
@@ -5936,13 +7264,22 @@ local function spend(userId: number, amount: number): Transfer.Result
 	end
 	return Transfer.exclusive(busy, identity.key, contended, function(): Transfer.Result
 		return Transfer.settle(contextFor, userId, identity, true, function(): Transfer.Result
-			current.coin -= amount
+			if current.coin < amount then
+				return { ok = false, outcome = "rejected", reason = "cannot_afford" }
+			end
+			local candidate: Profile = { coin = current.coin - amount }
+			if not save(identity, candidate) then
+				return { ok = false, outcome = "not_durable", reason = "save_failed" }
+			end
+			current.coin = candidate.coin
 			return { ok = true, outcome = "committed" }
 		end)
 	end)
 end
 local paid = spend(7, 4)
-assert(paid.ok and paid.outcome == "committed" and profile.coin == 6)
+assert(paid.ok and paid.outcome == "committed" and profile.coin == 6 and stored.coin == 6)
+local poor = spend(7, 50)
+assert(not poor.ok and poor.reason == "cannot_afford" and profile.coin == 6 and stored.coin == 6)
 ```
 
 ### State shape
@@ -6020,15 +7357,62 @@ Phases are active, stopping, release or fenced. Durable records remain owned by 
 
 ### Operations and required host operations
 
-`attach` acquires and hydrates before accepting writes. `markDirty` validates a journal or current draft;
-`markDirtyBatch` prepares every subject before installing any dirty record. `flush` serializes a save,
+`attach` acquires and hydrates before accepting writes. `admitDirty(characterId, record)` validates a journal
+or current draft and queues it for saving. It returns a frozen `{ ok, reason }`.
+`admitDirtyBatch(updates)` takes a list of `{ characterId, record }`. It installs every record or none and
+returns a frozen `{ ok, refused }`. `refused` lists every refused entry as `{ index, characterId, reason }`
+in list order. A malformed entry has no `characterId`. To save the valid entries of a refused batch, call
+`admitDirty` for each one or resubmit the batch without the refused entries.
+`markDirty` and `markDirtyBatch` do the same work and return only `ok`.
+
+Admission applies the journal's storage rules, so a journal that could not be hydrated later is refused
+before it is saved. `overwriteRecord` applies the same rules and reports the same record reasons.
+
+| Reason | Cause |
+| --- | --- |
+| `not_attached` | The character has no attachment, or it ended while the lease was recovered. |
+| `writes_stopped` | The attachment is stopping, releasing or fenced. When a save or lease refusal stopped it, the reason is that refusal instead. |
+| `lease_reacquiring` | The lease lapsed and a reacquisition is in flight. |
+| `lease_lost` | The lease lapsed. When a reacquisition was refused, the reason is that refusal instead. |
+| `record_invalid` | The record is not a plain table. |
+| `identity_mismatch` | The record names another character or zone. |
+| a journal reason | The journal refused the record, for example `unsupported_version:<version>`, `invalid_quest_progress:<questId>`, `quest_progress_counts_missing:<questId>` or `reserved_quest_id:<questId>`. |
+| `update_invalid` | Batch only. The entry is not a plain table or has no string `characterId`. |
+| `character_duplicate` | Batch only. An earlier entry names the same character. |
+
+The reasons and a refused batch appear in [roblox-quest-durability.luau](../examples/snippets/roblox-quest-durability.luau):
+
+```luau
+local stuck = { quests = { errand = { status = "active", step = 2 } } }
+local refused = durability.admitDirty("character-1", stuck)
+local batch = durability.admitDirtyBatch({
+	{ characterId = "character-1", record = progress },
+	{ characterId = "character-2", record = progress },
+})
+assert(not refused.ok and refused.reason == "quest_progress_counts_missing:errand")
+assert(not batch.ok and #batch.refused == 1 and batch.refused[1].index == 2)
+assert(batch.refused[1].characterId == "character-2" and batch.refused[1].reason == "not_attached")
+```
+
+A journal saved by an earlier release can hold a step above 0 without counts. `attach` refuses it with
+`quest_progress_counts_missing:<questId>` and releases the lease. Supply
+`repairProgress = function(zoneId, characterId, questId, progress)` to repair such records. `attach` calls it
+for each such quest, in ID order, with a frozen `{ status, step }`. Return the objective counts of that step,
+or `nil` to keep the refusal. The host never guesses counts. A repaired attachment returns `repaired`, the
+repaired quest IDs, and queues the repaired journal as dirty work, so the next flush stores it.
+`repaired` is absent when nothing was repaired. A hook that raises refuses
+`quest_progress_repair_failed:<questId>`. Counts outside the journal bounds refuse with the journal's count
+reason. A hook that detaches the character refuses `not_attached`. Every refusal leaves storage unchanged.
+
+`flush` serializes a save,
 retains work accepted during the operation and handles renewal/readback uncertainty. `overwriteRecord`
-requires a validated full journal. `stopWrites`, `detach` and `drain` stop admission, flush and release.
+requires a validated full journal in a plain table and reports why it refuses one. `stopWrites`, `detach` and `drain` stop admission, flush and release.
 `isAttached`, `canWrite` and `phase` expose bounded lifecycle observations.
 
 Supply journal and lease rules, lease renewal/release operations, session acquire/save ports, snapshot
 projection, clock, store/key functions and owned scheduling. Configure failure limits, lease duration,
 renewal/retry cadence, default coalescing delay and fence-loss reasons.
+Other servers compare the lease expiry, so the clock must be wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 Without `lapseRecovery`, any refused reacquisition of an expired lease fences the attachment. Supply
 `lapseRecovery = { reasons, maxAttempts }` to keep it through a store outage longer than the lease: a refusal
@@ -6054,7 +7438,8 @@ lute run tools/gate.luau --file src/roblox/quest-durability.verify.luau
 The [fixture](../src/roblox/quest-durability.verify.luau) uses actual Play lease and session rules,
 a fake storage host, an alternate snapshot layout, short renewal intervals and a different failure limit.
 It exercises draining, atomic batch admission, failure retention, stale callbacks, in-flight updates,
-renewal and divergent reacquisition.
+renewal and divergent reacquisition. It also exercises admission reasons, complete batch refusals, refusal
+of an unloadable journal before any save, and repair of a stored journal through `repairProgress`.
 The same suite owns coalesced newest-journal saves, asymmetric batch retries, scheduler refusal,
 admission retry, exact-holder adoption, long-lived renewal, transient and persistent renewal refusal,
 and retryable save/release draining. Adopters retain their configured cadence and failure policy,
@@ -6067,7 +7452,11 @@ The fake session ports do not certify native storage durability or an adopter's 
 - An attachment accepts dirty work only while active and writable.
 - Reacquisition refuses a changed snapshot rather than overwriting a newer record.
 - A failed save retains dirty work; repeated failures stop further admission while allowing drain.
-- Batch preparation cannot partially install dirty records.
+- Batch preparation cannot partially install dirty records. A refused batch names every refused entry.
+- Every admission path and `attach` apply one journal rule set. An admitted journal can be hydrated again.
+- Hydration never invents progress. Missing counts come only from `repairProgress`.
+- Admission checks the attachment again after a lease recovery, so a stopped or replaced attachment takes
+  no new work.
 - Updates accepted during a save remain pending for a later flush.
 - Closing releases only after pending work drains; failed release remains retryable.
 - Old callbacks cannot advance a replacement attachment, and metatable payloads are refused.
@@ -6092,7 +7481,11 @@ Handler and hook exceptions cannot retain invocation exclusion.
 `receive` returns accepted/refused handler counts and an optional channel refusal reason. Bounded
 payload admission precedes handlers; handlers receive borrowed decoded arguments and must not mutate
 them. Dispatch snapshots registrations, skips released handlers and defers new registrations until the
-next invocation. One invocation per sender/channel runs at once, including across yielding handlers.
+next invocation.
+Without `spawn`, one invocation per sender and channel runs at once, including across yielding handlers. A request that arrives meanwhile is refused with `invocation_busy`.
+With `spawn`, that exclusion covers admission, decoding and scheduling only: it ends before the scheduled event handlers finish.
+Handlers of earlier requests from the same sender can then still be running, so a game that needs one at a time per sender must enforce that in its handler.
+Invoke handlers are never scheduled, so they stay exclusive.
 `forget(key)` clears budgets and notices, fences the remaining dispatch and preserves active exclusion
 until the invocation returns. `dispose` releases every native connection and fences dispatch.
 Limits refuse excess senders until the host forgets departed keys.
@@ -6188,7 +7581,7 @@ Types and configuration are exported from [src/roblox/remote-events.luau](../src
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [remote-events](../src/roblox/remote-events.luau) | `serve`, `transport` | `Host` |
+| [remote-events](../src/roblox/remote-events.luau) | `transport`; the transport it returns has `serve` | `Host` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -6241,7 +7634,7 @@ Types and configuration are exported from [src/roblox/screen-labels.luau](../src
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [screen-labels](../src/roblox/screen-labels.luau) | `contains`, `create`, `horizontalAvoidance`, `placementForScreen`, `rect`, `rectsOverlap` | `ScreenRect`, `ScreenPlate`, `ScreenPlacement` |
+| [screen-labels](../src/roblox/screen-labels.luau) | `contains`, `create`, `horizontalAvoidance`, `rect`, `rectsOverlap`; `create` returns `placementForScreen` | `ScreenRect`, `ScreenPlate`, `ScreenPlacement` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -6304,6 +7697,7 @@ projects the member identities and role needed by a bank binding.
 Operations cover direct founding, inviting/answering, member intents, bank membership, projections,
 audiences, notices, steward observations, membership settlement and per-user cleanup.
 Supply records, grouping-domain lookup, current clock, optional home catalog and fresh privacy relations.
+Invitation deadlines are stored, so the clock must be wall time comparable across servers and restarts; see [shared time](#shared-time).
 Use the same group admission/visibility policy as the game and TTLs consistent with its configured
 fellowship rules. The supplied social host owns actor exclusion, cache/custody and durable record commits.
 Keep names, home/catalog data, identifier namespaces, platform observations and native notices in the game.
@@ -6357,6 +7751,8 @@ Durable formation state tracks founders, invitations, consent, expiry, fee phase
 A proposer pointer connects an interrupted charter with its fee. Public view types describe incoming
 invitations, founders, progress and completion availability. The game retains the actual fee ledger,
 currency representation, name/home catalog and persisted namespaces.
+A response is `{ ok, state, replayed, reason, fellowshipId, founderUserId }`. `fellowshipId` is set only by a
+completed `complete`. `founderUserId` is set only with the reason `founder_unavailable`.
 
 ### Operations and host requirements
 
@@ -6366,6 +7762,70 @@ event ids, clock, home catalog and notifications. The fee port supplies idempote
 operations returning explicit committed/replayed/rejected/uncertain outcomes. The configured founder
 count and fee must match the formation rules behind the record port. Bind durable profile effects and
 exact session/character authority in the game; callbacks must reconcile receipts after uncertainty.
+The charter stores `expiresAtSec` and every host compares it with the clock.
+So the clock must be wall time comparable across servers and restarts; see [shared time](#shared-time).
+
+**Refusals.** A refusal is `{ ok = false, state = nil, replayed = false, reason }`.
+`start`, `invite`, `answer`, `complete` and `settle` refuse with `formation_unavailable` when no record port or no fee port is bound.
+`projection` returns `false` in that case.
+`start`, `invite`, `answer` and `complete` run one at a time for each actor on a host.
+A call that arrives while the same actor's social operation is running refuses with `social_busy` and changes nothing.
+`settle` and `projection` are not serialized and never return `social_busy`.
+Reasons from the fee port, the admission policy, the formation rules and the record port pass through unchanged.
+
+| Operation | Reasons the adapter itself returns |
+| --- | --- |
+| `start` | `social_busy`, `creation_denied`, `charter_requires_home_hub`, `formation_active`, `formation_settling`, `formation_unavailable`, the fee port's hold reason or `fee_unavailable` |
+| `invite` | `social_busy`, `formation_unknown`, `realm_mismatch`, `name_unavailable`, `already_member`, the admission policy's reason, `formation_expired` |
+| `answer` | `social_busy`, `invite_unknown`, `name_unavailable`, `already_member`, `formation_expired` |
+| `complete` | `social_busy`, `formation_unknown`, `founders_missing`, `founder_unavailable`, `formation_expired`, `formation_closed` |
+| `settle` | the fee port's refund reason or `fee_unavailable`, the record port's reason |
+
+**Expiry.** A charter expires at `expiresAtSec`.
+An `invite`, a consent or a `complete` that reaches the record at or after that second refuses with `formation_expired`.
+The same call cancels the charter, refunds the fee and clears the proposer pointer.
+It records no invitation and no founder seat, and `complete` releases the membership claims it made.
+A decline or a withdrawal at expiry still returns `ok = true` with the cancelled charter.
+`invite` and `complete` refuse for another reason first when one applies, such as `founders_missing`; the charter then waits for the next `settle`.
+An invitation at expiry is refused and refunded in [roblox-social-formation.luau](../examples/snippets/roblox-social-formation.luau):
+
+```luau
+balances[4] = 7
+assert(formations.start(4, "group_b").ok and balances[4] == 0)
+counters.clock += 600
+local late = formations.invite(4, 5)
+assert(not late.ok and late.reason == "formation_expired" and balances[4] == 7)
+```
+
+**Names.** `invite` refuses with `realm_mismatch` when the target is not placed in the charter's realm.
+It refuses with `name_unavailable` when the target is in the realm but `memberNameFor` returns nil.
+A consent refuses with `name_unavailable` when the answering user has no display name.
+It refuses with `already_member` only when that user belongs to a fellowship.
+
+**Start.** `start` records the held fee on the new charter.
+When that write is refused, `start` cancels the charter, refunds the fee, clears the pointer and returns the refusal.
+When the write landed and only its answer was lost, `start` returns the forming charter.
+
+**Answers.** A withdrawal reaches the user's own charter first.
+It looks for the charter they founded or joined on this host, then the charter their durable proposer pointer names, then a charter that only invited them.
+A proposer can therefore withdraw on a host that never saw the `start`.
+Declining one charter's invitation leaves the user's founder seat in another charter.
+Withdrawing from one charter leaves a pending invitation from another.
+When a decline, a withdrawal or `settle` finds the charter cancelled, it returns the charter after the refund is recorded, so `state.feeState` is `refunded`.
+It stays `held` when the refund or its record did not complete; the proposer pointer then remains for the next `settle`.
+
+**Completion.** `complete` claims a pending membership for each founder before it completes the charter.
+When a claim fails, it releases the claims it made in that call and refuses with `founder_unavailable`.
+The response names that founder in `founderUserId`.
+The charter stays forming with the fee held, so the proposer can retry `complete` or withdraw.
+When the completion event is refused, `complete` releases its claims and returns that refusal.
+When the write fails and the charter cannot be read back, it keeps the claims and returns the failure; a retry finishes or releases them.
+A completion that landed with a lost answer founds the fellowship as usual.
+A retried `complete` claims again for a founder whose pending claim was released in between.
+
+**Settlement.** `settle` commits the fee of a completed charter only after it has read the fellowship record or created it.
+When it creates the record, it also confirms every founder's membership and calls the fellowship notification once.
+When the record can be neither read nor created, `settle` returns that refusal and keeps the pointer and the hold.
 
 ### Runnable example
 
@@ -6376,6 +7836,9 @@ lute run tools/gate.luau --file src/roblox/social-fellowship.verify.luau --name 
 The [executable fixture](../src/roblox/social-fellowship.verify.luau) uses a two-founder charter
 and a seven-unit fee. It verifies completion, membership confirmation, repeated settlement and recovery
 across uncertain holds, fee commits, refunds and an unreadable charter-write response.
+The [sibling specification](../src/roblox/social-formation.verify.luau) covers expiry on every event, unavailable
+founders, refused and lost writes, and settlement of a completed charter whose fellowship record is missing.
+Run it with `lute run tools/gate.luau --file src/roblox/social-formation.verify.luau`.
 
 ### Invariants
 
@@ -6388,6 +7851,11 @@ retry can create a fresh charter. Uncertain refunds or pointer-clear failures ke
 - All required membership claims precede charter completion.
 - Completed guild records and membership confirmation remain recoverable across fee-commit failure.
 - Proposer pointers clear only after the relevant fee outcome is confirmed.
+- An invitation, a consent or a completion at or after expiry cancels the charter and refunds the fee in the same call.
+- A refused or expired completion leaves no membership claim that it made.
+- A release never removes a membership the founder gained elsewhere.
+- The fee of a completed charter is committed only once its fellowship record exists.
+- `founder_unavailable` names the founder in `founderUserId`.
 
 ## roblox-social-host
 
@@ -6419,13 +7887,20 @@ Types and configuration are exported from [src/roblox/social-host.luau](../src/r
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [social-host](../src/roblox/social-host.luau) | `fellowships` | `Membership`, `Response`, `Host` |
+| [social-host](../src/roblox/social-host.luau) | `fellowships`; `fellowships(source?)` returns `serially`, `loadRecord`, `cachedRecord`, `remember`, `membershipOf`, `cachedMembership`, `adopt`, `forget`, `settle`, `settleUnlessBusy`, `commitRecord`, `claimThenCommit`, `isMember` | `Membership`, `Response`, `Host` |
+
+`serially(actorUserId, body)` runs `body` unless the same actor already has one running on this host.
+In that case it returns `{ ok = false, state = nil, replayed = false, reason = "social_busy" }` and does not call `body`.
+Every adapter operation that runs through `serially` can therefore return `social_busy`.
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
-Inject durable records/membership readback, claim/commit operations, clock, identity and actor exclusion.
+`fellowships(source)` takes one argument: an optional [social records](#roblox-social-records) service.
+It takes no clock, identity or exclusion port. The host keeps actor exclusion and both caches itself.
+The records service supplies the durable reads, membership claims, confirmations and releases.
+Without a service, `loadRecord`, `commitRecord` and `claimThenCommit` refuse with `fellowship_unavailable`, and `membershipOf` and `settle` return nil.
 
 ### Runnable example
 
@@ -6472,7 +7947,8 @@ local view = notes.projection(2)
 ### State shape
 
 Durable inbox records own note identities, authors, phrase identities, read status and receipt history.
-The coordinator caches inboxes and the last send attempt time per subject. Catalog text remains external.
+The coordinator caches inboxes. For each sender it keeps the start time of the last delivered send and whether a
+send is running. Catalog text remains external.
 
 ### Operations and required host operations
 
@@ -6482,6 +7958,40 @@ sender name, contact policy and platform filter before delivery. `refresh`, `not
 Supply durable inbox operations, clock, names and recipients plus current catalog, contact, filter,
 read-privacy and notification ports. A missing filter fails closed. The game owns phrase content,
 permissions, storage namespace, native filtering and notifications.
+Stored notes expire against the clock, so it must be wall time comparable across servers and restarts; see [shared time](#shared-time).
+
+`send` refuses with `note_cooldown` while an earlier send by the same sender is still running.
+It also refuses with `note_cooldown` within `sendIntervalSec` of the start of that sender's last delivered send.
+Only a delivered note starts the cooldown.
+A send refused for its phrase, recipient, sender name, contact policy or filter starts none.
+A delivery the inbox refuses starts none, and neither does a host operation that throws.
+The cooldown starts as soon as the inbox stores the note, before the cache refresh and the notification run.
+`forget` clears the sender's cooldown. A send still running for a forgotten sender then starts none.
+
+`send` checks in this order and returns the first refusal:
+
+1. `notes_unavailable` when no inbox is bound.
+2. `phrase_unknown`.
+3. `note_cooldown`.
+4. `recipient_unknown`.
+5. `name_unavailable` when the sender has no display name.
+6. The contact policy's reason.
+7. `notes_unavailable` when no filter is bound.
+8. The filter's reason.
+9. The inbox's delivery reason.
+
+`projection` returns `label` whenever `available` is true, including for a reader who may not read notes.
+The unavailable projection has no `label`. `notes` is a frozen list in every projection.
+A refused send starts no cooldown and a delivered one does, as in [roblox-social-notes.luau](../examples/snippets/roblox-social-notes.luau):
+
+```luau
+host.now = 104
+assert(notes.send(1, 2, "farewell").reason == "phrase_unknown")
+assert(notes.send(2, 2, "greeting").reason == "recipient_unknown")
+assert(notes.send(2, 1, "greeting").ok and notes.send(2, 1, "greeting").reason == "note_cooldown")
+notes.forget(2)
+assert(not notes.projection(2).loaded)
+```
 
 ### Runnable example
 
@@ -6499,6 +8009,8 @@ coordination with neutral phrases, a three-second throttle and a fifty-second li
 - Privacy hides cached inbox contents; expiry removes notes from projections.
 - Read acknowledgment changes durable inbox state before cache replacement.
 - Forgetting a subject discards its throttle and inbox caches.
+- Only a delivered note starts a sender's cooldown.
+- A sender has at most one send in flight.
 
 ## roblox-social-panel
 
@@ -6614,7 +8126,8 @@ candidate rows, grouping-domain lookup, current character identity, display name
 selection projection. Configure rally policy, loot mode, TTLs, bounded observations/candidates,
 party-id construction, fallback labels and refusal reporting. Keep native subscriptions, actual
 names/text, visibility policy, objective catalogs and record/index storage scope in the game.
-Use clocks and TTLs consistent with the supplied party rules. Readbacks must reflect actual durable
+Use clocks and TTLs consistent with the supplied party rules.
+Stored deadlines need wall time comparable across servers and restarts; see [shared time](#shared-time). Readbacks must reflect actual durable
 outcomes; projection refusals are observed rather than treated as successful index writes.
 
 ### Runnable example
@@ -6670,13 +8183,23 @@ Types and configuration are exported from [src/roblox/social-records.luau](../sr
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [social-records](../src/roblox/social-records.luau) | `add`, `apply`, `create`, `deliver`, `getOutcome`, `inbox`, `index`, `keyed`, `ledger`, `list`, `markRead`, `read`, `remove`, `updateOutcome` | `Outcome`, `Store`, `FellowshipPort`, `FormationPort`, `WarbandPort`, `Dependencies`, `Refusal`, `RecordResult`, `Result`, `FormationResult`, `Status`, `ProposerResult`, `Membership`, `MembershipResult`, `WarbandMembership`, `WarbandMembershipResult`, `LedgerOutcome`, `Settled`, `LedgerCore`, `LedgerDependencies`, `Ledger`, `InboxCore`, `InboxDependencies`, `InboxResult`, `Inbox`, `KeyedOutcome`, `KeyedDependencies`, `Keyed`, `IndexDependencies`, `IndexListing`, `Index`, `Service` |
+| [social-records](../src/roblox/social-records.luau) | `create`, `inbox`, `index`, `keyed`, `ledger`; `create` returns the `Service` described below; `ledger` returns `apply`, `read`; `inbox` returns `deliver`, `inbox`, `markRead`; `keyed` returns `getOutcome`, `updateOutcome`; `index` returns `add`, `list`, `remove` | `Outcome`, `Store`, `FellowshipPort`, `FormationPort`, `WarbandPort`, `Dependencies`, `Refusal`, `RecordResult`, `Result`, `FormationResult`, `Status`, `ProposerResult`, `Membership`, `MembershipResult`, `WarbandMembership`, `WarbandMembershipResult`, `LedgerOutcome`, `Settled`, `LedgerCore`, `LedgerDependencies`, `Ledger`, `InboxCore`, `InboxDependencies`, `InboxResult`, `Inbox`, `KeyedOutcome`, `KeyedDependencies`, `Keyed`, `IndexDependencies`, `IndexListing`, `Index`, `Service` |
+
+`create(dependencies)` returns `(Service?, reason?)`. The `Service` operations fall in four groups.
+
+| Group | `Service` operations |
+| --- | --- |
+| Fellowship record | `read`, `found`, `apply`, `foundFromFormation` |
+| Fellowship membership | `readMembership`, `claimMembership`, `confirmMembership`, `releaseMembership` |
+| Formation | `readFormation`, `startFormation`, `applyFormation`, `readProposerFormation`, `setProposerFormation`, `clearProposerFormation` |
+| Warband | `readWarband`, `foundWarband`, `applyWarband`, `readWarbandMembership`, `claimWarbandMembership`, `confirmWarbandMembership`, `releaseWarbandMembership` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
 Inject compare-and-swap/update/read operations, record projectors, clocks, keys and bounds.
+Records store the clock's value and every server compares it. Supply wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 Every constructor consumes the [kernel store port](api.md#kernel-store): `read` returns
 uncached data and `update` returns committed data through the shared kernel Result envelope.
@@ -6739,7 +8262,7 @@ Each party retains its own membership, leadership and loot state.
 markers and rally requests. `project` reads a subject's current view; `refresh` reconciles cached bands.
 Supply durable record operations, party membership/read ports, clock, names, contact permission and
 objective validation. Reads and mutation replies must describe committed state; unavailable records
-refuse admission. The game owns objective catalogs, location policy, storage namespaces and native notices.
+refuse admission. Warband records store the clock's value, so supply wall time comparable across servers and restarts; see [shared time](#shared-time). The game owns objective catalogs, location policy, storage namespaces and native notices.
 
 ### Runnable example
 
@@ -6790,8 +8313,23 @@ message text. Native channels, filtering and communication permissions belong to
 ### Operations and required host operations
 
 `open` admits distinct subjects in the same realm, serializes concurrent opens for the pair and
-revalidates both realm identities after the host returns. `projection` provides sorted recipient
-views. `close` removes both cached sides and closes native channels, returning affected subjects.
+revalidates both realm identities after the host returns.
+`open` for a pair that is already open returns the stored channel name. It does not call `pairName` or the host.
+Either participant may repeat it. The realm check still runs first, so a repeat across realms refuses with
+`direct_chat_target_absent`. To get a new channel for a pair, `close` one participant and `open` again.
+`projection` provides sorted recipient views.
+`close` first removes both cached sides of every channel of the subject.
+It then asks the host to close each channel, in ascending order of the other participant's user id, and returns those ids.
+When a host close throws, `close` still attempts the remaining channels and then rethrows the first failure.
+The cached views are already gone, so a later `open` asks the host again.
+A repeated open returns the open channel without the host, as in [roblox-social-whispers.luau](../examples/snippets/roblox-social-whispers.luau):
+
+```luau
+local reopened = whispers.open(2, 1)
+local repeated = whispers.open(1, 2)
+assert(reopened.channelName == "direct-2" and repeated.channelName == "direct-2" and host.channels == 2)
+```
+
 The host must enforce current platform direct-chat permission, create/mark/seat channels, return
 refusals and dispose channels when requested. The game owns namespace, display policy and native lifetime.
 
@@ -6811,6 +8349,8 @@ symmetric views/disposal and a realm change during the asynchronous host operati
 - A stale successful open is disposed without adding cached views.
 - Pending exclusion is cleared even when the platform callback throws.
 - Closing a subject removes its peer views; platform message handling remains external.
+- An open pair keeps one channel name until a participant is closed.
+- A host close that throws leaves no cached view behind.
 
 ## roblox-target-selection
 
@@ -6852,7 +8392,7 @@ Types and configuration are exported from [src/roblox/target-selection.luau](../
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [target-selection](../src/roblox/target-selection.luau) | `create`, `nextInCycle`, `observe`, `pickNearestToTap`, `pickNext`, `release`, `reset`, `tapSelection` | `Candidate`, `Cycle`, `Pick`, `Release` |
+| [target-selection](../src/roblox/target-selection.luau) | `create`, `nextInCycle`, `pickNext`, `release`; `create` returns `pickNearestToTap`, `tapSelection`; `release` returns `observe`, `reset` | `Candidate`, `Cycle`, `Pick`, `Release` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -6902,7 +8442,7 @@ Types and configuration are exported from [src/roblox/thumbstick.luau](../src/ro
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [thumbstick](../src/roblox/thumbstick.luau) | `anchorAt`, `create`, `drag`, `knobFor`, `release`, `vectorFor` | `Vec2`, `Stick` |
+| [thumbstick](../src/roblox/thumbstick.luau) | `create`; `create` returns `anchorAt`, `drag`, `knobFor`, `release`, `vectorFor` and the constants `DEAD_ZONE`, `RADIUS_PX`, `ZONE_HEIGHT_SCALE`, `ZONE_WIDTH_SCALE` | `Vec2`, `Stick` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -6987,7 +8527,8 @@ The receipt store's update callback may retry. It must return its committed valu
 failure which the coordinator can reconcile by reading. `profileFor` must resolve an active exact
 session. Context identities, authenticated subject identity, positions, authorization, identifiers,
 clock and optional expiry scheduling come from the host. Positions require finite x, y and z.
-Use a clock whose timestamps remain comparable after restart; receipt codecs must admit its range.
+Receipts store the clock's value. Supply wall time comparable across servers and restarts; see [shared time](#shared-time).
+Receipt codecs must admit its range.
 
 ### Runnable example
 
@@ -7079,7 +8620,10 @@ Choose which nearby interactable an actor can use right now and bind the input t
 ### State shape
 
 A `Prompt` is one registered interactable. It has an `id`, a `position` getter returning plain `Point` numbers
-(or nil while it has no place), an inclusive `range` and an optional `facing` cone in radians. It also has a
+(or nil while it has no place), an inclusive `range` and an optional `facing` cone in radians.
+`Position` is the type of that getter, `() -> Point?`.
+`Reach` is the `position` and `range` pair, which a `Prompt` and the server's `reach` check both use.
+`facing` is the largest angle between the look direction and the prompt, from 0 to pi; pi admits every direction. It also has a
 `priority` (default 0), an optional `enabled` predicate, optional `holdSeconds`, a `label` key and `onTrigger`. `Actor` is a position and a look
 direction. `View` is what the host presents for the winner: `id`, `label`, the bound `action` and `holdSeconds`.
 The adapter holds the registered prompts, one winner, one optional hold and the pressed flag.
@@ -7090,33 +8634,47 @@ Types and configuration are exported from [src/roblox/world-prompts.luau](../src
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [world-prompts](../src/roblox/world-prompts.luau) | `create`, `dispose`, `facing`, `holding`, `reach`, `register`, `release`, `trigger`, `update`, `winner` | `Point`, `Actor`, `Prompt`, `View`, `HoldPhase`, `Host`, `Config`, `Outcome` |
+| [world-prompts](../src/roblox/world-prompts.luau) | `create`, `facing`, `reach`; `create(config)` returns `dispose`, `holding`, `register`, `release`, `trigger`, `update`, `winner` | `Point`, `Position`, `Reach`, `Actor`, `Prompt`, `View`, `HoldPhase`, `Host`, `Config`, `Outcome` |
 
 `create({ action, margin, host })` binds `action` once and returns the adapter. `register(prompt)` returns its
-unregister. `update()` reads the actor, keeps every enabled prompt that is placed, within `range` and inside its
+unregister.
+It raises `prompt_facing_invalid` for a `facing` below zero, above pi or not a number.
+An unregister removes only the prompt it was returned for; after the same id is registered again, the old one does nothing.
+`update()` reads the actor, keeps every enabled prompt that is placed, within `range` and inside its
 `facing` cone, and picks one winner: highest `priority`, then nearest, then lowest `id`. The current winner keeps
 its place against an equal-priority rival until that rival is nearer by more than `margin`; a higher priority
-always takes over. `trigger()` returns `"triggered"` after calling the winner's `onTrigger`, or `"holding"` when
-the winner has `holdSeconds`; it refuses with `no_winner`, `already_pressed` or `disposed`. A hold completes in
+always takes over.
+`trigger()` first checks the winner again against the actor as it is at that moment.
+It returns `"triggered"` after calling the winner's `onTrigger`, or `"holding"` when the winner has `holdSeconds`.
+It refuses with `disposed`, `already_pressed`, `no_winner`, `no_actor`, `prompt_disabled`, `out_of_range` or `not_facing`, checked in that order.
+`no_actor` means the host has no actor; `prompt_disabled` means the winner's `enabled` now answers false.
+`out_of_range` means the winner has no position or the actor is beyond its range; `not_facing` means the actor looks outside its cone.
+A refused press fires nothing, starts no hold and does not use up the press; the winner stays shown until the next `update()`.
+A hold completes in
 the first `update()` at or after its seconds and is cancelled by `release()`, by the winner changing or leaving,
 or by its unregister. One press fires at most once; `release()` arms the next press. The bound input calls
 `trigger()` on press and `release()` on release.
 
-`reach(actor, prompt, tolerance)` is the pure range check: true when the distance is at most
-`prompt.range + tolerance`, false for negative or non-finite numbers. `facing(actor, target, maxAngle)` is the
-cone check. The client adapter only proposes: the server re-validates every interaction request with `reach`
+`reach(actor, prompt, tolerance)` is the pure range check.
+`prompt` is a `Reach`: any table with the `position` getter and `range` of a `Prompt`, so the server passes the definition the client registers.
+It is true when the prompt has a position and the distance is at most `prompt.range + tolerance`.
+It is false for a negative or non-finite range, tolerance or distance, and while the prompt has no position.
+The range test in `update()` and `trigger()` is `reach` with tolerance zero.
+`facing(actor, target, maxAngle)` is the cone check: true when the angle between the look direction and the target is at most `maxAngle`.
+An angle of pi or more admits every direction, and a negative angle or one that is not a number admits none.
+An actor with no look direction faces only a target it stands on.
+The client adapter only proposes: the server re-validates every interaction request with `reach`
 (and its own rules) against positions it owns before it changes anything.
 
 The fragment binds one prompt to a host and triggers it, from [roblox-world-prompts.luau](../examples/snippets/roblox-world-prompts.luau):
 
 ```luau
+local crate: Prompts.Reach = { position = cratePosition, range = 6 }
 local prompts = Prompts.create({ action = "interact", margin = 1, host = host })
 local unregister = prompts.register({
 	id = "crate",
-	position = function(): Prompts.Point?
-		return { x = 4, y = 0, z = 0 }
-	end,
-	range = 6,
+	position = crate.position,
+	range = crate.range,
 	facing = math.rad(60),
 	label = "open_crate",
 	onTrigger = function(id: string)
@@ -7127,21 +8685,36 @@ local winner = prompts.update()
 local outcome = prompts.trigger()
 ```
 
+The server checks the same definition with a tolerance, as in [roblox-world-prompts.luau](../examples/snippets/roblox-world-prompts.luau):
+
+```luau
+local tolerance = 1
+assert(Prompts.reach(actor.position, crate, tolerance))
+assert(not Prompts.reach({ x = -4, y = 0, z = 0 }, crate, tolerance))
+assert(not Prompts.reach(actor.position, crate, -tolerance))
+assert(Prompts.facing(actor, assert(crate.position()), math.rad(60)))
+```
+
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
-Supply `actor()` (position and look direction, or nil while there is no body), a monotonic `clock()`,
+Supply `actor()` (position and look direction, or nil while there is no body), a `clock()` in seconds,
 `show(promptId, view)`, `hide(promptId)` and `bind(action, callback) -> unbind`, where the callback receives
 true on press and false on release. Optional `hold(promptId, phase)` reports `started`, `completed` and
 `cancelled` for progress feedback. Call `update()` from the frame step or a slower cadence the game chooses.
+`clock()` only times holds on this client, so any steady local clock serves; its value is never stored or sent.
 
 A game can back the host with its input contexts, with custom UI, or with engine prompts.
 `promptFor`, `textFor` and `character` below are the game's.
-This ProximityPrompt-backed host is an engine illustration and is not run by the snippet check:
+This host is backed by engine prompts.
+The engine fragment `world-prompts-proximity-host` is not run by the snippet check:
 
 ```luau
 local ProximityPromptService = game:GetService("ProximityPromptService")
+
+local shown: ProximityPrompt? = nil
+local held: ProximityPrompt? = nil
 
 local host = {
 	actor = function()
@@ -7158,16 +8731,31 @@ local host = {
 		prompt.ActionText = textFor(view.label)
 		prompt.HoldDuration = 0
 		prompt.Enabled = true
+		shown = prompt
 	end,
 	hide = function(promptId)
-		promptFor(promptId).Enabled = false
+		local prompt = promptFor(promptId)
+		prompt.Enabled = false
+		if shown == prompt then
+			shown = nil
+		end
 	end,
 	bind = function(_action, callback)
-		local pressed = ProximityPromptService.PromptTriggered:Connect(function()
+		local pressed = ProximityPromptService.PromptTriggered:Connect(function(prompt)
+			if prompt ~= shown then
+				return
+			end
+			if held ~= nil then
+				callback(false)
+			end
+			held = prompt
 			callback(true)
 		end)
-		local released = ProximityPromptService.PromptTriggerEnded:Connect(function()
-			callback(false)
+		local released = ProximityPromptService.PromptTriggerEnded:Connect(function(prompt)
+			if prompt == held then
+				held = nil
+				callback(false)
+			end
 		end)
 		return function()
 			pressed:Disconnect()
@@ -7179,6 +8767,9 @@ local host = {
 
 Each instance starts disabled with a generous `MaxActivationDistance`, so the adapter alone decides range,
 facing and hold time and the engine shows one prompt at a time.
+The service events fire for every engine prompt in the place.
+So the host passes on a press only from the prompt it is showing and a release only for the prompt that was pressed.
+A trigger from any other engine prompt never reaches the winner's handler.
 
 ### Runnable example
 
@@ -7199,6 +8790,9 @@ At most one prompt is shown. `show` and `hide` run once per winner change, never
 inclusive. Equal candidates resolve by id whatever the registration order. A press fires at most once and never
 without a winner. A cancelled hold never fires. `dispose` hides the winner, cancels the hold, unbinds once and
 is idempotent; nothing reaches the host afterwards. The adapter never decides authority.
+A press fires only a winner that is still enabled, in range and faced when the press arrives.
+The client's range test and the server's `reach` read the same position getter and range.
+An old unregister never removes a newer prompt with the same id.
 
 ## route-admission
 
@@ -7241,10 +8835,16 @@ using known destination facts such as realm, level and unlock policy. `refuse` c
 refusal, using the configured fallback when its reason or policy is invalid. `accept` checks the
 arrival's channel/universe/source/place binding. `boundPlaceIds` projects the destination places.
 
+The rules also expose two frozen values. `REASON_IDS` lists every refusal reason ID.
+`projectPolicy` returns nil when one of them has no refusal row or when two rows share an ID.
+`REALMS` is the rules' own copy of the realm-key-to-label map.
+
 ### Required host operations
 
 None are called by the rules. The host owns current time, held lease/session authority, selection,
-destination resolution and actual teleport/recovery. A resolver result must come from the game's
+destination resolution and actual teleport/recovery.
+A request carries `issuedAtUnix` and `nowUnix`, and a route carries `deadlineAtUnix` to the destination server.
+Use wall time comparable across servers and restarts; see [shared time](#shared-time). A resolver result must come from the game's
 authoritative admission path, including unlock and destination eligibility; client-supplied matching
 fields are not proof of admission. Arrival checks establish a binding match, not authentication of a
 native carrier or ownership of a character. The game must authenticate that carrier and acquire/fence
@@ -7303,26 +8903,27 @@ Types and configuration are exported from [src/core/social/init.luau](../src/cor
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [allies](../src/core/social/allies.luau) | `allies`, `emptyState`, `projectPrivate`, `projectState`, `transition` | `QualificationKind`, `Entry`, `State`, `Policy`, `Result`, `QualifyEvent`, `ReconcileEvent`, `Event`, `Authority`, `Config` |
-| [chronicle](../src/core/social/chronicle.luau) | `chronicle`, `emptyState`, `projectChronicle`, `projectState`, `transition` | `ActiveStatus`, `TerminalStatus`, `Definition`, `ActiveVow`, `Deed`, `State`, `Applied`, `Rejected`, `Result`, `AccessPolicy`, `ContributionAuthority`, `Event`, `Config` |
-| [fellowship](../src/core/social/fellowship.luau) | `create`, `createFromFormation`, `fellowship`, `projectState`, `transition`, `validCreed` | `Member`, `Invite`, `Creed`, `CreedDraft`, `FormationRequest`, `Event`, `EventDraft`, `Audit`, `State`, `FoundRequest`, `Result`, `Config` |
-| [formation](../src/core/social/formation.luau) | `formation`, `projectState`, `start`, `transition` | `Founder`, `State`, `EventDraft`, `Event`, `StartRequest`, `Result`, `Config` |
-| [group](../src/core/social/group.luau) | `admit`, `emptyState`, `group`, `projectRelations`, `projectState`, `transition`, `visibleRoster` | `Relations`, `Admission`, `Ticket`, `State`, `Result`, `Decision`, `Request`, `Authority`, `MemberEvent`, `ReconcileEvent`, `Event`, `Config` |
-| [guildbank](../src/core/social/guildbank.luau) | `apply`, `emptyState`, `guildbank`, `knowsOperation`, `projectState`, `receiptsFor` | `Receipt`, `Operation`, `Entry`, `Withdrawal`, `Command`, `State`, `Result`, `Config` |
-| [guildhome](../src/core/social/guildhome.luau) | `guildhome`, `slotFor`, `slots` | `Slot`, `Config` |
-| [guildledger](../src/core/social/guildledger.luau) | `acked`, `beginDeposit`, `canWithdraw`, `claim`, `claimed`, `emptyLedger`, `guildledger`, `projectLedger`, `refund`, `settle` | `Pending`, `Ledger`, `Limits`, `Receipt`, `ProfileInput`, `Config` |
-| [membership](../src/core/social/membership.luau) | `accept`, `acceptLeaderTransfer`, `decline`, `disband`, `invite`, `kick`, `leave`, `markAbsent`, `markPresent`, `membership`, `open`, `projectState`, `setLootMode`, `sweep`, `transferLeader` | `LootMode`, `Member`, `Invite`, `LeaderTransfer`, `State`, `Result`, `Config`, `Core` |
-| [notes](../src/core/social/notes.luau) | `deliver`, `emptyState`, `live`, `markRead`, `notes`, `phrases`, `projectState` | `Note`, `State`, `Result`, `Phrase`, `Catalog`, `Delivery`, `Config` |
-| [profile](../src/core/social/profile.luau) | `default`, `profile`, `project` | `FellowshipIdentity`, `State`, `Config` |
-| [rally](../src/core/social/rally.luau) | `project`, `rally` | `Row`, `Config` |
+| [allies](../src/core/social/allies.luau) | `allies`; `allies` returns `emptyState`, `projectPrivate`, `projectState`, `transition` | `QualificationKind`, `Entry`, `State`, `Policy`, `Result`, `QualifyEvent`, `ReconcileEvent`, `Event`, `Authority`, `Config` |
+| [chronicle](../src/core/social/chronicle.luau) | `chronicle`; `chronicle` returns `emptyState`, `projectChronicle`, `projectState`, `transition` | `ActiveStatus`, `TerminalStatus`, `Definition`, `ActiveVow`, `Deed`, `State`, `Applied`, `Rejected`, `Result`, `AccessPolicy`, `ContributionAuthority`, `Event`, `Config` |
+| [fellowship](../src/core/social/fellowship.luau) | `fellowship`; `fellowship` returns `create`, `createFromFormation`, `projectState`, `transition`, `validCreed` | `Member`, `Invite`, `Creed`, `CreedDraft`, `FormationRequest`, `Event`, `EventDraft`, `Audit`, `State`, `FoundRequest`, `Result`, `Config` |
+| [formation](../src/core/social/formation.luau) | `formation`; `formation` returns `projectState`, `start`, `transition` | `Founder`, `State`, `EventDraft`, `Event`, `StartRequest`, `Result`, `Config` |
+| [group](../src/core/social/group.luau) | `group`; `group` returns `admit`, `emptyState`, `projectRelations`, `projectState`, `transition`, `visibleRoster` | `Relations`, `Admission`, `Ticket`, `State`, `Result`, `Decision`, `Request`, `Authority`, `MemberEvent`, `ReconcileEvent`, `Event`, `Config` |
+| [guildbank](../src/core/social/guildbank.luau) | `guildbank`; `guildbank` returns `apply`, `emptyState`, `knowsOperation`, `projectState`, `receiptsFor` | `Receipt`, `Operation`, `Entry`, `Withdrawal`, `Command`, `State`, `Result`, `Config` |
+| [guildhome](../src/core/social/guildhome.luau) | `guildhome`; `guildhome` returns `slotFor`, `slots` | `Slot`, `Config` |
+| [guildledger](../src/core/social/guildledger.luau) | `guildledger`; `guildledger` returns `acked`, `beginDeposit`, `canWithdraw`, `claim`, `claimed`, `emptyLedger`, `projectLedger`, `refund`, `settle` | `Pending`, `Ledger`, `Limits`, `Receipt`, `ProfileInput`, `Config` |
+| [membership](../src/core/social/membership.luau) | `membership`; `membership` returns `accept`, `acceptLeaderTransfer`, `decline`, `disband`, `invite`, `kick`, `leave`, `markAbsent`, `markPresent`, `open`, `projectState`, `setLootMode`, `sweep`, `transferLeader` | `LootMode`, `Member`, `Invite`, `LeaderTransfer`, `State`, `Result`, `Config`, `Core` |
+| [notes](../src/core/social/notes.luau) | `notes`; `notes` returns `deliver`, `emptyState`, `live`, `markRead`, `phrases`, `projectState` | `Note`, `State`, `Result`, `Phrase`, `Catalog`, `Delivery`, `Config` |
+| [profile](../src/core/social/profile.luau) | `profile`; `profile` returns `default`, `project` | `FellowshipIdentity`, `State`, `Config` |
+| [rally](../src/core/social/rally.luau) | `rally`; `rally` returns `project` | `Row`, `Config` |
 | [roster](../src/core/social/roster.luau) | `roster` configures snapshot reduction. `sharing` configures presence admission, eligibility, XP and contribution splits. | `Member`, `Party`, `Actor`, `Runtime`, `Result`, `Config`, `RewardParty`, `Point`, `Presence`, `XpEvent`, `ContributionEvent`, `Share`, `Contribution`, `SharingConfig`, `Sharing` |
-| [warband](../src/core/social/warband.luau) | `found`, `project`, `read`, `transition`, `warband` | `Party`, `Unit`, `Invite`, `Transfer`, `Order`, `State`, `Event`, `Parties`, `Result`, `Config` |
+| [warband](../src/core/social/warband.luau) | `warband`; `warband` returns `found`, `project`, `read`, `transition` | `Party`, `Unit`, `Invite`, `Transfer`, `Order`, `State`, `Event`, `Parties`, `Result`, `Config` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
 Supply realm/capacity/privacy/rank/admission policy, bounds, clocks and pure projectors. Use injected durable records and host settlement for multi-record effects.
+Social records store invitation, charter and note deadlines. Their `now` must be wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 ### Runnable example
 
@@ -7480,8 +9081,8 @@ Types and configuration are exported from [src/core/threat/init.luau](../src/cor
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [contribution](../src/core/threat/contribution.luau) | `asParticipant`, `create`, `eligible`, `eligibleAtEnd`, `finish`, `observe`, `record` | `Point`, `DungeonAdmission`, `Relation`, `Observation`, `Credit`, `ActorContribution`, `EndActor`, `Encounter`, `Participant`, `Config` |
-| [table](../src/core/threat/table.luau) | `add`, `empty`, `prune`, `remove`, `rules`, `targetFor`, `taunt` | `Config`, `State`, `Candidate`, `Pruned` |
+| [contribution](../src/core/threat/contribution.luau) | `create`; `create` returns `asParticipant`, `eligible`, `eligibleAtEnd`, `finish`, `observe`, `record` | `Point`, `DungeonAdmission`, `Relation`, `Observation`, `Credit`, `ActorContribution`, `EndActor`, `Encounter`, `Participant`, `Config` |
+| [table](../src/core/threat/table.luau) | `empty`, `prune`, `remove`, `rules`, `targetFor`; `rules(config)` returns `add`, `taunt` | `Config`, `State`, `Candidate`, `Pruned` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -7535,8 +9136,8 @@ Types and configuration are exported from [src/core/trade/init.luau](../src/core
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [exchange](../src/core/trade/exchange.luau) | `empty`, `exchange`, `offer`, `settled`, `step` | `Stack`, `Offer`, `Phase`, `State`, `Config` |
-| [receipt](../src/core/trade/receipt.luau) | `pointers`, `project`, `receipts`, `wire` | `Record`, `Projected`, `Wire`, `Pointer`, `Config` |
+| [exchange](../src/core/trade/exchange.luau) | `exchange`; `exchange(config)` returns `empty`, `offer`, `settled`, `step` | `Stack`, `Offer`, `Phase`, `State`, `Config` |
+| [receipt](../src/core/trade/receipt.luau) | `receipts`; `receipts(config)` returns `pointers`, `project`, `wire` | `Record`, `Projected`, `Wire`, `Pointer`, `Config` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
@@ -7560,6 +9161,7 @@ This example exercises: resets both locks and confirmations whenever an offer ch
 ### Invariants
 
 Offer edits clear both parties' locks and confirmations. Stale revisions refuse. Settlement and grant receipts prevent duplicate application.
+The `exchange` module table and every `exchange(config)` result are frozen; the configuration is not.
 
 ## vendors
 
@@ -7582,7 +9184,7 @@ assert(buyback.ok and restored.gold == 12 and #returned.buyback["player-1"] == 0
 
 ### State shape
 
-`State` contains stock and buyback receipts; `Account` contains inventory/coin; operations return next vendor state, account and decision.
+`State` contains stock and buyback receipts. `Account` is `{ gold, inventory }`. Operations return the next vendor state, the account and a decision.
 
 Types and configuration are exported from [src/core/vendors/init.luau](../src/core/vendors/init.luau).
 
@@ -7590,13 +9192,14 @@ Types and configuration are exported from [src/core/vendors/init.luau](../src/co
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [exchange](../src/core/vendors/exchange.luau) | `buy`, `buyBack`, `buyStock`, `empty`, `sell`, `sellBack`, `validateVendor`, `vendor` | `Inventory`, `Account`, `Ware`, `Vendor`, `Decision`, `Receipt`, `State`, `Config` |
+| [exchange](../src/core/vendors/exchange.luau) | `empty`, `vendor`; `vendor(config)` returns `buy`, `buyBack`, `buyStock`, `sell`, `sellBack`, `validateVendor` | `Inventory`, `Account`, `Ware`, `Vendor`, `Decision`, `Receipt`, `State`, `Config` |
 
 Exact signatures and returned operations are in the [signature appendix](api-signatures.md#signature-appendix).
 
 ### Required host operations
 
 Supply item admission, prices, inventory arithmetic, capacity, bounds, vendor catalog and time. Persist state and account together; choose owner/vendor buyback keys.
+Buyback receipts store `expiresAt`. Supply wall time comparable across servers and restarts; see [shared time](#shared-time).
 
 ### Runnable example
 
@@ -7623,10 +9226,11 @@ Use `remote-events.transport` and `remote-admission.new` for server channels. Cl
 
 ## Area index
 
-The area table links each configured rule family and native adapter. Read only the area that the task needs.
+The area table links every kernel primitive, configured rule family and native adapter on this page. Read only the area that the task needs.
 
 | Area | Reference |
 | --- | --- |
+| event-log | [Contract](#kernel-event-log) |
 | codec | [Contract](#kernel-codec) |
 | lease | [Contract](#kernel-lease) |
 | result | [Contract](#kernel-result) |
@@ -7641,13 +9245,17 @@ The area table links each configured rule family and native adapter. Read only t
 | combat | [Contract](#combat) |
 | control | [Contract](#control) |
 | craft | [Contract](#craft) |
+| death | [Contract](#death) |
+| dialogue | [Contract](#dialogue) |
 | effects | [Contract](#effects) |
 | events | [Contract](#events) |
 | identity | [Contract](#identity) |
 | inventory | [Contract](#inventory) |
 | loot | [Contract](#loot) |
 | mail | [Contract](#mail) |
+| match | [Contract](#match) |
 | map | [Contract](#map) |
+| motion | [Contract](#motion) |
 | market | [Contract](#market) |
 | net | [Contract](#net) |
 | orders | [Contract](#orders) |
@@ -7693,10 +9301,13 @@ The area table links each configured rule family and native adapter. Read only t
 | roblox-npc-motion | [Contract](#roblox-npc-motion) |
 | roblox-party | [Contract](#roblox-party) |
 | roblox-professions | [Contract](#roblox-professions) |
+| roblox-persistence-store | [Contract](#roblox-persistence-store) |
 | roblox-profile-store | [Contract](#roblox-profile-store) |
 | roblox-profile-sessions | [Contract](#roblox-profile-sessions) |
+| roblox-profile-transaction | [Contract](#roblox-profile-transaction) |
 | roblox-profile-transfer | [Contract](#roblox-profile-transfer) |
 | roblox-quest-durability | [Contract](#roblox-quest-durability) |
+| roblox-remote-admission | [Contract](#roblox-remote-admission) |
 | roblox-remote-events | [Contract](#roblox-remote-events) |
 | roblox-screen-labels | [Contract](#roblox-screen-labels) |
 | roblox-social-fellowship | [Contract](#roblox-social-fellowship) |

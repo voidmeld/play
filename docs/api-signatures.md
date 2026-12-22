@@ -713,6 +713,10 @@ Exported value; see its declaration in [source](../src/core/bank/init.luau).
 
 [Source](../src/core/bank/vault.luau)
 
+```luau
+local Value = require("../../kernel/value")
+```
+
 ### `core.bank.vault.Inventory`
 
 ```luau
@@ -755,11 +759,11 @@ export type Config<T> = {
 
 ```luau
 export type Vault<T> = {
-	sameRequest: (Request, Request) -> boolean,
-	default: () -> State,
-	request: (unknown) -> Request?,
-	project: (unknown) -> State?,
-	apply: (T, unknown) -> (T?, string?),
+	read sameRequest: (Request, Request) -> boolean,
+	read default: () -> State,
+	read request: (unknown) -> Request?,
+	read project: (unknown) -> State?,
+	read apply: (T, unknown) -> (T?, string?),
 }
 ```
 
@@ -1062,23 +1066,23 @@ export type Dependencies<P, C, H, O, S> = {
 
 ```luau
 export type Host<P, C, O> = {
-	pendingAt: { [P]: number },
-	watchers: { [P]: O },
-	plannedRefresh: { [P]: boolean },
-	refreshes: { [P]: Refresh<C> },
-	cancelPending: (P, string) -> (),
-	schedulePending: (P) -> (),
-	reschedule: () -> (),
-	track: (P) -> (),
-	untrack: (P) -> (),
-	refresh: <F>(
+	read pendingAt: { [P]: number },
+	read watchers: { [P]: O },
+	read plannedRefresh: { [P]: boolean },
+	read refreshes: { [P]: Refresh<C> },
+	read cancelPending: (P, string) -> (),
+	read schedulePending: (P) -> (),
+	read reschedule: () -> (),
+	read track: (P) -> (),
+	read untrack: (P) -> (),
+	read refresh: <F>(
 		P,
 		(() -> boolean) -> (unknown, string?, F?),
 		() -> boolean,
 		() -> (),
 		(F?, () -> boolean) -> ()
 	) -> boolean,
-	dispose: () -> (),
+	read dispose: () -> (),
 }
 ```
 
@@ -1136,6 +1140,16 @@ export type Rule = {
 }
 ```
 
+### `core.chat.channels.Audiences`
+
+```luau
+export type Audiences = {
+	read names: () -> { string },
+	read rule: (name: unknown) -> Rule?,
+	read allows: (name: unknown, speaker: Member, listener: Member, reachable: boolean, pair: { number }?) -> boolean,
+}
+```
+
 ### `core.chat.channels.Bucket`
 
 ```luau
@@ -1154,10 +1168,36 @@ export type Budget = Rate.Config
 function Channels.allows(rule: Rule, speaker: Member, listener: Member, reachable: boolean, pair: { number }?): boolean
 ```
 
+### `core.chat.channels.audiences`
+
+```luau
+function Channels.audiences(rules: { [string]: Rule }): Audiences
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+names = function names(): { string }
+rule = function find(name: unknown): Rule?
+allows = function allows(
+		name: unknown,
+		speaker: Member,
+		listener: Member,
+		reachable: boolean,
+		pair: { number }?
+	): boolean
+```
+
 ### `core.chat.channels.consume`
 
 ```luau
 function Channels.consume(bucket: Bucket?, budget: Budget, now: number, cost: number?): (boolean, Bucket)
+```
+
+### `core.chat.channels.keep`
+
+```luau
+function Channels.keep<T>(lines: { T }, limit: number): ({ T }, { T })
 ```
 
 ### `core.chat.channels.pairName`
@@ -1212,6 +1252,12 @@ export type ChannelsAudience = Channels.Audience
 
 ```luau
 export type ChannelsRule = Channels.Rule
+```
+
+### `core.chat.ChannelsAudiences`
+
+```luau
+export type ChannelsAudiences = Channels.Audiences
 ```
 
 ### `core.chat.ChannelsBucket`
@@ -1300,13 +1346,13 @@ export type Config = { phrases: { Phrase }, maximumPhrases: number, maximumLengt
 ### `core.chat.phrases.Admitted`
 
 ```luau
-export type Admitted = { id: string, channel: string, text: string, category: string? }
+export type Admitted = { read id: string, read channel: string, read text: string, read category: string? }
 ```
 
 ### `core.chat.phrases.Refusal`
 
 ```luau
-export type Refusal = "phrase_unknown" | "channel_not_allowed" | "rate_limited"
+export type Refusal = "phrase_unknown" | "channel_invalid" | "channel_not_allowed" | "rate_limited"
 ```
 
 ### `core.chat.phrases.API`
@@ -1573,6 +1619,12 @@ export type Rules = {
 }
 ```
 
+### `core.combat.hits.exactHash`
+
+```luau
+function System.exactHash(key: string): number
+```
+
 ### `core.combat.hits.hash`
 
 ```luau
@@ -1616,6 +1668,48 @@ local Contact = require("./combat/contact")
 
 ```luau
 local Hits = require("./combat/hits")
+```
+
+### `core.combat.ContactIdentity`
+
+```luau
+export type ContactIdentity = Contact.Identity
+```
+
+### `core.combat.ContactPlan`
+
+```luau
+export type ContactPlan<P> = Contact.Plan<P>
+```
+
+### `core.combat.ContactState`
+
+```luau
+export type ContactState<P> = Contact.State<P>
+```
+
+### `core.combat.ContactStatus`
+
+```luau
+export type ContactStatus = Contact.Status
+```
+
+### `core.combat.ContactTransition`
+
+```luau
+export type ContactTransition<P> = Contact.Transition<P>
+```
+
+### `core.combat.ContactConfig`
+
+```luau
+export type ContactConfig<P> = Contact.Config<P>
+```
+
+### `core.combat.ContactAPI`
+
+```luau
+export type ContactAPI<P> = Contact.API<P>
 ```
 
 ### `core.combat.HitsStream`
@@ -1933,7 +2027,7 @@ export type Config = { sources: { [string]: boolean }, rungs: { [string]: { [str
 ### `core.craft.recipes.Catalog`
 
 ```luau
-export type Catalog = { projectRecipe: (unknown) -> Recipe? }
+export type Catalog = { read projectRecipe: (unknown) -> Recipe? }
 ```
 
 ### `core.craft.recipes.catalog`
@@ -2940,6 +3034,12 @@ export type Refresh = "reset" | "extend" | "keep"
 
 ```luau
 function Timed.advance(effect: Entry, dt: number): Entry
+```
+
+### `core.effects.timed.advanceTicks`
+
+```luau
+function Timed.advanceTicks(effect: Entry, dt: number, intervalSec: number, epsilon: number?): (Entry, number)
 ```
 
 ### `core.effects.timed.advanceTimes`
@@ -6475,7 +6575,7 @@ export type Drop = {
 ### `core.loot.roll.Config`
 
 ```luau
-export type Config = { receiptPrefix: string }
+export type Config = { receiptPrefix: string, read receiptSeparator: string? }
 ```
 
 ### `core.loot.roll.roll`
@@ -6579,6 +6679,10 @@ Exported value; see its declaration in [source](../src/core/mail/init.luau).
 
 [Source](../src/core/mail/mailbox.luau)
 
+```luau
+local Value = require("../../kernel/value")
+```
+
 ### `core.mail.mailbox.Inventory`
 
 ```luau
@@ -6665,16 +6769,16 @@ export type Config<T> = {
 
 ```luau
 export type Mailbox<T> = {
-	attachments: (unknown) -> Attachments?,
-	id: (number, unknown) -> string?,
-	prepare: (string, number, number, unknown, number, number) -> Envelope?,
-	read: (unknown) -> Envelope?,
-	valid: (unknown) -> boolean,
-	pointers: (unknown) -> { [string]: Pointer }?,
-	sameRequest: (unknown, unknown) -> boolean,
-	advance: (unknown, string, number?) -> Envelope?,
-	debit: (T, Attachments) -> (T?, string?),
-	credit: (T, Attachments) -> (T?, string?),
+	read attachments: (unknown) -> Attachments?,
+	read id: (number, unknown) -> string?,
+	read prepare: (string, number, number, unknown, number, number) -> Envelope?,
+	read read: (unknown) -> Envelope?,
+	read valid: (unknown) -> boolean,
+	read pointers: (unknown) -> { [string]: Pointer }?,
+	read sameRequest: (unknown, unknown) -> boolean,
+	read advance: (unknown, string, number?) -> Envelope?,
+	read debit: (T, Attachments) -> (T?, string?),
+	read credit: (T, Attachments) -> (T?, string?),
 }
 ```
 
@@ -8212,6 +8316,10 @@ local Pairing = require("./match/pairing")
 ```
 
 ```luau
+local Port = require("./match/port")
+```
+
+```luau
 local Rating = require("./match/rating")
 ```
 
@@ -8439,6 +8547,18 @@ export type LeaderboardIndex = Leaderboard.Index
 export type LeaderboardProjection<S> = Leaderboard.Projection<S>
 ```
 
+### `core.match.PortStore`
+
+```luau
+export type PortStore = Port.Store
+```
+
+### `core.match.PortAPI`
+
+```luau
+export type PortAPI = Port.API
+```
+
 ### `core.match.LobbyConfig`
 
 ```luau
@@ -8496,6 +8616,7 @@ export type API = {
 	read leaderboard: typeof(Leaderboard),
 	read lobby: typeof(Lobby),
 	read pairing: typeof(Pairing),
+	read port: typeof(Port),
 	read rating: typeof(Rating),
 	read search: typeof(Search),
 	read turns: typeof(Turns),
@@ -8519,6 +8640,10 @@ Exported value; see its declaration in [source](../src/core/match/init.luau).
 Exported value; see its declaration in [source](../src/core/match/init.luau).
 
 ### `core.match.pairing`
+
+Exported value; see its declaration in [source](../src/core/match/init.luau).
+
+### `core.match.port`
 
 Exported value; see its declaration in [source](../src/core/match/init.luau).
 
@@ -8956,25 +9081,26 @@ export type Config = {
 ### `core.match.lobby.Check`
 
 ```luau
-export type Check = { id: string, deadline: number, accepted: { [string]: boolean } }
+export type Check = { read id: number, read deadline: number, read accepted: { [string]: boolean } }
 ```
 
 ### `core.match.lobby.Launch`
 
 ```luau
-export type Launch = { read checkId: string, read at: number, read roster: { string }, read teams: { { string } }? }
+export type Launch = { read checkId: number, read at: number, read roster: { string }, read teams: { { string } }? }
 ```
 
 ### `core.match.lobby.State`
 
 ```luau
 export type State = {
-	members: { string },
-	ready: { [string]: boolean },
-	host: string?,
-	check: Check?,
-	launched: Launch?,
-	revision: number,
+	read members: { string },
+	read ready: { [string]: boolean },
+	read host: string?,
+	read check: Check?,
+	read launched: Launch?,
+	read sequence: number,
+	read revision: number,
 }
 ```
 
@@ -8982,34 +9108,37 @@ export type State = {
 
 ```luau
 export type Outcome =
-	{ status: "idle" }
-	| { status: "waiting", checkId: string, deadline: number, pending: { string } }
-	| { status: "launched", launch: Launch }
-	| { status: "declined", checkId: string, memberId: string }
-	| { status: "expired", checkId: string, idle: { string } }
+	{ read status: "idle" }
+	| { read status: "waiting", read checkId: number, read deadline: number, read pending: { string } }
+	| { read status: "launched", read launch: Launch }
+	| { read status: "declined", read checkId: number, read memberId: string }
+	| { read status: "expired", read checkId: number, read idle: { string } }
 ```
 
 ### `core.match.lobby.Step`
 
 ```luau
-export type Step = { state: State, outcome: Outcome }
+export type Step = { read state: State, read outcome: Outcome }
 ```
 
 ### `core.match.lobby.Refusal`
 
 ```luau
 export type Refusal =
-	"member_invalid"
-	| "already_member"
-	| "lobby_full"
-	| "not_member"
-	| "not_host"
-	| "below_minimum"
-	| "check_open"
-	| "check_invalid"
-	| "check_reused"
-	| "check_stale"
-	| "check_expired"
+	"MEMBER_INVALID"
+	| "ALREADY_MEMBER"
+	| "FULL"
+	| "NOT_MEMBER"
+	| "NOT_HOST"
+	| "BELOW_MINIMUM"
+	| "CHECK_OPEN"
+	| "LAUNCH_PENDING"
+	| "CHECK_STALE"
+	| "CHECK_EXPIRED"
+	| "STATE_INVALID"
+	| "MEMBERS_INVALID"
+	| "CHECK_INVALID"
+	| "LAUNCH_INVALID"
 ```
 
 ### `core.match.lobby.API`
@@ -9020,16 +9149,17 @@ export type API = {
 	read join: (state: State, memberId: string) -> (State?, Refusal?),
 	read leave: (state: State, memberId: string) -> (State?, Refusal?),
 	read setReady: (state: State, memberId: string, ready: boolean) -> (State?, Refusal?),
-	read begin: (state: State, memberId: string, checkId: string, now: number) -> (State?, Refusal?),
+	read begin: (state: State, memberId: string, now: number) -> (State?, Refusal?),
 	read respond: (
 		state: State,
 		memberId: string,
-		checkId: string,
+		checkId: number,
 		accept: boolean,
 		now: number
 	) -> (Step?, Refusal?),
 	read settle: (state: State, now: number) -> Step,
-	read copy: (raw: unknown) -> State?,
+	read clearLaunch: (state: State, checkId: number) -> (State?, Refusal?),
+	read copy: (raw: unknown) -> (State?, Refusal?),
 }
 ```
 
@@ -9046,16 +9176,17 @@ empty = function empty(): State
 join = function join(state: State, memberId: string): (State?, Refusal?)
 leave = function leave(state: State, memberId: string): (State?, Refusal?)
 setReady = function setReady(state: State, memberId: string, ready: boolean): (State?, Refusal?)
-begin = function begin(state: State, memberId: string, checkId: string, now: number): (State?, Refusal?)
+begin = function begin(state: State, memberId: string, now: number): (State?, Refusal?)
 respond = function respond(
 		state: State,
 		memberId: string,
-		checkId: string,
+		checkId: number,
 		accept: boolean,
 		now: number
 	): (Step?, Refusal?)
 settle = function settle(state: State, now: number): Step
-copy = function copy(raw: unknown): State?
+clearLaunch = function clearLaunch(state: State, checkId: number): (State?, Refusal?)
+copy = function copy(raw: unknown): (State?, Refusal?)
 ```
 
 ## `core.match.pairing`
@@ -9142,11 +9273,11 @@ export type Config<E> = {
 
 ```luau
 export type API<E> = {
-	enqueue: (E) -> Reply<E>,
-	get: (number, string) -> Reply<E>,
-	cancel: (number, string) -> Reply<E>,
-	claim: (string, { string }, number) -> Reply<E>,
-	repair: (string) -> Reply<E>,
+	read enqueue: (E) -> Reply<E>,
+	read get: (number, string) -> Reply<E>,
+	read cancel: (number, string) -> Reply<E>,
+	read claim: (string, { string }, number) -> Reply<E>,
+	read repair: (string) -> Reply<E>,
 }
 ```
 
@@ -9164,6 +9295,99 @@ get = function get(actor: number, key: string): Reply<E>
 cancel = function cancel(actor: number, key: string): Reply<E>
 claim = function claim(id: string, ids: { string }, seed: number): Reply<E>
 repair = function repair(id: string): Reply<E>
+```
+
+## `core.match.port`
+
+[Source](../src/core/match/port.luau)
+
+```luau
+local Invitations = require("./invitations")
+```
+
+```luau
+local Kernel = require("../../kernel/store")
+```
+
+```luau
+local Leaderboard = require("./leaderboard")
+```
+
+```luau
+local Pairing = require("./pairing")
+```
+
+```luau
+local Result = require("../../kernel/result")
+```
+
+### `core.match.port.Store`
+
+```luau
+export type Store = Leaderboard.Store
+```
+
+### `core.match.port.API`
+
+```luau
+export type API = {
+	read fromKernel: typeof(fromKernel),
+	read toKernel: typeof(toKernel),
+	read pairing: typeof(pairing),
+	read invitations: typeof(invitations),
+}
+```
+
+### `core.match.port.fromKernel`
+
+```luau
+function fromKernel(port: Kernel.Port, keyFor: ((id: string) -> string)?): Store
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+get = function get(id: string): (boolean, unknown)
+update = function update(id: string, transform: (unknown) -> unknown?): (boolean, unknown)
+```
+
+### `core.match.port.invitations`
+
+```luau
+function invitations<T>(store: Store, open: (owner: number, stored: unknown) -> T?): Invitations.Store<T>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+read = function read(owner: number): (T?, string)
+change = function change(owner: number, mutate: (T) -> string?): (T?, string)
+```
+
+### `core.match.port.pairing`
+
+```luau
+function pairing<T>(store: Store, decode: (stored: unknown) -> T?): Pairing.Store<T>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+get = function get(id: string): (boolean, T?)
+update = function update(id: string, transform: (T?) -> T?): (boolean, T?)
+```
+
+### `core.match.port.toKernel`
+
+```luau
+function toKernel(store: Store): Kernel.Port
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+read = function read(key: string): Result.Result<Kernel.Readback>
+update = function update(key: string, transform: Kernel.Transform): Result.Result<Kernel.Readback>
 ```
 
 ## `core.match.rating`
@@ -9396,7 +9620,7 @@ function phase(timing: Timing, elapsed: number, confirmed: number?, refused: boo
 ### `core.motion.action.position`
 
 ```luau
-function position(timing: Timing, elapsed: number, marks: Marks): (number, number)
+function position(timing: Timing, elapsed: number, marks: Marks, ...: (number | boolean)?): (number, number)
 ```
 
 ## `core.motion`
@@ -9569,7 +9793,13 @@ export type Config = { gaits: { string }, actions: { string }, elapsedStep: numb
 ### `core.motion.pose.Sample`
 
 ```luau
-export type Sample = { gait: string, action: string?, elapsed: number, yaw: number, seq: number }
+export type Sample = {
+	read gait: string,
+	read action: string?,
+	read elapsed: number,
+	read yaw: number,
+	read seq: number,
+}
 ```
 
 ### `core.motion.pose.Codec`
@@ -9584,6 +9814,10 @@ export type Codec = {
 ```
 
 ### `core.motion.pose.SEQUENCE_MODULUS`
+
+Exported value; see its declaration in [source](../src/core/motion/pose.luau).
+
+### `core.motion.pose.STALE_WINDOW`
 
 Exported value; see its declaration in [source](../src/core/motion/pose.luau).
 
@@ -9785,6 +10019,7 @@ export type Definition = {
 	read decode: (unknown) -> (unknown?, string?),
 	read encode: ((unknown) -> (unknown?, string?))?,
 	read bounds: Payload.Bounds?,
+	read atom: ((unknown) -> boolean)?,
 	read cost: number?,
 }
 ```
@@ -9792,7 +10027,7 @@ export type Definition = {
 ### `core.net.messages.Options`
 
 ```luau
-export type Options = { read bounds: Payload.Bounds?, read compact: boolean? }
+export type Options = { read bounds: Payload.Bounds?, read atom: ((unknown) -> boolean)?, read compact: boolean? }
 ```
 
 ### `core.net.messages.Description`
@@ -9835,7 +10070,7 @@ Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
 names = function names(): { string }
-describe = function describe(name: string): Description?
+describe = function describe(wire: unknown): Description?
 fingerprint = function fingerprint(): string
 encode = function encode(side: Side, name: string, value: unknown): Result.Result<Packet>
 decode = function decode(side: Side, wire: unknown, ...: unknown): Result.Result<Message>
@@ -10289,13 +10524,20 @@ export type Fence = () -> boolean
 ### `core.persistence.indexed-write.Committed`
 
 ```luau
-export type Committed = { ok: true, record: unknown, replayed: boolean, repaired: boolean }
+export type Committed = { ok: true, record: unknown, replayed: boolean, repaired: boolean, superseded: boolean }
 ```
 
 ### `core.persistence.indexed-write.Refused`
 
 ```luau
-export type Refused = { ok: false, reason: string, pending: boolean, key: string? }
+export type Refused = {
+	ok: false,
+	reason: string,
+	pending: boolean,
+	key: string?,
+	blocker: string?,
+	detail: string?,
+}
 ```
 
 ### `core.persistence.indexed-write.Outcome`
@@ -10307,7 +10549,15 @@ export type Outcome = Committed | Refused
 ### `core.persistence.indexed-write.Repair`
 
 ```luau
-export type Repair = { ok: boolean, repaired: boolean, outcome: string?, reason: string?, pending: boolean }
+export type Repair = {
+	ok: boolean,
+	repaired: boolean,
+	outcome: string?,
+	reason: string?,
+	pending: boolean,
+	key: string?,
+	blocker: string?,
+}
 ```
 
 ### `core.persistence.indexed-write.Holder`
@@ -10316,14 +10566,41 @@ export type Repair = { ok: boolean, repaired: boolean, outcome: string?, reason:
 export type Holder = { read owner: string, read value: unknown }
 ```
 
+### `core.persistence.indexed-write.Remove`
+
+```luau
+export type Remove = (key: string) -> Result.Result<unknown>
+```
+
+### `core.persistence.indexed-write.Inspection`
+
+```luau
+export type Inspection = {
+	read kind: string,
+	read version: number,
+	read id: string?,
+	read owner: string?,
+	read recordKey: string?,
+	read keys: { string },
+}
+```
+
 ### `core.persistence.indexed-write.Config`
 
 ```luau
 export type Config = {
 	read store: Store,
+	read intents: Store?,
 	read intentKey: (recordKey: string) -> string,
 	read maxIndexes: number,
 	read maxIdBytes: number,
+	read maxKeyBytes: number?,
+	read maxHistory: number,
+	read limits: Codec.Limits?,
+	read unfenced: boolean?,
+	read applied: ((record: unknown, id: string) -> boolean)?,
+	read remove: Remove?,
+	read removeIntent: Remove?,
 }
 ```
 
@@ -10335,6 +10612,8 @@ export type API = {
 	read repair: (recordKey: string, fence: Fence?) -> Repair,
 	read lookup: (indexKey: string) -> Result.Result<Holder?>,
 	read pending: (recordKey: string) -> Result.Result<string?>,
+	read record: (recordKey: string) -> Result.Result<unknown>,
+	read erase: (recordKey: string, indexKeys: { string }, fence: Fence?) -> Result.Result<{ string }>,
 }
 ```
 
@@ -10347,10 +10626,33 @@ function configure(config: Config): API
 Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
-commit = function commit(transaction: Transaction, fence: Fence?): Outcome
+commit = function commit(transaction: Transaction, supplied: Fence?): Outcome
 repair = function repair(recordKey: string, fence: Fence?): Repair
 lookup = function lookup(indexKey: string): Result.Result<Holder?>
 pending = function pending(recordKey: string): Result.Result<string?>
+record = function recordOf(recordKey: string): Result.Result<unknown>
+erase = function erase(recordKey: string, indexKeys: { string }, supplied: Fence?): Result.Result<{ string }>
+```
+
+### `core.persistence.indexed-write.deleted`
+
+```luau
+function deleted(value: unknown): boolean
+```
+
+### `core.persistence.indexed-write.inspect`
+
+```luau
+function inspect(value: unknown): Inspection?
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+kind = DELETED_KIND
+version = version
+id = text(row.id)
+keys = table.freeze(keys)
 ```
 
 ## `core.persistence`
@@ -10362,7 +10664,15 @@ local IndexedWrite = require("./persistence/indexed-write")
 ```
 
 ```luau
+local ProfileLayout = require("./persistence/profile-layout")
+```
+
+```luau
 local ProfileSession = require("./persistence/profile-session")
+```
+
+```luau
+local ProjectedWrite = require("./persistence/projected-write")
 ```
 
 ```luau
@@ -10611,6 +10921,84 @@ export type IndexedWriteConfig = IndexedWrite.Config
 export type IndexedWriteAPI = IndexedWrite.API
 ```
 
+### `core.persistence.IndexedWriteRemove`
+
+```luau
+export type IndexedWriteRemove = IndexedWrite.Remove
+```
+
+### `core.persistence.IndexedWriteInspection`
+
+```luau
+export type IndexedWriteInspection = IndexedWrite.Inspection
+```
+
+### `core.persistence.ProfileLayoutStored`
+
+```luau
+export type ProfileLayoutStored = ProfileLayout.Stored
+```
+
+### `core.persistence.ProfileLayoutLayout`
+
+```luau
+export type ProfileLayoutLayout = ProfileLayout.Layout
+```
+
+### `core.persistence.ProfileLayoutInspection`
+
+```luau
+export type ProfileLayoutInspection = ProfileLayout.Inspection
+```
+
+### `core.persistence.ProfileLayoutAPI`
+
+```luau
+export type ProfileLayoutAPI = ProfileLayout.API
+```
+
+### `core.persistence.ProjectedWriteStore`
+
+```luau
+export type ProjectedWriteStore = ProjectedWrite.Store
+```
+
+### `core.persistence.ProjectedWriteChange`
+
+```luau
+export type ProjectedWriteChange<R> = ProjectedWrite.Change<R>
+```
+
+### `core.persistence.ProjectedWriteOutcome`
+
+```luau
+export type ProjectedWriteOutcome<R> = ProjectedWrite.Outcome<R>
+```
+
+### `core.persistence.ProjectedWriteConfig`
+
+```luau
+export type ProjectedWriteConfig<R> = ProjectedWrite.Config<R>
+```
+
+### `core.persistence.ProjectedWriteAPI`
+
+```luau
+export type ProjectedWriteAPI<R> = ProjectedWrite.API<R>
+```
+
+### `core.persistence.StoreHostRawKeyInfo`
+
+```luau
+export type StoreHostRawKeyInfo = StoreHost.RawKeyInfo
+```
+
+### `core.persistence.StoreHostRawTransform`
+
+```luau
+export type StoreHostRawTransform = StoreHost.RawTransform
+```
+
 ### `core.persistence.API`
 
 ```luau
@@ -10620,6 +11008,8 @@ export type API = {
 	read store_host: typeof(StoreHost),
 	read record_store: typeof(RecordStore),
 	read indexed_write: typeof(IndexedWrite),
+	read profile_layout: typeof(ProfileLayout),
+	read projected_write: typeof(ProjectedWrite),
 }
 ```
 
@@ -10627,7 +11017,15 @@ export type API = {
 
 Exported value; see its declaration in [source](../src/core/persistence/init.luau).
 
+### `core.persistence.profile_layout`
+
+Exported value; see its declaration in [source](../src/core/persistence/init.luau).
+
 ### `core.persistence.profile_session`
+
+Exported value; see its declaration in [source](../src/core/persistence/init.luau).
+
+### `core.persistence.projected_write`
 
 Exported value; see its declaration in [source](../src/core/persistence/init.luau).
 
@@ -10642,6 +11040,107 @@ Exported value; see its declaration in [source](../src/core/persistence/init.lua
 ### `core.persistence.store_host`
 
 Exported value; see its declaration in [source](../src/core/persistence/init.luau).
+
+## `core.persistence.profile-layout`
+
+[Source](../src/core/persistence/profile-layout.luau)
+
+```luau
+local Codec = require("../../kernel/codec")
+```
+
+```luau
+local SessionLock = require("./session-lock")
+```
+
+```luau
+local Value = require("../../kernel/value")
+```
+
+### `core.persistence.profile-layout.Stored`
+
+```luau
+export type Stored = {
+	lock: SessionLock.LockState,
+	revision: number?,
+	data: unknown,
+	ext: unknown,
+}
+```
+
+### `core.persistence.profile-layout.Layout`
+
+```luau
+export type Layout = {
+	read read: (raw: unknown) -> (Stored?, string?),
+	read write: (stored: Stored) -> unknown,
+}
+```
+
+### `core.persistence.profile-layout.Inspection`
+
+```luau
+export type Inspection = { read kind: string, read version: number }
+```
+
+### `core.persistence.profile-layout.API`
+
+```luau
+export type API = {
+	read KIND: string,
+	read FORMAT: number,
+	read envelope: Layout,
+	read inspect: typeof(inspect),
+	read open: typeof(open),
+	read seal: typeof(seal),
+}
+```
+
+### `core.persistence.profile-layout.FORMAT`
+
+Exported value; see its declaration in [source](../src/core/persistence/profile-layout.luau).
+
+### `core.persistence.profile-layout.KIND`
+
+Exported value; see its declaration in [source](../src/core/persistence/profile-layout.luau).
+
+### `core.persistence.profile-layout.envelope`
+
+Exported value; see its declaration in [source](../src/core/persistence/profile-layout.luau).
+
+### `core.persistence.profile-layout.inspect`
+
+```luau
+function inspect(raw: unknown): Inspection?
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+kind = KIND
+version = version
+```
+
+### `core.persistence.profile-layout.open`
+
+```luau
+function open(layout: Layout, raw: unknown): (Stored?, string?)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+lock = lock
+revision = revision
+data = stored.data
+ext = stored.ext
+```
+
+### `core.persistence.profile-layout.seal`
+
+```luau
+function seal(layout: Layout, stored: Stored): (unknown, string?)
+```
 
 ## `core.persistence.profile-session`
 
@@ -10706,6 +11205,80 @@ due = function M.due(s: State, now: number): boolean
 begin = function M.begin(s: State, now: number): Outcome
 finish = function M.finish(s: State, now: number, ok: boolean): Outcome
 close = function M.close(s: State, now: number): Outcome
+```
+
+## `core.persistence.projected-write`
+
+[Source](../src/core/persistence/projected-write.luau)
+
+```luau
+local Atomic = require("../../kernel/store")
+```
+
+```luau
+local Codec = require("../../kernel/codec")
+```
+
+### `core.persistence.projected-write.Store`
+
+```luau
+export type Store = Atomic.Port
+```
+
+### `core.persistence.projected-write.Change`
+
+```luau
+export type Change<R> = (current: R?) -> (R?, string?)
+```
+
+### `core.persistence.projected-write.Outcome`
+
+```luau
+export type Outcome<R> = {
+	ok: boolean,
+	reason: string?,
+	key: string?,
+	record: R?,
+	projected: boolean,
+	saved: boolean,
+}
+```
+
+### `core.persistence.projected-write.Config`
+
+```luau
+export type Config<R> = {
+	read records: Store,
+	read views: Store,
+	read recordKey: (id: string) -> string,
+	read decode: (raw: unknown) -> (R?, string?),
+	read encode: (record: R) -> unknown,
+	read viewKeys: (record: R) -> { string },
+	read mark: (raw: unknown, key: string, id: string, token: string, record: R) -> (unknown, string?),
+	read project: (raw: unknown, key: string, id: string, record: R?, token: string?) -> (unknown, string?),
+}
+```
+
+### `core.persistence.projected-write.API`
+
+```luau
+export type API<R> = {
+	read commit: (id: string, token: string, change: Change<R>) -> Outcome<R>,
+	read repair: (id: string, token: string?, keys: { string }?) -> Outcome<R>,
+}
+```
+
+### `core.persistence.projected-write.configure`
+
+```luau
+function configure<R>(config: Config<R>): API<R>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+commit = function commit(id: string, token: string, change: Change<R>): Outcome<R>
+repair = function repair(id: string, token: string?, keys: { string }?): Outcome<R>
 ```
 
 ## `core.persistence.record-store`
@@ -10929,13 +11502,28 @@ export type Circuit = {
 }
 ```
 
+### `core.persistence.store-host.RawKeyInfo`
+
+```luau
+export type RawKeyInfo = {
+	read GetUserIds: (RawKeyInfo) -> { number },
+	read GetMetadata: (RawKeyInfo) -> { [string]: unknown },
+}
+```
+
+### `core.persistence.store-host.RawTransform`
+
+```luau
+export type RawTransform = (unknown, RawKeyInfo?) -> (unknown, ...unknown)
+```
+
 ### `core.persistence.store-host.RawStore`
 
 ```luau
 export type RawStore = {
 	GetAsync: (RawStore, string, unknown?) -> unknown,
-	SetAsync: (RawStore, string, unknown) -> (),
-	UpdateAsync: (RawStore, string, (unknown) -> unknown) -> unknown,
+	SetAsync: (RawStore, string, unknown, { number }?) -> (),
+	UpdateAsync: (RawStore, string, RawTransform) -> ...unknown,
 }
 ```
 
@@ -10953,6 +11541,7 @@ export type RealDependencies = {
 	observer: (() -> Observer?)?,
 	uncachedOptions: () -> unknown,
 	validUncachedOptions: (unknown) -> boolean,
+	userIdsOf: ((key: string, value: unknown) -> { number }?)?,
 }
 ```
 
@@ -10977,18 +11566,18 @@ export type TestOptions = { rerun: boolean?, fault: (() -> string?)? }
 
 ```luau
 export type Store = {
-	name: string,
-	backend: "real" | "memory",
-	get: (string) -> unknown,
-	getOutcome: (string) -> Outcome,
-	getUncachedOutcome: (string) -> Outcome,
-	set: (string, unknown) -> Outcome,
-	update: (string, (unknown) -> unknown) -> unknown,
-	updateOutcome: (string, (unknown) -> unknown) -> Outcome,
-	flushQueuedWrites: () -> number,
-	hasPendingWrite: (string) -> boolean,
-	isReadOnly: () -> boolean,
-	writeBudget: (() -> number)?,
+	read name: string,
+	read backend: "real" | "memory",
+	read get: (string) -> unknown,
+	read getOutcome: (string) -> Outcome,
+	read getUncachedOutcome: (string) -> Outcome,
+	read set: (string, unknown) -> Outcome,
+	read update: (string, (unknown) -> unknown) -> unknown,
+	read updateOutcome: (string, (unknown) -> unknown) -> Outcome,
+	read flushQueuedWrites: () -> number,
+	read hasPendingWrite: (string) -> boolean,
+	read isReadOnly: () -> boolean,
+	read writeBudget: (() -> number)?,
 }
 ```
 
@@ -11955,6 +12544,8 @@ export type Session = {
 	startX: number,
 	startZ: number,
 	startHealth: number,
+	verdict: ("interrupt" | "complete")?,
+	reason: string?,
 }
 ```
 
@@ -11983,6 +12574,7 @@ Returned operations and values (declarations; unannotated results are inferred):
 ```luau
 begin = function Session.begin(kind: Kind, key: string, durationSec: number, sample: Sample): (Session?, string?)
 check = function Session.check(session: Session, sample: Sample): (string, string?)
+advance = function Session.advance(session: Session, sample: Sample): (Session, string, string?)
 ```
 
 ## `core.professions.skills`
@@ -12367,6 +12959,7 @@ Returned operations and values (declarations; unannotated results are inferred):
 ```luau
 empty = Achievements.empty
 copy = function copy(raw: unknown): (Record?, string?)
+prune = function prune(source: Record): Record
 record = function record(source: Record, key: string, amount: number, receiptId: string): (Outcome?, string?)
 set = function set(source: Record, key: string, value: number, receiptId: string): (Outcome?, string?)
 project = function project(source: Record): Projection
@@ -15666,8 +16259,14 @@ export type API = {
 	read decode: (unknown) -> (Record?, string?),
 	read copyQuests: (unknown) -> ({ [string]: QuestProgress }?, string?),
 	read copySemanticEventIds: (unknown) -> ({ [string]: boolean }?, string?),
-	read storageQuests: (unknown) -> ({ [string]: QuestProgress }?, string?),
-	read fromStorageQuests: (unknown, unknown, unknown, { [string]: boolean }?) -> (Record?, string?),
+	read storageQuests: (unknown, { [string]: boolean }?) -> ({ [string]: QuestProgress }?, string?),
+	read fromStorageQuests: (
+		unknown,
+		unknown,
+		unknown,
+		{ [string]: boolean }?,
+		((string, QuestProgress) -> { [string]: number }?)?
+	) -> (Record?, string?),
 	read key: (string, string) -> string,
 }
 ```
@@ -15692,12 +16291,16 @@ create = function create(
 decode = function decode(raw: unknown): (Record?, string?)
 copyQuests = function copyQuests(raw: unknown): ({ [string]: QuestProgress }?, string?)
 copySemanticEventIds = function copySemanticEventIds(raw: unknown): ({ [string]: boolean }?, string?)
-storageQuests = function storageQuests(recordRaw: unknown): ({ [string]: QuestProgress }?, string?)
+storageQuests = function storageQuests(
+		recordRaw: unknown,
+		knownQuestIds: { [string]: boolean }?
+	): ({ [string]: QuestProgress }?, string?)
 fromStorageQuests = function fromStorageQuests(
 		zoneId: unknown,
 		characterId: unknown,
 		raw: unknown,
-		knownQuestIds: { [string]: boolean }?
+		knownQuestIds: { [string]: boolean }?,
+		repair: ((string, QuestProgress) -> { [string]: number }?)?
 	): (Record?, string?)
 MAX_EVENT_ID_LENGTH = MAX_EVENT_ID_LENGTH
 MAX_EVENTS = MAX_EVENTS
@@ -15814,7 +16417,7 @@ export type Config = {
 ### `core.quest.lockout.Entry`
 
 ```luau
-export type Entry = { periodStart: number, runIds: { string } }
+export type Entry = { periodStart: number, resetsAt: number, runIds: { string } }
 ```
 
 ### `core.quest.lockout.Record`
@@ -15919,8 +16522,8 @@ window = function windowOf(activityId: string, now: number): (Window?, string?)
 status = function status(
 		record: Record,
 		activityId: string,
-		now: number,
 		runId: string?,
+		now: number,
 		scope: Scope?
 	): (Status?, string?)
 admit = function admit(request: Request): Admission
@@ -15938,13 +16541,6 @@ release = function release(record: Record, activityId: string, runId: string, no
 
 ```luau
 function Lockout.window(schedule: Schedule, now: number): (Window?, string?)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-periodStart = periodStart
-resetsAt = resetsAt
 ```
 
 ## `core.quest.markers`
@@ -16101,17 +16697,17 @@ export type Config = {
 
 ```luau
 export type Catalog = {
-	kinds: () -> { string },
-	events: () -> { string },
-	known: (kind: string) -> boolean,
-	contract: (event: string) -> EventContract?,
-	eventOf: (objective: Objective) -> string?,
-	targetsOf: (objective: Objective) -> Targets,
-	validate: (objective: Objective) -> { Problem },
-	binding: (questId: string, objective: Objective) -> Binding?,
-	bindings: (quest: Quest) -> { Binding },
-	matches: (event: Event, binding: Binding) -> boolean,
-	bindingsFor: (quests: { Quest }, event: Event) -> { Binding },
+	read kinds: () -> { string },
+	read events: () -> { string },
+	read known: (kind: string) -> boolean,
+	read contract: (event: string) -> EventContract?,
+	read eventOf: (objective: Objective) -> string?,
+	read targetsOf: (objective: Objective) -> Targets,
+	read validate: (objective: Objective) -> { Problem },
+	read binding: (questId: string, objective: Objective) -> Binding?,
+	read bindings: (quest: Quest) -> { Binding },
+	read matches: (event: Event, binding: Binding) -> boolean,
+	read bindingsFor: (quests: { Quest }, event: Event) -> { Binding },
 }
 ```
 
@@ -16399,7 +16995,7 @@ export type Window = Lockout.Window
 ### `core.quest.rotation.Pick`
 
 ```luau
-export type Pick = (seed: string, poolId: string, period: number, slot: number) -> number
+export type Pick = (seed: string, poolId: string, lap: number, slot: number) -> number
 ```
 
 ### `core.quest.rotation.Index`
@@ -16444,7 +17040,8 @@ export type Offers = {
 
 ```luau
 export type Record = {
-	periodStart: number?,
+	period: number?,
+	resetsAt: number?,
 	accepted: { string },
 	completed: { string },
 	claimed: { string },
@@ -16459,6 +17056,7 @@ export type Roll = {
 	rolled: boolean,
 	lapsed: { string },
 	abandoned: { string },
+	period: number,
 	periodStart: number,
 	resetsAt: number,
 }
@@ -16473,7 +17071,7 @@ function Rotation.empty(): Record
 ### `core.quest.rotation.pick`
 
 ```luau
-function Rotation.pick(seed: string, poolId: string, period: number, slot: number): number
+function Rotation.pick(seed: string, poolId: string, lap: number, slot: number): number
 ```
 
 ### `core.quest.rotation.rules`
@@ -20322,6 +20920,7 @@ export type Migrations = {
 	read steps: { [number]: Step },
 	read normalize: ((number, Value.Raw) -> (unknown, string?))?,
 	read oldest: number?,
+	read versionField: string?,
 }
 ```
 
@@ -20741,7 +21340,7 @@ function confirm(reader: Reader, key: string, expected: Result.Result<unknown>):
 ### `kernel.store.transactor`
 
 ```luau
-function transactor(writer: Writer, clock: (() -> number)?): Transactor
+function transactor(writer: Writer, clock: (() -> number)?, tolerance: number?): Transactor
 ```
 
 ## `kernel.value`
@@ -20857,7 +21456,9 @@ export type Host<C, T> = {
 	setSpeed: (T, number) -> (),
 	setTime: (T, number) -> (),
 	length: (T) -> number,
+	playing: (T) -> boolean,
 	destroy: (T) -> (),
+	clock: () -> number,
 }
 ```
 
@@ -20870,6 +21471,8 @@ export type Config<C, T> = {
 	actions: { [string]: C },
 	fade: number?,
 	actionFade: number?,
+	retrySeconds: number?,
+	loadAttempts: number?,
 	report: ((reason: string, name: string) -> ())?,
 }
 ```
@@ -20891,6 +21494,14 @@ export type Animator = {
 Exported value; see its declaration in [source](../src/roblox/animator.luau).
 
 ### `roblox.animator.DEFAULT_FADE`
+
+Exported value; see its declaration in [source](../src/roblox/animator.luau).
+
+### `roblox.animator.DEFAULT_LOAD_ATTEMPTS`
+
+Exported value; see its declaration in [source](../src/roblox/animator.luau).
+
+### `roblox.animator.DEFAULT_RETRY_SECONDS`
 
 Exported value; see its declaration in [source](../src/roblox/animator.luau).
 
@@ -21969,6 +22580,10 @@ local LeaseStore = require("../core/identity/character-lease-store")
 ```
 
 ```luau
+local ProfileLayout = require("../core/persistence/profile-layout")
+```
+
+```luau
 local Value = require("../kernel/value")
 ```
 
@@ -22093,6 +22708,7 @@ export type Ports<F> = {
 export type StoreDependencies<F> = {
 	read loadAccount: (number) -> unknown,
 	read store: Atomic.Port,
+	read layout: ProfileLayout.Layout?,
 	read leaseKey: (string) -> string,
 	read profiles: Profiles<F>,
 	read liveHolder: (unknown, number) -> string?,
@@ -22419,8 +23035,8 @@ export type Tuning = {
 ```luau
 function Module.create(
 	Action: {
-		newSpring: (number) -> Dynamics.Spring,
-		springStep: (Dynamics.Spring, number, number, number) -> Dynamics.Spring,
+		read newSpring: (number) -> Dynamics.Spring,
+		read springStep: (Dynamics.Spring, number, number, number) -> Dynamics.Spring,
 	},
 	tuning: Tuning
 )
@@ -22481,11 +23097,11 @@ export type CueSource = {
 
 ```luau
 export type Mixer = {
-	admit: (self: Mixer, cueId: string) -> boolean,
-	gate: (self: Mixer, cueId: string) -> boolean,
-	activeVoices: (self: Mixer, family: string) -> number,
-	duckGain: (self: Mixer) -> number,
-	setVoiceActive: (self: Mixer, active: boolean) -> (),
+	read admit: (self: Mixer, cueId: string) -> boolean,
+	read gate: (self: Mixer, cueId: string) -> boolean,
+	read activeVoices: (self: Mixer, family: string) -> number,
+	read duckGain: (self: Mixer) -> number,
+	read setVoiceActive: (self: Mixer, active: boolean) -> (),
 }
 ```
 
@@ -22622,12 +23238,12 @@ export type Deps<P, C> = {
 
 ```luau
 export type Queue<P, C> = {
-	request: (P, C) -> (),
-	invalidate: (P) -> (),
-	forget: (P) -> (),
-	generation: (P) -> number?,
-	running: (P) -> boolean,
-	dispose: () -> (),
+	read request: (P, C) -> (),
+	read invalidate: (P) -> (),
+	read forget: (P) -> (),
+	read generation: (P) -> number?,
+	read running: (P) -> boolean,
+	read dispose: () -> (),
 }
 ```
 
@@ -24474,18 +25090,18 @@ export type Dependencies<P, B> = {
 ### `roblox.movement-intake.StopResult`
 
 ```luau
-export type StopResult = { phase: string }
+export type StopResult = { read phase: string }
 ```
 
 ### `roblox.movement-intake.Started`
 
 ```luau
 export type Started<P> = {
-	phase: "movement_authority_started",
-	admitPlayer: (P) -> boolean,
-	removePlayer: (P) -> boolean,
-	stop: () -> StopResult,
-	dispose: () -> StopResult,
+	read phase: "movement_authority_started",
+	read admitPlayer: (P) -> boolean,
+	read removePlayer: (P) -> boolean,
+	read stop: () -> StopResult,
+	read dispose: () -> StopResult,
 }
 ```
 
@@ -24690,15 +25306,20 @@ export type ModelConfig = {
 
 ```luau
 export type Model = {
-	maxVisibleDistance: number,
-	style: (tone: string) -> ToneStyle,
-	meta: (displayName: unknown, tone: unknown, displayLevel: unknown, secondaryLine: unknown) -> Meta?,
-	viewForDistance: (tone: string, distanceStuds: number, focused: boolean?, returning: boolean?) -> DistanceView,
-	beyondEveryRange: (distanceStuds: number) -> boolean,
-	shouldShowHealth: (tone: string, currentHp: number, maxHp: number, hasThreat: boolean) -> boolean,
-	nameplateHeightPx: (tone: string, showingHealth: boolean) -> number,
-	screenHeightPx: (layout: Layout, tone: string) -> number,
-	layoutFor: (meta: Meta, viewportWidthPx: number?, measure: Measure?, barLabel: string?) -> Layout,
+	read maxVisibleDistance: number,
+	read style: (tone: string) -> ToneStyle,
+	read meta: (displayName: unknown, tone: unknown, displayLevel: unknown, secondaryLine: unknown) -> Meta?,
+	read viewForDistance: (
+		tone: string,
+		distanceStuds: number,
+		focused: boolean?,
+		returning: boolean?
+	) -> DistanceView,
+	read beyondEveryRange: (distanceStuds: number) -> boolean,
+	read shouldShowHealth: (tone: string, currentHp: number, maxHp: number, hasThreat: boolean) -> boolean,
+	read nameplateHeightPx: (tone: string, showingHealth: boolean) -> number,
+	read screenHeightPx: (layout: Layout, tone: string) -> number,
+	read layoutFor: (meta: Meta, viewportWidthPx: number?, measure: Measure?, barLabel: string?) -> Layout,
 }
 ```
 
@@ -24712,16 +25333,16 @@ export type Sight = { occluded: boolean }
 
 ```luau
 export type SightCache = {
-	read: (id: string, probed: boolean, now: number, measure: () -> Sight) -> Sight,
-	prune: (seen: { [string]: boolean }) -> (),
-	size: () -> number,
+	read read: (id: string, probed: boolean, now: number, measure: () -> Sight) -> Sight,
+	read prune: (seen: { [string]: boolean }) -> (),
+	read size: () -> number,
 }
 ```
 
 ### `roblox.nameplates.PassGate`
 
 ```luau
-export type PassGate = { due: (now: number, key: { number }, forced: boolean) -> boolean }
+export type PassGate = { read due: (now: number, key: { number }, forced: boolean) -> boolean }
 ```
 
 ### `roblox.nameplates.Admission`
@@ -24746,7 +25367,7 @@ export type ScreenConfig = {
 
 ```luau
 export type Screen = {
-	placementForScreen: (
+	read placementForScreen: (
 		plates: { ScreenPlate },
 		hudReserves: { ScreenRect }?,
 		topbarFloorY: number?,
@@ -25761,11 +26382,11 @@ export type Message<X> =
 
 ```luau
 export type Handle<P> = {
-	handle: (P, unknown, unknown, unknown) -> (),
-	interrupt: (P, string) -> (),
-	step: () -> (),
-	forget: (P) -> (),
-	harvestedSlots: () -> { [string]: number },
+	read handle: (P, unknown, unknown, unknown) -> (),
+	read interrupt: (P, string) -> (),
+	read step: () -> (),
+	read forget: (P) -> (),
+	read harvestedSlots: () -> { [string]: number },
 }
 ```
 
@@ -25941,7 +26562,7 @@ export type Owner = {
 ### `roblox.profile-sessions.Outcome`
 
 ```luau
-export type Outcome = { ok: boolean, reason: string?, expiresAt: number? }
+export type Outcome = { ok: boolean, reason: string?, expiresAt: number?, lost: boolean? }
 ```
 
 ### `roblox.profile-sessions.Dependencies`
@@ -25961,6 +26582,8 @@ export type Dependencies<C, P> = {
 	keyFor: (C) -> string,
 	same: (C, C) -> boolean,
 	write: (P, C, number, () -> boolean, boolean, number) -> Outcome,
+	lost: ((C, string?) -> ())?,
+	writeAfterExpiry: boolean?,
 }
 ```
 
@@ -25996,6 +26619,10 @@ local Codec = require("../kernel/codec")
 ```
 
 ```luau
+local Layout = require("../core/persistence/profile-layout")
+```
+
+```luau
 local Result = require("../kernel/result")
 ```
 
@@ -26015,14 +26642,23 @@ local Transaction = require("./profile-transaction")
 local Value = require("../kernel/value")
 ```
 
+### `roblox.profile-store.Imported`
+
+```luau
+export type Imported = { read data: unknown, read lock: unknown }
+```
+
 ### `roblox.profile-store.Schema`
 
 ```luau
 export type Schema<P> = {
+	read version: number,
+	read versionField: string?,
 	read migrate: (unknown) -> Result.Result<Codec.Migrated>,
 	read decode: (Value.Raw) -> (P?, string?),
 	read encode: (P) -> unknown,
 	read create: (subjectId: string) -> P,
+	read import: ((subjectId: string, stored: unknown) -> (Imported?, string?))?,
 }
 ```
 
@@ -26033,26 +26669,36 @@ export type Config<P> = {
 	read store: Atomic.Port,
 	read owner: Sessions.Owner,
 	read schema: Schema<P>,
+	read layout: Layout.Layout?,
 	read sessionId: string,
 	read keyFor: (subjectId: string) -> string,
-	read clock: () -> number,
+	read clock: (() -> number)?,
+	read clockTolerance: number?,
 	read schedule: (number, () -> ()) -> () -> (),
-	read spawn: ((() -> ()) -> () -> ())?,
-	read wait: (() -> ())?,
+	read spawn: (() -> ()) -> () -> (),
+	read wait: () -> (),
 	read report: ((kind: "write" | "drain" | "held", key: string, reason: string?) -> ())?,
+	read onLost: ((subjectId: string, reason: string, profile: P) -> ())?,
 	read leaseSeconds: number,
 	read renewalSeconds: number,
 	read retrySeconds: number,
 	read drainSeconds: number,
 	read jitter: (() -> number)?,
 	read jitterFraction: number?,
+	read limits: Codec.Limits?,
 }
 ```
 
 ### `roblox.profile-store.Loaded`
 
 ```luau
-export type Loaded<P> = { read profile: P, read created: boolean, read migratedFrom: number?, read revision: number }
+export type Loaded<P> = {
+	read profile: P,
+	read created: boolean,
+	read imported: boolean,
+	read migratedFrom: number?,
+	read revision: number,
+}
 ```
 
 ### `roblox.profile-store.Outcome`
@@ -26089,6 +26735,7 @@ save = function save(subjectId: string): Outcome
 release = function release(subjectId: string): Outcome
 drain = function drain(): { [string]: Outcome }
 isLoaded = function isLoaded(subjectId: string): boolean
+holdsLock = function holdsLock(subjectId: string): boolean
 revision = function revisionOf(subjectId: string): number?
 dispose = function dispose()
 ```
@@ -26361,6 +27008,12 @@ export type SnapshotView = { read found: boolean, read revision: number, read qu
 export type LapseRecovery = { read reasons: { [string]: boolean }, read maxAttempts: number }
 ```
 
+### `roblox.quest-durability.RepairProgress`
+
+```luau
+export type RepairProgress = (string, string, string, Journal.QuestProgress) -> { [string]: number }?
+```
+
 ### `roblox.quest-durability.Config`
 
 ```luau
@@ -26378,6 +27031,7 @@ export type Config<Z> = {
 	read maxConsecutiveSaveFailures: number,
 	read fenceLossReasons: { [string]: boolean },
 	read lapseRecovery: LapseRecovery?,
+	read repairProgress: RepairProgress?,
 }
 ```
 
@@ -26391,6 +27045,7 @@ export type AttachAccepted = {
 	quests: Quests,
 	semanticEventIds: { [string]: boolean },
 	record: QuestRecord,
+	repaired: { string }?,
 }
 ```
 
@@ -26404,6 +27059,7 @@ export type AttachRefused = {
 	quests: nil?,
 	semanticEventIds: nil?,
 	record: nil?,
+	repaired: nil?,
 }
 ```
 
@@ -26419,6 +27075,24 @@ export type AttachOutcome = AttachAccepted | AttachRefused
 export type Result = { ok: boolean, reason: string?, skipped: boolean? }
 ```
 
+### `roblox.quest-durability.DirtyResult`
+
+```luau
+export type DirtyResult = { read ok: boolean, read reason: string? }
+```
+
+### `roblox.quest-durability.DirtyRefusal`
+
+```luau
+export type DirtyRefusal = { read index: number, read characterId: string?, read reason: string }
+```
+
+### `roblox.quest-durability.DirtyBatchResult`
+
+```luau
+export type DirtyBatchResult = { read ok: boolean, read refused: { DirtyRefusal } }
+```
+
 ### `roblox.quest-durability.Handle`
 
 ```luau
@@ -26427,6 +27101,8 @@ export type Handle = {
 	read flush: (string) -> Result,
 	read markDirty: (string, unknown) -> boolean,
 	read markDirtyBatch: ({ unknown }) -> boolean,
+	read admitDirty: (string, unknown) -> DirtyResult,
+	read admitDirtyBatch: ({ unknown }) -> DirtyBatchResult,
 	read stopWrites: (string) -> boolean,
 	read overwriteRecord: (string, unknown) -> Result,
 	read detach: (string) -> { ok: boolean, reason: string? },
@@ -26509,6 +27185,7 @@ export type Refusal<P> = {
 ```luau
 export type Options<P> = {
 	lane: RateLimit.Config?,
+	cost: (number | ((P, ...unknown) -> number))?,
 	refused: ((P, string) -> ())?,
 	refusedRecord: ((Refusal<P>) -> ())?,
 	refusedArgs: InvokeHandler<P>?,
@@ -26638,6 +27315,10 @@ local ProfileAdmission = require("./character-profile-admission")
 ```
 
 ```luau
+local ProfileLayout = require("../core/persistence/profile-layout")
+```
+
+```luau
 local Result = require("../kernel/result")
 ```
 
@@ -26745,6 +27426,7 @@ export type Config<E, S, F> = {
 	read repository: Creation.Repository<E>,
 	read store: Store.Port,
 	read records: Store.Port?,
+	read layout: ProfileLayout.Layout?,
 	read keys: Keys,
 	read leases: LeaseStore.API,
 	read leaseRecord: CharacterLease.API,
@@ -26779,8 +27461,8 @@ export type Listed = {
 ```luau
 export type Deleting = {
 	read recent: (number) -> { unknown }?,
-	read delete: (number, string) -> unknown,
-	read restore: (number, string) -> unknown,
+	read delete: (number, string) -> Deletion.SubmitResult,
+	read restore: (number, string) -> Deletion.RestoreResult,
 }
 ```
 
@@ -27664,6 +28346,7 @@ export type FormationResponse = {
 	read replayed: boolean,
 	read reason: string?,
 	read fellowshipId: string?,
+	read founderUserId: number?,
 }
 ```
 
@@ -29783,6 +30466,18 @@ function Travel.place<Frame, Floor>(host: PlacementHost<Frame, Floor>): Frame?
 export type Point = { x: number, y: number, z: number }
 ```
 
+### `roblox.world-prompts.Position`
+
+```luau
+export type Position = () -> Point?
+```
+
+### `roblox.world-prompts.Reach`
+
+```luau
+export type Reach = { read position: Position, read range: number }
+```
+
 ### `roblox.world-prompts.Actor`
 
 ```luau
@@ -29794,7 +30489,7 @@ export type Actor = { position: Point, look: Point }
 ```luau
 export type Prompt = {
 	id: string,
-	position: () -> Point?,
+	position: Position,
 	range: number,
 	label: string,
 	onTrigger: (string) -> (),
@@ -29869,7 +30564,7 @@ function Prompts.facing(actor: Actor, target: Point, maxAngle: number): boolean
 ### `roblox.world-prompts.reach`
 
 ```luau
-function Prompts.reach(actor: Point, prompt: { position: Point, range: number }, tolerance: number): boolean
+function Prompts.reach(actor: Point, prompt: Reach, tolerance: number): boolean
 ```
 
 
