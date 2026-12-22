@@ -7381,12 +7381,6 @@ export type Codec = {
 }
 ```
 
-### `core.motion.pose.SEQUENCE_MODULUS`
-
-```luau
-SEQUENCE_MODULUS = 256
-```
-
 ### `core.motion.pose.STALE_WINDOW`
 
 ```luau
@@ -15877,30 +15871,6 @@ export type Animator = {
 	read dispose: () -> (),
 	read loaded: () -> number,
 }
-```
-
-### `roblox.animator.DEFAULT_ACTION_FADE`
-
-```luau
-DEFAULT_ACTION_FADE = 0.1
-```
-
-### `roblox.animator.DEFAULT_FADE`
-
-```luau
-DEFAULT_FADE = 0.2
-```
-
-### `roblox.animator.DEFAULT_LOAD_ATTEMPTS`
-
-```luau
-DEFAULT_LOAD_ATTEMPTS = 3
-```
-
-### `roblox.animator.DEFAULT_RETRY_SECONDS`
-
-```luau
-DEFAULT_RETRY_SECONDS = 5
 ```
 
 ### `roblox.animator.create`

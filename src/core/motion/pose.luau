@@ -161,7 +161,6 @@ local function codec(config: Config): Codec
 end
 
 return table.freeze({
-	SEQUENCE_MODULUS = SEQUENCE_MODULUS,
 	STALE_WINDOW = STALE_WINDOW,
 	codec = codec,
 	newer = newer,

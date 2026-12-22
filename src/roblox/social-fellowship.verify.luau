@@ -87,6 +87,7 @@ local function rig(rejectFormation: boolean?)
 			optedOutUserIds = {},
 		}
 	end
+	local source: ((number, { number }, number) -> Groups.Relations?)? = relationsFor
 	local deps = {
 		fellowshipRecords = records,
 		realmFor = realmFor,
@@ -94,7 +95,7 @@ local function rig(rejectFormation: boolean?)
 		guildHomeCatalog = function(): unknown
 			return catalog
 		end,
-		relationsFor = relationsFor,
+		relationsFor = source,
 	}
 	local inviters: { unknown } = {}
 	local guilds = Fellowships.configure({
@@ -190,6 +191,9 @@ local function rig(rejectFormation: boolean?)
 		moved = moved,
 		unread = unread,
 		ineligible = ineligible,
+		dropRelations = function()
+			deps.relationsFor = nil
+		end,
 		nameless = nameless,
 		afterNextWrite = function(run: () -> ())
 			afterWrite = run
@@ -383,15 +387,52 @@ return function(suite: Verify.Harness)
 				partly.blocked[2] = nil
 				expect(partly.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
 
-				local silent = rig()
-				assert(silent.guilds.createFellowship(1, "group_a").ok)
-				assert(silent.guilds.fellowshipInvite(1, 2).ok)
-				silent.unread[1] = true
-				silent.unread[2] = true
-				silent.ineligible[2] = true
-				expect(silent.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+				local failed = rig()
+				assert(failed.guilds.createFellowship(1, "group_a").ok)
+				local standing = failed.guilds.fellowshipInvite(1, 2)
+				assert(standing.ok and standing.state ~= nil)
+				failed.unread[1] = true
+				failed.unread[2] = true
+				failed.ineligible[2] = true
+				local before = failed.counters.writes
+				local unread = failed.guilds.answerFellowshipInvite(2, true)
+				expect(unread):toEqual({
+					ok = false,
+					state = standing.state,
+					replayed = false,
+					reason = "relations_missing",
+				})
+				expect(failed.counters.writes):toBe(before)
+				expect(failed.guilds.pendingFellowshipInvite(2) ~= false):toBe(true)
+				failed.unread[2] = nil
+				expect(failed.guilds.answerFellowshipInvite(2, true).reason):toBe("moderation_denied")
+				failed.ineligible[2] = nil
+				expect(failed.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+
+				local sourceless = rig()
+				assert(sourceless.guilds.createFellowship(1, "group_a").ok)
+				assert(sourceless.guilds.fellowshipInvite(1, 2).ok)
+				sourceless.dropRelations()
+				expect(sourceless.guilds.answerFellowshipInvite(2, true).ok):toBe(true)
+				expect(sourceless.guilds.fellowshipInvite(1, 4).reason):toBe("relations_missing")
 			end
 		)
+		it("refuses an invitation to a user whose own lists name a member it cannot read", function()
+			local scene = rig()
+			assert(scene.guilds.createFellowship(1, "group_a").ok)
+			assert(scene.guilds.fellowshipInvite(1, 4).ok)
+			assert(scene.guilds.answerFellowshipInvite(4, true).ok)
+			scene.unread[4] = true
+			scene.blocked[2] = { 4 }
+			local writes = scene.counters.writes
+			local refused = scene.guilds.fellowshipInvite(1, 2)
+			expect(refused.ok):toBe(false)
+			expect(refused.reason):toBe("blocked")
+			expect(scene.counters.writes):toBe(writes)
+			expect(scene.guilds.pendingFellowshipInvite(2)):toBe(false)
+			scene.blocked[2] = { 9 }
+			expect(scene.guilds.fellowshipInvite(1, 2).ok):toBe(true)
+		end)
 		it("asks the members it can read when the inviter cannot be read at accept", function()
 			local scene = rig()
 			assert(scene.guilds.createFellowship(1, "group_a").ok)

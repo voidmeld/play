@@ -20,7 +20,7 @@ very different games.
 
 ## Example index
 
-Every example is `examples/<name>/run.luau`; `lute run tools/run-examples.luau` runs them all.
+Every example with a `run.luau` is `examples/<name>/run.luau`, and `lute run tools/run-examples.luau` runs them all. `examples/movement` is a specification, run by the Gate.
 
 | Example | Shows | Run it |
 | --- | --- | --- |

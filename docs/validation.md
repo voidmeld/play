@@ -86,7 +86,7 @@ lute run tools/generate-api.luau --write
 ```
 
 `lute run tools/generate-api.luau` checks freshness without writing. The `api-reference`
-gate producer runs this check. Core system entries are `src/core/<system>.luau`, with an
+gate producer runs this check. Core family entries are `src/core/<family>/init.luau`, with an
 exported `API` type and component-prefixed aliases for their exported types. Existing
 component imports remain compatible. Domain helpers live under `src/core/internal`;
 shared value operations live only at `src/kernel/value`. Kernel boundary checks reject

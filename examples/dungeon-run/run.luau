@@ -223,21 +223,13 @@ assert(caster.sheet.maxHealth == 189 and stats.value("attack", caster.sheet.effe
 assert(archer.sheet.maxHealth == 183 and archer.sheet.gear.armor == 25 and archer.sheet.level == 8)
 assert(stats.fromDefinitions({ chest = "mace" }, resolve).might == 0)
 
-local function exactRoll(stream: Hits.Stream, key: string): number
-	local text = stream .. ":" .. key
-	local hash = 7
-	for index = 1, #text do
-		hash = (hash * 31 + string.byte(text, index)) % 2147483647
-	end
-	return (hash * 48271 % 2147483647) / 2147483647
-end
 local hits = Hits.rules({
 	miss = { base = 0.05, perLevelAbove = 0.01, perSkillBelowCap = 0.001, max = 0.5 },
 	skill = { perLevel = 5, upFloor = 0.1, favoredGap = 0 },
 	crit = { chance = 0.2, multipliers = { weapon = 1.5, spell = 2 } },
 	blockFraction = 0.5,
 	flatMiss = 0,
-	roll = exactRoll,
+	roll = Hits.exactRoll,
 })
 local threatRules = Threat.rules({ meleeTakeover = 1.1, rangedTakeover = 1.3, tauntLead = 1 })
 
@@ -284,7 +276,7 @@ end
 
 local function strike(attacker: Fighter, instanceId: string): Hits.StrikeResult
 	strikes += 1
-	local key = `{instanceId}:{strikes}:{attacker.characterId}`
+	local key = `run-3:{instanceId}:{strikes}:{attacker.characterId}`
 	local level = attacker.sheet.level
 	local cap = hits.skillCap(level)
 	local input: Hits.Strike = {

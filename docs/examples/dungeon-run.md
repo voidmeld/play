@@ -37,7 +37,7 @@ The leader's conversation goes through [`conversation.rules`](../api.md#dialogue
 
 [`sheet.rules`](../api.md#stats) turns a level and worn items into health, mitigation and an attack value; an item in the wrong slot adds nothing.
 [`run.encounters`](../api.md#quest) owns the room: it spawns each wave when the last one falls, reports the checkpoint when a member stands on it and calls the boss's adds at half health.
-Every strike goes through [`hits.strike`](../api.md#combat) under a key built from the enemy, the strike number and the attacker, so a replay resolves the same way.
+Every strike goes through [`hits.strike`](../api.md#combat) under a key built from the run, the enemy, the strike number and the attacker, so a replay resolves the same way. The roll is the library's `hits.exactRoll`.
 The damage feeds [`threat`](../api.md#threat), a cast pressed during the cooldown waits in the [`cast` queue](../api.md#cast), the burn is a [`timed` effect](../api.md#effects) and repeated stuns shrink under [`diminishing`](../api.md#control).
 
 ## Death, wipe and recovery

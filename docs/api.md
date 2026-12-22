@@ -2290,7 +2290,6 @@ assert(position == 0.2 and speed == 2)
 | --- | --- | --- |
 | [action](../src/core/motion/action.luau) | `phase`, `position`, `outcomePosition` | `Timing`, `Phase`, `Marks` |
 | [locomotion](../src/core/motion/locomotion.luau) | `advance`, `classify`, `new`, `settle`, `step` | `Gait`, `Config`, `Settle` |
-| [pose](../src/core/motion/pose.luau) | `codec`, `following`, `newer` and the constants `SEQUENCE_MODULUS` and `STALE_WINDOW`; see [pose sync](#pose-sync) | `Config`, `Sample`, `Codec` |
 
 `phase(timing, elapsed, confirmed?, refused?)` names the part of the action.
 `outcomePosition(timing, elapsed, marks, confirmed?, refused?)` returns the clip position in seconds and the playback speed for the same inputs.
@@ -2347,7 +2346,7 @@ Import [core/motion/pose](../src/core/motion/pose.luau), or use `motion.pose`. I
 | 4, or 4 and 5 | Facing yaw | One turn in 256 or 65536 steps, low byte first |
 | Last | Sequence number | 0 to 255, wrapping |
 
-`encode(sample)` returns the string, or nil and a reason: `gait_unknown`, `action_unknown`, `elapsed_invalid`, `yaw_invalid` or `seq_invalid`. Yaw is in radians and wraps into one turn; `seq` is any whole number from zero and is sent modulo `SEQUENCE_MODULUS` (256). `decode(value)` returns a frozen `Sample`, or nil and a reason: `pose_not_string`, `pose_wrong_length`, `gait_unknown`, `action_unknown` or `elapsed_without_action`. It accepts any value and never raises.
+`encode(sample)` returns the string, or nil and a reason: `gait_unknown`, `action_unknown`, `elapsed_invalid`, `yaw_invalid` or `seq_invalid`. Yaw is in radians and wraps into one turn; `seq` is any whole number from zero and is sent modulo 256. `decode(value)` returns a frozen `Sample`, or nil and a reason: `pose_not_string`, `pose_wrong_length`, `gait_unknown`, `action_unknown` or `elapsed_without_action`. It accepts any value and never raises.
 
 `changed(previous, sample)` is true when the gait, action, quantized elapsed time or quantized yaw differ, or when there is no previous sample; the sequence number is ignored. `newer(previous, seq)` is false only when `seq` is the last number shown or one of the 7 sent before it, counted around the wrap. It is true for every other number and when there is no previous one. `STALE_WINDOW` (8) is the count of numbers treated as not newer. `following(seq)` is the next sequence number.
 
@@ -2391,7 +2390,7 @@ Types are exported from [src/core/motion/pose.luau](../src/core/motion/pose.luau
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [pose](../src/core/motion/pose.luau) | `codec`, `newer`, `following` and the constants `SEQUENCE_MODULUS` and `STALE_WINDOW`; `codec(config)` returns `encode`, `decode`, `changed` and the number `size` | `Config`, `Sample`, `Codec` |
+| [pose](../src/core/motion/pose.luau) | `codec`, `newer`, `following` and the constant `STALE_WINDOW`; `codec(config)` returns `encode`, `decode`, `changed` and the number `size` | `Config`, `Sample`, `Codec` |
 
 #### Required host operations
 
@@ -3883,16 +3882,16 @@ Play a character's gait and one-shot actions through an animator with clips the 
 Import [roblox/animator](../src/roblox/animator.luau). It is presentation only: it holds no clip catalog, rig, joint model or asset id, and it never changes simulation.
 
 `create(config)` returns an `Animator` for one character. `config.gaits` maps each gait name and `config.actions` maps each action id to an opaque clip handle; `config.host` turns a clip into a track and drives it. Tracks load the first time they are needed and are cached per clip, so two names that share a clip share a track.
-A clip that fails to load is tried again on the first request that needs it at least `config.retrySeconds` after the failure (default `DEFAULT_RETRY_SECONDS`, 5).
-A clip is tried at most `config.loadAttempts` times in all (default `DEFAULT_LOAD_ATTEMPTS`, 3); after the last failure it stays unloaded for that animator.
+A clip that fails to load is tried again on the first request that needs it at least `config.retrySeconds` after the failure (default 5).
+A clip is tried at most `config.loadAttempts` times in all (default 3); after the last failure it stays unloaded for that animator.
 `create` raises `animator_fade_must_not_be_negative`, `animator_retry_seconds_must_not_be_negative` or `animator_load_attempts_must_be_positive` for a bad setting.
 
-`locomotion(gait)` shows a gait and reports whether its clip is showing. A change stops the previous gait track and plays the new one, both with `config.fade` seconds (default `DEFAULT_FADE`, 0.2); the same gait again, or a gait that shares the showing clip, makes no host call. A gait with no clip, or one whose clip has not loaded, leaves the previous gait playing and returns false.
+`locomotion(gait)` shows a gait and reports whether its clip is showing. A change stops the previous gait track and plays the new one, both with `config.fade` seconds (default 0.2); the same gait again, or a gait that shares the showing clip, makes no host call. A gait with no clip, or one whose clip has not loaded, leaves the previous gait playing and returns false.
 When a retry loads the clip, that request cross-fades to it and returns true.
 When `host.load` raises, the error reaches the caller and the previous gait keeps playing; the next request for that gait loads and plays it.
 
 `action(actionId, phase, position, speed?)` drives a one-shot clip from [`motion` action](#motion) and reports whether it is playing. Pass the phase from `phase` and the clip position and speed from `outcomePosition` each frame, both with the same `confirmed` and `refused` values.
-An action that waits for its outcome then holds at its contact mark. The first call with a phase other than `done` plays the clip with `config.actionFade` seconds (default `DEFAULT_ACTION_FADE`, 0.1), sets its speed and sets its time. Later calls set the speed only when it changes.
+An action that waits for its outcome then holds at its contact mark. The first call with a phase other than `done` plays the clip with `config.actionFade` seconds (default 0.1), sets its speed and sets its time. Later calls set the speed only when it changes.
 They set the time again when the phase or the speed changes or when the position moves back; between those points the track runs at the speed it was given.
 In `hold`, or at speed zero, the track is frozen and its time follows each supplied position.
 When the animator is about to set the time and `host.playing` reports that the track has stopped, it plays the track again first, then sets its speed and time.
@@ -3946,7 +3945,7 @@ It also holds the names already reported, the gait requested and its track, and 
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [animator](../src/roblox/animator.luau) | `create` and the constants `DEFAULT_FADE`, `DEFAULT_ACTION_FADE`, `DEFAULT_RETRY_SECONDS` and `DEFAULT_LOAD_ATTEMPTS`; `create(config)` returns `locomotion`, `action`, `stopAll`, `dispose`, `loaded` | `Phase`, `Host`, `Config`, `Animator` |
+| [animator](../src/roblox/animator.luau) | `create`; `create(config)` returns `locomotion`, `action`, `stopAll`, `dispose`, `loaded` | `Phase`, `Host`, `Config`, `Animator` |
 
 ### Required host operations
 
@@ -7692,10 +7691,12 @@ The accept asks only what can have changed for the pair. It does not ask again f
 An invitation therefore still stands after its inviter lost rank, left the fellowship or went offline, as in earlier releases.
 `relationsFor` may return nil for a member it cannot read, such as one who is offline. The policy then covers the members it can read.
 It names the member who invited as the inviter, or the first member it can read when it cannot read that one.
-The accepting user's own relations are always asked and are checked against every member, readable or not.
+The accepting user's own relations are always asked and are checked against every member, readable or not. `fellowshipInvite` runs the same check for the invited user.
 The accept refuses with `moderation_denied` when moderation denies that user, and with `blocked`, `moderation_denied` or `privacy_denied` when their own lists name a member.
-When it can read no member, only that check runs. When it can read neither a member nor the accepting user, nothing forbids the accept and it proceeds.
-When it can read a member but not the accepting user, it refuses with `relations_missing`.
+When it can read no member, only that check runs.
+When `relationsFor` returns nil for the accepting user, the accept refuses with `relations_missing`, whether or not a member can be read.
+That user is online, so a nil is a failed lookup; the invitation stands and the player can try again.
+A host that binds no `relationsFor` asks nothing at accept, as in earlier releases; it cannot invite, because an invitation needs the inviter's relations.
 A refused accept writes nothing and keeps the invitation, as `name_unavailable` and `already_member` do; the user can accept again until it expires, or decline.
 A decline asks no policy. An accept that the fellowship rules refuse anyway, such as one from another realm, keeps its own reason.
 
@@ -7813,10 +7814,12 @@ So a block, a moderation denial or a privacy opt-out made after the invitation r
 The consent asks only what can have changed for the pair. It does not ask again for the proposer's realm or presence: the stored invitation already proves them.
 `relationsFor` may return nil for a founder it cannot read, such as one who is offline. The policy then covers the founders it can read.
 It names the proposer as the inviter, or the first founder it can read when it cannot read the proposer.
-The consenting user's own relations are always asked and are checked against every founder, readable or not.
+The consenting user's own relations are always asked and are checked against every founder, readable or not. `invite` runs the same check for the invited user.
 The consent refuses with `moderation_denied` when moderation denies that user, and with `blocked`, `moderation_denied` or `privacy_denied` when their own lists name a founder.
-When it can read no founder, only that check runs. When it can read neither a founder nor the consenting user, nothing forbids the consent and it proceeds.
-When it can read a founder but not the consenting user, it refuses with `relations_missing`.
+When it can read no founder, only that check runs.
+When `relationsFor` returns nil for the consenting user, the consent refuses with `relations_missing`, whether or not a founder can be read.
+That user is online, so a nil is a failed lookup; the invitation stands and the player can try again.
+A host that binds no `relationsFor` asks nothing at consent, as in earlier releases; it cannot invite, because an invitation needs the proposer's relations.
 A refused consent records nothing: the invitation stays listed and the fee stays held, as after `name_unavailable`.
 The user can consent again, or decline, which cancels the charter and refunds the fee.
 A consent that the formation rules refuse anyway keeps their reason: `realm_mismatch` for a user who moved realm and `already_consented` for a founder.

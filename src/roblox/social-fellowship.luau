@@ -169,8 +169,11 @@ local function configure(config: Config): API
 			end
 			local own = relationsFor(candidateUserId, memberIds, nowSec)
 			if accepting and named == nil then
-				if own == nil then
+				if deps.relationsFor == nil then
 					return { ok = true, reason = nil }
+				end
+				if own == nil then
+					return { ok = false, reason = "relations_missing" }
 				end
 				return GroupCoreTypes.subjectAllows(own, candidateUserId, memberIds)
 			end
@@ -208,7 +211,7 @@ local function configure(config: Config): API
 					end,
 				}
 			)
-			if decision.ok and accepting and own ~= nil then
+			if decision.ok and own ~= nil then
 				return GroupCoreTypes.subjectAllows(own, candidateUserId, memberIds)
 			end
 			return decision

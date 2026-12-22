@@ -33,19 +33,19 @@ type Failure = { attempts: number, at: number }
 
 local Animator = {}
 
-Animator.DEFAULT_FADE = 0.2
-Animator.DEFAULT_ACTION_FADE = 0.1
-Animator.DEFAULT_RETRY_SECONDS = 5
-Animator.DEFAULT_LOAD_ATTEMPTS = 3
+local DEFAULT_FADE = 0.2
+local DEFAULT_ACTION_FADE = 0.1
+local DEFAULT_RETRY_SECONDS = 5
+local DEFAULT_LOAD_ATTEMPTS = 3
 
 function Animator.create<C, T>(config: Config<C, T>): Animator
 	local host = config.host
 	local gaits = table.clone(config.gaits)
 	local actions = table.clone(config.actions)
-	local fade = config.fade or Animator.DEFAULT_FADE
-	local actionFade = config.actionFade or Animator.DEFAULT_ACTION_FADE
-	local retrySeconds = config.retrySeconds or Animator.DEFAULT_RETRY_SECONDS
-	local loadAttempts = config.loadAttempts or Animator.DEFAULT_LOAD_ATTEMPTS
+	local fade = config.fade or DEFAULT_FADE
+	local actionFade = config.actionFade or DEFAULT_ACTION_FADE
+	local retrySeconds = config.retrySeconds or DEFAULT_RETRY_SECONDS
+	local loadAttempts = config.loadAttempts or DEFAULT_LOAD_ATTEMPTS
 	assert(fade >= 0 and actionFade >= 0, "animator_fade_must_not_be_negative")
 	assert(retrySeconds >= 0, "animator_retry_seconds_must_not_be_negative")
 	assert(loadAttempts >= 1, "animator_load_attempts_must_be_positive")

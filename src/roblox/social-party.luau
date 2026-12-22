@@ -572,18 +572,15 @@ local function configure(config: Config): Host
 
 		local function partyAccept(actorUserId: number): PartyResponse
 			local partyId = pendingPartyByUser[actorUserId]
-			if partyId == nil then
+			local inviterUserId = pendingInviterByUser[actorUserId]
+			if partyId == nil or inviterUserId == nil then
 				return { ok = false, reason = "invite_unknown" }
 			end
 			local characterId, reason = partyCharacter(actorUserId)
 			if reason ~= nil then
 				return { ok = false, reason = reason }
 			end
-			local inviterUserId = pendingInviterByUser[actorUserId]
-			if
-				deps.inviteAllowed ~= nil
-				and (inviterUserId == nil or not deps.inviteAllowed(inviterUserId, actorUserId))
-			then
+			if deps.inviteAllowed ~= nil and not deps.inviteAllowed(inviterUserId, actorUserId) then
 				return { ok = false, reason = "invite_denied" }
 			end
 			local outcome = party.accept({

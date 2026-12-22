@@ -141,7 +141,6 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("drops a repeated pose and the seven sent before it and hears every other number", function()
-			expect(Pose.SEQUENCE_MODULUS):toBe(256)
 			expect(Pose.STALE_WINDOW):toBe(8)
 			expect(Pose.newer(nil, 9)):toBe(true)
 			expect(Pose.newer(9, 10)):toBe(true)
