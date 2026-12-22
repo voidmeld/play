@@ -47,17 +47,17 @@ export type Config = {
 }
 
 export type Catalog = {
-	kinds: () -> { string },
-	events: () -> { string },
-	known: (kind: string) -> boolean,
-	contract: (event: string) -> EventContract?,
-	eventOf: (objective: Objective) -> string?,
-	targetsOf: (objective: Objective) -> Targets,
-	validate: (objective: Objective) -> { Problem },
-	binding: (questId: string, objective: Objective) -> Binding?,
-	bindings: (quest: Quest) -> { Binding },
-	matches: (event: Event, binding: Binding) -> boolean,
-	bindingsFor: (quests: { Quest }, event: Event) -> { Binding },
+	read kinds: () -> { string },
+	read events: () -> { string },
+	read known: (kind: string) -> boolean,
+	read contract: (event: string) -> EventContract?,
+	read eventOf: (objective: Objective) -> string?,
+	read targetsOf: (objective: Objective) -> Targets,
+	read validate: (objective: Objective) -> { Problem },
+	read binding: (questId: string, objective: Objective) -> Binding?,
+	read bindings: (quest: Quest) -> { Binding },
+	read matches: (event: Event, binding: Binding) -> boolean,
+	read bindingsFor: (quests: { Quest }, event: Event) -> { Binding },
 }
 
 local Objectives = {}
@@ -150,7 +150,7 @@ function Objectives.catalog(config: Config): Catalog
 		return true
 	end
 
-	return {
+	return table.freeze({
 		kinds = function(): { string }
 			return table.clone(order)
 		end,
@@ -229,7 +229,7 @@ function Objectives.catalog(config: Config): Catalog
 			end
 			return out
 		end,
-	}
+	})
 end
 
 export type RoomProgress = { characterId: string, cycleId: string, cleared: { [string]: boolean } }
@@ -307,4 +307,4 @@ function Objectives.projectedRoom(projection: RunProjection?): (number?, boolean
 	return if projection.status == "active" then projection.phaseIndex else nil, false
 end
 
-return Objectives
+return table.freeze(Objectives)

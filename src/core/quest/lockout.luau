@@ -11,7 +11,7 @@ export type Config = {
 	maxEntries: number,
 	maxRuns: number,
 }
-export type Entry = { periodStart: number, runIds: { string } }
+export type Entry = { periodStart: number, resetsAt: number, runIds: { string } }
 export type Record = { entries: { [string]: Entry } }
 export type Scope = "character" | "party"
 export type Window = { periodStart: number, resetsAt: number }
@@ -46,6 +46,7 @@ type Resolved = { schedule: Schedule, limit: number, partyLimit: number? }
 
 local ID_LIMIT = 128
 local MAX_WHOLE = 9007199254740991
+local ENTRY_FIELDS: { [string]: boolean } = Value.freezeDeep({ periodStart = true, resetsAt = true, runIds = true })
 
 local Lockout = {}
 
@@ -58,10 +59,14 @@ local function checkSchedule(schedule: Schedule, name: string)
 	end
 end
 
+local function duplicate(entry: Entry): Entry
+	return { periodStart = entry.periodStart, resetsAt = entry.resetsAt, runIds = table.clone(entry.runIds) }
+end
+
 local function clone(record: Record): Record
 	local entries: { [string]: Entry } = {}
 	for id, entry in record.entries do
-		entries[id] = { periodStart = entry.periodStart, runIds = table.clone(entry.runIds) }
+		entries[id] = duplicate(entry)
 	end
 	return { entries = entries }
 end
@@ -72,6 +77,10 @@ local function size(record: Record): number
 		count += 1
 	end
 	return count
+end
+
+local function span(periodStart: number, resetsAt: number): Window
+	return Value.freezeDeep({ periodStart = periodStart, resetsAt = resetsAt })
 end
 
 function Lockout.empty(): Record
@@ -89,7 +98,7 @@ function Lockout.window(schedule: Schedule, now: number): (Window?, string?)
 		if not Value.finite(periodStart) or not Value.finite(resetsAt) or periodStart > now or now >= resetsAt then
 			return nil, "calendar_invalid"
 		end
-		return { periodStart = periodStart, resetsAt = resetsAt }, nil
+		return span(periodStart, resetsAt), nil
 	end
 	local length, offset = schedule.length or 0, schedule.offset or 0
 	local periodStart = offset + math.floor((now - offset) / length) * length
@@ -97,7 +106,7 @@ function Lockout.window(schedule: Schedule, now: number): (Window?, string?)
 	if not Value.finite(periodStart) or periodStart > now or now >= resetsAt then
 		return nil, "clock_invalid"
 	end
-	return { periodStart = periodStart, resetsAt = resetsAt }, nil
+	return span(periodStart, resetsAt), nil
 end
 
 function Lockout.rules(config: Config)
@@ -145,14 +154,11 @@ function Lockout.rules(config: Config)
 	end
 
 	local function sweep(record: Record, now: number): Record
+		local timed = Value.finite(now)
 		local out: Record = { entries = {} }
 		for id, entry in record.entries do
-			local activity = activities[id]
-			if activity ~= nil and #entry.runIds > 0 then
-				local window = Lockout.window(activity.schedule, now)
-				if window == nil or window.periodStart == entry.periodStart then
-					out.entries[id] = { periodStart = entry.periodStart, runIds = table.clone(entry.runIds) }
-				end
+			if #entry.runIds > 0 and not (timed and now >= entry.resetsAt) then
+				out.entries[id] = duplicate(entry)
 			end
 		end
 		return out
@@ -168,46 +174,47 @@ function Lockout.rules(config: Config)
 		runId: string,
 		now: number,
 		scope: Scope?
-	): (Record?, string?, Window?)
+	): (Record?, string?, Window?, boolean)
 		if Value.opaque(runId, ID_LIMIT) == nil then
-			return nil, "run_invalid", nil
+			return nil, "run_invalid", nil, false
 		end
 		local activity = activities[activityId]
 		if activity == nil then
-			return nil, "activity_unknown", nil
+			return nil, "activity_unknown", nil, false
 		end
 		local limit = if scope == "party" then activity.partyLimit else activity.limit
 		if limit == nil then
-			return nil, "party_unlimited", nil
+			return nil, "party_unlimited", nil, false
 		end
 		local window, reason = Lockout.window(activity.schedule, now)
 		if window == nil then
-			return nil, reason, nil
+			return nil, reason, nil, false
 		end
 		local out = clone(record)
 		local entry = out.entries[activityId]
-		if entry == nil or entry.periodStart ~= window.periodStart then
-			entry = { periodStart = window.periodStart, runIds = {} }
-			out.entries[activityId] = entry
-		end
-		if table.find(entry.runIds, runId) == nil then
-			if #entry.runIds >= limit then
-				return nil, "locked", window
+		if entry ~= nil and #entry.runIds > 0 then
+			if table.find(entry.runIds, runId) ~= nil then
+				return Value.freezeDeep(out), nil, nil, false
 			end
-			table.insert(entry.runIds, runId)
+			if now < entry.periodStart then
+				return nil, "period_ahead", span(entry.periodStart, entry.resetsAt), false
+			end
+			if now < entry.resetsAt then
+				if #entry.runIds >= limit then
+					return nil, "locked", span(entry.periodStart, entry.resetsAt), false
+				end
+				table.insert(entry.runIds, runId)
+				return Value.freezeDeep(out), nil, nil, true
+			end
 		end
+		out.entries[activityId] = { periodStart = window.periodStart, resetsAt = window.resetsAt, runIds = { runId } }
 		if size(out) > maxEntries then
 			out = sweep(out, now)
 			if size(out) > maxEntries then
-				return nil, "entries_full", window
+				return nil, "entries_full", window, false
 			end
 		end
-		return Value.freezeDeep(out), nil, window
-	end
-
-	local function holds(record: Record, activityId: string, runId: string, window: Window): boolean
-		local entry = record.entries[activityId]
-		return entry ~= nil and entry.periodStart == window.periodStart and table.find(entry.runIds, runId) ~= nil
+		return Value.freezeDeep(out), nil, nil, true
 	end
 
 	local function copy(raw: unknown): (Record?, string?)
@@ -223,7 +230,7 @@ function Lockout.rules(config: Config)
 		local count = 0
 		for id, rawEntry in source do
 			local activityId = Value.identifier(id, ID_LIMIT)
-			local entry = Value.record(rawEntry, { periodStart = true, runIds = true }, true)
+			local entry = Value.record(rawEntry, ENTRY_FIELDS, true)
 			if activityId == nil or entry == nil then
 				return nil, "entry_invalid"
 			end
@@ -231,9 +238,16 @@ function Lockout.rules(config: Config)
 			if count > maxEntries then
 				return nil, "entries_full"
 			end
-			local periodStart = entry.periodStart
+			local periodStart, resetsAt = entry.periodStart, entry.resetsAt
 			local runs = Value.dense(entry.runIds, maxRuns)
-			if type(periodStart) ~= "number" or not Value.finite(periodStart) or runs == nil then
+			if
+				type(periodStart) ~= "number"
+				or type(resetsAt) ~= "number"
+				or not Value.finite(periodStart)
+				or not Value.finite(resetsAt)
+				or resetsAt <= periodStart
+				or runs == nil
+			then
 				return nil, "entry_invalid"
 			end
 			local runIds: { string } = {}
@@ -244,7 +258,7 @@ function Lockout.rules(config: Config)
 				end
 				table.insert(runIds, runId)
 			end
-			entries[activityId] = { periodStart = periodStart, runIds = runIds }
+			entries[activityId] = { periodStart = periodStart, resetsAt = resetsAt, runIds = runIds }
 		end
 		return Value.freezeDeep({ entries = entries }), nil
 	end
@@ -252,8 +266,8 @@ function Lockout.rules(config: Config)
 	local function status(
 		record: Record,
 		activityId: string,
-		now: number,
 		runId: string?,
+		now: number,
 		scope: Scope?
 	): (Status?, string?)
 		local activity = activities[activityId]
@@ -268,16 +282,26 @@ function Lockout.rules(config: Config)
 		if window == nil then
 			return nil, reason
 		end
+		local used, saved = 0, false
 		local entry = record.entries[activityId]
-		local used = if entry ~= nil and entry.periodStart == window.periodStart then #entry.runIds else 0
-		return {
+		if entry ~= nil and #entry.runIds > 0 then
+			if now < entry.periodStart then
+				return nil, "period_ahead"
+			end
+			saved = runId ~= nil and table.find(entry.runIds, runId) ~= nil
+			if now < entry.resetsAt then
+				used = #entry.runIds
+				window = span(entry.periodStart, entry.resetsAt)
+			end
+		end
+		return Value.freezeDeep({
 			used = used,
 			limit = limit,
 			remaining = math.max(0, limit - used),
 			periodStart = window.periodStart,
 			resetsAt = window.resetsAt,
-			saved = runId ~= nil and holds(record, activityId, runId, window),
-		},
+			saved = saved,
+		}),
 			nil
 	end
 
@@ -300,26 +324,28 @@ function Lockout.rules(config: Config)
 		local out = clone(record)
 		local entry = out.entries[activityId]
 		if entry ~= nil then
+			if #entry.runIds > 0 and now < entry.periodStart then
+				return nil, "period_ahead"
+			end
 			local index = table.find(entry.runIds, runId)
-			if entry.periodStart ~= window.periodStart then
-				out.entries[activityId] = nil
-			elseif index ~= nil then
+			if index ~= nil then
 				table.remove(entry.runIds, index)
-				if #entry.runIds == 0 then
-					out.entries[activityId] = nil
-				end
+			end
+			if #entry.runIds == 0 then
+				out.entries[activityId] = nil
 			end
 		end
 		return Value.freezeDeep(out), nil
 	end
 
 	local function refuse(reason: string, subjectId: string?, window: Window?): Refused
-		return {
+		local refused: Refused = {
 			ok = false,
 			reason = reason,
 			subjectId = subjectId,
 			resetsAt = if window ~= nil then window.resetsAt else nil,
 		}
+		return Value.freezeDeep(refused)
 	end
 
 	local function admit(request: Request): Admission
@@ -349,36 +375,44 @@ function Lockout.rules(config: Config)
 			seen[subjectId] = true
 			table.insert(subjectIds, subjectId)
 		end
+		local party = request.party
+		if activity.partyLimit ~= nil and party == nil then
+			return refuse("party_missing", nil, window)
+		end
 		local spends: { string } = {}
 		for _, subjectId in subjectIds do
 			local record = request.members[subjectId]
 			if record == nil then
 				return refuse("member_missing", subjectId, window)
 			end
-			local placed, reason = place(record, activityId, runId, now, "character")
+			local placed, reason, own, spent = place(record, activityId, runId, now, "character")
 			if placed == nil then
-				return refuse(reason or "locked", subjectId, window)
+				return refuse(reason or "locked", subjectId, own or window)
 			end
-			if not holds(record, activityId, runId, window) then
+			if spent then
 				table.insert(spends, subjectId)
 			end
 		end
-		local party = request.party
 		local partySpends = false
 		if party ~= nil and activity.partyLimit ~= nil then
-			local placed, reason = place(party.record, activityId, runId, now, "party")
+			local placed, reason, own, spent = place(party.record, activityId, runId, now, "party")
 			if placed == nil then
-				return refuse(if reason == "locked" then "party_locked" else reason or "party_locked", party.id, window)
+				return refuse(
+					if reason == "locked" then "party_locked" else reason or "party_locked",
+					party.id,
+					own or window
+				)
 			end
-			partySpends = not holds(party.record, activityId, runId, window)
+			partySpends = spent
 		end
-		return {
+		local admitted: Admitted = {
 			ok = true,
 			periodStart = window.periodStart,
 			resetsAt = window.resetsAt,
 			spends = spends,
 			partySpends = partySpends,
 		}
+		return Value.freezeDeep(admitted)
 	end
 
 	return table.freeze({

@@ -387,4 +387,4 @@ function System.actionbar(config: Config)
 		layerEntries = layerEntries,
 	})
 end
-return System
+return table.freeze(System)

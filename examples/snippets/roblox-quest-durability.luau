@@ -169,6 +169,15 @@ assert(attached.ok and attached.found == false and next(attached.quests) == nil)
 assert(accepted and durability.canWrite("character-1") and durability.phase("character-1") == "active")
 assert(not durability.markDirty("character-2", progress) and #host.saves == 1 and #host.renewals == 1)
 assert(host.snapshots["hall:character-1"] == nil)
+local stuck = { quests = { errand = { status = "active", step = 2 } } }
+local refused = durability.admitDirty("character-1", stuck)
+local batch = durability.admitDirtyBatch({
+	{ characterId = "character-1", record = progress },
+	{ characterId = "character-2", record = progress },
+})
+assert(not refused.ok and refused.reason == "quest_progress_counts_missing:errand")
+assert(not batch.ok and #batch.refused == 1 and batch.refused[1].index == 2)
+assert(batch.refused[1].characterId == "character-2" and batch.refused[1].reason == "not_attached")
 local flushed = durability.flush("character-1")
 assert(flushed.ok and host.snapshots["hall:character-1"].encoded.errand.step == 1)
 assert(durability.detach("character-1").ok and not durability.isAttached("character-1"))
@@ -176,3 +185,30 @@ assert(not durability.markDirty("character-1", progress))
 local returned = durability.attach("hall", "character-1", "session-2", "acquisition-2")
 assert(returned.ok and returned.found == true and returned.quests.errand.status == "active")
 assert(durability.drain()["character-1"].ok)
+
+host.snapshots["hall:character-3"] = { exists = true, generation = 1, encoded = stuck.quests }
+local stranded = durability.attach("hall", "character-3", "session-3", "acquisition-3")
+local repairing = QuestDurability.configure({
+	journal = journal,
+	copyLease = lease.copy,
+	renew = leaseStore.renew,
+	release = leaseStore.release,
+	session = session,
+	snapshot = view,
+	leaseSeconds = 20,
+	renewSeconds = 5,
+	retrySeconds = 1,
+	defaultSaveDelay = 2,
+	maxConsecutiveSaveFailures = 2,
+	fenceLossReasons = { lease_stale = true, lease_lost = true, lease_expired = true, lease_not_owned = true },
+	repairProgress = function(_zone: string, _character: string, quest: string): { [string]: number }?
+		return if quest == "errand" then { found = 0 } else nil
+	end,
+}).new(ports)
+local repaired = repairing.attach("hall", "character-3", "session-3", "acquisition-3")
+assert(not stranded.ok and stranded.reason == "quest_progress_counts_missing:errand")
+assert(repaired.ok and repaired.repaired ~= nil and repaired.repaired[1] == "errand")
+assert(repaired.quests.errand.step == 2 and repaired.quests.errand.counts ~= nil)
+assert(repairing.detach("character-3").ok)
+assert(host.snapshots["hall:character-3"].encoded.errand.counts ~= nil)
+assert(durability.attach("hall", "character-3", "session-4", "acquisition-4").ok)

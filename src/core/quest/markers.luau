@@ -93,12 +93,12 @@ function System.markers(config: Config)
 		return palette.questLocked
 	end
 
-	return {
+	return table.freeze({
 		stateForEntry = stateForEntry,
 		stateForGiver = stateForGiver,
 		isActionable = isActionable,
 		shownState = shownState,
 		colorForState = colorForState,
-	}
+	})
 end
-return System
+return table.freeze(System)

@@ -144,4 +144,4 @@ function System.hearth(config: Config)
 
 	return table.freeze(Core)
 end
-return System
+return table.freeze(System)

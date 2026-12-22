@@ -148,6 +148,28 @@ return function(suite: Verify.Harness)
 			expect(must(law.set(law.empty(), "doors_found", 5000, "r4")).record.counters.doors_found):toBe(100)
 		end)
 
+		it("never lowers a stored counter that is already past the maximum", function()
+			local law = Achievements.rules(config())
+			local stored =
+				assert(law.copy({ counters = { doors_found = 150, ore_mined = 2 }, unlocked = {}, receipts = {} }))
+			expect(stored.counters):toEqual({ doors_found = 150, ore_mined = 2 })
+			local counted = must(law.record(stored, "doors_found", 5, "r1"))
+			expect(counted.applied):toBe(0)
+			expect(counted.replayed):toBe(false)
+			expect(counted.record.counters.doors_found):toBe(150)
+			expect(counted.record.receipts):toEqual({ "r1" })
+			expect(counted.unlocked):toEqual({ "secret" })
+			local raised = must(law.set(stored, "doors_found", 5000, "s1"))
+			expect(raised.applied):toBe(0)
+			expect(raised.record.counters.doors_found):toBe(150)
+			local lowered = must(law.set(stored, "doors_found", 120, "s2"))
+			expect(lowered.applied):toBe(0)
+			expect(lowered.record.counters.doors_found):toBe(150)
+			expect(law.project(counted.record).rows[4].criteria):toEqual({
+				{ key = "doors_found", value = 150, threshold = 1, met = true },
+			})
+		end)
+
 		it("sets an absolute stat that only ever rises", function()
 			local law = Achievements.rules(config())
 			local raised = must(law.set(law.empty(), "ore_mined", 3, "s1"))
@@ -267,8 +289,8 @@ return function(suite: Verify.Harness)
 			local record, reason = law.copy(stored)
 			assert(record ~= nil, reason)
 			expect(record):toEqual({
-				counters = { ore_mined = 3, doors_found = 100 },
-				unlocked = { miner = "r1" },
+				counters = { ore_mined = 3, retired_key = 9, doors_found = 5000 },
+				unlocked = { miner = "r1", retired = "r0" },
 				receipts = { "r2", "r3", "r4" },
 			})
 			expect(table.isfrozen(record) and table.isfrozen(record.receipts)):toBe(true)
@@ -302,6 +324,141 @@ return function(suite: Verify.Harness)
 			expect(refusal({ counters = {}, unlocked = {}, receipts = table.create(4097, "r") })):toBe(
 				"receipts_invalid"
 			)
+		end)
+
+		it("keeps what a newer catalog earned when an older catalog loads and saves the record", function()
+			local newer = config()
+			newer.catalog.delver = { criteria = { { key = "depth_reached", threshold = 2 } }, points = 50 }
+			local ahead = Achievements.rules(newer)
+			local behind = Achievements.rules(config())
+			local earned = must(ahead.record(ahead.empty(), "depth_reached", 3, "n1")).record
+			expect(earned.unlocked):toEqual({ delver = "n1" })
+			expect(ahead.points(earned)):toBe(50)
+
+			local loaded, reason = behind.copy(earned)
+			assert(loaded ~= nil, reason)
+			expect(loaded):toEqual(earned)
+			expect(behind.points(loaded)):toBe(0)
+			local projected = behind.project(loaded)
+			expect(projected.points):toBe(0)
+			expect(projected.possible):toBe(35)
+			expect(projected.unlocked):toBe(0)
+			expect(projected.total):toBe(5)
+			expect(#projected.rows):toBe(5)
+			for _, entry in projected.rows do
+				expect(entry.id == "delver"):toBe(false)
+				expect(entry.unlocked):toBe(false)
+			end
+
+			local counted = must(behind.record(loaded, "ore_mined", 3, "o1"))
+			expect(counted.unlocked):toEqual({ "miner" })
+			expect(counted.record.unlocked):toEqual({ delver = "n1", miner = "o1" })
+			expect(counted.record.counters):toEqual({ depth_reached = 3, ore_mined = 3 })
+			local raised = must(behind.set(counted.record, "bars_forged", 2, "o2"))
+			expect(raised.record.unlocked):toEqual({ delver = "n1", miner = "o1", smith = "o2" })
+			expect(raised.record.counters):toEqual({ depth_reached = 3, ore_mined = 3, bars_forged = 2 })
+			local replay = must(behind.record(raised.record, "ore_mined", 3, "o1"))
+			expect(replay.record):toEqual(raised.record)
+			local saved = assert(behind.copy(raised.record))
+			expect(saved):toEqual(raised.record)
+			expect(behind.points(saved)):toBe(15)
+
+			local returned = assert(ahead.copy(saved))
+			expect(returned.unlocked.delver):toBe("n1")
+			expect(returned.counters.depth_reached):toBe(3)
+			expect(ahead.points(returned)):toBe(65)
+			local again = must(ahead.record(returned, "depth_reached", 1, "n2"))
+			expect(again.unlocked):toEqual({})
+			expect(again.record.counters.depth_reached):toBe(4)
+			expect(again.record.unlocked.delver):toBe("n1")
+		end)
+
+		it("bounds the unlocks and counters it keeps for a catalog it does not know", function()
+			local law = Achievements.rules(config())
+			local function stored(unlisted: number, untracked: number, zeroes: number)
+				local counters: { [string]: number } = { ore_mined = 3, bars_forged = 4, doors_found = 1 }
+				local unlocked: { [string]: string } =
+					{ miner = "r1", smith = "r1", master = "r1", secret = "r1", crown = "r1" }
+				for index = 1, unlisted do
+					unlocked["later_" .. index] = "r2"
+				end
+				for index = 1, untracked do
+					counters["later_key_" .. index] = index
+				end
+				for index = 1, zeroes do
+					counters["idle_key_" .. index] = 0
+				end
+				return { counters = counters, unlocked = unlocked, receipts = { "r1", "r2" } }
+			end
+			local function count<V>(map: { [string]: V }): number
+				local total = 0
+				for _ in map do
+					total += 1
+				end
+				return total
+			end
+
+			local full, reason = law.copy(stored(8, 256, 40))
+			assert(full ~= nil, reason)
+			expect(count(full.unlocked)):toBe(13)
+			expect(count(full.counters)):toBe(259)
+			expect(full.unlocked.later_8):toBe("r2")
+			expect(full.counters.later_key_256):toBe(256)
+			expect(full.counters.idle_key_1):toBeNil()
+			expect(law.points(full)):toBe(42)
+			expect(law.project(full).unlocked):toBe(5)
+
+			local outcome = must(law.record(full, "ore_mined", 1, "r3"))
+			expect(count(outcome.record.unlocked)):toBe(13)
+			expect(count(outcome.record.counters)):toBe(259)
+			expect(law.copy(outcome.record)):toEqual(outcome.record)
+			expect(law.copy(must(law.set(full, "ore_mined", 50, "r4")).record)):toEqual(
+				must(law.set(full, "ore_mined", 50, "r4")).record
+			)
+
+			local function refusal(raw: unknown): string?
+				local copied, why = law.copy(raw)
+				expect(copied):toBeNil()
+				return why
+			end
+			expect(refusal(stored(9, 0, 0))):toBe("unlocked_full")
+			expect(refusal(stored(0, 257, 0))):toBe("counters_full")
+			expect(refusal(stored(9, 257, 0))):toBe("counters_full")
+			local broken = stored(9, 257, 0)
+			table.insert(broken.receipts, "r1")
+			expect(refusal(broken)):toBe("receipts_invalid")
+			broken.unlocked.later_3 = ""
+			expect(refusal(broken)):toBe("unlocked_invalid")
+			broken.counters.later_key_200 = -1
+			expect(refusal(broken)):toBe("counter_invalid")
+		end)
+
+		it("drops what the catalog does not know only when asked to prune", function()
+			local law = Achievements.rules(config())
+			local stored: Achievements.Record = {
+				counters = { ore_mined = 3, retired_key = 9, doors_found = 150 },
+				unlocked = { miner = "r1", retired = "r0" },
+				receipts = { "r0", "r1" },
+			}
+			local kept = assert(law.copy(stored))
+			expect(kept.unlocked.retired):toBe("r0")
+			local pruned = law.prune(kept)
+			expect(pruned):toEqual({
+				counters = { ore_mined = 3, doors_found = 150 },
+				unlocked = { miner = "r1" },
+				receipts = { "r0", "r1" },
+			})
+			expect(table.isfrozen(pruned) and table.isfrozen(pruned.counters) and table.isfrozen(pruned.receipts)):toBe(
+				true
+			)
+			expect(law.prune(stored)):toEqual(pruned)
+			expect(stored.unlocked.retired):toBe("r0")
+			expect(stored.counters.retired_key):toBe(9)
+			expect(table.isfrozen(stored) or table.isfrozen(stored.receipts) or table.isfrozen(stored.counters)):toBe(
+				false
+			)
+			expect(law.prune(pruned)):toEqual(pruned)
+			expect(law.prune(law.empty())):toEqual(law.empty())
 		end)
 
 		it("rejects invalid configuration", function()

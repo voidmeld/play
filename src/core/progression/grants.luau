@@ -308,7 +308,7 @@ function System.grants(config: Config)
 		return { ok = true, registry = registry, problems = {} }
 	end
 
-	return {
+	return table.freeze({
 		SLOT_COUNT = SLOT_COUNT,
 		MAX_LEVEL = MAX_LEVEL,
 		CLASS_KITS = CLASS_KITS,
@@ -320,6 +320,6 @@ function System.grants(config: Config)
 		problemsFor = problemsFor,
 		problemsForClassSchema = problemsForClassSchema,
 		compileProductionRegistry = compileProductionRegistry,
-	}
+	})
 end
-return System
+return table.freeze(System)

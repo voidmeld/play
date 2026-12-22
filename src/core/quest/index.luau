@@ -41,6 +41,10 @@ function System.index(config: Config)
 		end
 		return out
 	end
-	return { objectiveBindings = objectiveBindings, bindingsForEvent = bindingsForEvent, byTarget = byTarget }
+	return table.freeze({
+		objectiveBindings = objectiveBindings,
+		bindingsForEvent = bindingsForEvent,
+		byTarget = byTarget,
+	})
 end
-return System
+return table.freeze(System)

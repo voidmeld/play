@@ -65,6 +65,7 @@ function Achievements.rules(config: Config)
 	assert(Value.whole(maxCounter, 1, MAX_WHOLE) ~= nil, "invalid counter bound")
 	assert(Value.whole(maxReceipts, 1, RECEIPT_LIMIT) ~= nil, "invalid receipt bound")
 	assert(config.ignoreUnknown == nil or type(config.ignoreUnknown) == "boolean", "invalid unknown key flag")
+	local maxUntracked = maxAchievements * MAX_CRITERIA
 
 	local ids: { string } = {}
 	for id in config.catalog do
@@ -204,25 +205,31 @@ function Achievements.rules(config: Config)
 			return nil, "receipts_invalid"
 		end
 		local counters: { [string]: number } = {}
+		local untracked = 0
 		for rawKey, rawValue in rawCounters do
 			local key = Value.identifier(rawKey, ID_LIMIT)
 			local value = Value.whole(rawValue, 0, MAX_WHOLE)
 			if key == nil or value == nil then
 				return nil, "counter_invalid"
 			end
-			if tracked[key] and value > 0 then
-				counters[key] = math.min(value, maxCounter)
+			if value > 0 then
+				counters[key] = value
+				if not tracked[key] then
+					untracked += 1
+				end
 			end
 		end
 		local unlocked: { [string]: string } = {}
+		local unlisted = 0
 		for rawId, rawReceipt in rawUnlocked do
 			local id = Value.identifier(rawId, ID_LIMIT)
 			local receiptId = Value.opaque(rawReceipt, ID_LIMIT)
 			if id == nil or receiptId == nil then
 				return nil, "unlocked_invalid"
 			end
-			if entries[id] ~= nil then
-				unlocked[id] = receiptId
+			unlocked[id] = receiptId
+			if entries[id] == nil then
+				unlisted += 1
 			end
 		end
 		local receipts: { string } = {}
@@ -235,11 +242,32 @@ function Achievements.rules(config: Config)
 			seen[receiptId] = true
 			table.insert(receipts, receiptId)
 		end
+		if untracked > maxUntracked then
+			return nil, "counters_full"
+		end
+		if unlisted > maxAchievements then
+			return nil, "unlocked_full"
+		end
 		local surplus = #receipts - maxReceipts
 		if surplus > 0 then
 			receipts = table.move(receipts, surplus + 1, #receipts, 1, {})
 		end
 		return Value.freezeDeep({ counters = counters, unlocked = unlocked, receipts = receipts }), nil
+	end
+
+	local function prune(source: Record): Record
+		local out: Record = { counters = {}, unlocked = {}, receipts = table.clone(source.receipts) }
+		for key, value in source.counters do
+			if tracked[key] then
+				out.counters[key] = value
+			end
+		end
+		for id, receiptId in source.unlocked do
+			if entries[id] ~= nil then
+				out.unlocked[id] = receiptId
+			end
+		end
+		return Value.freezeDeep(out)
 	end
 
 	local function record(source: Record, key: string, amount: number, receiptId: string): (Outcome?, string?)
@@ -354,6 +382,7 @@ function Achievements.rules(config: Config)
 	return table.freeze({
 		empty = Achievements.empty,
 		copy = copy,
+		prune = prune,
 		record = record,
 		set = set,
 		project = project,

@@ -168,7 +168,7 @@ function System.transactions<T>(config: Config<T>)
 		return { state = config.withCollections(applied, markedCollections), outcome = "committed", reason = nil }
 	end
 
-	return {
+	return table.freeze({
 		LEDGER_PREFIX = LEDGER_PREFIX,
 		MAX_TRANSACTION_ID = MAX_TRANSACTION_ID,
 		MAX_RECORDS = MAX_RECORDS,
@@ -177,6 +177,6 @@ function System.transactions<T>(config: Config<T>)
 		isRecorded = isRecorded,
 		recordedKeys = recordedKeys,
 		commit = commit,
-	}
+	})
 end
-return System
+return table.freeze(System)

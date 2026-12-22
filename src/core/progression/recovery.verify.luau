@@ -113,4 +113,8 @@ return function(suite: Verify.Harness)
 		expect(death.cause):toBe("unknown")
 		expect(death.cost.delaySec):toBe(0)
 	end)
+
+	it("returns a frozen recovery rule set", function()
+		expect(table.isfrozen(Core)):toBe(true)
+	end)
 end

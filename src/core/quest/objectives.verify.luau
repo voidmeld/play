@@ -114,4 +114,8 @@ return function(suite: Verify.Harness)
 			expect(catalog.contract("unknown")):toBeNil()
 		end)
 	end)
+
+	it("returns a frozen objective catalog", function()
+		expect(table.isfrozen(catalog)):toBe(true)
+	end)
 end

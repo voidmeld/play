@@ -126,11 +126,11 @@ function System.lifecycle(config: Config)
 		local objective = projectObjective(value)
 		return if objective ~= nil then catalog.binding(questId, objective) else nil
 	end
-	return {
+	return table.freeze({
 		projectObjective = projectObjective,
 		validateObjective = validateObjective,
 		bindingForObjective = bindingForObjective,
 		catalog = catalog,
-	}
+	})
 end
-return System
+return table.freeze(System)

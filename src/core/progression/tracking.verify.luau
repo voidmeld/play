@@ -38,4 +38,8 @@ return function(suite: Verify.Harness)
 		expect(law.canTrack({ status = "Disabled" })):toBe(false)
 		expect(law.canTrack({ status = {} })):toBe(false)
 	end)
+
+	it("returns a frozen tracking rule set", function()
+		expect(table.isfrozen(Policy)):toBe(true)
+	end)
 end

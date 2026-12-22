@@ -686,4 +686,4 @@ function System.season(config: Config)
 	SeasonTrackCore.MAX_SEASONS = MAX_SEASONS
 	return SocialShape.freezeDeep(SeasonTrackCore)
 end
-return System
+return table.freeze(System)
