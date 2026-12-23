@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("../social/shape")
+local Value = require("../../kernel/value")
 
 type RawTable = SocialShape.Raw
 
@@ -53,12 +54,10 @@ local function readPhase(value: unknown): Phase?
 	return if value == "unaccepted" or value == "accepted" or value == "completed" then value else nil
 end
 
+local WORK_ORDER_STEP_KEYS: { [string]: boolean } = { id = true, tag = true, targetCount = true }
 local function readWorkOrderStep(value: unknown): WorkOrderStep?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, WORK_ORDER_STEP_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if not SocialShape.onlyFields(value, { id = true, tag = true, targetCount = true }) then
 		return nil
 	end
 	local id = SocialShape.string(raw.id)
@@ -76,12 +75,10 @@ local function readWorkOrderStep(value: unknown): WorkOrderStep?
 	return { id = id, tag = tag, targetCount = targetCount }
 end
 
+local WORK_ORDER_KEYS: { [string]: boolean } = { id = true, rewardId = true, repeatable = true, steps = true }
 local function readWorkOrder(value: unknown): WorkOrder?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, WORK_ORDER_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if not SocialShape.onlyFields(value, { id = true, rewardId = true, repeatable = true, steps = true }) then
 		return nil
 	end
 	local id = SocialShape.string(raw.id)
@@ -103,17 +100,11 @@ local function readWorkOrder(value: unknown): WorkOrder?
 	return { id = id, rewardId = rewardId, repeatable = repeatable, steps = steps }
 end
 
+local STATE_KEYS: { [string]: boolean } =
+	{ lastClockSec = true, phase = true, stepProgress = true, claimed = true, claims = true }
 local function readState(value: unknown): State?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, STATE_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if
-		not SocialShape.onlyFields(
-			value,
-			{ lastClockSec = true, phase = true, stepProgress = true, claimed = true, claims = true }
-		)
-	then
 		return nil
 	end
 	local lastClockSec = SocialShape.number(raw.lastClockSec)

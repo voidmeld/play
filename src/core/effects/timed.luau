@@ -38,7 +38,11 @@ end
 
 function Timed.advance(effect: Entry, dt: number): Entry
 	local updated = table.clone(effect)
-	updated.remainingSec, updated.tickInSec = Timed.advanceTimes(effect.remainingSec, effect.tickInSec, dt)
+	updated.remainingSec = math.max(0, effect.remainingSec - dt)
+	local tickInSec = effect.tickInSec
+	if tickInSec ~= nil then
+		updated.tickInSec = math.max(0, tickInSec - dt)
+	end
 	return updated
 end
 

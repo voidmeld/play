@@ -153,7 +153,7 @@ function System.settlement<P, S, C, Q>(config: Config<P, S, C, Q>)
 	end
 
 	local function segment(value: string): string
-		return ("%d:%s"):format(#value, value)
+		return #value .. ":" .. value
 	end
 
 	local function memberIndex(members: { Member }, memberId: string): number?

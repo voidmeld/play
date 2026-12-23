@@ -13606,7 +13606,7 @@ Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
 threat = kept
-targetActorId = Threat.targetFor(kept)
+targetActorId = bestActorId
 removed = removed
 outsideLeash = outsideLeash
 wasEngaged = state.targetActorId ~= "" or next(source) ~= nil

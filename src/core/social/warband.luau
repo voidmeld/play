@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("./shape")
+local Value = require("../../kernel/value")
 
 export type Party = {
 	realmId: string,
@@ -61,12 +62,10 @@ export type Config = {
 local System = {}
 
 function System.warband(config: Config)
+	local UNIT_KEYS: { [string]: boolean } = { partyId = true, joinedAtSec = true, membershipRevision = true }
 	local function readUnit(value: unknown): Unit?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, UNIT_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { partyId = true, joinedAtSec = true, membershipRevision = true }) then
 			return nil
 		end
 		local partyId = SocialShape.string(raw.partyId)
@@ -84,12 +83,10 @@ function System.warband(config: Config)
 		return { partyId = partyId, joinedAtSec = joinedAtSec, membershipRevision = membershipRevision }
 	end
 
+	local INVITE_KEYS: { [string]: boolean } = { byPartyId = true, expiresAtSec = true }
 	local function readInvite(value: unknown): Invite?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, INVITE_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { byPartyId = true, expiresAtSec = true }) then
 			return nil
 		end
 		local byPartyId = SocialShape.string(raw.byPartyId)
@@ -103,12 +100,10 @@ function System.warband(config: Config)
 		return { byPartyId = byPartyId, expiresAtSec = expiresAtSec }
 	end
 
+	local TRANSFER_KEYS: { [string]: boolean } = { partyId = true, expiresAtSec = true }
 	local function readTransfer(value: unknown): Transfer?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, TRANSFER_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { partyId = true, expiresAtSec = true }) then
 			return nil
 		end
 		local partyId = SocialShape.string(raw.partyId)
@@ -122,17 +117,11 @@ function System.warband(config: Config)
 		return { partyId = partyId, expiresAtSec = expiresAtSec }
 	end
 
+	local ORDER_KEYS: { [string]: boolean } =
+		{ kind = true, objectiveId = true, byPartyId = true, byActorId = true, atSec = true }
 	local function readOrder(value: unknown): Order?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, ORDER_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(
-				value,
-				{ kind = true, objectiveId = true, byPartyId = true, byActorId = true, atSec = true }
-			)
-		then
 			return nil
 		end
 		local kind = SocialShape.string(raw.kind)
@@ -158,31 +147,27 @@ function System.warband(config: Config)
 		return { kind = kind, objectiveId = objectiveId, byPartyId = byPartyId, byActorId = byActorId, atSec = atSec }
 	end
 
+	local STATE_KEYS: { [string]: boolean } = {
+		schemaVersion = true,
+		warbandId = true,
+		realmId = true,
+		revision = true,
+		lastClockSec = true,
+		units = true,
+		commanderPartyId = true,
+		commanderAbsentSinceSec = true,
+		assistants = true,
+		invites = true,
+		transfer = true,
+		order = true,
+		rallyObjectiveId = true,
+		targetObjectiveId = true,
+		rallyByActorId = true,
+		targetByActorId = true,
+	}
 	local function readState(value: unknown): State?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, STATE_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(value, {
-				schemaVersion = true,
-				warbandId = true,
-				realmId = true,
-				revision = true,
-				lastClockSec = true,
-				units = true,
-				commanderPartyId = true,
-				commanderAbsentSinceSec = true,
-				assistants = true,
-				invites = true,
-				transfer = true,
-				order = true,
-				rallyObjectiveId = true,
-				targetObjectiveId = true,
-				rallyByActorId = true,
-				targetByActorId = true,
-			})
-		then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)

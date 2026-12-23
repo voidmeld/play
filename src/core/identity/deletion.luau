@@ -113,7 +113,7 @@ local function create(policy: Policy.Policy)
 	end
 
 	local function segment(value: string): string
-		return ("%d:%s"):format(#value, value)
+		return #value .. ":" .. value
 	end
 
 	local function readPrepared(value: unknown): Prepared?

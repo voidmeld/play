@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("./shape")
+local Value = require("../../kernel/value")
 
 export type QualificationKind = string
 
@@ -74,20 +75,16 @@ export type Config = {
 local System = {}
 
 function System.allies(config: Config)
+	local ENTRY_KEYS: { [string]: boolean } = {
+		allyUserId = true,
+		qualificationKind = true,
+		qualificationReceiptId = true,
+		lastQualifiedAtSec = true,
+		expiresAtSec = true,
+	}
 	local function readEntry(value: unknown): Entry?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, ENTRY_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(value, {
-				allyUserId = true,
-				qualificationKind = true,
-				qualificationReceiptId = true,
-				lastQualifiedAtSec = true,
-				expiresAtSec = true,
-			})
-		then
 			return nil
 		end
 		local allyUserId = SocialShape.number(raw.allyUserId)
@@ -119,22 +116,18 @@ function System.allies(config: Config)
 		}
 	end
 
+	local STATE_KEYS: { [string]: boolean } = {
+		schemaVersion = true,
+		userId = true,
+		revision = true,
+		lastClockSec = true,
+		policyRevision = true,
+		entries = true,
+		receipts = true,
+	}
 	local function readState(value: unknown): State?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, STATE_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(value, {
-				schemaVersion = true,
-				userId = true,
-				revision = true,
-				lastClockSec = true,
-				policyRevision = true,
-				entries = true,
-				receipts = true,
-			})
-		then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
@@ -176,21 +169,17 @@ function System.allies(config: Config)
 		}
 	end
 
+	local POLICY_KEYS: { [string]: boolean } = {
+		revision = true,
+		ownerOptedOut = true,
+		ownerModerationEligible = true,
+		blockedUserIds = true,
+		optedOutUserIds = true,
+		moderationDeniedUserIds = true,
+	}
 	local function readPolicy(value: unknown): Policy?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, POLICY_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(value, {
-				revision = true,
-				ownerOptedOut = true,
-				ownerModerationEligible = true,
-				blockedUserIds = true,
-				optedOutUserIds = true,
-				moderationDeniedUserIds = true,
-			})
-		then
 			return nil
 		end
 		local revision = SocialShape.number(raw.revision)

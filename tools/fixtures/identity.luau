@@ -6,7 +6,7 @@ local function validate(raw: unknown): (boolean, string?, string?)
 	if type(raw) ~= "string" then
 		return false, nil, "invalid"
 	end
-	local normalized = string.match(raw, "^%s*(.-)%s*$") or ""
+	local normalized = string.match(raw, "^%s*(.*%S)") or ""
 	if
 		normalized == "Reserved"
 		or #normalized < 2

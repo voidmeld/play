@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("../social/shape")
+local Value = require("../../kernel/value")
 
 export type Event = { eventId: string, kind: string, units: number, atSec: number, scope: string?, contested: boolean? }
 
@@ -111,12 +112,10 @@ export type Config = {
 }
 
 type Receipt = { eventId: string, atSec: number }
+local RECEIPT_KEYS: { [string]: boolean } = { eventId = true, atSec = true }
 local function readReceipt(value: unknown): Receipt?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, RECEIPT_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if not SocialShape.onlyFields(value, { eventId = true, atSec = true }) then
 		return nil
 	end
 	local eventId = SocialShape.string(raw.eventId)
@@ -127,27 +126,23 @@ local function readReceipt(value: unknown): Receipt?
 	return { eventId = eventId, atSec = atSec }
 end
 
+local STATE_KEYS: { [string]: boolean } = {
+	schemaVersion = true,
+	seasonId = true,
+	xp = true,
+	objectiveProgress = true,
+	completedObjectives = true,
+	claimedTiers = true,
+	receiptOrder = true,
+	endsAtSec = true,
+	earnedTier = true,
+	contributionUnitsByWeek = true,
+	doorCycle = true,
+	doorUnits = true,
+}
 local function readState(value: unknown): State?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, STATE_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if
-		not SocialShape.onlyFields(value, {
-			schemaVersion = true,
-			seasonId = true,
-			xp = true,
-			objectiveProgress = true,
-			completedObjectives = true,
-			claimedTiers = true,
-			receiptOrder = true,
-			endsAtSec = true,
-			earnedTier = true,
-			contributionUnitsByWeek = true,
-			doorCycle = true,
-			doorUnits = true,
-		})
-	then
 		return nil
 	end
 	local schemaVersion = SocialShape.number(raw.schemaVersion)
@@ -284,17 +279,11 @@ local function readAuthoredDefinition(value: unknown): AuthoredDefinition?
 	}
 end
 
+local EVENT_KEYS: { [string]: boolean } =
+	{ eventId = true, kind = true, units = true, atSec = true, scope = true, contested = true }
 local function readEvent(value: unknown): Event?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, EVENT_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if
-		not SocialShape.onlyFields(
-			value,
-			{ eventId = true, kind = true, units = true, atSec = true, scope = true, contested = true }
-		)
-	then
 		return nil
 	end
 	local eventId = SocialShape.string(raw.eventId)

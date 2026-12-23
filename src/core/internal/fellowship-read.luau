@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("../social/shape")
+local Value = require("../../kernel/value")
 
 export type Member = { userId: number, joinedAtSec: number, name: string }
 export type Invite = { userId: number, invitedByUserId: number, expiresAtSec: number }
@@ -92,12 +93,10 @@ export type Config = {
 	requiredFounders: number,
 }
 
+local MEMBER_KEYS: { [string]: boolean } = { userId = true, joinedAtSec = true, name = true }
 local function readMember(value: unknown): Member?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, MEMBER_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if not SocialShape.onlyFields(value, { userId = true, joinedAtSec = true, name = true }) then
 		return nil
 	end
 	local userId = SocialShape.number(raw.userId)
@@ -109,12 +108,10 @@ local function readMember(value: unknown): Member?
 	return { userId = userId, joinedAtSec = joinedAtSec, name = name }
 end
 
+local INVITE_KEYS: { [string]: boolean } = { userId = true, invitedByUserId = true, expiresAtSec = true }
 local function readInvite(value: unknown): Invite?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, INVITE_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if not SocialShape.onlyFields(value, { userId = true, invitedByUserId = true, expiresAtSec = true }) then
 		return nil
 	end
 	local userId = SocialShape.number(raw.userId)
@@ -126,12 +123,10 @@ local function readInvite(value: unknown): Invite?
 	return { userId = userId, invitedByUserId = invitedByUserId, expiresAtSec = expiresAtSec }
 end
 
+local AUDIT_KEYS: { [string]: boolean } = { kind = true, userId = true, fromUserId = true, atSec = true }
 local function readAudit(value: unknown): Audit?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, AUDIT_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if not SocialShape.onlyFields(value, { kind = true, userId = true, fromUserId = true, atSec = true }) then
 		return nil
 	end
 	local kind = SocialShape.string(raw.kind)
@@ -144,12 +139,10 @@ local function readAudit(value: unknown): Audit?
 	return { kind = kind, userId = userId, fromUserId = fromUserId, atSec = atSec }
 end
 
+local CREED_DRAFT_KEYS: { [string]: boolean } = { pursuits = true, pace = true, welcome = true }
 local function readCreedDraft(value: unknown): CreedDraft?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, CREED_DRAFT_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if not SocialShape.onlyFields(value, { pursuits = true, pace = true, welcome = true }) then
 		return nil
 	end
 	local pursuits = SocialShape.array(raw.pursuits, SocialShape.string)
@@ -167,32 +160,28 @@ local function readCreedDraft(value: unknown): CreedDraft?
 	return { pursuits = pursuits, pace = pace, welcome = welcome }
 end
 
+local STATE_KEYS: { [string]: boolean } = {
+	schemaVersion = true,
+	fellowshipId = true,
+	nameId = true,
+	realmId = true,
+	homeSlotId = true,
+	foundedAtSec = true,
+	stewardUserId = true,
+	members = true,
+	invites = true,
+	officers = true,
+	stewardSeenAtSec = true,
+	audit = true,
+	creed = true,
+	revision = true,
+	lastClockSec = true,
+	receipts = true,
+	receiptOrder = true,
+}
 local function readState(value: unknown): State?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, STATE_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if
-		not SocialShape.onlyFields(value, {
-			schemaVersion = true,
-			fellowshipId = true,
-			nameId = true,
-			realmId = true,
-			homeSlotId = true,
-			foundedAtSec = true,
-			stewardUserId = true,
-			members = true,
-			invites = true,
-			officers = true,
-			stewardSeenAtSec = true,
-			audit = true,
-			creed = true,
-			revision = true,
-			lastClockSec = true,
-			receipts = true,
-			receiptOrder = true,
-		})
-	then
 		return nil
 	end
 	local schemaVersion = SocialShape.number(raw.schemaVersion)
@@ -271,21 +260,17 @@ local function readState(value: unknown): State?
 	}
 end
 
+local FOUND_REQUEST_KEYS: { [string]: boolean } = {
+	fellowshipId = true,
+	nameId = true,
+	realmId = true,
+	homeSlotId = true,
+	stewardUserId = true,
+	stewardName = true,
+}
 local function readFoundRequest(value: unknown): FoundRequest?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, FOUND_REQUEST_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if
-		not SocialShape.onlyFields(value, {
-			fellowshipId = true,
-			nameId = true,
-			realmId = true,
-			homeSlotId = true,
-			stewardUserId = true,
-			stewardName = true,
-		})
-	then
 		return nil
 	end
 	local fellowshipId = SocialShape.string(raw.fellowshipId)
@@ -314,12 +299,10 @@ local function readFoundRequest(value: unknown): FoundRequest?
 	}
 end
 
+local FOUNDER_KEYS: { [string]: boolean } = { userId = true, name = true }
 local function readFounder(value: unknown): Founder?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, FOUNDER_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if not SocialShape.onlyFields(value, { userId = true, name = true }) then
 		return nil
 	end
 	local userId = SocialShape.number(raw.userId)
@@ -330,17 +313,11 @@ local function readFounder(value: unknown): Founder?
 	return { userId = userId, name = name }
 end
 
+local FORMATION_REQUEST_KEYS: { [string]: boolean } =
+	{ fellowshipId = true, nameId = true, realmId = true, homeSlotId = true, founders = true }
 local function readFormationRequest(value: unknown): FormationRequest?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, FORMATION_REQUEST_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if
-		not SocialShape.onlyFields(
-			value,
-			{ fellowshipId = true, nameId = true, realmId = true, homeSlotId = true, founders = true }
-		)
-	then
 		return nil
 	end
 	local fellowshipId = SocialShape.string(raw.fellowshipId)

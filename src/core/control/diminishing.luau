@@ -58,27 +58,32 @@ function Diminishing.rules(config: Config)
 		if policy == nil or not finite(nowSec) or (familyState ~= nil and nowSec < familyState.windowExpiry) then
 			return { dr = Diminishing.clone(state), grantedSec = 0, multiplier = 0, step = "immune", immune = true }
 		end
-		local nextState = Diminishing.clone(state)
-		local categoryState = nextState[category]
+		local categoryState = state[category]
 		local count = if categoryState ~= nil and nowSec < categoryState.windowExpiry then categoryState.count else 0
 		local multiplier = multipliers[math.min(count + 1, #multipliers)]
 		local duration = if finite(baseDurationSec) and baseDurationSec > 0
 			then math.min(baseDurationSec, policy.durationCapSec)
 			else 0
 		local grantedSec = duration * multiplier
+		local immunitySec = if grantedSec > 0 and policy.immunityMaxSec > 0
+			then math.clamp(policy.immunityPrice * grantedSec, policy.immunityMinSec, policy.immunityMaxSec)
+			else 0
+		local family = policy.family
+		local nextState: State = {}
+		for key, bucket in state do
+			if key ~= category and (key ~= family or immunitySec <= 0) then
+				nextState[key] = { count = bucket.count, windowExpiry = bucket.windowExpiry }
+			end
+		end
 		nextState[category] = {
 			count = count + 1,
 			windowExpiry = if count == 0 then nowSec + resetSec else assert(categoryState).windowExpiry,
 		}
-		if grantedSec > 0 and policy.immunityMaxSec > 0 then
-			local immunitySec =
-				math.clamp(policy.immunityPrice * grantedSec, policy.immunityMinSec, policy.immunityMaxSec)
-			if immunitySec > 0 then
-				nextState[policy.family] = {
-					count = (if familyState == nil then 0 else familyState.count) + 1,
-					windowExpiry = nowSec + immunitySec,
-				}
-			end
+		if immunitySec > 0 then
+			nextState[family] = {
+				count = (if familyState == nil then 0 else familyState.count) + 1,
+				windowExpiry = nowSec + immunitySec,
+			}
 		end
 		return {
 			dr = nextState,
