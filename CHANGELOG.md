@@ -3,6 +3,12 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.44.0
+
+- Faster validation of stored state with the same results: `kernel/value` `dense` and `core/internal/shape` (`exact`, `onlyFields`, `array`, `map`, `whole`, `opaque`) no longer build scratch copies. 51 record readers in `social`, `orders`, `events` and `core/internal` now check and copy their fields in one `Value.record` pass. `social.guildbank` reuses the tables it has just projected instead of checking and copying them again; its 60-moves-a-day spec runs about twice as fast.
+- `kernel/codec` copies data without a result table per value. `threat/table` `prune` picks the new target in its single pass, `control/diminishing` `apply` no longer copies buckets it replaces, `effects/timed` `advance` updates its copy without an extra call, and the identity, quest and settlement fingerprints join their segments without `string.format`.
+- Updated development dependencies to Verify `v0.23.0`, Compose `v0.11.0`, and Facet `v0.25.0`.
+
 ## 0.43.0
 
 - Enabled `--!native` across 136 pure-Luau `src/kernel/` and `src/core/` modules and optimized `threat/table` (`prune` lazy clone, `taunt` O(1) target), `control/diminishing`, and `tools/lib/api-reference` (cached line splits).

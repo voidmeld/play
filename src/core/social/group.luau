@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("./shape")
+local Value = require("../../kernel/value")
 
 export type Relations = {
 	readAtSec: number,
@@ -96,21 +97,17 @@ function System.subjectAllows(own: Relations, candidateUserId: number, memberUse
 end
 
 function System.group(config: Config)
+	local RELATIONS_KEYS: { [string]: boolean } = {
+		readAtSec = true,
+		memberUserId = true,
+		moderationEligible = true,
+		blockedUserIds = true,
+		moderationDeniedUserIds = true,
+		optedOutUserIds = true,
+	}
 	local function readRelations(value: unknown): Relations?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, RELATIONS_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(value, {
-				readAtSec = true,
-				memberUserId = true,
-				moderationEligible = true,
-				blockedUserIds = true,
-				moderationDeniedUserIds = true,
-				optedOutUserIds = true,
-			})
-		then
 			return nil
 		end
 		local readAtSec = SocialShape.number(raw.readAtSec)
@@ -147,12 +144,10 @@ function System.group(config: Config)
 		}
 	end
 
+	local TICKET_KEYS: { [string]: boolean } = { userId = true, departedAtSec = true, expiresAtSec = true }
 	local function readTicket(value: unknown): Ticket?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, TICKET_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { userId = true, departedAtSec = true, expiresAtSec = true }) then
 			return nil
 		end
 		local userId = SocialShape.number(raw.userId)
@@ -170,22 +165,18 @@ function System.group(config: Config)
 		return { userId = userId, departedAtSec = departedAtSec, expiresAtSec = expiresAtSec }
 	end
 
+	local STATE_KEYS: { [string]: boolean } = {
+		schemaVersion = true,
+		groupId = true,
+		revision = true,
+		lastClockSec = true,
+		relationsReadAtSec = true,
+		tickets = true,
+		receipts = true,
+	}
 	local function readState(value: unknown): State?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, STATE_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(value, {
-				schemaVersion = true,
-				groupId = true,
-				revision = true,
-				lastClockSec = true,
-				relationsReadAtSec = true,
-				tickets = true,
-				receipts = true,
-			})
-		then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
@@ -227,12 +218,10 @@ function System.group(config: Config)
 		}
 	end
 
+	local REQUEST_KEYS: { [string]: boolean } = { groupId = true, inviterUserId = true, candidateUserId = true }
 	local function readRequest(value: unknown): Request?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, REQUEST_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { groupId = true, inviterUserId = true, candidateUserId = true }) then
 			return nil
 		end
 		local groupId = SocialShape.string(raw.groupId)

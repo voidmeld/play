@@ -240,7 +240,7 @@ function System.run<P>(config: Config<P>): Core
 	end
 
 	local function segment(value: string): string
-		return ("%d:%s"):format(#value, value)
+		return #value .. ":" .. value
 	end
 
 	local function numberSegment(value: number): string

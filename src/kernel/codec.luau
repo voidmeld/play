@@ -57,19 +57,19 @@ local function versioned<T>(config: Versioned<T>): Decoder<T>
 	end
 end
 
-local function clone(value: unknown, copies: Value.Raw, active: { [unknown]: boolean }): Result.Result<unknown>
+local function clone(value: unknown, copies: Value.Raw, active: { [unknown]: boolean }): (boolean, unknown)
 	local kind = type(value)
 	if value == nil or kind == "boolean" or kind == "string" then
-		return Result.ok(value)
+		return true, value
 	end
 	if type(value) == "number" then
-		return if Value.finite(value) then Result.ok(value) else Result.fail("value_invalid")
+		return Value.finite(value), value
 	end
 	if type(value) ~= "table" or getmetatable(value) ~= nil or active[value] then
-		return Result.fail("value_invalid")
+		return false, nil
 	end
 	if copies[value] ~= nil then
-		return Result.ok(copies[value])
+		return true, copies[value]
 	end
 	local result: Value.Raw = {}
 	copies[value] = result
@@ -77,20 +77,21 @@ local function clone(value: unknown, copies: Value.Raw, active: { [unknown]: boo
 	for key, child in value do
 		local keyType = type(key)
 		if (keyType ~= "string" and keyType ~= "number") or (type(key) == "number" and not Value.finite(key)) then
-			return Result.fail("value_invalid")
+			return false, nil
 		end
-		local copied = clone(child, copies, active)
-		if not copied.ok then
-			return copied
+		local copiedOk, copied = clone(child, copies, active)
+		if not copiedOk then
+			return false, nil
 		end
-		result[key] = copied.value
+		result[key] = copied
 	end
 	active[value] = nil
-	return Result.ok(result)
+	return true, result
 end
 
 local function copyData(value: unknown): Result.Result<unknown>
-	return clone(value, {}, {})
+	local copiedOk, copied = clone(value, {}, {})
+	return if copiedOk then Result.ok(copied) else Result.fail("value_invalid")
 end
 
 local function equal(left: unknown, right: unknown): boolean
@@ -112,8 +113,12 @@ local function equal(left: unknown, right: unknown): boolean
 end
 
 local function equalData(left: unknown, right: unknown): boolean
-	local a, b = copyData(left), copyData(right)
-	return a.ok and b.ok and equal(a.value, b.value)
+	local leftOk, a = clone(left, {}, {})
+	if not leftOk then
+		return false
+	end
+	local rightOk, b = clone(right, {}, {})
+	return rightOk and equal(a, b)
 end
 
 export type Limits = {

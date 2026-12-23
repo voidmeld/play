@@ -11,19 +11,46 @@ Shape.raw = Value.raw
 Shape.freezeDeep = Value.freezeDeep
 
 function Shape.whole(value: unknown, minimum: number, maximum: number): boolean
-	return Value.whole(value, minimum, maximum) ~= nil
+	return type(value) == "number"
+		and value == value
+		and value ~= math.huge
+		and value ~= -math.huge
+		and value == math.floor(value)
+		and value >= minimum
+		and value <= maximum
 end
 
 function Shape.opaque(value: unknown, maximum: number): boolean
-	return Value.opaque(value, maximum) ~= nil
+	return type(value) == "string" and #value > 0 and #value <= maximum
 end
 
 function Shape.onlyFields(value: unknown, fields: { [string]: boolean }): boolean
-	return Value.record(value, fields, false, false) ~= nil
+	if type(value) ~= "table" then
+		return false
+	end
+	for key in value do
+		if type(key) ~= "string" or fields[key] ~= true then
+			return false
+		end
+	end
+	return true
 end
 
 function Shape.exact(value: unknown, fields: { [string]: boolean }): boolean
-	return Value.record(value, fields, true) ~= nil
+	if type(value) ~= "table" or getmetatable(value) ~= nil then
+		return false
+	end
+	local present = 0
+	for key in value do
+		if type(key) ~= "string" or fields[key] ~= true then
+			return false
+		end
+		present += 1
+	end
+	for _ in fields do
+		present -= 1
+	end
+	return present == 0
 end
 
 function Shape.denseLength(value: unknown): number?
@@ -86,19 +113,22 @@ function Shape.array<T>(value: unknown, project: (unknown) -> T?): { T }?
 	if rows == nil then
 		return nil
 	end
-	local out: { T } = {}
-	for _, row in rows do
+	local out: { T } = table.create(#rows)
+	for index, row in rows do
 		local entry = project(row)
 		if entry == nil then
 			return nil
 		end
-		table.insert(out, entry)
+		out[index] = entry
 	end
 	return out
 end
 
 function Shape.map<K, V>(value: unknown, keyOf: (unknown) -> K?, valueOf: (unknown) -> V?): { [K]: V }?
-	local rows = Value.raw(value)
+	if type(value) ~= "table" then
+		return nil
+	end
+	local rows = if getmetatable(value) == nil then value else Value.raw(value)
 	if rows == nil then
 		return nil
 	end

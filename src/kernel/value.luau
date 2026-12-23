@@ -75,7 +75,10 @@ function Value.dense(value: unknown, maximum: number, plain: boolean?): { unknow
 	if type(value) ~= "table" or maximum < 0 or (plain ~= false and getmetatable(value) ~= nil) then
 		return nil
 	end
-	local found: { [number]: unknown } = {}
+	local plainTable = getmetatable(value) == nil
+	local size = if plainTable then #value else 0
+	local out: { unknown } = table.create(if size > maximum then 0 else size)
+	local found: { [number]: unknown } = if plainTable then out else {}
 	local count = 0
 	for key, entry in value do
 		if type(key) ~= "number" or key < 1 or key > maximum or key ~= math.floor(key) then
@@ -87,7 +90,6 @@ function Value.dense(value: unknown, maximum: number, plain: boolean?): { unknow
 		end
 		found[key] = entry
 	end
-	local out: { unknown } = {}
 	for index = 1, count do
 		if found[index] == nil then
 			return nil

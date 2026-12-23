@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("./shape")
+local Value = require("../../kernel/value")
 
 export type Pending = { fellowshipId: string, materialId: string, count: number, startedAtSec: number }
 export type Ledger = {
@@ -32,17 +33,11 @@ export type Config<T> = {
 local System = {}
 
 function System.guildledger<T>(config: Config<T>)
+	local PENDING_KEYS: { [string]: boolean } =
+		{ fellowshipId = true, materialId = true, count = true, startedAtSec = true }
 	local function readPending(value: unknown): Pending?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, PENDING_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(
-				value,
-				{ fellowshipId = true, materialId = true, count = true, startedAtSec = true }
-			)
-		then
 			return nil
 		end
 		local fellowshipId = SocialShape.string(raw.fellowshipId)
@@ -64,12 +59,10 @@ function System.guildledger<T>(config: Config<T>)
 		return { fellowshipId = fellowshipId, materialId = materialId, count = count, startedAtSec = startedAtSec }
 	end
 
+	local LEDGER_KEYS: { [string]: boolean } = { schemaVersion = true, pending = true, unacked = true }
 	local function readLedger(value: unknown): Ledger?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, LEDGER_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { schemaVersion = true, pending = true, unacked = true }) then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)

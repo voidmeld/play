@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("./shape")
+local Value = require("../../kernel/value")
 
 export type Note = {
 	id: string,
@@ -38,17 +39,11 @@ export type Config = {
 local System = {}
 
 function System.notes(config: Config)
+	local NOTE_KEYS: { [string]: boolean } =
+		{ id = true, fromUserId = true, fromName = true, phraseId = true, sentAtSec = true, read = true }
 	local function readNote(value: unknown): Note?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, NOTE_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(
-				value,
-				{ id = true, fromUserId = true, fromName = true, phraseId = true, sentAtSec = true, read = true }
-			)
-		then
 			return nil
 		end
 		local id = SocialShape.string(raw.id)
@@ -85,17 +80,11 @@ function System.notes(config: Config)
 		}
 	end
 
+	local STATE_KEYS: { [string]: boolean } =
+		{ schemaVersion = true, ownerUserId = true, notes = true, receiptOrder = true }
 	local function readState(value: unknown): State?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, STATE_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(
-				value,
-				{ schemaVersion = true, ownerUserId = true, notes = true, receiptOrder = true }
-			)
-		then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
@@ -117,12 +106,10 @@ function System.notes(config: Config)
 		return { schemaVersion = schemaVersion, ownerUserId = ownerUserId, notes = notes, receiptOrder = receiptOrder }
 	end
 
+	local PHRASE_KEYS: { [string]: boolean } = { id = true, text = true }
 	local function readPhrase(value: unknown): Phrase?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, PHRASE_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { id = true, text = true }) then
 			return nil
 		end
 		local id = SocialShape.string(raw.id)
@@ -136,12 +123,10 @@ function System.notes(config: Config)
 		return { id = id, text = text }
 	end
 
+	local CATALOG_KEYS: { [string]: boolean } = { label = true, phrases = true }
 	local function readCatalog(value: unknown): Catalog?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, CATALOG_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { label = true, phrases = true }) then
 			return nil
 		end
 		local label = SocialShape.string(raw.label)
@@ -155,14 +140,10 @@ function System.notes(config: Config)
 		return { label = label, phrases = phrases }
 	end
 
+	local DELIVERY_KEYS: { [string]: boolean } = { noteId = true, fromUserId = true, fromName = true, phraseId = true }
 	local function readDelivery(value: unknown): Delivery?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, DELIVERY_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(value, { noteId = true, fromUserId = true, fromName = true, phraseId = true })
-		then
 			return nil
 		end
 		local noteId = SocialShape.string(raw.noteId)

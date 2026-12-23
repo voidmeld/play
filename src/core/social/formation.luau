@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("./shape")
+local Value = require("../../kernel/value")
 
 export type Founder = { userId: number, name: string }
 export type State = {
@@ -65,12 +66,10 @@ export type Config = {
 local System = {}
 
 function System.formation(config: Config)
+	local FOUNDER_KEYS: { [string]: boolean } = { userId = true, name = true }
 	local function readFounder(value: unknown): Founder?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, FOUNDER_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { userId = true, name = true }) then
 			return nil
 		end
 		local userId = SocialShape.number(raw.userId)
@@ -84,32 +83,28 @@ function System.formation(config: Config)
 		return { userId = userId, name = name }
 	end
 
+	local STATE_KEYS: { [string]: boolean } = {
+		schemaVersion = true,
+		formationId = true,
+		fellowshipId = true,
+		nameId = true,
+		realmId = true,
+		homeSlotId = true,
+		initiatorId = true,
+		expiresAtSec = true,
+		founders = true,
+		invited = true,
+		feeCopper = true,
+		feeState = true,
+		phase = true,
+		revision = true,
+		lastClockSec = true,
+		receipts = true,
+		receiptOrder = true,
+	}
 	local function readState(value: unknown): State?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, STATE_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(value, {
-				schemaVersion = true,
-				formationId = true,
-				fellowshipId = true,
-				nameId = true,
-				realmId = true,
-				homeSlotId = true,
-				initiatorId = true,
-				expiresAtSec = true,
-				founders = true,
-				invited = true,
-				feeCopper = true,
-				feeState = true,
-				phase = true,
-				revision = true,
-				lastClockSec = true,
-				receipts = true,
-				receiptOrder = true,
-			})
-		then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
@@ -201,21 +196,17 @@ function System.formation(config: Config)
 		}
 	end
 
+	local START_REQUEST_KEYS: { [string]: boolean } = {
+		formationId = true,
+		nameId = true,
+		realmId = true,
+		homeSlotId = true,
+		initiatorId = true,
+		initiatorName = true,
+	}
 	local function readStartRequest(value: unknown): StartRequest?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, START_REQUEST_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(value, {
-				formationId = true,
-				nameId = true,
-				realmId = true,
-				homeSlotId = true,
-				initiatorId = true,
-				initiatorName = true,
-			})
-		then
 			return nil
 		end
 		local formationId = SocialShape.string(raw.formationId)

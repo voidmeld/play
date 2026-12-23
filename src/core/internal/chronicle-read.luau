@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("../social/shape")
+local Value = require("../../kernel/value")
 
 export type ActiveStatus = "Offered" | "Sworn" | "Witnessed" | "Contested"
 export type TerminalStatus = "Fulfilled" | "Expired" | "Abandoned"
@@ -128,21 +129,17 @@ local function readTerminalStatus(value: unknown): TerminalStatus?
 	return if value == "Fulfilled" or value == "Expired" or value == "Abandoned" then value else nil
 end
 
+local DEFINITION_KEYS: { [string]: boolean } = {
+	id = true,
+	witnessedOutcomeId = true,
+	contestedOutcomeId = true,
+	fulfilledOutcomeId = true,
+	expiredOutcomeId = true,
+	abandonedOutcomeId = true,
+}
 local function readDefinition(value: unknown): Definition?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, DEFINITION_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if
-		not SocialShape.onlyFields(value, {
-			id = true,
-			witnessedOutcomeId = true,
-			contestedOutcomeId = true,
-			fulfilledOutcomeId = true,
-			expiredOutcomeId = true,
-			abandonedOutcomeId = true,
-		})
-	then
 		return nil
 	end
 	local id = SocialShape.string(raw.id)
@@ -171,25 +168,21 @@ local function readDefinition(value: unknown): Definition?
 	}
 end
 
+local ACTIVE_VOW_KEYS: { [string]: boolean } = {
+	vowInstanceId = true,
+	definitionId = true,
+	holderCharacterId = true,
+	counterpartCharacterId = true,
+	status = true,
+	offeredAtSec = true,
+	swornAtSec = true,
+	expiresAtSec = true,
+	witnessCharacterId = true,
+	outcomeId = true,
+}
 local function readActiveVow(value: unknown): ActiveVow?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, ACTIVE_VOW_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if
-		not SocialShape.onlyFields(value, {
-			vowInstanceId = true,
-			definitionId = true,
-			holderCharacterId = true,
-			counterpartCharacterId = true,
-			status = true,
-			offeredAtSec = true,
-			swornAtSec = true,
-			expiresAtSec = true,
-			witnessCharacterId = true,
-			outcomeId = true,
-		})
-	then
 		return nil
 	end
 	local vowInstanceId = SocialShape.string(raw.vowInstanceId)
@@ -238,26 +231,22 @@ local function readActiveVow(value: unknown): ActiveVow?
 	}
 end
 
+local DEED_KEYS: { [string]: boolean } = {
+	vowInstanceId = true,
+	terminalEventId = true,
+	definitionId = true,
+	holderCharacterId = true,
+	counterpartCharacterId = true,
+	witnessCharacterId = true,
+	terminalStatus = true,
+	outcomeId = true,
+	terminalAtSec = true,
+	terminalRevision = true,
+	contributionReceiptId = true,
+}
 local function readDeed(value: unknown): Deed?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, DEED_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if
-		not SocialShape.onlyFields(value, {
-			vowInstanceId = true,
-			terminalEventId = true,
-			definitionId = true,
-			holderCharacterId = true,
-			counterpartCharacterId = true,
-			witnessCharacterId = true,
-			terminalStatus = true,
-			outcomeId = true,
-			terminalAtSec = true,
-			terminalRevision = true,
-			contributionReceiptId = true,
-		})
-	then
 		return nil
 	end
 	local vowInstanceId = SocialShape.string(raw.vowInstanceId)
@@ -304,22 +293,18 @@ local function readDeed(value: unknown): Deed?
 	}
 end
 
+local STATE_KEYS: { [string]: boolean } = {
+	schemaVersion = true,
+	characterId = true,
+	revision = true,
+	lastClockSec = true,
+	active = true,
+	chronicle = true,
+	receipts = true,
+}
 local function readState(value: unknown): State?
-	local raw = SocialShape.raw(value)
+	local raw = Value.record(value, STATE_KEYS, false, false)
 	if raw == nil then
-		return nil
-	end
-	if
-		not SocialShape.onlyFields(value, {
-			schemaVersion = true,
-			characterId = true,
-			revision = true,
-			lastClockSec = true,
-			active = true,
-			chronicle = true,
-			receipts = true,
-		})
-	then
 		return nil
 	end
 	local schemaVersion = SocialShape.number(raw.schemaVersion)

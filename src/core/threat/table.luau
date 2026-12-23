@@ -37,21 +37,26 @@ function Threat.prune(state: State, candidates: { [string]: Candidate }): (State
 	local outsideLeash: { string } = {}
 	local source = state.threat
 	local threat: { [string]: number }? = nil
-	for actorId in source do
+	local bestActorId, bestThreat = "", 0
+	for actorId, value in source do
 		local actor = candidates[actorId]
-		if actor == nil or not actor.alive or not actor.eligible or not actor.insideLeash then
+		if actor ~= nil and actor.alive and actor.eligible and actor.insideLeash then
+			if value > bestThreat or (value == bestThreat and (bestActorId == "" or actorId < bestActorId)) then
+				bestActorId, bestThreat = actorId, value
+			end
+		else
 			if threat == nil then
 				threat = table.clone(source)
 			end
 			assert(threat ~= nil)
 			threat[actorId] = nil
-			table.insert(removed, actorId)
+			removed[#removed + 1] = actorId
 			if actor ~= nil and actor.alive and not actor.insideLeash then
-				table.insert(outsideLeash, actorId)
+				outsideLeash[#outsideLeash + 1] = actorId
 			end
 		end
 	end
-	if #removed == 0 then
+	if threat == nil then
 		return state,
 			{
 				removed = removed,
@@ -61,8 +66,8 @@ function Threat.prune(state: State, candidates: { [string]: Candidate }): (State
 	end
 	table.sort(removed)
 	table.sort(outsideLeash)
-	local kept = assert(threat)
-	return { threat = kept, targetActorId = Threat.targetFor(kept) }, {
+	local kept = threat
+	return { threat = kept, targetActorId = bestActorId }, {
 		removed = removed,
 		outsideLeash = outsideLeash,
 		wasEngaged = state.targetActorId ~= "" or next(source) ~= nil,

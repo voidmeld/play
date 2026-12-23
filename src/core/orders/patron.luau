@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("../social/shape")
+local Value = require("../../kernel/value")
 
 type Raw = { [unknown]: unknown }
 
@@ -55,17 +56,11 @@ export type Config = {
 local System = {}
 
 function System.patron(config: Config)
+	local ORDER_KEYS: { [string]: boolean } =
+		{ orderId = true, realmId = true, itemId = true, count = true, payout = true, label = true }
 	local function readOrder(value: unknown): Order?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, ORDER_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(
-				value,
-				{ orderId = true, realmId = true, itemId = true, count = true, payout = true, label = true }
-			)
-		then
 			return nil
 		end
 		local orderId = SocialShape.string(raw.orderId)
@@ -95,12 +90,10 @@ function System.patron(config: Config)
 		return { orderId = orderId, realmId = realmId, itemId = itemId, count = count, payout = payout, label = label }
 	end
 
+	local RECEIPT_KEYS: { [string]: boolean } = { turnInId = true, payout = true }
 	local function readReceipt(value: unknown): Receipt?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, RECEIPT_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { turnInId = true, payout = true }) then
 			return nil
 		end
 		local turnInId = SocialShape.string(raw.turnInId)
@@ -114,17 +107,11 @@ function System.patron(config: Config)
 		return { turnInId = turnInId, payout = payout }
 	end
 
+	local STATE_KEYS: { [string]: boolean } =
+		{ schemaVersion = true, weekIndex = true, paidThisWeek = true, carry = true, receiptOrder = true }
 	local function readState(value: unknown): State?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, STATE_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(
-				value,
-				{ schemaVersion = true, weekIndex = true, paidThisWeek = true, carry = true, receiptOrder = true }
-			)
-		then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)

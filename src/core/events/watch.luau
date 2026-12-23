@@ -1,6 +1,7 @@
 --!strict
 --!native
 local SocialShape = require("../social/shape")
+local Value = require("../../kernel/value")
 
 export type Phase = "dormant" | "active" | "succeeded" | "failed" | "recovery"
 
@@ -65,12 +66,10 @@ export type Config = {
 local System = {}
 function System.watch(config: Config)
 	type Point = { x: number, y: number, z: number }
+	local POINT_KEYS: { [string]: boolean } = { x = true, y = true, z = true }
 	local function readPoint(value: unknown): Point?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, POINT_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { x = true, y = true, z = true }) then
 			return nil
 		end
 		local x = SocialShape.number(raw.x)
@@ -88,12 +87,10 @@ function System.watch(config: Config)
 		return { x = x, y = y, z = z }
 	end
 
+	local WORK_POINT_KEYS: { [string]: boolean } = { id = true, actionText = true, position = true }
 	local function readWorkPoint(value: unknown): WorkPoint?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, WORK_POINT_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { id = true, actionText = true, position = true }) then
 			return nil
 		end
 		local id = SocialShape.string(raw.id)
@@ -111,32 +108,28 @@ function System.watch(config: Config)
 		return { id = id, actionText = actionText, position = position }
 	end
 
+	local EVENT_KEYS: { [string]: boolean } = {
+		workPoints = true,
+		protectionPlacementIds = true,
+		id = true,
+		realmId = true,
+		zoneKey = true,
+		surfacePoiId = true,
+		surfaceName = true,
+		questId = true,
+		mobId = true,
+		arrivalText = true,
+		activeText = true,
+		successText = true,
+		failureText = true,
+		rewardId = true,
+		durationSec = true,
+		recoverySec = true,
+		maxParticipants = true,
+	}
 	local function readEvent(value: unknown): Event?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, EVENT_KEYS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(value, {
-				workPoints = true,
-				protectionPlacementIds = true,
-				id = true,
-				realmId = true,
-				zoneKey = true,
-				surfacePoiId = true,
-				surfaceName = true,
-				questId = true,
-				mobId = true,
-				arrivalText = true,
-				activeText = true,
-				successText = true,
-				failureText = true,
-				rewardId = true,
-				durationSec = true,
-				recoverySec = true,
-				maxParticipants = true,
-			})
-		then
 			return nil
 		end
 		local workPoints = SocialShape.array(raw.workPoints, readWorkPoint)

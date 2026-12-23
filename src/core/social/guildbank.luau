@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("./shape")
+local Value = require("../../kernel/value")
 local Vault = require("../bank/vault")
 
 export type Receipt = { receiptId: string, ownerId: number, materialId: string, count: number, issuedAtSec: number }
@@ -61,17 +62,32 @@ export type Config = {
 local System = {}
 
 function System.guildbank(config: Config)
+	local STATE_FIELDS = SocialShape.freezeDeep({
+		schemaVersion = true,
+		fellowshipId = true,
+		stock = true,
+		receipts = true,
+		withdrawals = true,
+		log = true,
+		operations = true,
+		operationOrder = true,
+		lastClockSec = true,
+	})
+	local RECEIPT_FIELDS = SocialShape.freezeDeep({
+		receiptId = true,
+		ownerId = true,
+		materialId = true,
+		count = true,
+		issuedAtSec = true,
+	})
+	local OPERATION_FIELDS =
+		SocialShape.freezeDeep({ fingerprint = true, atSec = true, actorId = true, keepUntilSec = true })
+	local WITHDRAWAL_FIELDS = SocialShape.freezeDeep({ actorId = true, atSec = true, count = true })
+	local ENTRY_FIELDS =
+		SocialShape.freezeDeep({ atSec = true, actorId = true, kind = true, materialId = true, count = true })
 	local function readReceipt(value: unknown): Receipt?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, RECEIPT_FIELDS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(
-				value,
-				{ receiptId = true, ownerId = true, materialId = true, count = true, issuedAtSec = true }
-			)
-		then
 			return nil
 		end
 		local receiptId = SocialShape.string(raw.receiptId)
@@ -104,11 +120,8 @@ function System.guildbank(config: Config)
 	end
 
 	local function readWithdrawal(value: unknown): Withdrawal?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, WITHDRAWAL_FIELDS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if not SocialShape.onlyFields(value, { actorId = true, atSec = true, count = true }) then
 			return nil
 		end
 		local actorId = SocialShape.number(raw.actorId)
@@ -127,16 +140,8 @@ function System.guildbank(config: Config)
 	end
 
 	local function readEntry(value: unknown): Entry?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, ENTRY_FIELDS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(
-				value,
-				{ atSec = true, actorId = true, kind = true, materialId = true, count = true }
-			)
-		then
 			return nil
 		end
 		local atSec = SocialShape.number(raw.atSec)
@@ -163,13 +168,8 @@ function System.guildbank(config: Config)
 	end
 
 	local function readOperation(value: unknown): Operation?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, OPERATION_FIELDS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(value, { fingerprint = true, atSec = true, actorId = true, keepUntilSec = true })
-		then
 			return nil
 		end
 		local fingerprint = SocialShape.string(raw.fingerprint)
@@ -192,23 +192,8 @@ function System.guildbank(config: Config)
 	end
 
 	local function readState(value: unknown): State?
-		local raw = SocialShape.raw(value)
+		local raw = Value.record(value, STATE_FIELDS, false, false)
 		if raw == nil then
-			return nil
-		end
-		if
-			not SocialShape.onlyFields(value, {
-				schemaVersion = true,
-				fellowshipId = true,
-				stock = true,
-				receipts = true,
-				withdrawals = true,
-				log = true,
-				operations = true,
-				operationOrder = true,
-				lastClockSec = true,
-			})
-		then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
@@ -284,29 +269,6 @@ function System.guildbank(config: Config)
 	local dense = SocialShape.dense
 	local freezeDeep = SocialShape.freezeDeep
 
-	local STATE_FIELDS = SocialShape.freezeDeep({
-		schemaVersion = true,
-		fellowshipId = true,
-		stock = true,
-		receipts = true,
-		withdrawals = true,
-		log = true,
-		operations = true,
-		operationOrder = true,
-		lastClockSec = true,
-	})
-	local RECEIPT_FIELDS = SocialShape.freezeDeep({
-		receiptId = true,
-		ownerId = true,
-		materialId = true,
-		count = true,
-		issuedAtSec = true,
-	})
-	local OPERATION_FIELDS =
-		SocialShape.freezeDeep({ fingerprint = true, atSec = true, actorId = true, keepUntilSec = true })
-	local WITHDRAWAL_FIELDS = SocialShape.freezeDeep({ actorId = true, atSec = true, count = true })
-	local ENTRY_FIELDS =
-		SocialShape.freezeDeep({ atSec = true, actorId = true, kind = true, materialId = true, count = true })
 	local ENTRY_KINDS = SocialShape.freezeDeep({ deposit = true, withdraw = true, ["return"] = true })
 	local MOVE_FIELDS = SocialShape.freezeDeep({
 		kind = true,
@@ -326,18 +288,36 @@ function System.guildbank(config: Config)
 
 	local GuildBankCore = {}
 
-	local function copyList<T>(value: { T }, maximum: number, fields: { [string]: boolean }, check: (T) -> boolean): { T }?
-		if dense(value, maximum) == nil then
+	local function copyList<T>(value: { T }, maximum: number, check: (T) -> boolean): { T }?
+		if maximum < 0 or #value > maximum then
 			return nil
 		end
-		local out: { T } = {}
 		for _, item in value do
-			if not exact(item, fields) or not check(item) then
+			if not check(item) then
 				return nil
 			end
-			out[#out + 1] = item
 		end
-		return out
+		return value
+	end
+
+	local function validReceipt(item: Receipt): boolean
+		return opaque(item.receiptId, MAX_ID)
+			and whole(item.ownerId, 1, MAX_TIME)
+			and opaque(item.materialId, MAX_ID)
+			and whole(item.count, 1, MAX_STACK)
+			and whole(item.issuedAtSec, 0, MAX_TIME)
+	end
+
+	local function validWithdrawal(item: Withdrawal): boolean
+		return whole(item.actorId, 1, MAX_TIME) and whole(item.atSec, 0, MAX_TIME) and whole(item.count, 1, MAX_STACK)
+	end
+
+	local function validEntry(item: Entry): boolean
+		return whole(item.atSec, 0, MAX_TIME)
+			and whole(item.actorId, 1, MAX_TIME)
+			and ENTRY_KINDS[item.kind] == true
+			and opaque(item.materialId, MAX_ID)
+			and whole(item.count, 1, MAX_STACK)
 	end
 
 	local function copyState(value: unknown): State?
@@ -357,51 +337,34 @@ function System.guildbank(config: Config)
 		then
 			return nil
 		end
-		local stock: { [string]: number } = {}
 		local kinds = 0
 		for materialId, count in raw.stock do
 			if not opaque(materialId, MAX_ID) or not whole(count, 1, MAX_STACK) then
 				return nil
 			end
-			stock[materialId] = count
 			kinds += 1
 		end
-		local receipts = copyList(raw.receipts, MAX_RECEIPTS, RECEIPT_FIELDS, function(item: Receipt): boolean
-			return opaque(item.receiptId, MAX_ID)
-				and whole(item.ownerId, 1, MAX_TIME)
-				and opaque(item.materialId, MAX_ID)
-				and whole(item.count, 1, MAX_STACK)
-				and whole(item.issuedAtSec, 0, MAX_TIME)
-		end)
-		local withdrawals = copyList(
-			raw.withdrawals,
-			MAX_WITHDRAWALS,
-			WITHDRAWAL_FIELDS,
-			function(item: Withdrawal): boolean
-				return whole(item.actorId, 1, MAX_TIME)
-					and whole(item.atSec, 0, MAX_TIME)
-					and whole(item.count, 1, MAX_STACK)
-			end
-		)
-		local log = copyList(raw.log, MAX_LOG, ENTRY_FIELDS, function(item: Entry): boolean
-			return whole(item.atSec, 0, MAX_TIME)
-				and whole(item.actorId, 1, MAX_TIME)
-				and ENTRY_KINDS[item.kind] == true
-				and opaque(item.materialId, MAX_ID)
-				and whole(item.count, 1, MAX_STACK)
-		end)
-		local order = dense(raw.operationOrder, MAX_OPERATIONS)
-		if kinds > MAX_KINDS or receipts == nil or withdrawals == nil or log == nil or order == nil then
+		local receipts = copyList(raw.receipts, MAX_RECEIPTS, validReceipt)
+		local withdrawals = copyList(raw.withdrawals, MAX_WITHDRAWALS, validWithdrawal)
+		local log = copyList(raw.log, MAX_LOG, validEntry)
+		local operationOrder = raw.operationOrder
+		if
+			kinds > MAX_KINDS
+			or receipts == nil
+			or withdrawals == nil
+			or log == nil
+			or MAX_OPERATIONS < 0
+			or #operationOrder > MAX_OPERATIONS
+		then
 			return nil
 		end
 		local operations: { [string]: Operation } = {}
-		local operationOrder: { string } = {}
-		for _, opId in raw.operationOrder do
+		for _, opId in operationOrder do
 			local operation = raw.operations[opId]
 			if
 				not opaque(opId, MAX_ID)
 				or operations[opId] ~= nil
-				or not exact(operation, OPERATION_FIELDS)
+				or operation == nil
 				or not opaque(operation.fingerprint, 16)
 				or not whole(operation.atSec, 0, MAX_TIME)
 				or not whole(operation.keepUntilSec, 0, MAX_TIME + HEAL_RETENTION_SEC)
@@ -409,8 +372,7 @@ function System.guildbank(config: Config)
 			then
 				return nil
 			end
-			operations[opId] = table.clone(operation)
-			operationOrder[#operationOrder + 1] = opId
+			operations[opId] = operation
 		end
 		for opId in raw.operations do
 			if operations[opId] == nil then
@@ -420,7 +382,7 @@ function System.guildbank(config: Config)
 		return {
 			schemaVersion = SCHEMA_VERSION,
 			fellowshipId = raw.fellowshipId,
-			stock = stock,
+			stock = raw.stock,
 			receipts = receipts,
 			withdrawals = withdrawals,
 			log = log,
