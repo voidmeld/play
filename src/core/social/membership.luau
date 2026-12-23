@@ -1,4 +1,5 @@
 --!strict
+--!native
 local Value = require("../../kernel/value")
 
 export type LootMode = "round_robin" | "need_greed"

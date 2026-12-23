@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Book = require("./book")
 local Value = require("../../kernel/value")

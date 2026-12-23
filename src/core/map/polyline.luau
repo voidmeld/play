@@ -1,4 +1,5 @@
 --!strict
+--!native
 export type PixelPoint = { x: number, y: number }
 local Polyline = {}
 local function distanceToSegment(point: PixelPoint, from: PixelPoint, to: PixelPoint): number

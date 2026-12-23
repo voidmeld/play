@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Account = require("./account")
 local Policy = require("./policy")

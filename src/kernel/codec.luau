@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Result = require("./result")
 local Value = require("./value")

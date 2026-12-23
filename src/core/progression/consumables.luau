@@ -1,4 +1,5 @@
 --!strict
+--!native
 local Value = require("../../kernel/value")
 
 export type Buff = { read slot: "food" | "elixir", read durationSec: number, read stats: { [string]: number } }

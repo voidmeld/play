@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Objectives = require("./objectives")
 local Value = require("../../kernel/value")

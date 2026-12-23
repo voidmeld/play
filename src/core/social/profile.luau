@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Allies = require("./allies")
 local Chronicle = require("./chronicle")

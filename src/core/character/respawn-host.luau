@@ -1,4 +1,5 @@
 --!strict
+--!native
 export type Refresh<C> = { previous: C?, character: C?, invalid: boolean? }
 export type Observation<C> = {
 	characterPresent: boolean,

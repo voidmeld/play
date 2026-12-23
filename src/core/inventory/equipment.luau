@@ -1,4 +1,5 @@
 --!strict
+--!native
 local Value = require("../../kernel/value")
 export type Requirements = {
 	read levelReq: number,

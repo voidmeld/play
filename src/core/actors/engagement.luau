@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Route = require("./route")
 

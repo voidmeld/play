@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Bucket = { count: number, windowExpiry: number }
 export type State = { [string]: Bucket }
@@ -52,12 +53,12 @@ function Diminishing.rules(config: Config)
 	end
 	local resetSec = config.resetSec
 	local function apply(state: State, category: string, baseDurationSec: number, nowSec: number): Result
-		local nextState = Diminishing.clone(state)
 		local policy = categories[category]
-		local familyState = if policy == nil then nil else nextState[policy.family]
+		local familyState = if policy == nil then nil else state[policy.family]
 		if policy == nil or not finite(nowSec) or (familyState ~= nil and nowSec < familyState.windowExpiry) then
-			return { dr = nextState, grantedSec = 0, multiplier = 0, step = "immune", immune = true }
+			return { dr = Diminishing.clone(state), grantedSec = 0, multiplier = 0, step = "immune", immune = true }
 		end
+		local nextState = Diminishing.clone(state)
 		local categoryState = nextState[category]
 		local count = if categoryState ~= nil and nowSec < categoryState.windowExpiry then categoryState.count else 0
 		local multiplier = multipliers[math.min(count + 1, #multipliers)]

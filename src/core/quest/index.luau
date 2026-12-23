@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Objectives = require("./objectives")
 export type Config = { catalog: Objectives.Catalog, quests: { Objectives.Quest } }

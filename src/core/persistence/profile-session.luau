@@ -1,4 +1,5 @@
 --!strict
+--!native
 export type FlightKind = "save" | "close" | "renewal"
 export type State = {
 	leaseExpiresAt: number,

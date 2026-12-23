@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Policy = require("./policy")
 local Value = require("../../kernel/value")

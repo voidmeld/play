@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Value = require("../../kernel/value")
 local Vault = require("../bank/vault")

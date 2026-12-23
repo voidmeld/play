@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Point = { x: number, y: number, z: number }
 export type Ally = { partyId: unknown, alive: boolean, position: Point? }

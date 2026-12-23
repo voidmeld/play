@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Choice = "need" | "greed" | "pass"
 export type Seat = { userId: string, needLegal: boolean }

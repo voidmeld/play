@@ -21,8 +21,22 @@ type Module = {
 	read through: string?,
 }
 
+local lineCache: { [string]: { string } } = setmetatable({}, { __mode = "k" })
+
+local function linesOf(source: string): { string }
+	local cached = lineCache[source]
+	if cached == nil then
+		cached = string.split(source, "\n")
+		lineCache[source] = cached
+	end
+	return cached
+end
+
 local function slice(source: string, location: Location): string
-	local lines = string.split(source, "\n")
+	local lines = linesOf(source)
+	if location.beginLine == location.endLine then
+		return string.sub(lines[location.beginLine] or "", location.beginColumn, location.endColumn - 1)
+	end
 	local selected: { string } = {}
 	for index = location.beginLine, location.endLine do
 		local line = lines[index] or ""

@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Sender<P> = {
 	read send: (conversation: P, index: number) -> boolean,

@@ -1,4 +1,5 @@
 --!strict
+--!native
 local Value = require("../../kernel/value")
 export type CurveRow = { level: number, totalXp: number }
 export type Curve = { id: string, maxLevel: number, rows: { CurveRow } }

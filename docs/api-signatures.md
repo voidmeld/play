@@ -13605,8 +13605,11 @@ function Threat.prune(state: State, candidates: { [string]: Candidate }): (State
 Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
-threat = threat
-targetActorId = Threat.targetFor(threat)
+threat = kept
+targetActorId = Threat.targetFor(kept)
+removed = removed
+outsideLeash = outsideLeash
+wasEngaged = state.targetActorId ~= "" or next(source) ~= nil
 ```
 
 ### `core.threat.table.remove`

@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Status = "pending" | "accepted" | "declined" | "cancelled"
 export type Cursor = { id: string, createdAt: number }

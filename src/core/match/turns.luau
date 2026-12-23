@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Receipt = { actor: number, fingerprint: string, revision: number }
 export type Record<S> = {

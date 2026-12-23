@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Milestones = require("./milestones")
 local Tokens = require("./tokens")

@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Codec = require("../../kernel/codec")
 

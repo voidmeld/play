@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Raw = { [unknown]: unknown }
 export type MetatableProbe = typeof(setmetatable({}, {}))

@@ -1,4 +1,5 @@
 --!strict
+--!native
 local Run = require("../quest/run")
 local Value = require("../../kernel/value")
 type RunState = Run.RunState

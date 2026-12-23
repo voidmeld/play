@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local SocialShape = require("../social/shape")
 

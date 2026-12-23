@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Read = require("../internal/chronicle-read")
 local SocialShape = require("./shape")

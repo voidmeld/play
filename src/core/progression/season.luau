@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Read = require("../internal/season-read")
 local SocialShape = require("../social/shape")

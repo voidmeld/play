@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Codec = require("./codec")
 local Result = require("./result")

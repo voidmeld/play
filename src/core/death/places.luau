@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Offset = { x: number, z: number }
 export type Point = { x: number, y: number, z: number }

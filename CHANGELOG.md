@@ -3,6 +3,11 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.43.0
+
+- Enabled `--!native` across 136 pure-Luau `src/kernel/` and `src/core/` modules and optimized `threat/table` (`prune` lazy clone, `taunt` O(1) target), `control/diminishing`, and `tools/lib/api-reference` (cached line splits).
+- Updated development dependencies to Verify `v0.22.3`, Compose `v0.10.2`, and Facet `v0.24.0`.
+
 ## 0.42.5
 
 - The examples and their tests use Facet 0.23.5. Nothing changes in the library.

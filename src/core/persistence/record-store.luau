@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Atomic = require("../../kernel/store")
 local Result = require("../../kernel/result")

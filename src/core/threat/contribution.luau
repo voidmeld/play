@@ -1,4 +1,5 @@
 --!strict
+--!native
 export type Point = { x: number, y: number?, z: number }
 export type DungeonAdmission = { dungeonId: string, cycleId: string, characterId: string }
 export type Relation = "self" | "ally" | "enemy"

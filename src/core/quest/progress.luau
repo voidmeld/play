@@ -1,4 +1,5 @@
 --!strict
+--!native
 local Journal = require("./journal")
 export type QuestProgress = Journal.QuestProgress
 export type Rule = { classId: string?, minLevel: number?, ordered: boolean? }

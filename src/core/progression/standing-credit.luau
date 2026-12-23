@@ -1,4 +1,5 @@
 --!strict
+--!native
 export type Outcome = {
 	read ok: boolean,
 	read reason: string?,

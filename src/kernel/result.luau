@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Success<T> = { read ok: true, read value: T }
 export type Failure = { read ok: false, read reason: string, read detail: string? }

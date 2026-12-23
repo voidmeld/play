@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Result = require("../../kernel/result")
 local Value = require("../../kernel/value")

@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Gait = { name: string, speed: number }
 export type Config = { gaits: { Gait }, settle: number }

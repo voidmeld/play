@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Point = { y: number?, x: number, z: number }
 

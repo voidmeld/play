@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Exchange = require("./exchange")
 local Value = require("../../kernel/value")
