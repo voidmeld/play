@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Policy = {
 	read validateName: (unknown) -> (boolean, string?, string?),

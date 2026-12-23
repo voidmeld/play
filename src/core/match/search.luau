@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Ticket = { id: string, userId: number, rating: number, createdAt: number, expiresAt: number }
 export type Config<Entry> = {

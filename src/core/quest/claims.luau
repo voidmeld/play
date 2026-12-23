@@ -1,4 +1,5 @@
 --!strict
+--!native
 local Run = require("./run")
 local Value = require("../../kernel/value")
 type Raw = { [unknown]: unknown }

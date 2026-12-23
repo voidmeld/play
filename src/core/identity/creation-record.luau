@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Creation = require("./creation")
 local HasMetatable = require("../../kernel/value")

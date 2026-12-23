@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Cell = { x: number, y: number }
 export type Point = { read x: number, read y: number }

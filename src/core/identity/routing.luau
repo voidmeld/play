@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Shape = require("../social/shape")
 local Value = require("../../kernel/value")

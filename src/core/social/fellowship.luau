@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Read = require("../internal/fellowship-read")
 local SocialShape = require("./shape")

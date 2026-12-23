@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Rate = require("../net/rate-limit")
 

@@ -35,10 +35,15 @@ end
 function Threat.prune(state: State, candidates: { [string]: Candidate }): (State, Pruned)
 	local removed: { string } = {}
 	local outsideLeash: { string } = {}
-	local threat = table.clone(state.threat)
-	for actorId in threat do
+	local source = state.threat
+	local threat: { [string]: number }? = nil
+	for actorId in source do
 		local actor = candidates[actorId]
 		if actor == nil or not actor.alive or not actor.eligible or not actor.insideLeash then
+			if threat == nil then
+				threat = table.clone(source)
+			end
+			assert(threat ~= nil)
 			threat[actorId] = nil
 			table.insert(removed, actorId)
 			if actor ~= nil and actor.alive and not actor.insideLeash then
@@ -46,17 +51,22 @@ function Threat.prune(state: State, candidates: { [string]: Candidate }): (State
 			end
 		end
 	end
+	if #removed == 0 then
+		return state,
+			{
+				removed = removed,
+				outsideLeash = outsideLeash,
+				wasEngaged = state.targetActorId ~= "" or next(source) ~= nil,
+			}
+	end
 	table.sort(removed)
 	table.sort(outsideLeash)
-	local result = {
+	local kept = assert(threat)
+	return { threat = kept, targetActorId = Threat.targetFor(kept) }, {
 		removed = removed,
 		outsideLeash = outsideLeash,
-		wasEngaged = state.targetActorId ~= "" or next(state.threat) ~= nil,
+		wasEngaged = state.targetActorId ~= "" or next(source) ~= nil,
 	}
-	if #removed == 0 then
-		return state, result
-	end
-	return { threat = threat, targetActorId = Threat.targetFor(threat) }, result
 end
 
 function Threat.rules(config: Config)
@@ -90,7 +100,7 @@ function Threat.rules(config: Config)
 		assert(finite(total) and total > top, "taunt overflow")
 		local threat = table.clone(state.threat)
 		threat[actorId] = total
-		return { threat = threat, targetActorId = Threat.targetFor(threat) }
+		return { threat = threat, targetActorId = actorId }
 	end
 	return table.freeze({ add = add, taunt = taunt })
 end

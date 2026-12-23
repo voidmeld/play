@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Timing = { anticipation: number, contact: number, recovery: number, hold: boolean? }
 export type Phase = "anticipation" | "hold" | "contact" | "recovery" | "done"

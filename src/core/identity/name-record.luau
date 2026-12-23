@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Policy = require("./policy")
 local Registry = require("./name-claims")

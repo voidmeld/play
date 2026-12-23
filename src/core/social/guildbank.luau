@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local SocialShape = require("./shape")
 local Vault = require("../bank/vault")

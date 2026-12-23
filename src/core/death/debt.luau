@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Config = { startLevel: number, slice: number }
 export type Debt = {

@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Refusal = "PEER_LIMIT" | "ACTIVE_LIMIT" | "FULL"
 export type Inbox<Row, Entry> = {

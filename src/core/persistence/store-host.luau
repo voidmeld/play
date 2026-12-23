@@ -1,4 +1,5 @@
 --!strict
+--!native
 local Codec = require("../../kernel/codec")
 local Value = require("../../kernel/value")
 export type Outcome = { ok: boolean, value: unknown, reason: string? }

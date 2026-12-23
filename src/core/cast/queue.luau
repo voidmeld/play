@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Config = { windowSec: number, maxRequeues: number, minRetrySec: number }
 export type Entry<T> = { token: number, payload: T, requeues: number, dueAt: number }

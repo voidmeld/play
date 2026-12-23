@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Catalog = require("./catalog")
 export type Event = Catalog.Event

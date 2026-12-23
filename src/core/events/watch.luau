@@ -1,4 +1,5 @@
 --!strict
+--!native
 local SocialShape = require("../social/shape")
 
 export type Phase = "dormant" | "active" | "succeeded" | "failed" | "recovery"

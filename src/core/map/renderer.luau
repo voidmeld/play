@@ -1,4 +1,5 @@
 --!strict
+--!native
 local Exploration = require("./exploration")
 local MapViewportModel = require("./viewport")
 local UpdateTypes = require("./updates")

@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Config = { period: number, anchor: number, maximumPoints: number }
 export type Ledger = {
