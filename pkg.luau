@@ -39,7 +39,7 @@ return {
 			facet = {
 				sourceKind = "github",
 				source = "https://github.com/josha/Facet",
-				rev = "v0.25.3",
+				rev = "v0.26.0",
 			},
 		},
 	},
