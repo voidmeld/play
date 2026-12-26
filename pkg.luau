@@ -29,7 +29,7 @@ return {
 			verify = {
 				sourceKind = "github",
 				source = "https://github.com/voidmeld/verify",
-				rev = "v0.23.0",
+				rev = "v0.25.0",
 			},
 			compose = {
 				sourceKind = "github",
@@ -39,7 +39,7 @@ return {
 			facet = {
 				sourceKind = "github",
 				source = "https://github.com/josha/Facet",
-				rev = "v0.25.0",
+				rev = "v0.25.3",
 			},
 		},
 	},
