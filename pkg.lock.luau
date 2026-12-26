@@ -3,8 +3,8 @@ return {
   dependencies = {},
   devDependencies = {
     compose = "compose@v0.11.0",
-    facet = "facet@v0.25.0",
-    verify = "verify@v0.23.0",
+    facet = "facet@v0.25.3",
+    verify = "verify@v0.25.0",
   },
   packages = {
     ["compose@v0.11.0"] = {
@@ -15,20 +15,20 @@ return {
       sourceKind = "github",
       dependencies = {},
     },
-    ["facet@v0.25.0"] = {
-      installPath = "@pkg/Facet--github-e319eee60319a6717fd1d8179458ec97261488d70312903242dd6c00c98bf719@ba1d14912f54674c8558db9a31c6e701dd52ae156cd58af79fc9ba6b15df83cd/src",
+    ["facet@v0.25.3"] = {
+      installPath = "@pkg/Facet--github-e319eee60319a6717fd1d8179458ec97261488d70312903242dd6c00c98bf719@3f9f8e15fe80ecdee2dcf90f0abb3a467b3f6665adc312226251e0603e45a385/src",
       name = "facet",
-      rev = "v0.25.0",
+      rev = "v0.25.3",
       source = "https://github.com/josha/Facet",
       sourceKind = "github",
       dependencies = {
         compose = "compose@v0.11.0",
       },
     },
-    ["verify@v0.23.0"] = {
-      installPath = "@pkg/verify--github-9b95307317cbb8ffea90a54d89adef426bcfff213e68a31456b46de292b7e2b6@2b09d15c30186577aa07166706a9fd85e705730e0a07713d1806955a667cf48f/.",
+    ["verify@v0.25.0"] = {
+      installPath = "@pkg/verify--github-9b95307317cbb8ffea90a54d89adef426bcfff213e68a31456b46de292b7e2b6@ba1d14912f54674c8558db9a31c6e701dd52ae156cd58af79fc9ba6b15df83cd/.",
       name = "verify",
-      rev = "v0.23.0",
+      rev = "v0.25.0",
       source = "https://github.com/voidmeld/verify",
       sourceKind = "github",
       dependencies = {},
