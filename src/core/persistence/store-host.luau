@@ -73,6 +73,7 @@ export type Store = {
 	read flushQueuedWrites: () -> number,
 	read hasPendingWrite: (string) -> boolean,
 	read isReadOnly: () -> boolean,
+	read readBudget: (() -> number)?,
 	read writeBudget: (() -> number)?,
 }
 export type Config = {
@@ -732,6 +733,9 @@ function StoreHost.create(config: Config)
 			end,
 			flushQueuedWrites = function(): number
 				return flushQueuedWrites(nil)
+			end,
+			readBudget = function(): number
+				return if requestBudget ~= nil then requestBudget("get") else math.huge
 			end,
 			writeBudget = function(): number
 				return if requestBudget ~= nil then requestBudget("update") else math.huge

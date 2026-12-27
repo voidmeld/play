@@ -41,7 +41,7 @@ export type Service = {
 	read returnMail: (unknown, string) -> Result,
 	read expire: (string) -> Result,
 	read recover: (string, number?, Context?) -> Result,
-	read admit: (number) -> Result,
+	read admit: (number, { [string]: boolean }?) -> Result,
 	read status: (unknown, string) -> Result,
 }
 export type Config<P, Surface> = {
@@ -62,6 +62,7 @@ export type Config<P, Surface> = {
 	read idLimit: number,
 	read rateWindowSec: number,
 	read rateLimit: number,
+	read lettersPerLoad: number?,
 }
 export type Host<P, Surface> = {
 	read create: (Dependencies<P, Surface>?) -> (Service?, string?),
@@ -121,6 +122,7 @@ export type HubInbox = {
 	reason: string?,
 	rows: { HubRow }?,
 	used: number?,
+	remaining: number?,
 	reply: HubReply?,
 }
 export type HubAccount = { read coin: number, read inventory: { [string]: number } }
@@ -150,6 +152,7 @@ export type HubView = {
 	available: boolean,
 	rows: { HubRow },
 	used: number,
+	remaining: number?,
 	reply: HubReply | false,
 	coin: number,
 	items: { HubItem },
@@ -164,12 +167,47 @@ export type Hub = {
 	read forget: (number) -> (),
 }
 
+type Work = {
+	id: string,
+	rank: number,
+	last: number,
+	urgent: boolean,
+	claiming: boolean,
+	reservation: Envelope?,
+}
+type Memory = {
+	context: Context,
+	turn: number,
+	tried: { [string]: number },
+	letters: { [string]: Envelope },
+	names: { [string]: string },
+	missed: { [string]: number },
+}
+
+local LETTERS_PER_LOAD = 8
+local NAME_RETRY_LOADS = 8
+
+local function workBefore(left: Work, right: Work): boolean
+	if left.rank ~= right.rank then
+		return left.rank < right.rank
+	end
+	if left.last ~= right.last then
+		return left.last < right.last
+	end
+	if left.urgent ~= right.urgent then
+		return left.urgent
+	end
+	return left.id < right.id
+end
+
 local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surface>
 	config = table.freeze(table.clone(config))
 	for _, bound in { config.maxUserId, config.maxPointers, config.maxTtlSec, config.idLimit, config.rateLimit } do
 		assert(Value.whole(bound, 1, 9007199254740991) ~= nil, "invalid mail bound")
 	end
 	assert(Value.finite(config.rateWindowSec) and config.rateWindowSec > 0, "invalid mail rate window")
+	local lettersPerLoad = config.lettersPerLoad or math.min(LETTERS_PER_LOAD, config.maxPointers)
+	assert(Value.whole(lettersPerLoad, 1, config.maxPointers) ~= nil, "invalid mail page")
 	type Profile = P
 	type Deps = Dependencies<P, Surface>
 	type Attachments = Mail.Attachments
@@ -788,7 +826,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			return { ok = true, envelope = envelope }
 		end
 
-		local function admit(userId: number): Result
+		local function admit(userId: number, only: { [string]: boolean }?): Result
 			local context = deps.contextFor(userId)
 			local profile = profileFor(deps, userId)
 			if profile == nil then
@@ -800,6 +838,9 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			end
 			local outcomes = {}
 			for id, pointer in pointers do
+				if only ~= nil and only[id] ~= true then
+					continue
+				end
 				if
 					type(id) ~= "string"
 					or type(pointer) ~= "table"
@@ -880,6 +921,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		local busy: { [number]: boolean } = {}
 		local rates: { [number]: { since: number, count: number } } = {}
 		local recipients: { [number]: { HubRecipient } } = {}
+		local memories: { [number]: Memory } = {}
 
 		local function current(userId: number, context: Context?): boolean
 			return context ~= nil and deps.contextFor(userId) == context
@@ -928,84 +970,203 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				and (envelope.phase ~= "expired" or envelope.senderId == userId)
 		end
 
-		local function read(userId: number, context: Context): HubInbox
-			mail.admit(userId)
-			local listed = inbox.list(userId)
-			if not listed.ok or not current(userId, context) then
-				return { ok = false, reason = "inbox_unavailable" }
+		local function memoryFor(userId: number, context: Context): Memory
+			local found = memories[userId]
+			if found ~= nil and found.context == context then
+				return found
 			end
-			local names: { [number]: { [string]: string | false } } = {}
-			local function nameOf(id: number, characterId: string?): string
-				if characterId == nil then
-					return unknownName
-				end
-				local known = names[id]
-				if known == nil then
-					known = {}
-					names[id] = known
-				end
-				if known[characterId] == nil then
-					local lookup = deps.characterName
-					known[characterId] = (if lookup ~= nil then lookup(id, characterId) else nil) or false
-				end
-				local name = known[characterId]
-				return if type(name) == "string" then name else unknownName
+			local fresh: Memory = { context = context, turn = 0, tried = {}, letters = {}, names = {}, missed = {} }
+			memories[userId] = fresh
+			return fresh
+		end
+
+		local function unsettled(userId: number, envelope: Envelope, claiming: boolean): boolean
+			if claiming then
+				return true
 			end
-			local rows: { HubRow } = {}
-			for id, reservation in listed.entries or {} do
+			if envelope.phase == "in_transit" then
+				return deps.clock() >= envelope.expiresAt
+			end
+			return envelope.phase ~= "expired" or envelope.recipientId == userId
+		end
+
+		local function open(
+			userId: number,
+			context: Context,
+			id: string,
+			reservation: Envelope,
+			claiming: boolean
+		): (Envelope?, string?)
+			local key = config.envelopeKey(id)
+			local observed = inbox.envelopes.getOutcome(key)
+			if not current(userId, context) then
+				return nil, "session_replaced"
+			end
+			if not observed.ok then
+				return nil, "inbox_unavailable"
+			end
+			local envelope = MailCore.read(observed.value)
+			if observed.value == nil then
+				local reserved = inbox.reserve(reservation.recipientId, id, reservation)
+				if not current(userId, context) then
+					return nil, "session_replaced"
+				end
+				inbox.envelopes.updateOutcome(key, function(found: Envelope?): Envelope?
+					return if found == nil
+						then (if reserved then reservation else MailCore.advance(reservation, "cancel"))
+						else nil
+				end)
+			end
+			if envelope ~= nil and not unsettled(userId, envelope, claiming) then
+				return envelope, nil
+			end
+			local settled = mail.recover(id, userId, context)
+			if not current(userId, context) then
+				return nil, "session_replaced"
+			end
+			return settled.envelope or envelope, nil
+		end
+
+		local function plan(
+			userId: number,
+			context: Context,
+			memory: Memory,
+			entries: { [string]: Envelope },
+			touched: string?,
+			sweep: boolean
+		): ({ Work }, { string })
+			local profile = config.profileFor(deps.profiles, deps.contextFor, userId)
+			local held = if profile ~= nil then config.pointers(profile) else nil
+			local pointers: { [string]: Pointer } = if type(held) == "table" then held else {}
+			local work: { Work } = {}
+			local own: { string } = {}
+			for id, reservation in entries do
 				local characterId = if reservation.senderId == userId
 					then reservation.senderCharacterId
 					else reservation.recipientCharacterId
 				if characterId ~= context.characterId then
 					continue
 				end
-				local key = config.envelopeKey(id)
-				local observed = inbox.envelopes.getOutcome(key)
-				if not current(userId, context) then
-					return { ok = false, reason = "session_replaced" }
+				own[#own + 1] = id
+				local pointer = pointers[id]
+				local claiming = type(pointer) == "table" and pointer.intent == "claim"
+				local known = memory.letters[id]
+				local due = known == nil or unsettled(userId, known, claiming)
+				if due or sweep or id == touched then
+					work[#work + 1] = {
+						id = id,
+						rank = if id == touched then 0 elseif due then 1 else 2,
+						last = memory.tried[id] or 0,
+						urgent = claiming,
+						claiming = claiming,
+						reservation = reservation,
+					}
 				end
-				if not observed.ok then
-					return { ok = false, reason = "inbox_unavailable" }
+			end
+			for id in pointers do
+				if type(id) == "string" and entries[id] == nil then
+					work[#work + 1] = {
+						id = id,
+						rank = if id == touched then 0 else 1,
+						last = memory.tried[id] or 0,
+						urgent = true,
+						claiming = false,
+						reservation = nil,
+					}
 				end
-				if observed.value == nil then
-					local reserved = inbox.reserve(reservation.recipientId, id, reservation)
-					if not current(userId, context) then
-						return { ok = false, reason = "session_replaced" }
+			end
+			for id in memory.letters do
+				if entries[id] == nil then
+					memory.letters[id] = nil
+				end
+			end
+			for id in memory.tried do
+				if entries[id] == nil and pointers[id] == nil then
+					memory.tried[id] = nil
+				end
+			end
+			table.sort(work, workBefore)
+			table.sort(own)
+			return work, own
+		end
+
+		local function read(userId: number, context: Context, touched: string?, sweep: boolean): HubInbox
+			local listed = inbox.list(userId)
+			if not listed.ok or not current(userId, context) then
+				return { ok = false, reason = "inbox_unavailable" }
+			end
+			local entries: { [string]: Envelope } = listed.entries or {}
+			local memory = memoryFor(userId, context)
+			memory.turn += 1
+			local turn = memory.turn
+			local work, own = plan(userId, context, memory, entries, touched, sweep)
+			local remaining = 0
+			local stopped = false
+			for index, item in work do
+				if stopped or index > lettersPerLoad then
+					if memory.tried[item.id] == nil then
+						remaining += 1
 					end
-					inbox.envelopes.updateOutcome(key, function(found: Envelope?): Envelope?
-						return if found == nil
-							then (if reserved then reservation else MailCore.advance(reservation, "cancel"))
-							else nil
-					end)
+					continue
 				end
-				mail.recover(id, userId, context)
-				local latest = inbox.envelopes.getOutcome(key)
+				memory.tried[item.id] = turn
+				local reservation = item.reservation
+				if reservation == nil then
+					mail.admit(userId, { [item.id] = true })
+				else
+					local envelope, reason = open(userId, context, item.id, reservation, item.claiming)
+					if reason == "inbox_unavailable" then
+						stopped = true
+					elseif envelope ~= nil then
+						memory.letters[item.id] = envelope
+					end
+				end
 				if not current(userId, context) then
 					return { ok = false, reason = "session_replaced" }
 				end
-				if not latest.ok then
-					return { ok = false, reason = "inbox_unavailable" }
+			end
+			local lookups = 0
+			local function nameOf(id: number, characterId: string?): string
+				local lookup = deps.characterName
+				if characterId == nil or lookup == nil then
+					return unknownName
 				end
-				local envelope = MailCore.read(latest.value)
-				if envelope ~= nil and visible(userId, envelope) then
+				local key = id .. ":" .. characterId
+				local known = memory.names[key]
+				if known ~= nil then
+					return known
+				end
+				local missed = memory.missed[key]
+				if lookups > lettersPerLoad or (missed ~= nil and turn - missed < NAME_RETRY_LOADS) then
+					return unknownName
+				end
+				lookups += 1
+				local name = lookup(id, characterId)
+				if name == nil then
+					memory.missed[key] = turn
+					return unknownName
+				end
+				memory.names[key] = name
+				return name
+			end
+			local rows: { HubRow } = {}
+			for _, id in own do
+				local envelope = memory.letters[id] or entries[id]
+				if visible(userId, envelope) then
 					rows[#rows + 1] = row(userId, id, envelope, nameOf)
 				end
 			end
-			table.sort(rows, function(a: HubRow, b: HubRow): boolean
-				return a.id < b.id
-			end)
-			local after = inbox.list(userId)
-			if not after.ok or not current(userId, context) then
-				return { ok = false, reason = "inbox_unavailable" }
+			if not current(userId, context) then
+				return { ok = false, reason = "session_replaced" }
 			end
-			local used = 0
-			for _ in after.entries or {} do
+			local used = #rows - #own
+			for _ in entries do
 				used += 1
 			end
-			return { ok = true, rows = rows, used = used }
+			return { ok = true, rows = rows, used = used, remaining = remaining }
 		end
 
-		local function load(userId: number): HubInbox
+		local function load(userId: number, touched: string?, sweep: boolean): HubInbox
 			if busy[userId] then
 				return { ok = false, pending = true, reason = "mail_busy" }
 			end
@@ -1014,12 +1175,16 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				return { ok = false, reason = "session_unavailable" }
 			end
 			busy[userId] = true
-			local ran, loaded = pcall(read, userId, context)
+			local ran, loaded = pcall(read, userId, context, touched, sweep)
 			busy[userId] = nil
 			if not current(userId, context) then
 				return { ok = false, reason = "session_replaced" }
 			end
 			local view: HubInbox = if ran then loaded else { ok = false, reason = "inbox_unavailable" }
+			local previous = views[userId]
+			if previous ~= nil and contexts[userId] == context then
+				view.reply = previous.reply
+			end
 			views[userId], contexts[userId] = view, context
 			return view
 		end
@@ -1031,7 +1196,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			end
 			if contexts[userId] ~= context then
 				recipients[userId] = nil
-				load(userId)
+				load(userId, nil, false)
 			end
 			local profile = config.profileFor(deps.profiles, deps.contextFor, userId)
 			if profile == nil or not current(userId, context) then
@@ -1058,6 +1223,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				available = view.ok == true,
 				rows = view.rows or {},
 				used = view.used or 0,
+				remaining = view.remaining or 0,
 				reply = view.reply or false,
 				coin = account.coin,
 				items = items,
@@ -1080,7 +1246,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				local found = #list > 0
 				return { ok = found, reason = if found then nil else "recipient_invalid" }
 			elseif kind == "refresh" then
-				local loaded = load(userId)
+				local loaded = load(userId, nil, true)
 				return { ok = loaded.ok, pending = loaded.pending, reason = loaded.reason }
 			elseif kind == "send" then
 				return mail.send(player, {
@@ -1145,7 +1311,15 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				envelope = if ran then result.envelope else nil,
 				outcomes = if ran then result.outcomes else nil,
 			}
-			load(userId)
+			local loadedAlready = command.kind == "refresh"
+				or (command.kind == "lookup" and views[userId] ~= nil and contexts[userId] == context)
+			if not loadedAlready then
+				local touched = if type(command.id) == "string"
+					then command.id
+					elseif reply.envelope ~= nil then reply.envelope.id
+					else nil
+				load(userId, touched, false)
+			end
 			local view = views[userId]
 			if current(userId, context) and view ~= nil then
 				view.reply = reply
@@ -1156,8 +1330,11 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		local hub: Hub = {
 			projection = projection,
 			intent = intent,
-			refresh = load,
+			refresh = function(userId: number): HubInbox
+				return load(userId, nil, true)
+			end,
 			forget = function(userId: number)
+				memories[userId] = nil
 				views[userId], contexts[userId], rates[userId], recipients[userId] = nil, nil, nil, nil
 			end,
 		}

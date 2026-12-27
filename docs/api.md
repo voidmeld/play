@@ -2335,7 +2335,7 @@ The host keeps the callback of each queued write under `state`, by the id the ci
 | `jitter()` | Returns the number `config.retry` passes to its delay. `data-store.retryPolicy` multiplies the delay by it. | A factor; 1 keeps the whole delay |
 | `now()` | The time passed to every `Circuit` call. A queued write is tried again once `now()` reaches its `nextAttemptAt`. | The unit and clock of the game's circuit |
 | `clock()` | A stopwatch for the observer. `durationMs` and `budgetWaitMs` are differences of two readings, times 1000. It is read only while `observer()` returns a function. | Seconds with a fraction, from one steady clock of this server |
-| `requestBudget(kind)` | Returns how many requests of kind `get`, `set` or `update` the engine allows now. Below 1 the host sleeps, at most `config.maxAttempts` times. `writeBudget()` returns its `update` value. | A count |
+| `requestBudget(kind)` | Returns how many requests of kind `get`, `set` or `update` the engine allows now. Below 1 the host sleeps, at most `config.maxAttempts` times. `writeBudget()` returns its `update` value and `readBudget()` its `get` value. | A count |
 | `waitForBudget(kind)` | Optional. Replaces that wait for every call except the plain `get`. Returns whether a request may run and how many times it slept. | None |
 | `observer()` | Optional. Returns nil or a function that receives one frozen `Observation` for each operation. | None |
 | `uncachedOptions()` | Returns the options passed to `GetAsync` for `getUncachedOutcome`, such as get options with the cache off. | None |
@@ -4674,8 +4674,12 @@ key must be the `envelopeKey` prefix followed by the id. Invalid dependencies re
 `HubRow`s for the viewer's character, the used index count against `maxEntries`, the latest
 `HubReply`, and coin and tradeable stacks (capped by the optional `unboundCount`). It also holds a fresh `requestId`
 from `newId` and the recipients found by the last lookup. The first projection after a session change
-reloads the inbox. Loading admits the viewer, re-reserves an envelope found only in the index (or
-cancels it when the recipient's index is full) and recovers each entry. It lists what is still open:
+loads the inbox. Each load reads the index once and checks at most `lettersPerLoad` letters (default 8, or `maxPointers` if lower).
+It re-reserves an envelope found only in the index (or cancels it when the recipient's index is full) and recovers
+letters and profile pointers that are not settled. The letter a command names goes first, then letters not checked yet, with interrupted claims ahead.
+Checked letters and character names stay in memory for the session. A letter not checked yet is listed from the index without `canClaim`.
+`remaining` counts entries not checked yet: call `refresh` again after a pause while it is above zero.
+A failed letter read ends the load and keeps the rows. The rows list what is still open:
 mail in transit or being decided, and expired mail for its sender only. A row reports `canClaim` for
 the recipient before expiry and `canReclaim` for the sender of expired mail. It also reports `stored` once the
 `returnWindowSec` after expiry or return has passed, whole `daysLeft`, a subject from the first item
@@ -4688,8 +4692,9 @@ player from `playerFor`, and enforces the configured rate window. It accepts exa
 `{ kind = "refresh" }`, and `{ kind = "claim" | "return" | "retry", id }`. A retry recovers only mail the
 viewer can read. Unknown fields refuse as `request_invalid`; a busy or flooded viewer gets `mail_busy`;
 a replaced session gets `session_replaced`; a thrown dependency becomes a pending `mail_unavailable`.
-Each reply reloads the inbox and stays on the view until the next session. `refresh` reloads directly;
-`forget` drops the viewer's panel state. `account` projects coin and inventory from a profile.
+Each command loads the inbox once, except a `lookup` on a loaded inbox, which reads nothing. The reply stays on the view until the next command or session.
+`refresh` loads directly and also reads checked letters again, least recently read first. To keep reads for saves, refuse
+the store port's `read` while the store's `readBudget()` is low. `forget` drops the viewer's panel state. `account` projects coin and inventory from a profile.
 
 ### Runnable example
 
@@ -4728,6 +4733,7 @@ Import [roblox/market-profile-wallet](../src/roblox/market-profile-wallet.luau),
 `configure(config)`, then `create(dependencies)`.
 
 [roblox-market-profile-wallet.luau](../examples/snippets/roblox-market-profile-wallet.luau) begins with its requires:
+It also opens a mailbox of 40 letters one page at a time and counts every read, including after a failed read.
 
 ```luau
 local MarketWallet = require("@play/src/roblox/market-profile-wallet")

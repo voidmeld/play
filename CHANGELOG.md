@@ -6,6 +6,8 @@ release may change a public contract.
 ## 0.45.0
 
 - `roblox.character-deletion`: a refused `restore` gives the name back. It checks for room before it claims the name, and after a later refusal it releases the name unless the character is on the roster. A cleanup that storage refuses is retried on the user's next call; until then `restore` answers `name_release_pending`. A full roster now answers `roster_conflict` before `name_taken`.
+- `roblox.mail`: a hub load reads the index once and checks at most `lettersPerLoad` letters (default 8) instead of reading every letter several times. All letters are listed at once, but one not checked yet has no `canClaim`. While `HubView.remaining` is above zero, call `refresh` again after a pause. Character names are kept for the session. `admit` accepts the ids to admit.
+- `core.persistence.store-host`: stores have `readBudget()`, the read counterpart of `writeBudget()`.
 
 ## 0.44.0
 

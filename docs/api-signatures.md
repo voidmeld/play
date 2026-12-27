@@ -7904,6 +7904,7 @@ export type Line = {
 	phase: Phase,
 	castAt: number,
 	biteAt: number,
+	read readBudget: (() -> number)?,
 	missAt: number,
 }
 ```
@@ -16885,7 +16886,7 @@ export type Service = {
 	read returnMail: (unknown, string) -> Result,
 	read expire: (string) -> Result,
 	read recover: (string, number?, Context?) -> Result,
-	read admit: (number) -> Result,
+	read admit: (number, { [string]: boolean }?) -> Result,
 	read status: (unknown, string) -> Result,
 }
 ```
@@ -17037,6 +17038,7 @@ export type HubDependencies<P, Surface> = {
 	tradeable: (number, P, string, number) -> boolean,
 	allowed: (number, number) -> boolean,
 	clock: () -> number,
+	read lettersPerLoad: number?,
 	ttlSec: number,
 	requireSessions: boolean?,
 	playerFor: (number) -> unknown,
@@ -17141,6 +17143,7 @@ export type Core = {
 export type Config<P, I> = {
 	read wallet: Core,
 	read items: I,
+	remaining: number?,
 	read goods: (P, { string }, I) -> Inventory,
 	read coin: (P) -> number,
 	read inventory: (P) -> Inventory,
@@ -17185,6 +17188,7 @@ create = function MarketProfileWallet.create(raw: Dependencies<P, I>): (Wallet?,
 
 [Source](../src/roblox/market-settlement.luau)
 
+	remaining: number?,
 Types declared in another module, as `alias` = `declaration`:
 
 - `roblox.market-settlement.BookResult` = `roblox.social-records.Settled<Book.State, Book.Receipt>`

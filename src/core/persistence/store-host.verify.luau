@@ -104,8 +104,8 @@ local function fixture()
 			clock = function()
 				return state.now
 			end,
-			requestBudget = function()
-				return 1
+			requestBudget = function(kind)
+				return if kind == "get" then 7 else 1
 			end,
 			uncachedOptions = function()
 				return { UseCache = false }
@@ -275,6 +275,12 @@ return function(suite: Verify.Harness)
 			expect(state.values.a):toBe(2)
 			expect(state.writes):toEqual({ "b:3", "a:1", "a:2" })
 			expect(first.hasPendingWrite("a")):toBe(false)
+		end)
+		it("reports the engine's read budget apart from its write budget", function()
+			local _, make = fixture()
+			local store = make()
+			expect(assert(store.readBudget)()):toBe(7)
+			expect(assert(store.writeBudget)()):toBe(1)
 		end)
 		it("does not retain failed atomic transforms for later accidental replay", function()
 			local state, make = fixture()
