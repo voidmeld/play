@@ -29,7 +29,7 @@ return {
 			verify = {
 				sourceKind = "github",
 				source = "https://github.com/voidmeld/verify",
-				rev = "v0.25.1",
+				rev = "v0.25.2",
 			},
 			compose = {
 				sourceKind = "github",

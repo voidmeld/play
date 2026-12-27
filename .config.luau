@@ -9,7 +9,7 @@ return {
 			lute = "~/.lute/typedefs/1.0.1/lute",
 			std = "~/.lute/typedefs/1.0.1/std",
 			play = ".",
-			verify = "./.lpm/verify@v0.25.1",
+			verify = "./.lpm/verify@v0.25.2",
 			compose = "./.lpm/compose@v0.11.0",
 			facet = "./.lpm/facet@v0.26.0",
 		},
