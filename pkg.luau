@@ -3,7 +3,7 @@
 return {
 	package = {
 		name = "voidmeld/play",
-		version = "0.44.0",
+		version = "0.45.0",
 		files = {
 			"/src/**",
 			"/tools/fixtures/**",
@@ -29,7 +29,7 @@ return {
 			verify = {
 				sourceKind = "github",
 				source = "https://github.com/voidmeld/verify",
-				rev = "v0.25.0",
+				rev = "v0.25.1",
 			},
 			compose = {
 				sourceKind = "github",

@@ -19,6 +19,7 @@ release may change a public contract.
 - `roblox.character-deletion`: a refused `restore` gives the name back. It checks for room before it claims the name, and after a later refusal it releases the name unless the character is on the roster. A cleanup that storage refuses is retried on the user's next call; until then `restore` answers `name_release_pending`. A full roster now answers `roster_conflict` before `name_taken`.
 - `roblox.mail`: a hub load reads the index once and checks at most `lettersPerLoad` letters (default 8) instead of reading every letter several times. All letters are listed at once, but one not checked yet has no `canClaim`. While `HubView.remaining` is above zero, call `refresh` again after a pause. Character names are kept for the session. `admit` accepts the ids to admit.
 - `core.persistence.store-host`: stores have `readBudget()`, the read counterpart of `writeBudget()`.
+- Updated development dependency Verify to `v0.25.1` (with Compose `v0.11.0` and Facet `v0.26.0`).
 - Stored books gain `listings[].sold`, `listings[].sellerCharacterId`, `receipts[].ownerCharacterId`, `operations[].awaiting`, `outbox` and `spillSerial`. This version reads older books. Version 0.44.0 refuses a book that holds any of these fields as invalid, so replace every running server in one release and do not return to 0.44.0.
 
 ## 0.44.0
