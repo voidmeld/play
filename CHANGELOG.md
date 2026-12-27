@@ -3,6 +3,10 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.45.0
+
+- `roblox.character-deletion`: a refused `restore` gives the name back. It checks for room before it claims the name, and after a later refusal it releases the name unless the character is on the roster. A cleanup that storage refuses is retried on the user's next call; until then `restore` answers `name_release_pending`. A full roster now answers `roster_conflict` before `name_taken`.
+
 ## 0.44.0
 
 - Faster validation of stored state with the same results: `kernel/value` `dense` and `core/internal/shape` (`exact`, `onlyFields`, `array`, `map`, `whole`, `opaque`) no longer build scratch copies. 51 record readers in `social`, `orders`, `events` and `core/internal` now check and copy their fields in one `Value.record` pass. `social.guildbank` reuses the tables it has just projected instead of checking and copying them again; its 60-moves-a-day spec runs about twice as fast.

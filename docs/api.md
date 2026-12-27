@@ -3341,15 +3341,23 @@ The [executable fixture](../src/roblox/character-deletion.verify.luau) runs the 
 in-memory account repository and a faulting atomic store. It traces every account write, strands the deletion
 after each write with and without a refused retirement, and loses the reply of each committed write. It rolls back
 refused removals and unwritable tombstones, takes over a lapsed lease and restores inside the window with the exact
-card, profile and receipt. It refuses a reclaimed name, purges past the window, hides sealed deletions and checks
-the ledger's ordering, replay, conflict and eviction rules.
+card, profile and receipt. It refuses a restore at each step after the name claim and checks that the name is free
+again, or kept when the roster write had committed. It refuses a reclaimed name, purges past the window, hides sealed
+deletions and checks the ledger's ordering, replay, conflict and eviction rules.
+It checks that the roster has room before it claims the name. After any later refusal, and when a collaborator throws,
+it reads the account again under the account lease and calls `releaseName` unless the character is on the roster. A
+roster write whose outcome is unknown is fenced by one more account revision first, so it cannot land afterwards.
+If storage refuses that cleanup, this authority keeps it in memory and tries again on the user's next `submit`, `restore`
+or `recentlyDeleted`. Until it succeeds, `restore` answers `name_release_pending`. If the server stops first, the
+name stays with the deleted character until the same user restores it, so keep one authority for the server's lifetime.
 
 ### Invariants
 
 - The tombstone and the lease retirement are durable before the roster entry disappears.
 - A deletion is compensated only before its roster removal is durable; afterwards it only completes.
 - Every resume reuses the stored operation identity; no consequence is applied twice.
-- A restore returns the exact stored card, profile and receipt, or leaves the account unchanged.
+- A restore returns the exact stored card, profile and receipt, or leaves the account's characters unchanged.
+- A refused restore never releases the name of a character that is on the roster.
 
 ## roblox-roster-lobby
 
