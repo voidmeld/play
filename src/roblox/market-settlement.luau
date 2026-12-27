@@ -337,7 +337,8 @@ local function configure(config: Config): Host
 			end
 			local acked = acknowledge(realmId, bookId, userId, receiptIds, settledOpIds)
 			if not acked.ok then
-				return acked.reason or "book_unavailable"
+				local reason = acked.reason
+				return if type(reason) == "string" then reason else "book_unavailable"
 			end
 			local removed: { [string]: boolean } = {}
 			for _, receipt in acked.receipts or {} do
@@ -352,7 +353,7 @@ local function configure(config: Config): Host
 				if problem == nil then
 					problem = settleLocker(realmId, userId)
 				end
-				if problem ~= nil then
+				if type(problem) == "string" then
 					return problem
 				end
 			end
@@ -389,13 +390,13 @@ local function configure(config: Config): Host
 			end
 			for _, debt in table.clone(owed) do
 				local problem = release(debt.realmId, debt.bookId, userId, {})
-				if problem ~= nil then
+				if type(problem) == "string" then
 					return problem
 				end
 			end
 			for realmId in table.clone(lockerOwed) do
 				local problem = settleLocker(realmId, userId)
-				if problem ~= nil then
+				if type(problem) == "string" then
 					return problem
 				end
 			end
@@ -535,7 +536,7 @@ local function configure(config: Config): Host
 					return unbound
 				end
 				local problem = claimBatchOf(payable, settle, doubt)
-				if problem ~= nil then
+				if type(problem) == "string" then
 					return problem
 				end
 			end
@@ -596,14 +597,18 @@ local function configure(config: Config): Host
 		end
 
 		local function relieve(realmId: string, bookId: string, observed: Book.State?): boolean
-			if lockers == nil or relief == nil or observed == nil then
+			local activeRelief = relief
+			if lockers == nil or activeRelief == nil or observed == nil then
 				return false
 			end
 			local state = observed
 			local eased = false
-			if #state.receipts >= relief.receipts then
-				local spilled =
-					deps.book.apply(realmId, bookId, { kind = "spill", opId = deps.newOpId(), limit = relief.owners })
+			if #state.receipts >= activeRelief.receipts then
+				local spilled = deps.book.apply(
+					realmId,
+					bookId,
+					{ kind = "spill", opId = deps.newOpId(), limit = activeRelief.owners }
+				)
 				if spilled.ok and spilled.state ~= nil then
 					eased = #spilled.state.receipts < #state.receipts
 					state = spilled.state

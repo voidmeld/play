@@ -516,6 +516,11 @@ return function(suite: Verify.Harness)
 			clock = clock,
 		}))
 		local service = assert(Host.configure({
+			items = {
+				get = function(_id: string): Host.Item<string>?
+					return nil
+				end,
+			},
 			goods = {
 				bookIds = function(): { string }
 					return {}

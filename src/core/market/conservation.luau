@@ -62,8 +62,9 @@ function Conservation.conservation(config: Config)
 		end
 		local lockers: { Locker.State } = {}
 		local delivered: { [string]: number } = {}
+		local projectLocker = config.projectLocker
 		for _, value in if lockerValues == nil then {} else assert(Value.raw(lockerValues)) do
-			local locker = if config.projectLocker ~= nil then config.projectLocker(value) else nil
+			local locker = if projectLocker ~= nil then projectLocker(value) else nil
 			if locker == nil then
 				return nil, "locker_invalid"
 			end

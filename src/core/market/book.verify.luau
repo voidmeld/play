@@ -788,7 +788,7 @@ return function(suite: Verify.Harness)
 			local receipts: { Receipt } = {}
 			for ownerId = 1, owners do
 				for index = 1, each do
-					table.insert(receipts, {
+					local receipt: Receipt = {
 						receiptId = ("sale-%d-%d:proceeds:1"):format(ownerId, index),
 						ownerId = ownerId,
 						kind = "proceeds",
@@ -796,7 +796,8 @@ return function(suite: Verify.Harness)
 						coin = 9,
 						goods = 0,
 						issuedAtSec = T0,
-					})
+					}
+					table.insert(receipts, receipt)
 				end
 			end
 			state.receipts, state.lastClockSec = receipts, T0

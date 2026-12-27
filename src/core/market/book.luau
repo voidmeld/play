@@ -683,7 +683,7 @@ function Market.book(config: Config)
 		if type(realmId) ~= "string" or config.realms[realmId] ~= true or material == nil or fee == nil then
 			return nil
 		end
-		return freezeDeep({
+		local empty: State = {
 			schemaVersion = SCHEMA_VERSION,
 			realmId = realmId,
 			materialId = material,
@@ -694,7 +694,8 @@ function Market.book(config: Config)
 			operations = {},
 			operationOrder = {},
 			burnedCoin = 0,
-		})
+		}
+		return freezeDeep(empty)
 	end
 
 	function Book.projectState(value: unknown): State?
@@ -963,7 +964,12 @@ function Market.book(config: Config)
 			end
 		elseif command.kind == "bind" then
 			local candidates = dense(command.receiptIds, config.maxReceipts)
-			if not whole(command.actorId, 1, config.maxTime) or characterId == nil or candidates == nil then
+			local bindCharacterId = characterId
+			if
+				not whole(command.actorId, 1, config.maxTime)
+				or type(bindCharacterId) ~= "string"
+				or candidates == nil
+			then
 				return refused("command_invalid")
 			end
 			local wanted: { [string]: boolean } = {}
@@ -978,9 +984,9 @@ function Market.book(config: Config)
 				if
 					wanted[receipt.receiptId]
 					and receipt.ownerId == command.actorId
-					and boundTo(receipt.ownerCharacterId, characterId)
+					and boundTo(receipt.ownerCharacterId, bindCharacterId)
 				then
-					receipt.ownerCharacterId = characterId
+					receipt.ownerCharacterId = bindCharacterId
 					issued[#issued + 1] = receipt
 				end
 			end

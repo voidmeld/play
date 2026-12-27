@@ -116,8 +116,8 @@ return function(suite: Verify.Harness)
 			local law = Inbox.rules(config)
 			local value = inbox { row("b", true, 5), row("a", true, 5), row("c", false, 9) }
 			local ids: { string } = {}
-			for _, value in law.ordered(value) do
-				table.insert(ids, value.id)
+			for _, entry in law.ordered(value) do
+				table.insert(ids, entry.id)
 			end
 			expect(ids):toEqual { "c", "a", "b" }
 		end)

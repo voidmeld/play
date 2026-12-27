@@ -245,8 +245,8 @@ local function nothingWaits(w: World): boolean
 			return false
 		end
 	end
-	for _, state in w.wallets do
-		if next(state.pending) ~= nil then
+	for _, walletState in w.wallets do
+		if next(walletState.pending) ~= nil then
 			return false
 		end
 	end
