@@ -578,6 +578,172 @@ return function(suite: Verify.Harness)
 			expect(world.accounts.repository.acquireAccountLease(101, "next", "next", 60, 180).ok):toBe(true)
 		end)
 
+		it("gives the name and the account lease back when a restore is refused after the claim", function()
+			for _, step in { "claimName", "restoreCharacter", "compareAndSwapAccount" } do
+				for _, reason in { "account_conflict", "retry_exhausted" } do
+					local armed = false
+					local world: typeof(harness()) = harness()
+					world = harness(function(name)
+						if not armed or name ~= step then
+							return nil
+						end
+						armed = false
+						if name == "claimName" then
+							Result.unwrap(world.accounts.repository.claimName({
+								displayName = "Example One",
+								userId = 101,
+								characterId = "a",
+								claimedAtUnix = 50,
+								schemaVersion = 1,
+							}))
+						end
+						return failing(reason)
+					end)
+					world.accounts.commit(101, "a", "Example One")
+					expect(world.authority.submit(101, { characterId = "a" }).ok):toBe(true)
+					armed = true
+					expect(world.authority.restore(101, { characterId = "a" }).error):toBe(reason)
+					expect(#world.account().roster.characters):toBe(0)
+					expect(#assert(world.authority.recentlyDeleted(101).entries)):toBe(1)
+					expect(world.accounts.repository.acquireAccountLease(101, "next", "next", 60, 180).ok):toBe(true)
+					expect(claim(world, "Example One", 202)):toBe(true)
+				end
+			end
+		end)
+
+		it("gives the name back when a collaborator throws after the claim, then restores on retry", function()
+			local armed = false
+			local world = harness(function(name)
+				if armed and name == "restoreCharacter" then
+					armed = false
+					error("boom")
+				end
+				return nil
+			end)
+			world.accounts.commit(101, "a", "Example One")
+			expect(world.authority.submit(101, { characterId = "a" }).ok):toBe(true)
+			armed = true
+			table.clear(world.calls)
+			expect(world.authority.restore(101, { characterId = "a" }).error):toBe("authority_callback_failed")
+			expect(world.calls):toEqual({
+				"loadAccount:",
+				"acquireAccountLease:",
+				"claimName:",
+				"acquireAccountLease:",
+				"loadAccount:",
+				"releaseName:",
+				"releaseAccountLease:",
+			})
+			expect(world.authority.restore(101, { characterId = "a" }).ok):toBe(true)
+			expect(claim(world, "Example One", 202)):toBe(false)
+		end)
+
+		it("refuses a restore into a full realm before it claims the name", function()
+			local world = harness()
+			world.accounts.commit(101, "a", "Example One")
+			expect(world.authority.submit(101, { characterId = "a" }).ok):toBe(true)
+			for index = 1, Accounts.policy.realmLimit do
+				world.accounts.commit(101, "full." .. index, "Example Full " .. index)
+			end
+			table.clear(world.calls)
+			expect(world.authority.restore(101, { characterId = "a" }).error):toBe("roster_conflict")
+			expect(world.calls):toEqual({ "loadAccount:" })
+			expect(claim(world, "Example One", 202)):toBe(true)
+		end)
+
+		it("keeps the name when the refused roster write had committed", function()
+			local armed = false
+			local world: typeof(harness()) = harness()
+			world = harness(function(name, desired)
+				if armed and name == "compareAndSwapAccount" then
+					armed = false
+					Result.unwrap(world.accounts.repository.compareAndSwapAccount(world.account(), desired))
+					return failing("reply_lost")
+				end
+				return nil
+			end)
+			world.accounts.commit(101, "a", "Example One")
+			expect(world.authority.submit(101, { characterId = "a" }).ok):toBe(true)
+			armed = true
+			expect(world.authority.restore(101, { characterId = "a" }).error):toBe("reply_lost")
+			expect(#world.account().roster.characters):toBe(1)
+			expect(claim(world, "Example One", 202)):toBe(false)
+			expect(world.authority.restore(101, { characterId = "a" }).ok):toBe(true)
+			expect(claim(world, "Example One", 202)):toBe(false)
+		end)
+
+		it("keeps the name when another restore of the same character finished first", function()
+			local armed, rival = false, false
+			local world: typeof(harness()) = harness()
+			world = harness(function(name)
+				if armed and name == "acquireAccountLease" then
+					armed = false
+					rival = world.authority.restore(101, { characterId = "a" }).ok
+					world.accounts.commit(101, "b", "Example Two")
+				end
+				return nil
+			end)
+			world.accounts.commit(101, "a", "Example One")
+			expect(world.authority.submit(101, { characterId = "a" }).ok):toBe(true)
+			armed = true
+			expect(world.authority.restore(101, { characterId = "a" }).error):toBe("account_conflict")
+			expect(rival):toBe(true)
+			expect(#world.account().roster.characters):toBe(2)
+			expect(claim(world, "Example One", 202)):toBe(false)
+		end)
+
+		it("fences an uncertain roster write so it cannot land after the name is given back", function()
+			local armed = false
+			local held: { unknown } = {}
+			local world: typeof(harness()) = harness()
+			world = harness(function(name, desired)
+				if armed and name == "compareAndSwapAccount" then
+					armed = false
+					held = { world.account(), desired }
+					return failing("write_pending")
+				end
+				return nil
+			end)
+			world.accounts.commit(101, "a", "Example One")
+			expect(world.authority.submit(101, { characterId = "a" }).ok):toBe(true)
+			armed = true
+			expect(world.authority.restore(101, { characterId = "a" }).error):toBe("write_pending")
+			expect(claim(world, "Example One", 202)):toBe(true)
+			expect(Result.reason(world.accounts.repository.compareAndSwapAccount(held[1], held[2]))):toBe(
+				"account_conflict"
+			)
+			expect(#world.account().roster.characters):toBe(0)
+		end)
+
+		it("gives the name back on the next call when storage was down for the release", function()
+			for _, follow in { "recentlyDeleted", "submit", "restore" } do
+				local down = false
+				local world = harness(function(name)
+					return if down and (name == "restoreCharacter" or name == "releaseName")
+						then failing("circuit_open")
+						else nil
+				end)
+				world.accounts.commit(101, "a", "Example One")
+				expect(world.authority.submit(101, { characterId = "a" }).ok):toBe(true)
+				down = true
+				expect(world.authority.restore(101, { characterId = "a" }).error):toBe("circuit_open")
+				expect(claim(world, "Example One", 202)):toBe(false)
+				expect(world.authority.restore(101, { characterId = "a" }).error):toBe("name_release_pending")
+				down = false
+				if follow == "recentlyDeleted" then
+					expect(world.authority.recentlyDeleted(101).ok):toBe(true)
+				elseif follow == "submit" then
+					expect(world.authority.submit(101, { characterId = "a" }).error):toBe("character_absent")
+				else
+					expect(world.authority.restore(101, { characterId = "a" }).ok):toBe(true)
+				end
+				expect(claim(world, "Example One", 202)):toBe(follow ~= "restore")
+				table.clear(world.calls)
+				world.authority.recentlyDeleted(101)
+				expect(world.calls):toEqual({})
+			end
+		end)
+
 		it("purges a tombstone past the window on the next read and refuses to restore it", function()
 			local world = harness()
 			world.accounts.commit(101, "a", "Example One")

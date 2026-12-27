@@ -22,6 +22,13 @@ type DeletionState = Deletion.State
 type Witness = CharacterLease.Witness
 type Lease = AccountLease.Lease
 type Names = NameRecord.Record
+type Debt = {
+	read operationId: string,
+	read characterId: string,
+	read displayName: string,
+	active: boolean,
+	uncertain: boolean,
+}
 
 export type Tombstone = {
 	read schemaVersion: number,
@@ -141,6 +148,7 @@ local SCHEMA_VERSION = 1
 local DAY = 86400
 local MAX_REVISION = 1000000000
 local MAX_SAFE_INTEGER = 9007199254740991
+local FENCE_ATTEMPTS = 3
 local DEPENDENCY_FIELDS = { store = true, leaseKeyFor = true, tombstoneKeyFor = true, clock = true }
 local AUTHORITY_FIELDS = { repository = true, persistence = true, now = true, identity = true }
 local REQUEST_FIELDS = { characterId = true }
@@ -792,6 +800,7 @@ local function create<E>(config: Config<E>): Family<E>
 		local keeper = raw.persistence
 		local now = raw.now
 		local identity = raw.identity
+		local owed: { [number]: { [string]: Debt } } = {}
 
 		local function refused(reason: string?): SubmitResult
 			local value: SubmitRefused = { ok = false, error = reason or "authority_refused", deletion = nil }
@@ -872,6 +881,102 @@ local function create<E>(config: Config<E>): Family<E>
 			return value, nil
 		end
 
+		local function rostered(account: Account.Account<E>, characterId: string): boolean
+			for _, character in account.roster.characters do
+				if character.characterId == characterId then
+					return true
+				end
+			end
+			return false
+		end
+
+		local function fenced(current: Account.Account<E>): (boolean, string?)
+			local candidate = Value.raw(current)
+			if candidate == nil or current.revision >= aggregate.MAX_REVISION then
+				return false, "revision_exhausted"
+			end
+			local fields = table.clone(candidate)
+			fields.revision = current.revision + 1
+			local desired = aggregate.validateStored(fields)
+			if desired == nil then
+				return false, "account_readback_invalid"
+			end
+			local readback, saveReason = swapped(current, desired)
+			return readback ~= nil, saveReason
+		end
+
+		local function incur(userId: number, debt: Debt)
+			local debts = owed[userId] or {}
+			debts[debt.operationId] = debt
+			owed[userId] = debts
+		end
+
+		local function forgive(userId: number, debt: Debt)
+			local debts = owed[userId]
+			if debts == nil then
+				return
+			end
+			debts[debt.operationId] = nil
+			if next(debts) == nil then
+				owed[userId] = nil
+			end
+		end
+
+		local function withdrawn(userId: number, debt: Debt): boolean
+			for _ = 1, FENCE_ATTEMPTS do
+				local account = loadedAccount(userId)
+				if account == nil then
+					return false
+				end
+				if rostered(account, debt.characterId) then
+					return true
+				end
+				if debt.uncertain then
+					local landed, fenceReason = fenced(account)
+					if not landed and fenceReason ~= "account_conflict" then
+						return false
+					end
+					debt.uncertain = not landed
+				end
+				if not debt.uncertain then
+					local released = repo.releaseName(debt.displayName, userId, debt.characterId)
+					if type(released) ~= "table" or not released.ok then
+						return reasonOf(released, "name_readback_invalid") == "name_not_owned"
+					end
+					local readback = names.validate(released.value)
+					return readback ~= nil and readback.claim == false
+				end
+			end
+			return false
+		end
+
+		local function repay(userId: number, debt: Debt): boolean
+			local live = acquired(userId, debt.operationId)
+			if live == nil then
+				return false
+			end
+			local ran, settled = pcall(withdrawn, userId, debt)
+			local repaid = ran and settled
+			if repaid then
+				forgive(userId, debt)
+			end
+			repo.releaseAccountLease(userId, debt.operationId, debt.operationId, live.revision, live.fence)
+			return repaid
+		end
+
+		local function repayAll(userId: number): boolean
+			local clear = true
+			for _, debt in table.clone(owed[userId] or {}) do
+				if not debt.active then
+					debt.active = true
+					local ran, repaid = pcall(repay, userId, debt)
+					debt.active = false
+					clear = clear and ran and repaid
+				end
+			end
+			return clear
+		end
+
 		local function submitUnsafe(userId: unknown, request: unknown): SubmitResult
 			if type(userId) ~= "number" or not owner(userId) then
 				return refused("identity_invalid")
@@ -880,6 +985,7 @@ local function create<E>(config: Config<E>): Family<E>
 			if fields == nil or not validRequest(request) then
 				return refused("invalid_request")
 			end
+			repayAll(userId)
 			local loadedState, loadReason = loadedAccount(userId)
 			if loadedState == nil then
 				return refused(loadReason)
@@ -1269,6 +1375,9 @@ local function create<E>(config: Config<E>): Family<E>
 			if fields == nil or not validRequest(request) then
 				return restoreRefused("invalid_request")
 			end
+			if not repayAll(userId) then
+				return restoreRefused("name_release_pending")
+			end
 			local account, loadReason = loadedAccount(userId)
 			if account == nil then
 				return restoreRefused(loadReason)
@@ -1286,6 +1395,14 @@ local function create<E>(config: Config<E>): Family<E>
 			end
 			if sealed(tomb.operationId) then
 				return restoreRefused("tombstone_sealed")
+			end
+			local desired: Account.Account<E>? = nil
+			if not rostered(account, tomb.characterId) then
+				local candidate, appendReason = appended(account, tomb)
+				if candidate == nil then
+					return restoreRefused(appendReason)
+				end
+				desired = candidate
 			end
 			local operationId = identity()
 			if type(operationId) ~= "string" then
@@ -1313,47 +1430,59 @@ local function create<E>(config: Config<E>): Family<E>
 				local value: RestoreAccepted = { ok = true, error = nil, restoration = table.freeze(restored) }
 				return table.freeze(value)
 			end
-			local claimed = repo.claimName({
+			local debt: Debt = {
+				operationId = operationId,
+				characterId = tomb.characterId,
 				displayName = tomb.character.displayName,
-				userId = userId,
-				characterId = tomb.characterId,
-				claimedAtUnix = now(),
-				schemaVersion = 1,
-			})
-			if type(claimed) ~= "table" or not claimed.ok then
-				return settle(reasonOf(claimed, "name_taken"))
-			end
-			local named = names.validate(claimed.value)
-			local claim = if named == nil then false else named.claim
-			if type(claim) ~= "table" or claim.userId ~= userId or claim.characterId ~= tomb.characterId then
-				return settle("name_readback_invalid")
-			end
-			local lease = keeper.restoreCharacter({
-				characterId = tomb.characterId,
-				operationId = tomb.operationId,
-				fingerprint = tomb.fingerprint,
-				fence = tomb.fence,
-				atUnix = now(),
-			})
-			if not accepted(lease) then
-				return settle(reasonOf(lease, "persistence_restore_failed"))
-			end
-			local present = false
-			for _, character in account.roster.characters do
-				if character.characterId == tomb.characterId then
-					present = true
-					break
+				active = true,
+				uncertain = false,
+			}
+			incur(userId, debt)
+			local function reclaim(): string?
+				local claimed = repo.claimName({
+					displayName = tomb.character.displayName,
+					userId = userId,
+					characterId = tomb.characterId,
+					claimedAtUnix = now(),
+					schemaVersion = 1,
+				})
+				if type(claimed) ~= "table" or not claimed.ok then
+					return reasonOf(claimed, "name_readback_invalid")
 				end
+				local named = names.validate(claimed.value)
+				local claim = if named == nil then false else named.claim
+				if type(claim) ~= "table" or claim.userId ~= userId or claim.characterId ~= tomb.characterId then
+					return "name_readback_invalid"
+				end
+				local lease = keeper.restoreCharacter({
+					characterId = tomb.characterId,
+					operationId = tomb.operationId,
+					fingerprint = tomb.fingerprint,
+					fence = tomb.fence,
+					atUnix = now(),
+				})
+				if not accepted(lease) then
+					return reasonOf(lease, "persistence_restore_failed")
+				end
+				if desired ~= nil then
+					debt.uncertain = true
+					local readback, saveReason = swapped(account, desired)
+					if readback == nil then
+						debt.uncertain = saveReason ~= "account_conflict"
+						return saveReason or "account_conflict"
+					end
+				end
+				return nil
 			end
-			if not present then
-				local desired, appendReason = appended(account, tomb)
-				if desired == nil then
-					return settle(appendReason)
-				end
-				local readback, saveReason = swapped(account, desired)
-				if readback == nil then
-					return settle(saveReason)
-				end
+			local ran, reason = pcall(reclaim)
+			debt.active = false
+			if not ran or (reason ~= nil and reason ~= "name_taken") then
+				repayAll(userId)
+				return restoreRefused(if ran then reason else "authority_callback_failed")
+			end
+			forgive(userId, debt)
+			if reason ~= nil then
+				return settle(reason)
 			end
 			local lifted = keeper.exhumeCharacter(userId, tomb.characterId)
 			if not accepted(lifted) then
@@ -1369,6 +1498,7 @@ local function create<E>(config: Config<E>): Family<E>
 			if type(userId) ~= "number" or not owner(userId) then
 				return listRefused("identity_invalid")
 			end
+			repayAll(userId)
 			local listed = keeper.recentlyDeleted(userId)
 			local entries = if accepted(listed) then listed.entries else nil
 			if entries == nil then

@@ -13,6 +13,7 @@ export type Wallet = {
 	read room: (string) -> number,
 }
 type BookService = SettlementHost.BookService
+type LockerService = SettlementHost.LockerService
 type BookState = Books.State
 export type Item<R> = {
 	read id: string,
@@ -101,10 +102,12 @@ export type Dependencies<R> = {
 	read catalog: Catalog,
 	read walletFor: (number) -> Wallet?,
 	read realmFor: (number) -> string?,
+	read characterFor: ((number) -> string?)?,
 	read clock: () -> number,
 	read newOpId: () -> string,
 	read tradingAllowed: (number) -> boolean,
 	read items: Items<R>?,
+	read lockers: LockerService?,
 }
 
 export type Service<R> = {
@@ -268,6 +271,8 @@ local function configure<R>(config: Config<R>): Host<R>
 			or type(deps.clock) ~= "function"
 			or type(deps.newOpId) ~= "function"
 			or type(deps.tradingAllowed) ~= "function"
+			or (deps.characterFor ~= nil and type(deps.characterFor) ~= "function")
+			or (deps.lockers ~= nil and type(deps.lockers) ~= "table")
 		then
 			return nil, "dependencies_invalid"
 		end
@@ -287,9 +292,34 @@ local function configure<R>(config: Config<R>): Host<R>
 		local bookCache: { [string]: BookState } = {}
 		local joined: { [number]: boolean } = {}
 		local joinTriedAt: { [number]: number } = {}
+		local characters: { [number]: string? } = {}
 		local searches: { [number]: SearchQuery } = {}
 
+		local function characterOf(userId: number): (boolean, string?)
+			local characterFor = deps.characterFor
+			if characterFor == nil then
+				return true, nil
+			end
+			local characterId = characterFor(userId)
+			if characters[userId] ~= characterId then
+				characters[userId] = characterId
+				settlements[userId] = nil
+				joined[userId] = nil
+				joinTriedAt[userId] = nil
+			end
+			return characterId ~= nil, characterId
+		end
+
+		local function mine(listing: Books.Listing, userId: number, characterId: string?): boolean
+			return listing.sellerId == userId
+				and (listing.sellerCharacterId == nil or listing.sellerCharacterId == characterId)
+		end
+
 		local function settlementFor(userId: number): Settlement?
+			local present, characterId = characterOf(userId)
+			if not present then
+				return nil
+			end
 			local existing = settlements[userId]
 			if existing ~= nil then
 				return existing
@@ -303,6 +333,8 @@ local function configure<R>(config: Config<R>): Host<R>
 				wallet = wallet,
 				clock = deps.clock,
 				newOpId = deps.newOpId,
+				lockers = deps.lockers,
+				characterId = characterId,
 			})
 			if settlement == nil then
 				return nil
@@ -326,7 +358,7 @@ local function configure<R>(config: Config<R>): Host<R>
 		end
 
 		local function join(userId: number): Outcome
-			if joined[userId] then
+			if characterOf(userId) and joined[userId] then
 				return { ok = true, reason = nil, pending = false }
 			end
 			local triedAt = joinTriedAt[userId]
@@ -341,15 +373,18 @@ local function configure<R>(config: Config<R>): Host<R>
 			joinTriedAt[userId] = deps.clock()
 			local healed = settlement.heal()
 			local problem: string? = if healed.ok then nil else healed.reason
+			local claimed = settlement.claimEvery(realmId, bookIds)
+			if not claimed.ok then
+				problem = claimed.reason
+			end
 			for _, bookId in bookIds do
-				local claimed = settlement.claimAll(realmId, bookId)
-				if not claimed.ok then
-					problem = claimed.reason
-				end
 				refreshBook(realmId, bookId)
 			end
 			if type(problem) == "string" then
 				return { ok = false, reason = problem, pending = true }
+			end
+			if settlements[userId] ~= settlement then
+				return { ok = false, reason = "market_settling", pending = true }
 			end
 			joined[userId] = true
 			joinTriedAt[userId] = nil
@@ -663,6 +698,7 @@ local function configure<R>(config: Config<R>): Host<R>
 				return { ok = false, reason = "market_request_invalid", rows = {}, total = 0, page = 1 }
 			end
 			local nowSec = deps.clock()
+			local _, characterId = characterOf(userId)
 			local found: { SortedItemRow<R> } = {}
 			for _, bookId in MarketGoods.bookIds() do
 				local book = bookCache[realmId .. "|" .. bookId]
@@ -674,6 +710,7 @@ local function configure<R>(config: Config<R>): Host<R>
 							and listing.expiresAtSec > nowSec
 							and (query.itemId == nil or listing.itemId == query.itemId)
 							and (query.own ~= true or listing.sellerId == userId)
+							and (listing.sellerId ~= userId or mine(listing, userId, characterId))
 							and (query.ceilingUnitPrice == nil or listing.unitPrice <= query.ceilingUnitPrice)
 							and matchesItem(def, query)
 						then
@@ -755,11 +792,11 @@ local function configure<R>(config: Config<R>): Host<R>
 			end
 			local healed = settlement.heal()
 			local problem: string? = if healed.ok then nil else healed.reason
+			local claimed = settlement.claimEvery(realmId, bookIds)
+			if not claimed.ok then
+				problem = claimed.reason
+			end
 			for _, bookId in bookIds do
-				local claimed = settlement.claimAll(realmId, bookId)
-				if not claimed.ok then
-					problem = claimed.reason
-				end
 				refreshBook(realmId, bookId)
 			end
 			return { ok = problem == nil, reason = problem, pending = problem ~= nil }
@@ -775,6 +812,7 @@ local function configure<R>(config: Config<R>): Host<R>
 			end
 			local rows: { MaterialProjection } = {}
 			local nowSec = deps.clock()
+			local _, characterId = characterOf(userId)
 			for _, material in materials do
 				local book = bookCache[realmId .. "|" .. material.id]
 				local listings: { MaterialListing } = {}
@@ -786,7 +824,8 @@ local function configure<R>(config: Config<R>): Host<R>
 								table.freeze({ count = listing.count, unitPrice = listing.unitPrice })
 						end
 					end
-					for _, listing in (MarketBookCore.search(book, { sellerId = userId }, nowSec) or {}) do
+					local ownQuery: Books.Search = { sellerId = userId, sellerCharacterId = characterId }
+					for _, listing in (MarketBookCore.search(book, ownQuery, nowSec) or {}) do
 						own[#own + 1] = table.freeze({
 							listingId = listing.listingId,
 							count = listing.count,
@@ -822,6 +861,7 @@ local function configure<R>(config: Config<R>): Host<R>
 			settlements[userId] = nil
 			joined[userId] = nil
 			joinTriedAt[userId] = nil
+			characters[userId] = nil
 			searches[userId] = nil
 		end
 

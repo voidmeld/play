@@ -29,6 +29,9 @@ type World = {
 	values: { [string]: unknown },
 	failProfile: boolean,
 	failEnvelope: boolean,
+	failRead: boolean,
+	reads: { string },
+	named: number,
 	rejectPrepare: boolean,
 	ambiguous: boolean,
 	blocked: boolean,
@@ -45,6 +48,8 @@ type Surface = { read world: World }
 local TTL = 200
 local WINDOW = 300
 local LIMIT = 6
+local FULL = 40
+local PAGE = 8
 
 local function bag(raw: Mailbox.Inventory): Bag
 	local out: Bag = {}
@@ -77,7 +82,7 @@ local core = Mailbox.mailbox({
 	itemIdLimit = 32,
 	requestIdLimit = 32,
 	characterIdLimit = 32,
-	maxPointers = LIMIT,
+	maxPointers = FULL,
 	readAccount = function(profile: Profile): unknown
 		return { coin = profile.coin, inventory = profile.inventory }
 	end,
@@ -163,7 +168,7 @@ local host = Mail.configure({
 		return tonumber(string.match(id, "^(%d+):"))
 	end,
 	maxUserId = 1000,
-	maxPointers = LIMIT,
+	maxPointers = FULL,
 	maxTtlSec = 31536000,
 	idLimit = 60,
 	rateWindowSec = 60,
@@ -187,6 +192,10 @@ local function storeFor(w: World): Records.Store
 	end, nil, w.values)
 	return {
 		read = function(key: string): Result.Result<unknown>
+			table.insert(w.reads, key)
+			if w.failRead and string.sub(key, 1, 9) == "envelope/" then
+				return Result.fail("retry_exhausted")
+			end
 			local result = scene.store.read(key)
 			local hook = w.onRead
 			if hook ~= nil and result.ok then
@@ -238,6 +247,7 @@ local function hubFor(w: World): Mail.Hub
 			return if type(name) == "string" then w.lookups[name] else nil
 		end,
 		characterName = function(userId: number, characterId: string): string?
+			w.named += 1
 			local context = w.contexts[userId]
 			return if context ~= nil and context.characterId == characterId then w.names[userId] else nil
 		end,
@@ -268,7 +278,7 @@ local function hubFor(w: World): Mail.Hub
 	}))
 end
 
-local function world(): World
+local function world(limit: number?): World
 	local w: World = {
 		now = 1000,
 		profiles = {},
@@ -278,6 +288,9 @@ local function world(): World
 		values = {},
 		failProfile = false,
 		failEnvelope = false,
+		failRead = false,
+		reads = {},
+		named = 0,
 		rejectPrepare = false,
 		ambiguous = false,
 		blocked = false,
@@ -339,7 +352,7 @@ local function world(): World
 		indexKey = function(userId: number): string
 			return "index/" .. userId
 		end,
-		limit = LIMIT,
+		limit = limit or LIMIT,
 	}))
 	w.hub = hubFor(w)
 	return w
@@ -383,6 +396,48 @@ end
 
 local function age(w: World, seconds: number)
 	w.now += seconds
+end
+
+local function letterId(index: number): string
+	return ("11:letter-%02d"):format(index)
+end
+
+local function full(): World
+	local w = world(FULL)
+	w.online[20] = true
+	for index = 1, FULL do
+		local id = letterId(index)
+		local built = assert(core.prepare(id, 11, 20, { coin = 1, items = {} }, w.now, TTL))
+		built.senderCharacterId, built.recipientCharacterId = "character-11", "character-20"
+		assert((w.inbox.reserve(20, id, built)))
+		local sent = w.inbox.envelopes.updateOutcome("mail:" .. id, function(_found: Mail.Envelope?): Mail.Envelope?
+			return core.advance(built, "dispatch")
+		end)
+		assert(sent.ok, sent.reason)
+		w.profiles[11].pending[id] = { id = id, envelope = built, intent = "hold" }
+	end
+	table.clear(w.reads)
+	return w
+end
+
+local function readsOf(w: World, prefix: string): number
+	local count = 0
+	for _, key in w.reads do
+		if string.sub(key, 1, #prefix) == prefix then
+			count += 1
+		end
+	end
+	return count
+end
+
+local function claimable(view: Mail.HubView): number
+	local count = 0
+	for _, row in view.rows do
+		if row.canClaim then
+			count += 1
+		end
+	end
+	return count
 end
 
 return function(suite: Verify.Harness)
@@ -629,6 +684,109 @@ return function(suite: Verify.Harness)
 		end)
 	end)
 
+	describe("mail hub reads", function()
+		it("shows a full mailbox at once and checks one page of letters for each load", function()
+			for _, viewer in { 20, 11 } do
+				local w = full()
+				for page = 1, FULL / PAGE do
+					if page > 1 then
+						expect(w.hub.refresh(viewer).ok):toBe(true)
+					end
+					local view = assert(w.hub.projection(viewer))
+					expect({ #view.rows, view.used, view.remaining }):toEqual({ FULL, FULL, FULL - page * PAGE })
+					expect(claimable(view)):toBe(if viewer == 20 then page * PAGE else 0)
+					expect({ readsOf(w, "index/"), readsOf(w, "envelope/") }):toEqual({ page, page * PAGE })
+				end
+				expect(w.named):toBe(2)
+				w.hub.projection(viewer)
+				expect(#w.reads):toBe(FULL + FULL / PAGE)
+			end
+		end)
+
+		it("reads only the letter a command names, nothing for a lookup and one page for a refresh", function()
+			local w = full()
+			w.hub.projection(20)
+			table.clear(w.reads)
+			local id = letterId(7)
+			expect(w.hub.intent(w.subjects[20], { kind = "claim", id = id }).ok):toBe(true)
+			expect(w.profiles[20].coin):toBe(51)
+			expect(readsOf(w, "index/")):toBe(1)
+			local named = readsOf(w, "envelope/mail:" .. id)
+			expect(readsOf(w, "envelope/") - named <= PAGE):toBe(true)
+			local view = assert(w.hub.projection(20))
+			expect({ #view.rows, view.used }):toEqual({ FULL - 1, FULL - 1 })
+			table.clear(w.reads)
+			expect(w.hub.intent(w.subjects[20], { kind = "lookup", characterName = "Bryn" }).ok):toBe(true)
+			expect(w.reads):toEqual({})
+			expect(w.hub.intent(w.subjects[20], { kind = "refresh" }).ok):toBe(true)
+			expect({ readsOf(w, "index/"), readsOf(w, "envelope/") }):toEqual({ 1, PAGE })
+		end)
+
+		it("stops at the first failed letter read, keeps every row and goes on when reads return", function()
+			local w = full()
+			w.hub.projection(20)
+			w.failRead = true
+			table.clear(w.reads)
+			expect(w.hub.refresh(20).ok):toBe(true)
+			local failed = assert(w.hub.projection(20))
+			expect({ failed.available, #failed.rows, claimable(failed) }):toEqual({ true, FULL, PAGE })
+			expect({ readsOf(w, "index/"), readsOf(w, "envelope/") }):toEqual({ 1, 1 })
+			w.failRead = false
+			w.hub.intent(w.subjects[20], { kind = "lookup", characterName = "Nobody" })
+			w.hub.refresh(20)
+			expect(assert(w.hub.projection(20)).reply).never:toBe(false)
+			expect(claimable(assert(w.hub.projection(20)))):toBe(PAGE * 2)
+		end)
+
+		it("finishes an interrupted claim on the first page wherever its letter sorts", function()
+			local w = full()
+			local id = letterId(FULL)
+			local held = assert(assert(w.inbox.list(20).entries)[id])
+			w.profiles[20].pending[id] = { id = id, envelope = held, intent = "claim" }
+			w.hub.projection(20)
+			expect(next(w.profiles[20].pending)):toBeNil()
+			expect(readsOf(w, "envelope/mail:" .. id) > 0):toBe(true)
+			expect({ assert(envelope(w, id)).phase, w.profiles[20].coin }):toEqual({ "claimed", 51 })
+		end)
+
+		it("clears the sender's pointers for one page of settled letters at a time", function()
+			local w = full()
+			for index = 1, FULL do
+				local id = letterId(index)
+				local settled = w.inbox.envelopes.updateOutcome(
+					"mail:" .. id,
+					function(found: Mail.Envelope?): Mail.Envelope?
+						return core.advance(core.advance(found, "claim"), "deliver")
+					end
+				)
+				local envelope = assert(core.read(settled.value))
+				expect(w.inbox.release(20, id, envelope)):toBe(true)
+			end
+			expect(assert(w.hub.projection(11)).remaining):toBe(FULL - PAGE)
+			local held = 0
+			for _ in w.profiles[11].pending do
+				held += 1
+			end
+			expect(held):toBe(FULL - PAGE)
+			for _ = 2, FULL / PAGE do
+				w.hub.refresh(11)
+			end
+			expect(assert(w.hub.projection(11)).remaining):toBe(0)
+			expect(next(w.profiles[11].pending)):toBeNil()
+		end)
+
+		it("settles an expired letter once and then reads it once for each refresh", function()
+			local w = world()
+			expect(send(w, "keep").ok):toBe(true)
+			age(w, TTL + 1)
+			w.hub.refresh(11)
+			table.clear(w.reads)
+			w.hub.refresh(11)
+			expect(w.reads):toEqual({ "index/11", "envelope/mail:11:keep" })
+			expect(assert(w.hub.projection(11)).rows[1].canReclaim):toBe(true)
+		end)
+	end)
+
 	describe("mail hub viewer panel", function()
 		it("projects character names, subject, remaining days and attachments, with fallbacks", function()
 			local w = world()
@@ -643,6 +801,8 @@ return function(suite: Verify.Harness)
 			expect(row.items):toEqual({ { itemId = "ore", label = "Ore", count = 1 } })
 			w.names = {}
 			expect(w.hub.refresh(20).ok):toBe(true)
+			expect(assert(w.hub.projection(20)).rows[1].senderName):toBe("Alden")
+			rejoin(w, 20)
 			local unnamed = assert(w.hub.projection(20)).rows[1]
 			expect(unnamed.senderName):toBe("Unknown character")
 			expect(unnamed.recipientName):toBe("Unknown character")
@@ -661,7 +821,7 @@ return function(suite: Verify.Harness)
 				{ itemId = "ore", label = "Ore", count = 2 },
 				{ itemId = "wood", label = "Wood", count = 1 },
 			})
-			expect(view.maxEntries):toBe(LIMIT)
+			expect(view.maxEntries):toBe(FULL)
 			expect(view.reply):toBe(false)
 			expect(send(w, "used").ok):toBe(true)
 			local after = assert(w.hub.projection(11))

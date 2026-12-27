@@ -5577,10 +5577,12 @@ export type Listing = {
 	listingId: string,
 	itemId: string?,
 	sellerId: number,
+	sellerCharacterId: string?,
 	count: number,
 	unitPrice: number,
 	listedAtSec: number,
 	expiresAtSec: number,
+	sold: number?,
 }
 ```
 
@@ -5597,6 +5599,7 @@ export type Receipt = {
 	receiptId: string,
 	itemId: string?,
 	ownerId: number,
+	ownerCharacterId: string?,
 	kind: ReceiptKind,
 	opId: string,
 	coin: number,
@@ -5605,10 +5608,16 @@ export type Receipt = {
 }
 ```
 
+### `core.market.book.Parcel`
+
+```luau
+export type Parcel = { serial: number, ownerId: number, receipts: { Receipt } }
+```
+
 ### `core.market.book.Operation`
 
 ```luau
-export type Operation = { fingerprint: string, atSec: number, actorId: number }
+export type Operation = { fingerprint: string, atSec: number, actorId: number, awaiting: boolean? }
 ```
 
 ### `core.market.book.State`
@@ -5625,6 +5634,8 @@ export type State = {
 	operations: { [string]: Operation },
 	operationOrder: { string },
 	burnedCoin: number,
+	outbox: { Parcel }?,
+	spillSerial: number?,
 }
 ```
 
@@ -5650,30 +5661,56 @@ export type Command =
 		opId: string,
 		itemId: string?,
 		actorId: number,
+		characterId: string?,
 		actorRealmId: string,
 		count: number,
 		unitPrice: number,
 	}
-	| { kind: "cancel", opId: string, itemId: string?, actorId: number, listingId: string }
+	| {
+		kind: "cancel",
+		opId: string,
+		itemId: string?,
+		actorId: number,
+		characterId: string?,
+		listingId: string,
+	}
 	| {
 		kind: "fill",
 		opId: string,
 		itemId: string?,
 		actorId: number,
+		characterId: string?,
 		actorRealmId: string,
 		quantity: number,
 		ceilingUnitPrice: number,
 		holdCoin: number,
 	}
-	| { kind: "ack", opId: string, itemId: string?, actorId: number, receiptIds: { string } }
+	| {
+		kind: "ack",
+		opId: string,
+		itemId: string?,
+		actorId: number,
+		characterId: string?,
+		receiptIds: { string },
+		settledOpIds: { string }?,
+	}
+	| { kind: "bind", opId: string, actorId: number, characterId: string, receiptIds: { string } }
 	| { kind: "sweep", opId: string, itemId: string?, actorId: number? }
 	| { kind: "void", opId: string, itemId: string?, actorId: number? }
+	| { kind: "spill", opId: string, itemId: string?, actorId: number?, limit: number }
+	| { kind: "clear", opId: string, itemId: string?, actorId: number?, serials: { number } }
 ```
 
 ### `core.market.book.Search`
 
 ```luau
-export type Search = { limit: number?, sellerId: number?, itemId: string?, ceilingUnitPrice: number? }
+export type Search = {
+	limit: number?,
+	sellerId: number?,
+	sellerCharacterId: string?,
+	itemId: string?,
+	ceilingUnitPrice: number?,
+}
 ```
 
 ### `core.market.book.Config`
@@ -5691,6 +5728,9 @@ export type Config = {
 	maxReceiptsPerOwner: number,
 	maxOperations: number,
 	maxOperationsPerActor: number,
+	settledRetentionSec: number?,
+	fenceReserve: number?,
+	maxParcels: number?,
 	maxListingsPerSeller: number,
 	maxCount: number,
 	maxPrice: number,
@@ -5717,7 +5757,8 @@ projectState = function Book.projectState(value: unknown): State?
 knowsOperation = function Book.knowsOperation(value: unknown, opId: unknown): boolean
 apply = function Book.apply(previous: unknown, commandValue: unknown, nowSecValue: unknown): Result
 search = function Book.search(value: unknown, query: unknown, nowSecValue: unknown): { Listing }?
-receiptsFor = function Book.receiptsFor(value: unknown, ownerId: unknown): { Receipt }?
+receiptsFor = function Book.receiptsFor(value: unknown, ownerId: unknown, characterValue: unknown?): { Receipt }?
+projectReceipt = function Book.projectReceipt(value: unknown): Receipt?
 ```
 
 ## `core.market.conservation`
@@ -5742,6 +5783,7 @@ export type Audit = { ok: boolean, coin: number, goods: { [string]: number }, re
 export type Config = {
 	projectBook: (unknown) -> Book.State?,
 	projectWallet: (unknown) -> Wallet.State?,
+	projectLocker: ((unknown) -> Locker.State?)?,
 }
 ```
 
@@ -5754,8 +5796,8 @@ function Conservation.conservation(config: Config)
 Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
-measure = function Audit.measure(walletValues: unknown, bookValues: unknown): (Totals?, string?)
-audit = function Audit.audit(walletValues: unknown, bookValues: unknown, expected: Totals): Audit
+measure = function Audit.measure(walletValues: unknown, bookValues: unknown, lockerValues: unknown?): (Totals?, string?)
+audit = function Audit.audit(walletValues: unknown, bookValues: unknown, expected: Totals, lockerValues: unknown?): Audit
 ```
 
 ## `core.market.goods`
@@ -5841,6 +5883,7 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.market.BookReceiptKind` = `core.market.book.ReceiptKind`
 - `core.market.BookReceipt` = `core.market.book.Receipt`
 - `core.market.BookOperation` = `core.market.book.Operation`
+- `core.market.BookParcel` = `core.market.book.Parcel`
 - `core.market.BookState` = `core.market.book.State`
 - `core.market.BookResult` = `core.market.book.Result`
 - `core.market.BookCommand` = `core.market.book.Command`
@@ -5853,6 +5896,11 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.market.GoodsClass` = `core.market.goods.Class`
 - `core.market.GoodsConfig` = `core.market.goods.Config<T>`
 - `core.market.GoodsFilters` = `core.market.goods.Filters`
+- `core.market.LockerRow` = `core.market.locker.Row`
+- `core.market.LockerState` = `core.market.locker.State`
+- `core.market.LockerResult` = `core.market.locker.Result`
+- `core.market.LockerCommand` = `core.market.locker.Command`
+- `core.market.LockerConfig` = `core.market.locker.Config`
 - `core.market.WalletPending` = `core.market.wallet.Pending`
 - `core.market.WalletState` = `core.market.wallet.State`
 - `core.market.WalletLedger` = `core.market.wallet.Ledger`
@@ -5866,6 +5914,7 @@ export type API = {
 	read book: typeof(Book),
 	read conservation: typeof(Conservation),
 	read goods: typeof(Goods),
+	read locker: typeof(Locker),
 	read wallet: typeof(Wallet),
 }
 ```
@@ -5888,10 +5937,87 @@ conservation = require("./market/conservation")
 goods = require("./market/goods")
 ```
 
+### `core.market.locker`
+
+```luau
+locker = require("./market/locker")
+```
+
 ### `core.market.wallet`
 
 ```luau
 wallet = require("./market/wallet")
+```
+
+## `core.market.locker`
+
+[Source](../src/core/market/locker.luau)
+
+### `core.market.locker.Row`
+
+```luau
+export type Row = { bookId: string, receipt: Book.Receipt }
+```
+
+### `core.market.locker.State`
+
+```luau
+export type State = {
+	schemaVersion: number,
+	realmId: string,
+	ownerId: number,
+	rows: { Row },
+	applied: { [string]: number },
+}
+```
+
+### `core.market.locker.Result`
+
+```luau
+export type Result = {
+	ok: boolean,
+	state: State?,
+	replayed: boolean,
+	reason: string?,
+	receipts: { Book.Receipt }?,
+	fence: string?,
+}
+```
+
+### `core.market.locker.Command`
+
+```luau
+export type Command =
+	{ kind: "deliver", bookId: string, serial: number, receipts: { Book.Receipt } }
+	| { kind: "ack", characterId: string?, receiptIds: { string } }
+	| { kind: "bind", characterId: string, receiptIds: { string } }
+```
+
+### `core.market.locker.Config`
+
+```luau
+export type Config = {
+	projectReceipt: (unknown) -> Book.Receipt?,
+	maxRows: number,
+	maxBooks: number,
+	maxId: number,
+	maxTime: number,
+	realms: { [string]: boolean },
+}
+```
+
+### `core.market.locker.locker`
+
+```luau
+function Lockers.locker(config: Config)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+emptyState = function Locker.emptyState(realmId: unknown, ownerId: unknown): State?
+projectState = function Locker.projectState(value: unknown): State?
+apply = function Locker.apply(previous: unknown, commandValue: unknown): Result
 ```
 
 ## `core.market.wallet`
@@ -5989,7 +6115,7 @@ beginBuy = function Wallet.beginBuy(
 	): Result
 refund = function Wallet.refund(previous: unknown, opId: unknown): Result
 settleConsign = function Wallet.settleConsign(previous: unknown, opId: unknown): Result
-claim = function Wallet.claim(previous: unknown, receiptValue: unknown, materialId: unknown): Result
+claim = function Wallet.claim(previous: unknown, receiptValue: unknown, materialId: unknown, characterId: unknown?): Result
 heal = function Wallet.heal(previous: unknown, opId: unknown, bookKnowsOperation: unknown, nowSec: unknown): Result
 npcTrade = function Wallet.npcTrade(
 		previous: unknown,
@@ -7778,6 +7904,7 @@ export type Store = {
 	read flushQueuedWrites: () -> number,
 	read hasPendingWrite: (string) -> boolean,
 	read isReadOnly: () -> boolean,
+	read readBudget: (() -> number)?,
 	read writeBudget: (() -> number)?,
 }
 ```
@@ -16885,7 +17012,7 @@ export type Service = {
 	read returnMail: (unknown, string) -> Result,
 	read expire: (string) -> Result,
 	read recover: (string, number?, Context?) -> Result,
-	read admit: (number) -> Result,
+	read admit: (number, { [string]: boolean }?) -> Result,
 	read status: (unknown, string) -> Result,
 }
 ```
@@ -16911,6 +17038,7 @@ export type Config<P, Surface> = {
 	read idLimit: number,
 	read rateWindowSec: number,
 	read rateLimit: number,
+	read lettersPerLoad: number?,
 }
 ```
 
@@ -17015,6 +17143,7 @@ export type HubInbox = {
 	reason: string?,
 	rows: { HubRow }?,
 	used: number?,
+	remaining: number?,
 	reply: HubReply?,
 }
 ```
@@ -17059,6 +17188,7 @@ export type HubView = {
 	available: boolean,
 	rows: { HubRow },
 	used: number,
+	remaining: number?,
 	reply: HubReply | false,
 	coin: number,
 	items: { HubItem },
@@ -17188,6 +17318,7 @@ create = function MarketProfileWallet.create(raw: Dependencies<P, I>): (Wallet?,
 Types declared in another module, as `alias` = `declaration`:
 
 - `roblox.market-settlement.BookResult` = `roblox.social-records.Settled<Book.State, Book.Receipt>`
+- `roblox.market-settlement.LockerResult` = `roblox.social-records.Settled<Locker.State, Book.Receipt>`
 
 ### `roblox.market-settlement.BookService`
 
@@ -17195,6 +17326,15 @@ Types declared in another module, as `alias` = `declaration`:
 export type BookService = {
 	read read: (string, string) -> BookResult,
 	read apply: (string, string, unknown) -> BookResult,
+}
+```
+
+### `roblox.market-settlement.LockerService`
+
+```luau
+export type LockerService = {
+	read read: (string, number) -> LockerResult,
+	read apply: (string, number, unknown) -> LockerResult,
 }
 ```
 
@@ -17211,7 +17351,14 @@ export type WalletAccess = {
 ### `roblox.market-settlement.Dependencies`
 
 ```luau
-export type Dependencies = { book: BookService, wallet: WalletAccess, clock: () -> number, newOpId: () -> string }
+export type Dependencies = {
+	book: BookService,
+	wallet: WalletAccess,
+	clock: () -> number,
+	newOpId: () -> string,
+	lockers: LockerService?,
+	characterId: string?,
+}
 ```
 
 ### `roblox.market-settlement.Outcome`
@@ -17228,6 +17375,7 @@ export type Service = {
 	read buy: (string, string, number, number, string?) -> Outcome,
 	read cancel: (string, string, string) -> Outcome,
 	read claimAll: (string, string) -> Outcome,
+	read claimEvery: (string, { string }) -> Outcome,
 	read heal: () -> Outcome,
 }
 ```
@@ -17240,8 +17388,19 @@ export type WalletOps = {
 	read beginBuy: (unknown, unknown, unknown, unknown, unknown, unknown, unknown?) -> Wallet.Result,
 	read refund: (unknown, unknown) -> Wallet.Result,
 	read settleConsign: (unknown, unknown) -> Wallet.Result,
-	read claim: (unknown, unknown, unknown) -> Wallet.Result,
+	read claim: (unknown, unknown, unknown, unknown?) -> Wallet.Result,
 	read heal: (unknown, unknown, unknown, unknown) -> Wallet.Result,
+}
+```
+
+### `roblox.market-settlement.Relief`
+
+```luau
+export type Relief = {
+	read receipts: number,
+	read owners: number,
+	read unclaimed: number,
+	read listings: number,
 }
 ```
 
@@ -17250,8 +17409,10 @@ export type WalletOps = {
 ```luau
 export type Config = {
 	read wallet: WalletOps,
-	read receiptsFor: (unknown, unknown) -> { Book.Receipt }?,
+	read receiptsFor: (unknown, unknown, unknown?) -> { Book.Receipt }?,
 	read healRetentionSec: number,
+	read claimBatch: number?,
+	read relief: Relief?,
 }
 ```
 
@@ -17281,6 +17442,26 @@ export type LedgerDependencies = {
 }
 ```
 
+### `roblox.market-settlement.LockerCore`
+
+```luau
+export type LockerCore = {
+	read emptyState: (unknown, unknown) -> Locker.State?,
+	read projectState: (unknown) -> Locker.State?,
+	read apply: (unknown, unknown) -> Locker.Result,
+}
+```
+
+### `roblox.market-settlement.LockerDependencies`
+
+```luau
+export type LockerDependencies = {
+	read store: Records.Store,
+	read keyFor: (string, number) -> string,
+	read clock: () -> number,
+}
+```
+
 ### `roblox.market-settlement.bookLedger`
 
 ```luau
@@ -17297,6 +17478,12 @@ Returned operations and values (declarations; unannotated results are inferred):
 
 ```luau
 create = function MarketSettlement.create(raw: Dependencies?): (Service?, string?)
+```
+
+### `roblox.market-settlement.lockerLedger`
+
+```luau
+function lockerLedger(core: LockerCore, deps: LockerDependencies): (LockerService?, string?)
 ```
 
 ## `roblox.market`
@@ -17423,10 +17610,12 @@ export type Dependencies<R> = {
 	read catalog: Catalog,
 	read walletFor: (number) -> Wallet?,
 	read realmFor: (number) -> string?,
+	read characterFor: ((number) -> string?)?,
 	read clock: () -> number,
 	read newOpId: () -> string,
 	read tradingAllowed: (number) -> boolean,
 	read items: Items<R>?,
+	read lockers: LockerService?,
 }
 ```
 

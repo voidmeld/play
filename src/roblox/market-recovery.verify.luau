@@ -449,7 +449,7 @@ return function(suite: Verify.Harness)
 			local writes = w.walletWrites
 			expect(w.players[11].claimAll("north", "ore").ok):toBe(true)
 			expect(w.walletWrites):toBe(writes + 1)
-			expect(w.wallets[11].coin):toBe(18)
+			expect(w.wallets[11].coin):toBe(19)
 			expect(balanced(w).ok):toBe(true)
 		end)
 

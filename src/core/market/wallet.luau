@@ -101,6 +101,13 @@ function Wallets.wallet(config: Config)
 		goods = true,
 		issuedAtSec = true,
 	})
+	local function withCharacter(fields: { [string]: boolean }): { [string]: boolean }
+		local out = table.clone(fields)
+		out.ownerCharacterId = true
+		return Value.freezeDeep(out)
+	end
+	local RECEIPT_CHARACTER_FIELDS = withCharacter(RECEIPT_FIELDS)
+	local RECEIPT_ITEM_CHARACTER_FIELDS = withCharacter(RECEIPT_ITEM_FIELDS)
 
 	local function copyState(value: unknown): State?
 		local raw = Value.record(value, STATE_FIELDS, true)
@@ -376,15 +383,19 @@ function Wallets.wallet(config: Config)
 		return accepted(state, false)
 	end
 
-	function Wallet.claim(previous: unknown, receiptValue: unknown, materialId: unknown): Result
+	function Wallet.claim(previous: unknown, receiptValue: unknown, materialId: unknown, characterId: unknown?): Result
 		local state = copyState(previous)
 		if state == nil then
 			return refused("state_invalid")
 		end
 		local probe = Value.raw(receiptValue)
+		local named = probe ~= nil and probe.itemId ~= nil
+		local owned = probe ~= nil and probe.ownerCharacterId ~= nil
 		local receipt = Value.record(
 			receiptValue,
-			if probe ~= nil and probe.itemId ~= nil then RECEIPT_ITEM_FIELDS else RECEIPT_FIELDS,
+			if owned
+				then (if named then RECEIPT_ITEM_CHARACTER_FIELDS else RECEIPT_CHARACTER_FIELDS)
+				else (if named then RECEIPT_ITEM_FIELDS else RECEIPT_FIELDS),
 			true
 		)
 		local material = Value.opaque(materialId, config.maxId)
@@ -395,11 +406,17 @@ function Wallets.wallet(config: Config)
 		if type(receiptId) ~= "string" then
 			return refused("receipt_invalid")
 		end
-		if receipt.ownerId ~= state.userId then
+		if
+			receipt.ownerId ~= state.userId
+			or (receipt.ownerCharacterId ~= nil and receipt.ownerCharacterId ~= characterId)
+		then
 			return refused("receipt_not_owned")
 		end
 		if table.find(state.claimedOrder, receiptId) ~= nil then
 			return accepted(state, true)
+		end
+		if characterId ~= nil and receipt.ownerCharacterId == nil then
+			return refused("receipt_unbound")
 		end
 		if receipt.kind == "proceeds" then
 			if Value.whole(receipt.coin, 0, config.maxCoin) == nil or receipt.goods ~= 0 then

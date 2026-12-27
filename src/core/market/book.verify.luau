@@ -650,6 +650,259 @@ return function(suite: Verify.Harness)
 		end)
 	end)
 
+	describe("book operation settlement", function()
+		local function short(maxOperations: number, reserve: number)
+			local cfg = table.clone(settings)
+			cfg.maxOperations, cfg.fenceReserve = maxOperations, reserve
+			cfg.settledRetentionSec, cfg.actorWindowSec = 10, 100
+			return Books.book(cfg)
+		end
+
+		local function sell(book: typeof(Book), state: unknown, opId: string, actorId: number, at: number): Books.Result
+			return book.apply(state, {
+				kind = "list",
+				opId = opId,
+				actorId = actorId,
+				actorRealmId = "north",
+				count = 1,
+				unitPrice = 5,
+			}, at)
+		end
+
+		local function settle(book: typeof(Book), state: unknown, actorId: number, opIds: { string }, at: number): State
+			local acked = book.apply(state, {
+				kind = "ack",
+				opId = "settle",
+				actorId = actorId,
+				receiptIds = {},
+				settledOpIds = opIds,
+			}, at)
+			assert(acked.ok, acked.reason)
+			return assert(acked.state)
+		end
+
+		it("reopens a full book by dropping the oldest settled operation after its short window", function()
+			local book = short(4, 1)
+			local state: State = assert(book.emptyState("north", "ore", nil))
+			for actorId = 1, 4 do
+				local opId = "l" .. actorId
+				state = settle(book, assert(sell(book, state, opId, actorId, 0).state), actorId, { opId }, 0)
+			end
+			expect(sell(book, state, "early", 9, 9).reason):toBe("book_saturated")
+			local opened = sell(book, state, "open", 9, 10)
+			expect(opened.ok):toBe(true)
+			expect(book.knowsOperation(opened.state, "l1")):toBe(false)
+			expect(book.knowsOperation(opened.state, "l2")):toBe(true)
+			expect(#assert(opened.state).operationOrder):toBe(4)
+		end)
+
+		it("never drops an operation its wallet may still hold and keeps room for fences and cancels", function()
+			local book = short(4, 1)
+			local state: State = assert(book.emptyState("north", "ore", nil))
+			for actorId = 1, 4 do
+				state = assert(sell(book, state, "l" .. actorId, actorId, 0).state)
+			end
+			expect(sell(book, state, "full", 9, 5000).reason):toBe("book_saturated")
+			local fenced = book.apply(state, { kind = "void", opId = "late" }, 5000)
+			expect(fenced.fence):toBe("voided")
+			expect(book.apply(fenced.state, { kind = "void", opId = "later" }, 5009).reason):toBe("book_saturated")
+			local cancelled =
+				book.apply(fenced.state, { kind = "cancel", opId = "c", actorId = 1, listingId = "l1" }, 5010)
+			expect(cancelled.ok):toBe(true)
+			for actorId = 1, 4 do
+				expect(book.apply(cancelled.state, { kind = "void", opId = "l" .. actorId }, 5011).fence):toBe("known")
+			end
+		end)
+
+		it("settles only the named operations of the acknowledging actor", function()
+			local book = short(2, 0)
+			local state: State = assert(book.emptyState("north", "ore", nil))
+			state = assert(sell(book, state, "l1", 1, 0).state)
+			state = assert(sell(book, state, "l2", 1, 0).state)
+			state = settle(book, state, 2, { "l1", "l2" }, 1)
+			expect(sell(book, state, "foreign", 9, 50).reason):toBe("book_saturated")
+			state = settle(book, state, 1, { "l2", "unknown" }, 2)
+			local opened = sell(book, state, "open", 9, 50)
+			expect(opened.ok):toBe(true)
+			expect(book.knowsOperation(opened.state, "l1")):toBe(true)
+			expect(book.knowsOperation(opened.state, "l2")):toBe(false)
+			expect(book.apply(state, {
+				kind = "ack",
+				opId = "bad",
+				actorId = 1,
+				receiptIds = {},
+				settledOpIds = { 5 },
+			}, 50).reason):toBe("command_invalid")
+		end)
+
+		it("keeps an operation stored without a settlement mark for the whole retention", function()
+			local book = short(1, 0)
+			local state = table.clone(assert(book.emptyState("north", "ore", nil)))
+			state.operations = { old = { fingerprint = "0123456789abcdef", atSec = 0, actorId = 1 } }
+			state.operationOrder = { "old" }
+			expect(sell(book, state, "l", 9, settings.operationRetentionSec - 1).reason):toBe("book_saturated")
+			expect(sell(book, state, "l", 9, settings.operationRetentionSec).ok):toBe(true)
+			state.operations = { old = { fingerprint = "0123456789abcdef", atSec = 0, actorId = 1, awaiting = true } }
+			expect(book.projectState(state)).never:toBeNil()
+		end)
+	end)
+
+	describe("book commission", function()
+		it("burns the same commission however a listing is split between purchases", function()
+			for _, price in { 1, 3, 7, 10, 333 } do
+				local whole = fill(list(empty(), "l", 11, 20, price, T0).state, "b", 20, 20, price, 20 * price, T0 + 1)
+				local expected = Book.feeFor(20 * price, settings.defaultFeeBps)
+				expect(assert(whole.state).burnedCoin):toBe(expected)
+				local state = assert(list(empty(), "l", 11, 20, price, T0).state)
+				local paid = 0
+				for index = 1, 20 do
+					local sold = fill(state, "b" .. index, 20 + index, 1, price, price, T0 + index)
+					state = assert(sold.state)
+					paid += assert(sold.receipts)[1].coin
+				end
+				expect(state.burnedCoin):toBe(expected)
+				expect(paid):toBe(20 * price - expected)
+			end
+		end)
+
+		it("reads a listing stored before sales were counted as unsold", function()
+			local state = table.clone(assert(list(empty(), "l", 11, 5, 10, T0).state))
+			expect(state.listings[1].sold):toBeNil()
+			local sold = fill(state, "b", 20, 2, 10, 20, T0 + 1)
+			expect(assert(sold.state).listings[1].sold):toBe(2)
+			expect(assert(sold.state).burnedCoin):toBe(1)
+			local listing = table.clone(state.listings[1])
+			listing.sold = 0
+			state.listings = { listing }
+			expect(Book.projectState(state)):toBeNil()
+		end)
+	end)
+
+	describe("book overflow", function()
+		local cfg = table.clone(settings)
+		cfg.maxParcels = 8
+		local book = Books.book(cfg)
+
+		local function crowded(owners: number, each: number): State
+			local state = table.clone(assert(book.emptyState("north", "ore")))
+			local receipts: { Receipt } = {}
+			for ownerId = 1, owners do
+				for index = 1, each do
+					local receipt: Receipt = {
+						receiptId = ("sale-%d-%d:proceeds:1"):format(ownerId, index),
+						ownerId = ownerId,
+						kind = "proceeds",
+						opId = ("sale-%d-%d"):format(ownerId, index),
+						coin = 9,
+						goods = 0,
+						issuedAtSec = T0,
+					}
+					table.insert(receipts, receipt)
+				end
+			end
+			state.receipts, state.lastClockSec = receipts, T0
+			return state
+		end
+
+		local function spill(state: unknown, limit: number): Books.Result
+			return book.apply(state, { kind = "spill", opId = "spill", limit = limit }, T0 + 1)
+		end
+
+		it("reopens a book thirteen absent sellers closed, without losing or changing one receipt", function()
+			local full = crowded(13, settings.maxReceiptsPerOwner)
+			expect(#full.receipts > settings.maxReceipts):toBe(true)
+			local command = {
+				kind = "list",
+				opId = "fresh",
+				actorId = 99,
+				actorRealmId = "north",
+				count = 1,
+				unitPrice = 5,
+			}
+			expect(book.apply(full, command, T0 + 1).reason):toBe("book_saturated")
+			local eased = assert(spill(full, 4).state)
+			expect(book.apply(eased, command, T0 + 2).ok):toBe(true)
+			local seen: { [string]: Receipt } = {}
+			for _, kept in eased.receipts do
+				seen[kept.receiptId] = kept
+			end
+			for _, parcel in assert(eased.outbox) do
+				for _, moved in parcel.receipts do
+					expect(moved.ownerId):toBe(parcel.ownerId)
+					expect(seen[moved.receiptId]):toBeNil()
+					seen[moved.receiptId] = moved
+				end
+			end
+			for _, original in full.receipts do
+				expect(seen[original.receiptId]):toEqual(original)
+			end
+		end)
+
+		it("moves the owners with the most receipts, one numbered parcel each, never past its outbox", function()
+			local state = crowded(12, 2)
+			state.receipts = table.clone(state.receipts)
+			for index = 1, 300 do
+				local extra = table.clone(state.receipts[1])
+				extra.receiptId, extra.ownerId = "extra-" .. index, 12
+				table.insert(state.receipts, extra)
+			end
+			local first = assert(spill(state, 1).state)
+			local parcel = assert(first.outbox)[1]
+			expect(parcel.ownerId):toBe(12)
+			expect(#parcel.receipts):toBe(256)
+			expect(parcel.serial):toBe(1)
+			local second = assert(spill(first, 8).state)
+			expect(#assert(second.outbox)):toBe(8)
+			expect(second.spillSerial):toBe(8)
+			expect(#second.receipts):toBe(#first.receipts - 14)
+			expect(#assert(assert(spill(second, 8).state).outbox)):toBe(8)
+			local cleared = book.apply(second, { kind = "clear", opId = "clear", serials = { 1, 3, 77 } }, T0 + 1)
+			expect(#assert(assert(cleared.state).outbox)):toBe(6)
+			local refilled = assert(spill(cleared.state, 1).state)
+			local parcels = assert(refilled.outbox)
+			expect(parcels[#parcels].serial):toBe(9)
+			expect(parcels[#parcels].ownerId):toBe(12)
+		end)
+
+		it("keeps outbox receipts out of an owner's view and names the receipts an acknowledgement removed", function()
+			local state = crowded(1, 3)
+			local both = { "sale-1-1:proceeds:1", "sale-1-2:proceeds:1", "other" }
+			local acked = book.apply(state, { kind = "ack", opId = "a", actorId = 1, receiptIds = both }, T0 + 1)
+			expect(#assert(acked.receipts)):toBe(2)
+			local moved = assert(spill(acked.state, 1).state)
+			expect(#assert(book.receiptsFor(moved, 1))):toBe(0)
+			local late = book.apply(
+				moved,
+				{ kind = "ack", opId = "b", actorId = 1, receiptIds = { "sale-1-3:proceeds:1" } },
+				T0 + 2
+			)
+			expect(#assert(late.receipts)):toBe(0)
+			expect(#assert(assert(late.state).outbox)):toBe(1)
+		end)
+
+		it("refuses overflow it is not configured for and a stored outbox that breaks its rules", function()
+			local state = crowded(2, 1)
+			expect(Book.apply(state, { kind = "spill", opId = "s", limit = 1 }, T0 + 1).reason):toBe("command_invalid")
+			expect(spill(state, 9).reason):toBe("command_invalid")
+			local moved = assert(spill(state, 2).state)
+			expect(Book.projectState(moved)):toBeNil()
+			expect(book.projectState(moved)).never:toBeNil()
+			local broken = table.clone(moved)
+			broken.spillSerial = 1
+			expect(book.projectState(broken)):toBeNil()
+			broken = table.clone(moved)
+			local parcel = assert(moved.outbox)[1]
+			broken.outbox = { parcel, parcel }
+			expect(book.projectState(broken)):toBeNil()
+			broken = table.clone(moved)
+			broken.receipts = parcel.receipts
+			expect(book.projectState(broken)):toBeNil()
+			expect(book.apply(moved, { kind = "clear", opId = "c", serials = { 0 } }, T0 + 2).reason):toBe(
+				"command_invalid"
+			)
+		end)
+	end)
+
 	it("returns a frozen book without freezing its configuration", function()
 		expect(table.isfrozen(Book)):toBe(true)
 		expect(table.isfrozen(settings)):toBe(false)

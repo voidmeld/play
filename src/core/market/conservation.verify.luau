@@ -3,10 +3,11 @@
 local Bdd = require("@verify/src/bdd")
 local Books = require("./book")
 local Conservation = require("./conservation")
+local Lockers = require("./locker")
 local Verify = require("@verify/src/core")
 local Wallets = require("./wallet")
 
-local book = Books.book({
+local settings: Books.Config = {
 	listingTtlSec = 10,
 	minFeeBps = 300,
 	maxFeeBps = 500,
@@ -27,7 +28,8 @@ local book = Books.book({
 	categoryPrefix = "category.",
 	maxSearch = 10,
 	realms = { zone = true },
-})
+}
+local book = Books.book(settings)
 local wallet = Wallets.wallet({
 	claimedWindow = 30,
 	healRetentionSec = 40,
@@ -106,6 +108,51 @@ return function(suite: Verify.Harness)
 			expect(audit.audit({ seller }, { state }, { coin = 0, goods = { ore = 1 } }).ok):toBe(true)
 			seller = assert(wallet.claim(seller, state.receipts[1], "ore").state)
 			expect(audit.audit({ seller }, { state }, { coin = 0, goods = { ore = 1 } }).ok):toBe(true)
+		end)
+
+		it("counts a moved receipt once in the outbox, in both places at once and in the locker", function()
+			local cfg = table.clone(settings)
+			cfg.maxParcels = 1
+			local spilling = Books.book(cfg)
+			local locker = Lockers.locker({
+				projectReceipt = spilling.projectReceipt,
+				maxRows = 5,
+				maxBooks = 1,
+				maxId = 30,
+				maxTime = 100,
+				realms = { zone = true },
+			})
+			local whole = Conservation.conservation({
+				projectBook = spilling.projectState,
+				projectWallet = wallet.projectState,
+				projectLocker = locker.projectState,
+			})
+			local expected = { coin = 0, goods = { ore = 1 } }
+			local seller = assert(wallet.emptyState(1, 0, {}))
+			local listing = { kind = "list", opId = "l", actorId = 1, actorRealmId = "zone", count = 1, unitPrice = 1 }
+			local listed = spilling.apply(spilling.emptyState("zone", "ore", nil), listing, 0)
+			local moved = spilling.apply(listed.state, { kind = "spill", opId = "s", limit = 1 }, 10)
+			local state = assert(moved.state)
+			local empty = assert(locker.emptyState("zone", 1))
+			expect(whole.audit({ seller }, { state }, expected, { empty }).ok):toBe(true)
+			local parcel = assert(state.outbox)[1]
+			local held = assert(locker.apply(empty, {
+				kind = "deliver",
+				bookId = "ore",
+				serial = parcel.serial,
+				receipts = parcel.receipts,
+			}).state)
+			expect(whole.audit({ seller }, { state }, expected, { held }).ok):toBe(true)
+			state = assert(spilling.apply(state, { kind = "clear", opId = "c", serials = { parcel.serial } }, 10).state)
+			expect(whole.audit({ seller }, { state }, expected, { held }).ok):toBe(true)
+			seller = assert(wallet.claim(seller, held.rows[1].receipt, "ore").state)
+			expect(whole.audit({ seller }, { state }, expected, { held }).ok):toBe(true)
+			held = assert(locker.apply(held, { kind = "ack", receiptIds = { held.rows[1].receipt.receiptId } }).state)
+			expect(whole.audit({ seller }, { state }, expected, { held }).ok):toBe(true)
+			expect(whole.audit({ seller }, { state }, expected, { false }).reason):toBe("locker_invalid")
+			expect(audit.audit({ seller }, {}, expected, { held }).reason):toBe("locker_invalid")
+			local _, reason = whole.measure({}, {}, 5)
+			expect(reason):toBe("input_invalid")
 		end)
 
 		it("reports malformed inputs, invalid projected values and imbalance reasons", function()
