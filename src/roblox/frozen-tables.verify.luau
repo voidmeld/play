@@ -106,6 +106,7 @@ local modules: { [string]: unknown } = {
 	["core/market/book"] = require("../core/market/book"),
 	["core/market/conservation"] = require("../core/market/conservation"),
 	["core/market/goods"] = require("../core/market/goods"),
+	["core/market/locker"] = require("../core/market/locker"),
 	["core/market/wallet"] = require("../core/market/wallet"),
 	["core/match"] = require("../core/match"),
 	["core/match/inbox"] = require("../core/match/inbox"),

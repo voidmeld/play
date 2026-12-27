@@ -2138,9 +2138,10 @@ Book `State` contains listings, operations and receipts. Wallet `State` retains 
 
 | Component | Operations | Exported types |
 | --- | --- | --- |
-| [book](../src/core/market/book.luau) | `book`; `book(config)` returns `apply`, `emptyState`, `knowsOperation`, `projectState`, `receiptsFor`, `search` | `Listing`, `ReceiptKind`, `Receipt`, `Operation`, `State`, `Result`, `Command`, `Search`, `Config` |
+| [book](../src/core/market/book.luau) | `book`; `book(config)` returns `apply`, `emptyState`, `feeFor`, `knowsOperation`, `projectReceipt`, `projectState`, `receiptsFor`, `search` | `Listing`, `ReceiptKind`, `Receipt`, `Parcel`, `Operation`, `State`, `Result`, `Command`, `Search`, `Config` |
 | [conservation](../src/core/market/conservation.luau) | `conservation`; `conservation(config)` returns `audit`, `measure` | `Totals`, `Audit`, `Config` |
 | [goods](../src/core/market/goods.luau) | `catalog`; `catalog(config)` returns `bookFor`, `bookIds`, `isCategoryBook`, `matches`, `tradeableCount` | `ItemFacts`, `Class`, `Config`, `Filters` |
+| [locker](../src/core/market/locker.luau) | `locker`; `locker(config)` returns `apply`, `emptyState`, `projectState` | `Row`, `State`, `Result`, `Command`, `Config` |
 | [wallet](../src/core/market/wallet.luau) | `wallet`; `wallet(config)` returns `beginBuy`, `beginConsign`, `claim`, `compose`, `emptyLedger`, `emptyState`, `heal`, `ledgerOf`, `npcTrade`, `projectLedger`, `projectState`, `refund`, `settleConsign` | `Pending`, `State`, `Ledger`, `Result`, `Config` |
 
 ### Required host operations
@@ -2150,6 +2151,24 @@ Listings store their expiry and every server compares it. Supply wall time compa
 The host must limit how often one actor calls `book.apply`. `maxOperationsPerActor` counts only accepted `list`, `cancel` and `fill` commands inside `actorWindowSec`.
 A refused command returns no state, so the book cannot count it: a thousand refused commands cost the actor nothing here.
 Spend a per-actor budget before each `apply`, for example a [remote admission](#roblox-remote-admission) lane.
+
+Set `settledRetentionSec` and `fenceReserve` on a shared durable book. Without them it keeps every operation for `operationRetentionSec`, so enough trades close it to everyone.
+The book drops an operation early only after an `ack` names it in `settledOpIds`. Name only operations the reporting wallet held itself and has saved: two wallets that share an actor id cannot vouch for each other.
+Make `settledRetentionSec` longer than any write your store may still deliver.
+
+Receipts stay on a book until their owner claims them, and a book holding `maxReceipts` refuses every trade. Set `maxParcels` and give each owner a [locker](../src/core/market/locker.luau) so absent owners cannot close it:
+
+1. `spill` moves receipts, unchanged, from the owners with the most into the book's outbox. Each parcel has a serial that never repeats.
+2. `deliver` puts a parcel in its owner's locker. The locker ignores a serial it has already passed, so a repeated or late delivery changes nothing.
+3. `clear` removes the parcel from the outbox. Send it only after `deliver` succeeds.
+
+Never delete a locker or restore a book or locker on its own: the serials in both are what stop a parcel landing twice.
+
+When characters on one account have separate wallets, send `characterId` with `list`, `cancel`, `fill` and `ack`, and pass it to `receiptsFor` and `Wallet.claim`.
+A listing stores it as `sellerCharacterId`, and every receipt it leads to stores `ownerCharacterId`, on the book, in a parcel and in the locker.
+Only that character can cancel the listing, or claim or acknowledge the receipt. Limits still count the whole account.
+Rows stored without a character stay open to the account. Before paying such a receipt, send `bind` to the book or locker that holds it and pay only the receipts it returns:
+the first character to bind a receipt keeps it. `Wallet.claim` refuses an unbound receipt as `receipt_unbound` when it is given a character.
 
 ### Runnable example
 
@@ -3324,6 +3343,12 @@ name and the lease. A later `submit` resumes a stranded deletion from its stored
 taking over an expired lease fence first. Before the roster removal is durable, any refusal rolls back; after it,
 the deletion only moves forward. `restore` reclaims the name, lifts the retirement, appends the tombstoned card,
 profile and receipt to the roster and drops the tombstone, inside `retentionSeconds` (default 90 days).
+It checks that the roster has room before it claims the name. After any later refusal, and when a collaborator throws,
+it reads the account again under the account lease and calls `releaseName` unless the character is on the roster. A
+roster write whose outcome is unknown is fenced by one more account revision first, so it cannot land afterwards.
+If storage refuses that cleanup, this authority keeps it in memory and tries again on the user's next `submit`, `restore`
+or `recentlyDeleted`. Until it succeeds, `restore` answers `name_release_pending`. If the server stops first, the
+name stays with the deleted character until the same user restores it, so keep one authority for the server's lifetime.
 
 `sealed(operationId)` marks deletions that the operator performed rather than the player: they stay in the
 ledger for recovery tooling but are hidden from `recentlyDeleted` and refuse `restore` as `tombstone_sealed`.
@@ -3344,12 +3369,6 @@ refused removals and unwritable tombstones, takes over a lapsed lease and restor
 card, profile and receipt. It refuses a restore at each step after the name claim and checks that the name is free
 again, or kept when the roster write had committed. It refuses a reclaimed name, purges past the window, hides sealed
 deletions and checks the ledger's ordering, replay, conflict and eviction rules.
-It checks that the roster has room before it claims the name. After any later refusal, and when a collaborator throws,
-it reads the account again under the account lease and calls `releaseName` unless the character is on the roster. A
-roster write whose outcome is unknown is fenced by one more account revision first, so it cannot land afterwards.
-If storage refuses that cleanup, this authority keeps it in memory and tries again on the user's next `submit`, `restore`
-or `recentlyDeleted`. Until it succeeds, `restore` answers `name_release_pending`. If the server stops first, the
-name stays with the deleted character until the same user restores it, so keep one authority for the server's lifetime.
 
 ### Invariants
 
@@ -4714,6 +4733,7 @@ The [hub fixture](../src/roblox/mail-hub.verify.luau) runs the panel over a real
 It stops the process at every send and claim write and recovers through a fresh hub. It replaces the
 sender's session during a read or the hold, suspends a claim while the recipient returns the mail,
 hides mail for another character on the same account, and holds the index cap and request conflicts.
+It also opens a mailbox of 40 letters one page at a time and counts every read, including after a failed read.
 
 ### Invariants
 
@@ -4733,7 +4753,6 @@ Import [roblox/market-profile-wallet](../src/roblox/market-profile-wallet.luau),
 `configure(config)`, then `create(dependencies)`.
 
 [roblox-market-profile-wallet.luau](../examples/snippets/roblox-market-profile-wallet.luau) begins with its requires:
-It also opens a mailbox of 40 letters one page at a time and counts every read, including after a failed read.
 
 ```luau
 local MarketWallet = require("@play/src/roblox/market-profile-wallet")
@@ -4856,6 +4875,24 @@ landed or a retried transform that refuses after an earlier attempt produced a s
 An unreadable stored book is refused as `book_invalid`. Missing dependencies return
 `dependencies_invalid`.
 
+`lockerLedger(core, dependencies)` returns a `LockerService` with one locker per realm and owner under
+`keyFor(realm, ownerId)`, with the same outcome rules and `locker_invalid` for an unreadable locker.
+
+Pass `lockers` to `create` and `relief` to `configure` to keep unclaimed receipts from closing a book.
+After a trade leaves `relief.receipts` or more on the book, the coordinator moves `relief.owners` owners' receipts to their lockers.
+A trade refused as `book_saturated` does the same and is tried once more.
+`consign` refuses with `receipts_unclaimed` while the owner's locker holds `relief.unclaimed` receipts, and counts them again every `relief.listings` listings.
+
+`claimEvery(realm, books)` collects the named books and the locker. It acknowledges everything the wallet
+has already credited before crediting anything new, `claimBatch` receipts at a time.
+Name every book the owner can trade in, and keep `claimBatch` at half the wallet's `claimedWindow` or less:
+a receipt must never leave the wallet's memory while it can still be claimed.
+
+Pass `characterId` to `create` when the wallet belongs to one character of an account. The coordinator then lists, cancels, claims
+and counts waiting receipts for that character only. It binds a receipt stored without a character before it credits it, which costs one more
+write for each batch that holds one. If the bind is refused or its reply is lost, nothing is credited and the next claim reads again.
+A receipt that does not fit the wallet is not bound.
+
 ### Runnable example
 
 ```sh
@@ -4869,6 +4906,10 @@ The [recovery fixture](../src/roblox/market-recovery.verify.luau) runs four wall
 `bookLedger` over a store that fails before a write, loses the reply after one, or runs a transform
 twice. It stops at every single point between debit, book write, settle, claim and acknowledgment,
 races buyers and cancels, and audits that no coin or unit appears or vanishes.
+The [overflow fixture](../src/roblox/market-overflow.verify.luau) fills a book with absent sellers' receipts,
+breaks every store write and wallet save in turn, and audits books, lockers and wallets together.
+The [character fixture](../src/roblox/market-character.verify.luau) gives one account two characters with their own wallets.
+It collects named and unnamed receipts from the book and the locker, loses each bind and acknowledgment, and pays every receipt once.
 
 ### Invariants
 
@@ -4933,6 +4974,8 @@ transition, fee display and bounds. The instance supplies catalog, book ports, a
 subject realm lookup, trading permission, a clock and operation identities.
 The clock must give wall time comparable across servers and restarts; see [shared time](#shared-time). Wallets must expose
 available room as well as durable reads/writes. Use one host per owning profile lifetime.
+Supply `lockers` to use the settlement's receipt lockers. Supply `characterFor(userId)` when each character has its own wallet:
+the host drops its settlement when the character changes, hides the account's other characters' listings and answers `market_unavailable` while it returns nil.
 Keep actual catalogs, class/equipment policy, authentication, storage scope and UI in the game.
 
 ### Runnable example

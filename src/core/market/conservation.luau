@@ -2,6 +2,7 @@
 --!native
 
 local Book = require("./book")
+local Locker = require("./locker")
 local Value = require("../../kernel/value")
 local Wallet = require("./wallet")
 
@@ -11,6 +12,7 @@ export type Audit = { ok: boolean, coin: number, goods: { [string]: number }, re
 export type Config = {
 	projectBook: (unknown) -> Book.State?,
 	projectWallet: (unknown) -> Wallet.State?,
+	projectLocker: ((unknown) -> Locker.State?)?,
 }
 
 local Conservation = {}
@@ -21,7 +23,7 @@ function Conservation.conservation(config: Config)
 	local function claimedBy(wallets: { Wallet.State }): { [number]: { [string]: boolean } }
 		local claimed: { [number]: { [string]: boolean } } = {}
 		for _, wallet in wallets do
-			local set: { [string]: boolean } = {}
+			local set: { [string]: boolean } = claimed[wallet.userId] or {}
 			for _, receiptId in wallet.claimedOrder do
 				set[receiptId] = true
 			end
@@ -30,8 +32,12 @@ function Conservation.conservation(config: Config)
 		return claimed
 	end
 
-	function Audit.measure(walletValues: unknown, bookValues: unknown): (Totals?, string?)
-		if type(walletValues) ~= "table" or type(bookValues) ~= "table" then
+	function Audit.measure(walletValues: unknown, bookValues: unknown, lockerValues: unknown?): (Totals?, string?)
+		if
+			type(walletValues) ~= "table"
+			or type(bookValues) ~= "table"
+			or (lockerValues ~= nil and type(lockerValues) ~= "table")
+		then
 			return nil, "input_invalid"
 		end
 		local wallets: { Wallet.State } = {}
@@ -54,6 +60,18 @@ function Conservation.conservation(config: Config)
 			bookByMaterial[book.materialId] = list
 			list[#list + 1] = book
 		end
+		local lockers: { Locker.State } = {}
+		local delivered: { [string]: number } = {}
+		for _, value in if lockerValues == nil then {} else assert(Value.raw(lockerValues)) do
+			local locker = if config.projectLocker ~= nil then config.projectLocker(value) else nil
+			if locker == nil then
+				return nil, "locker_invalid"
+			end
+			lockers[#lockers + 1] = locker
+			for bookId, serial in locker.applied do
+				delivered[locker.realmId .. "|" .. bookId .. "|" .. tostring(locker.ownerId)] = serial
+			end
+		end
 		local claimed = claimedBy(wallets)
 		local coin = 0
 		local goods: { [string]: number } = {}
@@ -68,6 +86,14 @@ function Conservation.conservation(config: Config)
 				end
 			end
 			return false
+		end
+		local function addReceipt(materialId: string, receipt: Book.Receipt)
+			local ownerClaims = claimed[receipt.ownerId]
+			if ownerClaims ~= nil and ownerClaims[receipt.receiptId] == true then
+				return
+			end
+			coin += if receipt.kind == "purchase" then -receipt.coin else receipt.coin
+			addGoods(materialId, receipt.goods)
 		end
 		for _, wallet in wallets do
 			coin += wallet.coin
@@ -88,24 +114,27 @@ function Conservation.conservation(config: Config)
 				addGoods(book.materialId, listing.count)
 			end
 			for _, receipt in book.receipts do
-				local ownerClaims = claimed[receipt.ownerId]
-				local alreadyClaimed = ownerClaims ~= nil and ownerClaims[receipt.receiptId] == true
-				if receipt.kind == "purchase" then
-					if not alreadyClaimed then
-						coin -= receipt.coin
-						addGoods(book.materialId, receipt.goods)
+				addReceipt(book.materialId, receipt)
+			end
+			for _, parcel in book.outbox or {} do
+				local key = book.realmId .. "|" .. book.materialId .. "|" .. tostring(parcel.ownerId)
+				if parcel.serial > (delivered[key] or 0) then
+					for _, receipt in parcel.receipts do
+						addReceipt(book.materialId, receipt)
 					end
-				elseif not alreadyClaimed then
-					coin += receipt.coin
-					addGoods(book.materialId, receipt.goods)
 				end
+			end
+		end
+		for _, locker in lockers do
+			for _, row in locker.rows do
+				addReceipt(row.bookId, row.receipt)
 			end
 		end
 		return { coin = coin, goods = goods }, nil
 	end
 
-	function Audit.audit(walletValues: unknown, bookValues: unknown, expected: Totals): Audit
-		local measured, reason = Audit.measure(walletValues, bookValues)
+	function Audit.audit(walletValues: unknown, bookValues: unknown, expected: Totals, lockerValues: unknown?): Audit
+		local measured, reason = Audit.measure(walletValues, bookValues, lockerValues)
 		if measured == nil then
 			return { ok = false, coin = 0, goods = {}, reason = reason }
 		end
@@ -137,6 +166,7 @@ function Conservation.conservation(config: Config)
 		"coin=wallet-coin+buy-holds-unclaimed-purchase-spend+unclaimed-proceeds+burned",
 		"goods=wallet-goods+consigns-the-book-does-not-know+open-listings+unclaimed-returns+unclaimed-purchases",
 		"a-receipt-counts-once:-in-the-book-until-its-owner-claims-it,-in-the-wallet-after",
+		"a-spilled-receipt-counts-in-the-outbox-until-its-parcel-serial-is-applied-to-the-owner's-locker,-in-the-locker-after",
 	}, ";")
 
 	return table.freeze(Audit)

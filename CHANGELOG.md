@@ -5,9 +5,21 @@ release may change a public contract.
 
 ## 0.45.0
 
+- `market.book`: a busy book no longer refuses every listing, purchase and cancel. Set `settledRetentionSec` to let the book drop an operation once its own wallet has settled it: after the actor window, or after `settledRetentionSec` when the book is full. An operation whose wallet has not reported keeps the full `operationRetentionSec`. Set `fenceReserve` to keep room for `void` and `cancel` past `maxOperations`. Without these two fields the book behaves as before.
+- `market.book`: `ack` accepts optional `settledOpIds`. `roblox.market-settlement` sends them after the wallet save, so each listing now costs one more book write.
+- `market.book`: commission is counted over a listing's whole sale, so splitting a purchase no longer raises it. A partly sold listing stores `sold`.
+- `market.book`: owners who stay away no longer close a book by leaving receipts unclaimed. Set `maxParcels` and use the new `spill` and `clear` commands to move receipts out, unchanged, in numbered parcels. An `ack` now returns the receipts it removed.
+- `market.locker` (new): one durable record per owner that takes each parcel once and holds its receipts until the owner claims them.
+- `roblox.market-settlement`: supply `lockers` and `relief` to move receipts automatically. New `lockerLedger` binds lockers to a store, and new `claimEvery` collects several books and the locker together. After a failed acknowledgement, the next `buy`, `cancel` or claim repeats it first and refuses with `market_settling` until it lands.
+- `roblox.market`: accepts `lockers`. `join` and `refresh` now stop crediting as soon as one book cannot be read or acknowledged, instead of continuing with the others.
+- `market.conservation`: `measure` and `audit` accept lockers and count a moved receipt once.
+- `market`: listings and receipts can belong to one character of an account. Send `characterId` with book commands, or pass it to `roblox.market-settlement` `create`, or supply `characterFor` to `roblox.market`. Another character on the account can then neither cancel the listing nor collect its receipts, on the book, in a parcel or in a locker.
+- `market.book` and `market.locker`: new `bind` command names the character that collects a receipt stored without one. The coordinator binds before it credits, so a lost acknowledgment no longer lets a second character collect the same receipt. `Wallet.claim` answers `receipt_unbound` when given a character and an unbound receipt.
+- `market.conservation`: counts the claims of every wallet that shares an account, not only the last one.
 - `roblox.character-deletion`: a refused `restore` gives the name back. It checks for room before it claims the name, and after a later refusal it releases the name unless the character is on the roster. A cleanup that storage refuses is retried on the user's next call; until then `restore` answers `name_release_pending`. A full roster now answers `roster_conflict` before `name_taken`.
 - `roblox.mail`: a hub load reads the index once and checks at most `lettersPerLoad` letters (default 8) instead of reading every letter several times. All letters are listed at once, but one not checked yet has no `canClaim`. While `HubView.remaining` is above zero, call `refresh` again after a pause. Character names are kept for the session. `admit` accepts the ids to admit.
 - `core.persistence.store-host`: stores have `readBudget()`, the read counterpart of `writeBudget()`.
+- Stored books gain `listings[].sold`, `listings[].sellerCharacterId`, `receipts[].ownerCharacterId`, `operations[].awaiting`, `outbox` and `spillSerial`. This version reads older books. Version 0.44.0 refuses a book that holds any of these fields as invalid, so replace every running server in one release and do not return to 0.44.0.
 
 ## 0.44.0
 

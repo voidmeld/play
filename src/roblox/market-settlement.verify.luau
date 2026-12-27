@@ -18,6 +18,8 @@ local book = Books.book({
 	maxReceiptsPerOwner = 20,
 	maxOperations = 100,
 	maxOperationsPerActor = 50,
+	settledRetentionSec = 10,
+	fenceReserve = 4,
 	maxListingsPerSeller = 5,
 	maxCount = 100,
 	maxPrice = 100,
@@ -161,6 +163,30 @@ return function(suite: Verify.Harness)
 			expect(scene.accounts[1].goods.ore):toBe(5)
 			expect(scene.first.heal().ok):toBe(true)
 			expect(scene.accounts[1].goods.ore):toBe(5)
+		end)
+		it("reports each listing and purchase as settled once its own wallet is saved", function()
+			local scene = rig()
+			local listed = scene.first.consign("north", "ore", 2, 5)
+			expect(scene.state().operations[assert(listed.opId)].awaiting):toBe(false)
+			local bought = scene.second.buy("north", "ore", 2, 5)
+			expect(scene.state().operations[assert(bought.opId)].awaiting):toBe(false)
+		end)
+		it("keeps a held listing known while another character of the same owner trades", function()
+			local scene = rig()
+			scene.uncertain()
+			local listed = scene.first.consign("north", "ore", 2, 5)
+			expect(listed.pending):toBe(true)
+			local held = scene.accounts[1]
+			expect(scene.second.buy("north", "ore", 2, 5).ok):toBe(true)
+			scene.accounts[1] = assert(wallet.emptyState(1, 0, {}))
+			expect(scene.restart(1).claimAll("north", "ore").ok):toBe(true)
+			expect(scene.accounts[1].coin):toBe(9)
+			expect(scene.state().operations[assert(listed.opId)].awaiting):toBe(true)
+			scene.accounts[1] = held
+			expect(scene.restart(1).heal().ok):toBe(true)
+			expect(scene.accounts[1].goods.ore):toBe(3)
+			expect(scene.accounts[1].pending):toEqual({})
+			expect(scene.state().operations[assert(listed.opId)].awaiting):toBe(false)
 		end)
 		it("leaves old ambiguous holds for audit and refuses an undurable initial debit", function()
 			local scene = rig()
