@@ -101,7 +101,7 @@ Have: present and reusable. Partial: exists but incomplete or split. Missing: ab
 | Character | stats and attributes with a modifier pipeline (base, gear, effects, derived) | have (stats) |
 | Character | experience and levels, talents, death, respawn and resurrection, rested recovery | partial (levels, talents, respawn, recovery, death release, revive and experience debt; no rested recovery) |
 | Combat | ability definitions, costs, cooldowns, global cooldown, cast, channel and interrupt | partial (cast queues and cooldowns) |
-| Combat | targeting and area shapes, hit and damage/heal resolution, mitigation and crits | partial (contact admission and fencing; hit resolution with miss curve, crits, avoidance, block and weapon skill; stats mitigation; target selection UI; damage and heal application remain in adopters) |
+| Combat | targeting and area shapes, hit and damage/heal resolution, mitigation and crits | partial (contact admission and fencing; hit resolution with miss curve, crits, avoidance, block and weapon skill; stats mitigation; legal targets, ranking and cycling; target selection UI; damage and heal application remain in adopters) |
 | Combat | auras and status effects, crowd control with diminishing returns | have (effects, control) |
 | Combat | threat and aggro, combat state, contribution and kill credit, PvP flagging | partial (threat, contribution and actors aggro) |
 | NPC and AI | behaviors, leash and reset, spawners and respawn timers, encounters and boss phases | partial (actors: leash, pursuit timeouts, evade, aggro radius, alerts, pack support, respawn timers and grace; NPC motion; no behaviors, spawners or boss phases) |

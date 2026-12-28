@@ -27,3 +27,34 @@ assert(Motion.action.phase(swing, 0.1, nil, true) == "recovery")
 assert(Motion.action.phase(swing, 0.3, nil, true) == "done")
 local ending = Motion.action.position(swing, 5, marks)
 assert(ending == 1)
+
+local idle: Motion.PoseClip = { frames = { { time = 0, pose = { waist = { 0, 0, 0 }, elbow = { 10, 0, 0 } } } } }
+local stride: Motion.PoseClip = {
+	looped = true,
+	frames = { { time = 0, pose = { waist = { 0, 10, 0 } } }, { time = 1, pose = { waist = { 0, -10, 0 } } } },
+}
+local cut: Motion.PoseClip = {
+	frames = { { time = 0, pose = { elbow = { 10, 0, 0 } } }, { time = 1, pose = { elbow = { 90, 0, 0 } } } },
+}
+local origin = Motion.pose.identity()
+local rig: Motion.PoseRig = {
+	root = "base",
+	motors = {
+		waist = { parent = "base", child = "torso", c0 = origin, c1 = origin },
+		elbow = { parent = "torso", child = "arm", c0 = origin, c1 = origin },
+	},
+}
+
+local fade = Motion.blend.new("idle")
+local weights = Motion.blend.fade(fade, "walk", 0.1, 0.2)
+local breath = { waist = { 2, 0, 0 } }
+local transforms = Motion.blend.solve({
+	base = {
+		{ clip = idle, position = 0, weight = weights.idle },
+		{ clip = stride, position = 0.25, weight = weights.walk },
+	},
+	overlays = { { clip = cut, position = position, weight = 1, joints = { elbow = true } } },
+	layers = { { pose = breath, weight = Motion.blend.envelope(0.1, 0.1, 0.3) } },
+})
+local parts = Motion.pose.forward(rig, transforms)
+assert(weights.idle == 0.5 and weights.walk == 0.5 and parts.arm ~= nil)

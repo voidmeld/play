@@ -25,7 +25,7 @@ This skill installs at `.lpm/play@<commit>/.agents/skills/play/SKILL.md`.
   `market`, `persistence`). Each exports an `API` type with its components.
 - `src/roblox/<adapter>`: native adapters over explicit host operations (DataStore sessions, remotes,
   character admission, input, chat, market settlement).
-- `src/kernel/<primitive>`: shared primitives (`value`, `codec`, `result`, `lease`, `store`, `event-log`).
+- `src/kernel/<primitive>`: shared primitives (`value`, `codec`, `schema-validator`, `result`, `lease`, `store`, `event-log`).
 - `internal` modules and `tools/fixtures` are not public contracts. Fixtures exist for verification only and
   need a `verify` alias.
 

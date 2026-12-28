@@ -1251,11 +1251,22 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.combat.HitsDefendOutcome` = `core.combat.hits.DefendOutcome`
 - `core.combat.HitsDefendResult` = `core.combat.hits.DefendResult`
 - `core.combat.HitsRules` = `core.combat.hits.Rules`
+- `core.combat.TargetingConfig` = `core.combat.targeting.Config`
+- `core.combat.TargetingSource` = `core.combat.targeting.Source`
+- `core.combat.TargetingSubject` = `core.combat.targeting.Subject`
+- `core.combat.TargetingRefusal` = `core.combat.targeting.Refusal`
+- `core.combat.TargetingCandidate` = `core.combat.targeting.Candidate`
+- `core.combat.TargetingTap` = `core.combat.targeting.Tap`
+- `core.combat.TargetingCycle` = `core.combat.targeting.Cycle`
+- `core.combat.TargetingPick` = `core.combat.targeting.Pick`
+- `core.combat.TargetingStanding` = `core.combat.targeting.Standing`
+- `core.combat.TargetingTrack` = `core.combat.targeting.Track`
+- `core.combat.TargetingRules` = `core.combat.targeting.Rules`
 
 ### `core.combat.API`
 
 ```luau
-export type API = { read contact: typeof(Contact), read hits: typeof(Hits) }
+export type API = { read contact: typeof(Contact), read hits: typeof(Hits), read targeting: typeof(Targeting) }
 ```
 
 ### `core.combat.contact`
@@ -1268,6 +1279,172 @@ contact = require("./combat/contact")
 
 ```luau
 hits = require("./combat/hits")
+```
+
+### `core.combat.targeting`
+
+```luau
+targeting = require("./combat/targeting")
+```
+
+## `core.combat.targeting`
+
+[Source](../src/core/combat/targeting.luau)
+
+### `core.combat.targeting.Config`
+
+```luau
+export type Config = {
+	read rangeStuds: number,
+	read closeStuds: number,
+	read coneHalfAngleDeg: number,
+	read aimWeight: number,
+	read idleResetSec: number,
+	read graceSec: number,
+	read releaseStuds: number,
+	read releaseSec: number,
+	read tapIdleShare: number,
+	read tapFriendlyShare: number,
+}
+```
+
+### `core.combat.targeting.Source`
+
+```luau
+export type Source = { read id: string, read faction: string?, read facingX: number, read facingZ: number }
+```
+
+### `core.combat.targeting.Subject`
+
+```luau
+export type Subject = {
+	read id: string,
+	read faction: string?,
+	read alive: boolean,
+	read ready: boolean,
+	read sheltered: boolean,
+	read sightClear: boolean,
+	read attacking: boolean,
+	read offsetX: number,
+	read offsetZ: number,
+}
+```
+
+### `core.combat.targeting.Refusal`
+
+```luau
+export type Refusal =
+	"target_dead"
+	| "target_not_ready"
+	| "target_self"
+	| "target_friendly"
+	| "target_sheltered"
+	| "target_out_of_range"
+	| "target_out_of_sight"
+```
+
+### `core.combat.targeting.Candidate`
+
+```luau
+export type Candidate = {
+	read id: string,
+	read hostile: boolean,
+	read distance: number,
+	read inCone: boolean,
+	read attacking: boolean,
+	read aim: number,
+}
+```
+
+### `core.combat.targeting.Tap`
+
+```luau
+export type Tap = { read id: string, read pixels: number, read hostile: boolean, read attacking: boolean }
+```
+
+### `core.combat.targeting.Cycle`
+
+```luau
+export type Cycle = {
+	signature: string,
+	ids: { string },
+	index: number,
+	at: number,
+	visited: { [string]: boolean },
+}
+```
+
+### `core.combat.targeting.Pick`
+
+```luau
+export type Pick = { id: string, cycle: Cycle }
+```
+
+### `core.combat.targeting.Standing`
+
+```luau
+export type Standing = { read alive: boolean, read valid: boolean, read distance: number? }
+```
+
+### `core.combat.targeting.Track`
+
+```luau
+export type Track = { read invalidSince: number?, read outsideSince: number? }
+```
+
+### `core.combat.targeting.Rules`
+
+```luau
+export type Rules = {
+	read refusal: (source: Source, subject: Subject) -> Refusal?,
+	read admit: (source: Source, subject: Subject, rangeStuds: number) -> Refusal?,
+	read measure: (source: Source, subject: Subject) -> Candidate,
+	read candidates: (source: Source, subjects: { Subject }) -> { Candidate },
+	read choices: (visible: { Candidate }) -> ({ Candidate }, boolean),
+	read order: (candidates: { Candidate }) -> { string },
+	read press: (cycle: Cycle?, candidates: { Candidate }, selectedId: string?, now: number) -> Pick?,
+	read tap: (choices: { Tap }, radius: number) -> string?,
+	read keep: (track: Track, standing: Standing, now: number) -> (boolean, Track),
+}
+```
+
+### `core.combat.targeting.aim`
+
+```luau
+function Targeting.aim(offsetX: number, offsetZ: number, facingX: number, facingZ: number): number
+```
+
+### `core.combat.targeting.nextInCycle`
+
+```luau
+function Targeting.nextInCycle(
+	previous: Cycle?,
+	selectedId: string?,
+	now: number,
+	idleResetSec: number,
+	signature: string,
+	rankedIds: () -> { string }
+): Pick?
+```
+
+### `core.combat.targeting.rules`
+
+```luau
+function Targeting.rules(config: Config): Rules
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+refusal = function refusal(source: Source, subject: Subject): Refusal?
+admit = function admit(source: Source, subject: Subject, rangeStuds: number): Refusal?
+measure = function measure(source: Source, subject: Subject): Candidate
+candidates = function candidates(source: Source, subjects: { Subject }): { Candidate }
+choices = function choices(visible: { Candidate }): ({ Candidate }, boolean)
+order = function order(from: { Candidate }): { string }
+press = function press(cycle: Cycle?, from: { Candidate }, selectedId: string?, now: number): Pick?
+tap = function tap(from: { Tap }, radius: number): string?
+keep = function keep(track: Track, standing: Standing, now: number): (boolean, Track)
 ```
 
 ## `core.control.diminishing`
@@ -6221,6 +6398,21 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.match.InvitationStore` = `core.match.invitations.Store<T>`
 - `core.match.InvitationReply` = `core.match.invitations.Reply<M, L, G>`
 - `core.match.InvitationConfig` = `core.match.invitations.Config<M, L, G>`
+- `core.match.RegionalConfig` = `core.match.regional-admission.Config`
+- `core.match.RegionalTicket` = `core.match.regional-admission.Ticket`
+- `core.match.RegionalRequest` = `core.match.regional-admission.Request`
+- `core.match.RegionalAuthority` = `core.match.regional-admission.Authority`
+- `core.match.RegionalServer` = `core.match.regional-admission.Server`
+- `core.match.RegionalSlotState` = `core.match.regional-admission.SlotState`
+- `core.match.RegionalSlot` = `core.match.regional-admission.Slot`
+- `core.match.RegionalRoute` = `core.match.regional-admission.Route`
+- `core.match.RegionalState` = `core.match.regional-admission.State`
+- `core.match.RegionalChange` = `core.match.regional-admission.Change`
+- `core.match.RegionalRules` = `core.match.regional-admission.Rules`
+- `core.match.RegionalRecords` = `core.match.regional-admission.Records<R>`
+- `core.match.RegionalDeps` = `core.match.regional-admission.Deps<R>`
+- `core.match.RegionalGrant` = `core.match.regional-admission.Grant<R>`
+- `core.match.RegionalHandle` = `core.match.regional-admission.Handle<R>`
 - `core.match.LeaderboardLedger` = `core.match.leaderboard.Ledger`
 - `core.match.LeaderboardEntry` = `core.match.leaderboard.Entry`
 - `core.match.LeaderboardRow` = `core.match.leaderboard.Row`
@@ -6237,6 +6429,7 @@ export type API = {
 	read leaderboard: typeof(Leaderboard),
 	read pairing: typeof(Pairing),
 	read rating: typeof(Rating),
+	read regional_admission: typeof(RegionalAdmission),
 	read search: typeof(Search),
 	read turns: typeof(Turns),
 }
@@ -6270,6 +6463,12 @@ pairing = require("./match/pairing")
 
 ```luau
 rating = require("./match/rating")
+```
+
+### `core.match.regional_admission`
+
+```luau
+regional_admission = require("./match/regional-admission")
 ```
 
 ### `core.match.search`
@@ -6844,6 +7043,245 @@ pair = function pair(first: Standing, second: Standing, winner: number?): { Chan
 expected = Rating.expected
 ```
 
+## `core.match.regional-admission`
+
+[Source](../src/core/match/regional-admission.luau)
+
+Types declared in another module, as `alias` = `declaration`:
+
+- `core.match.regional-admission.Change` = `kernel.result.Result<State>`
+
+### `core.match.regional-admission.Config`
+
+```luau
+export type Config = {
+	read placeId: number,
+	read capacity: number,
+	read partyLimit: number,
+	read idLimit: number,
+	read reservationSeconds: number,
+	read partySeconds: number,
+	read reconnectSeconds: number,
+	read allocationSeconds: number,
+	read bootSeconds: number,
+}
+```
+
+### `core.match.regional-admission.Ticket`
+
+```luau
+export type Ticket = { read userId: number, read characterId: string, read routeId: string, read fence: number }
+```
+
+### `core.match.regional-admission.Request`
+
+```luau
+export type Request = Ticket & { read matchmakingType: string, read partyId: string, read members: { number } }
+```
+
+### `core.match.regional-admission.Authority`
+
+```luau
+export type Authority = { read sessionId: string?, read fence: number, read expiresAt: number }
+```
+
+### `core.match.regional-admission.Server`
+
+```luau
+export type Server = {
+	read privateServerId: string,
+	read jobId: string,
+	read matchmakingType: string,
+	read fence: number,
+}
+```
+
+### `core.match.regional-admission.SlotState`
+
+```luau
+export type SlotState = "reserved" | "active" | "reconnect"
+```
+
+### `core.match.regional-admission.Slot`
+
+```luau
+export type Slot = {
+	state: SlotState,
+	expiresAt: number,
+	partyExpiresAt: number,
+	partyId: string,
+	roster: string,
+	characterId: string?,
+	routeId: string?,
+	fence: number?,
+	cancelled: boolean?,
+	ownerFence: number?,
+	ownerExpiresAt: number?,
+}
+```
+
+### `core.match.regional-admission.Route`
+
+```luau
+export type Route = {
+	placeId: number,
+	allocationId: string?,
+	allocationExpiry: number?,
+	matchmakingType: string?,
+	accessCode: string?,
+	privateServerId: string?,
+}
+```
+
+### `core.match.regional-admission.State`
+
+```luau
+export type State = { capacity: number, revision: number, slots: { [string]: Slot }, route: Route }
+```
+
+### `core.match.regional-admission.Rules`
+
+```luau
+export type Rules = {
+	read empty: () -> State,
+	read copy: Codec.Decoder<State>,
+	read allocate: (State, Authority, matchmakingType: string, allocationId: string, now: number) -> Change,
+	read open: (
+		State,
+		allocationId: string,
+		accessCode: string,
+		privateServerId: string,
+		now: number
+	) -> Change,
+	read reserve: (State, Authority, request: Request, now: number) -> Change,
+	read assign: (State, server: Server) -> Change,
+	read claim: (State, Authority, server: Server, ticket: Ticket, now: number) -> Change,
+	read restore: (State, Authority, server: Server, ticket: Ticket, now: number) -> Change,
+	read renew: (State, Authority, server: Server, now: number) -> Change,
+	read depart: (
+		State,
+		Authority,
+		server: Server,
+		ticket: Ticket,
+		deliberate: boolean,
+		now: number
+	) -> Change,
+	read cancel: (State, ticket: Ticket) -> Change,
+	read reconnect: (State, Authority, server: Server, userId: number, now: number) -> Change,
+	read ticketOf: (State, userId: number) -> Ticket?,
+}
+```
+
+### `core.match.regional-admission.Records`
+
+```luau
+export type Records<R> = {
+	read copy: Codec.Decoder<R>,
+	read create: (allocationId: string) -> R,
+	read view: (R) -> (State?, Authority),
+	read install: (R, State) -> R,
+}
+```
+
+### `core.match.regional-admission.Deps`
+
+```luau
+export type Deps<R> = {
+	read key: string,
+	read store: Atomic.Writer,
+	read records: Records<R>,
+	read clock: () -> number,
+	read id: () -> string,
+	read reserveServer: () -> (string, string),
+	read sleep: (number) -> (),
+	read retrySeconds: number,
+	read maxAttempts: number,
+}
+```
+
+### `core.match.regional-admission.Grant`
+
+```luau
+export type Grant<R> = { read record: R, read accessCode: string, read privateServerId: string }
+```
+
+### `core.match.regional-admission.Handle`
+
+```luau
+export type Handle<R> = {
+	read reserve: (Request) -> Result.Result<Grant<R>>,
+	read assign: (Server) -> Result.Result<R>,
+	read claim: (Ticket, Server) -> Result.Result<R>,
+	read restore: (Ticket, Server) -> Result.Result<R>,
+	read renew: (Server) -> Result.Result<R>,
+	read depart: (Ticket, Server, deliberate: boolean) -> Result.Result<R>,
+	read cancel: (Ticket) -> Result.Result<R>,
+	read reconnect: (userId: number, Server) -> Result.Result<Ticket>,
+}
+```
+
+### `core.match.regional-admission.host`
+
+```luau
+function Admission.host<R>(rules: Rules, deps: Deps<R>): Handle<R>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+reserve = function reserve(request: Request): Result.Result<Grant<R>>
+assign = function(server: Server): Result.Result<R>
+claim = function(ticket: Ticket, server: Server): Result.Result<R>
+restore = function(ticket: Ticket, server: Server): Result.Result<R>
+renew = function(server: Server): Result.Result<R>
+depart = function(ticket: Ticket, server: Server, deliberate: boolean): Result.Result<R>
+cancel = function(ticket: Ticket): Result.Result<R>
+reconnect = function(userId: number, server: Server): Result.Result<Ticket>
+```
+
+### `core.match.regional-admission.rules`
+
+```luau
+function Admission.rules(config: Config): Rules
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+empty = function empty(): State
+copy = function copy(raw: unknown): (State?, string?)
+allocate = function allocate(
+		current: State,
+		authority: Authority,
+		matchmakingType: string,
+		allocationId: string,
+		now: number
+	): Change
+open = function open(
+		current: State,
+		allocationId: string,
+		accessCode: string,
+		privateServerId: string,
+		now: number
+	): Change
+reserve = function reserve(current: State, authority: Authority, request: Request, now: number): Change
+assign = function assign(current: State, server: Server): Change
+claim = function claim(current: State, authority: Authority, server: Server, ticket: Ticket, now: number): Change
+restore = function restore(current: State, authority: Authority, server: Server, ticket: Ticket, now: number): Change
+renew = function renew(current: State, authority: Authority, server: Server, now: number): Change
+depart = function depart(
+		current: State,
+		authority: Authority,
+		server: Server,
+		ticket: Ticket,
+		deliberate: boolean,
+		now: number
+	): Change
+cancel = function cancel(current: State, ticket: Ticket): Change
+reconnect = function reconnect(current: State, authority: Authority, server: Server, userId: number, now: number): Change
+ticketOf = function ticketOf(state: State, userId: number): Ticket?
+```
+
 ## `core.match.search`
 
 [Source](../src/core/match/search.luau)
@@ -7018,6 +7456,93 @@ function phase(timing: Timing, elapsed: number, confirmed: number?, refused: boo
 function position(timing: Timing, elapsed: number, marks: Marks): (number, number)
 ```
 
+## `core.motion.blend`
+
+[Source](../src/core/motion/blend.luau)
+
+### `core.motion.blend.Fade`
+
+```luau
+export type Fade = { weights: { [string]: number } }
+```
+
+### `core.motion.blend.Track`
+
+```luau
+export type Track = {
+	read clip: Pose.Clip,
+	read position: number,
+	read weight: number,
+	read joints: { read [string]: boolean }?,
+}
+```
+
+### `core.motion.blend.Layer`
+
+```luau
+export type Layer = { read pose: Pose.Pose, read weight: number }
+```
+
+### `core.motion.blend.Request`
+
+```luau
+export type Request = { read base: { Track }, read overlays: { Track }?, read layers: { Layer }? }
+```
+
+### `core.motion.blend.accumulate`
+
+```luau
+function Blend.accumulate(layers: { Layer }): Pose.Pose
+```
+
+### `core.motion.blend.approach`
+
+```luau
+function Blend.approach(current: number, target: number, dt: number, seconds: number): number
+```
+
+### `core.motion.blend.envelope`
+
+```luau
+function Blend.envelope(elapsed: number, attack: number, release: number): number
+```
+
+### `core.motion.blend.fade`
+
+```luau
+function Blend.fade(state: Fade, target: string, dt: number, seconds: number): { [string]: number }
+```
+
+### `core.motion.blend.new`
+
+```luau
+function Blend.new(name: string): Fade
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+weights = { [name] = 1 }
+```
+
+### `core.motion.blend.ramp`
+
+```luau
+function Blend.ramp(current: number, target: number, dt: number, seconds: number): number
+```
+
+### `core.motion.blend.smooth`
+
+```luau
+function Blend.smooth(u: number): number
+```
+
+### `core.motion.blend.solve`
+
+```luau
+function Blend.solve(request: Request): Pose.Transforms
+```
+
 ## `core.motion`
 
 [Source](../src/core/motion/init.luau)
@@ -7030,13 +7555,29 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.motion.LocomotionGait` = `core.motion.locomotion.Gait`
 - `core.motion.LocomotionConfig` = `core.motion.locomotion.Config`
 - `core.motion.LocomotionSettle` = `core.motion.locomotion.Settle`
+- `core.motion.BlendFade` = `core.motion.blend.Fade`
+- `core.motion.BlendTrack` = `core.motion.blend.Track`
+- `core.motion.BlendLayer` = `core.motion.blend.Layer`
+- `core.motion.BlendRequest` = `core.motion.blend.Request`
+- `core.motion.PoseVector` = `core.motion.pose.Vector`
+- `core.motion.PoseMatrix` = `core.motion.pose.Matrix`
+- `core.motion.PosePose` = `core.motion.pose.Pose`
+- `core.motion.PoseTransforms` = `core.motion.pose.Transforms`
+- `core.motion.PoseMotor` = `core.motion.pose.Motor`
+- `core.motion.PoseRig` = `core.motion.pose.Rig`
+- `core.motion.PoseFrame` = `core.motion.pose.Frame`
+- `core.motion.PoseClip` = `core.motion.pose.Clip`
+- `core.motion.PoseChain` = `core.motion.pose.Chain`
+- `core.motion.PoseReach` = `core.motion.pose.Reach`
 
 ### `core.motion.API`
 
 ```luau
 export type API = {
 	read action: typeof(Action),
+	read blend: typeof(Blend),
 	read locomotion: typeof(Locomotion),
+	read pose: typeof(Pose),
 }
 ```
 
@@ -7046,10 +7587,22 @@ export type API = {
 action = require("./motion/action")
 ```
 
+### `core.motion.blend`
+
+```luau
+blend = require("./motion/blend")
+```
+
 ### `core.motion.locomotion`
 
 ```luau
 locomotion = require("./motion/locomotion")
+```
+
+### `core.motion.pose`
+
+```luau
+pose = require("./motion/pose")
 ```
 
 ## `core.motion.locomotion`
@@ -7105,6 +7658,147 @@ function settle(config: Config, state: Settle, candidate: string, now: number): 
 
 ```luau
 function step(config: Config, state: Settle, speed: number, now: number): string
+```
+
+## `core.motion.pose`
+
+[Source](../src/core/motion/pose.luau)
+
+### `core.motion.pose.Vector`
+
+```luau
+export type Vector = { number }
+```
+
+### `core.motion.pose.Matrix`
+
+```luau
+export type Matrix = { number }
+```
+
+### `core.motion.pose.Pose`
+
+```luau
+export type Pose = { [string]: { number } }
+```
+
+### `core.motion.pose.Transforms`
+
+```luau
+export type Transforms = { [string]: Matrix }
+```
+
+### `core.motion.pose.Motor`
+
+```luau
+export type Motor = { read parent: string, read child: string, read c0: Matrix, read c1: Matrix }
+```
+
+### `core.motion.pose.Rig`
+
+```luau
+export type Rig = { read root: string, read motors: { read [string]: Motor } }
+```
+
+### `core.motion.pose.Frame`
+
+```luau
+export type Frame = { read time: number, read pose: Pose, read marker: string? }
+```
+
+### `core.motion.pose.Clip`
+
+```luau
+export type Clip = { read frames: { Frame }, read easing: ("Linear" | "Cubic")?, read looped: boolean? }
+```
+
+### `core.motion.pose.Chain`
+
+```luau
+export type Chain = { read first: string, read second: string, read last: string }
+```
+
+### `core.motion.pose.Reach`
+
+```luau
+export type Reach = { read joints: Transforms, read frames: Transforms }
+```
+
+### `core.motion.pose.duration`
+
+```luau
+function Pose.duration(clip: Clip): number
+```
+
+### `core.motion.pose.forward`
+
+```luau
+function Pose.forward(rig: Rig, transforms: Transforms): Transforms
+```
+
+### `core.motion.pose.identity`
+
+```luau
+function identity(): Matrix
+```
+
+### `core.motion.pose.interpolate`
+
+```luau
+function interpolate(a: Matrix, b: Matrix, u: number): Matrix
+```
+
+### `core.motion.pose.inverse`
+
+```luau
+function inverse(m: Matrix): Matrix
+```
+
+### `core.motion.pose.joint`
+
+```luau
+function Pose.joint(m: Matrix): { number }
+```
+
+### `core.motion.pose.multiply`
+
+```luau
+function multiply(a: Matrix, b: Matrix): Matrix
+```
+
+### `core.motion.pose.point`
+
+```luau
+function point(m: Matrix, v: Vector): Vector
+```
+
+### `core.motion.pose.reach`
+
+```luau
+function Pose.reach(rig: Rig, frames: Transforms, chain: Chain, target: Matrix, pole: Vector): (Reach?, string?)
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+joints = {
+			[chain.first] = between(parent, a, first),
+			[chain.second] = between(first, b, second),
+			[chain.last] = between(second, c, target),
+		}
+frames = { [a.child] = first, [b.child] = second, [c.child] = table.clone(target) }
+```
+
+### `core.motion.pose.sample`
+
+```luau
+function Pose.sample(clip: Clip, at: number): Transforms
+```
+
+### `core.motion.pose.transform`
+
+```luau
+function Pose.transform(joint: { number }): Matrix
 ```
 
 ## `core.net`
@@ -7934,12 +8628,24 @@ Returned operations and values (declarations; unannotated results are inferred):
 memory = function makeMemoryStore(store: MemoryStore, options: TestOptions?, observerOf: () -> Observer?): Store
 real = function makeRealStore(name: string, state: unknown, circuit: Circuit, dependencies: RealDependencies): Store
 drain = function drainQueuedWrites(
-		flush: () -> number,
-		remaining: () -> number,
-		deadline: number,
-		clock: () -> number,
-		sleep: (number) -> ()
-	): DrainOutcome
+	flush: () -> number,
+	remaining: () -> number,
+	deadline: number,
+	clock: () -> number,
+	sleep: (number) -> ()
+): DrainOutcome
+```
+
+### `core.persistence.store-host.drain`
+
+```luau
+function drainQueuedWrites(
+	flush: () -> number,
+	remaining: () -> number,
+	deadline: number,
+	clock: () -> number,
+	sleep: (number) -> ()
+): DrainOutcome
 ```
 
 ## `core.professions.crafting`
@@ -14421,6 +15127,208 @@ function reason<T>(result: Result<T>): string?
 
 ```luau
 function unwrap<T>(result: Result<T>): T
+```
+
+## `kernel.schema-validator`
+
+[Source](../src/kernel/schema-validator.luau)
+
+### `kernel.schema-validator.Kind`
+
+```luau
+export type Kind =
+	"missing"
+	| "unknown"
+	| "type"
+	| "empty"
+	| "bounds"
+	| "choice"
+	| "pattern"
+	| "duplicate"
+	| "reference"
+	| "rule"
+```
+
+### `kernel.schema-validator.Problem`
+
+```luau
+export type Problem = { read kind: Kind, read path: string, read detail: string }
+```
+
+### `kernel.schema-validator.Report`
+
+```luau
+export type Report = { read ok: boolean, read problems: { Problem } }
+```
+
+### `kernel.schema-validator.Known`
+
+```luau
+export type Known = { read [string]: { read [string]: boolean } }
+```
+
+### `kernel.schema-validator.Context`
+
+```luau
+export type Context = { read problems: { Problem }, read known: Known }
+```
+
+### `kernel.schema-validator.Schema`
+
+```luau
+export type Schema = {
+	read optional: boolean,
+	read check: (value: unknown, path: string, context: Context) -> (),
+}
+```
+
+### `kernel.schema-validator.Text`
+
+```luau
+export type Text = { read max: number?, read pattern: string?, read allowEmpty: boolean? }
+```
+
+### `kernel.schema-validator.Number`
+
+```luau
+export type Number = { read min: number?, read above: number?, read max: number?, read whole: boolean? }
+```
+
+### `kernel.schema-validator.List`
+
+```luau
+export type List = {
+	read min: number?,
+	read max: number?,
+	read unique: boolean?,
+	read uniqueBy: { string }?,
+}
+```
+
+### `kernel.schema-validator.Map`
+
+```luau
+export type Map = { read key: Schema?, read min: number?, read max: number? }
+```
+
+### `kernel.schema-validator.Rule`
+
+```luau
+export type Rule = (row: Value.Raw, report: (field: string, detail: string) -> ()) -> ()
+```
+
+### `kernel.schema-validator.Record`
+
+```luau
+export type Record = { read open: boolean?, read rule: Rule? }
+```
+
+### `kernel.schema-validator.Catalog`
+
+```luau
+export type Catalog = { read row: Schema, read key: string? }
+```
+
+### `kernel.schema-validator.API`
+
+```luau
+export type API = {
+	read text: typeof(text),
+	read number: typeof(number),
+	read flag: typeof(flag),
+	read choice: typeof(choice),
+	read reference: typeof(reference),
+	read optional: typeof(optional),
+	read list: typeof(list),
+	read map: typeof(map),
+	read record: typeof(record),
+	read validate: typeof(validate),
+	read validateCatalogs: typeof(validateCatalogs),
+	read describe: typeof(describe),
+}
+```
+
+### `kernel.schema-validator.choice`
+
+```luau
+function choice(values: { string }): Schema
+```
+
+### `kernel.schema-validator.describe`
+
+```luau
+function describe(report: Report): string
+```
+
+### `kernel.schema-validator.flag`
+
+```luau
+function flag(): Schema
+```
+
+### `kernel.schema-validator.list`
+
+```luau
+function list(item: Schema, options: List?): Schema
+```
+
+### `kernel.schema-validator.map`
+
+```luau
+function map(item: Schema, options: Map?): Schema
+```
+
+### `kernel.schema-validator.number`
+
+```luau
+function number(options: Number?): Schema
+```
+
+### `kernel.schema-validator.optional`
+
+```luau
+function optional(schema: Schema): Schema
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+optional = true
+check = function(value: unknown, path: string, context: Context)
+```
+
+### `kernel.schema-validator.record`
+
+```luau
+function record(fields: { [string]: Schema }, options: Record?): Schema
+```
+
+### `kernel.schema-validator.reference`
+
+```luau
+function reference(catalog: string): Schema
+```
+
+### `kernel.schema-validator.text`
+
+```luau
+function text(options: Text?): Schema
+```
+
+### `kernel.schema-validator.validate`
+
+```luau
+function validate(schema: Schema, value: unknown, known: Known?): Report
+```
+
+### `kernel.schema-validator.validateCatalogs`
+
+```luau
+function validateCatalogs(
+	catalogs: { read [string]: Catalog },
+	content: { read [string]: unknown },
+	external: Known?
+): Report
 ```
 
 ## `kernel.store`
@@ -22188,28 +23096,15 @@ create = function create(deps: Dependencies, memberNameFor: (number) -> string?)
 
 [Source](../src/roblox/target-selection.luau)
 
+Types declared in another module, as `alias` = `declaration`:
+
+- `roblox.target-selection.Cycle` = `core.combat.targeting.Cycle`
+- `roblox.target-selection.Pick` = `core.combat.targeting.Pick`
+
 ### `roblox.target-selection.Candidate`
 
 ```luau
 export type Candidate<P> = { npcId: string, screenPos: P }
-```
-
-### `roblox.target-selection.Cycle`
-
-```luau
-export type Cycle = {
-	signature: string,
-	ids: { string },
-	index: number,
-	at: number,
-	visited: { [string]: boolean },
-}
-```
-
-### `roblox.target-selection.Pick`
-
-```luau
-export type Pick = { id: string, cycle: Cycle }
 ```
 
 ### `roblox.target-selection.Release`
@@ -22234,14 +23129,7 @@ tapSelection = function Projected.tapSelection(resolved: string?, tap: P, candid
 ### `roblox.target-selection.nextInCycle`
 
 ```luau
-function Selection.nextInCycle(
-	previous: Cycle?,
-	selectedId: string?,
-	now: number,
-	idleResetSec: number,
-	signature: string,
-	rankedIds: () -> { string }
-): Pick?
+nextInCycle = Targeting.nextInCycle
 ```
 
 ### `roblox.target-selection.pickNext`
@@ -22618,6 +23506,117 @@ function Travel.entrance<Frame, Point, Floor>(host: EntranceHost<Frame, Point, F
 
 ```luau
 function Travel.place<Frame, Floor>(host: PlacementHost<Frame, Floor>): Frame?
+```
+
+## `roblox.zone-store-host`
+
+[Source](../src/roblox/zone-store-host.luau)
+
+### `roblox.zone-store-host.Envelope`
+
+```luau
+export type Envelope<S> = {
+	schemaVersion: number,
+	zoneId: string,
+	subjectId: string,
+	revision: number,
+	state: S,
+	journal: { string },
+}
+```
+
+### `roblox.zone-store-host.Config`
+
+```luau
+export type Config<S, E> = {
+	read state: Codec.Record<S>,
+	read empty: (zoneId: string, subjectId: string) -> S,
+	read apply: (S, E) -> (S?, string?),
+	read migrate: ((unknown) -> unknown)?,
+	read idLimit: number,
+	read pendingLimit: number,
+	read journalLimit: number,
+	read flushDelay: number,
+	read flushesPerStep: number,
+	read maxAttempts: number,
+	read backoff: (failures: number) -> number,
+}
+```
+
+### `roblox.zone-store-host.Dropped`
+
+```luau
+export type Dropped<E> = {
+	read zoneId: string,
+	read subjectId: string,
+	read eventId: string,
+	read event: E,
+	read reason: string,
+}
+```
+
+### `roblox.zone-store-host.Deps`
+
+```luau
+export type Deps<E> = {
+	read store: Atomic.Port,
+	read keyFor: (zoneId: string, subjectId: string) -> string,
+	read clock: () -> number,
+	read wait: (number) -> (),
+	read dropped: (Dropped<E>) -> (),
+}
+```
+
+### `roblox.zone-store-host.Submission`
+
+```luau
+export type Submission = { read status: "accepted" | "replayed" | "refused", read reason: string? }
+```
+
+### `roblox.zone-store-host.Status`
+
+```luau
+export type Status = { read pending: number, read failures: number, read reason: string? }
+```
+
+### `roblox.zone-store-host.Handle`
+
+```luau
+export type Handle<S, E> = {
+	read load: (zoneId: string, subjectId: string) -> Result.Result<S>,
+	read read: (zoneId: string, subjectId: string) -> S?,
+	read submit: (zoneId: string, subjectId: string, eventId: string, event: E) -> Submission,
+	read committed: (zoneId: string, subjectId: string, eventId: string) -> boolean,
+	read status: (zoneId: string, subjectId: string) -> Status?,
+	read flush: (zoneId: string, subjectId: string) -> Result.Result<S>,
+	read step: () -> number,
+	read unload: (zoneId: string, subjectId: string) -> Result.Result<S>,
+	read drain: (deadline: number) -> StoreHost.DrainOutcome,
+}
+```
+
+### `roblox.zone-store-host.Service`
+
+```luau
+export type Service<S, E> = { read new: (Deps<E>) -> Handle<S, E> }
+```
+
+### `roblox.zone-store-host.API`
+
+```luau
+export type API = { read configure: typeof(configure) }
+```
+
+### `roblox.zone-store-host.configure`
+
+```luau
+function configure<S, E>(config: Config<S, E>): Service<S, E>
+```
+
+Returned operations and values (declarations; unannotated results are inferred):
+
+```luau
+new = function new(deps: Deps<E>): Handle<S, E>
 ```
 
 
