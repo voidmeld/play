@@ -2,6 +2,7 @@
 --!native
 
 local SocialShape = require("../social/shape")
+local Value = require("../../kernel/value")
 
 type Raw = { [unknown]: unknown }
 export type Destination = { npcId: string, name: string }
@@ -22,9 +23,7 @@ function System.hearth(config: Config)
 	local HOME_ZONES = config.homeZones
 	Core.HEARTH_COOLDOWN_SEC = config.cooldownSec
 	Core.BIND_RANGE_STUDS = config.bindRange
-	local function finite(value: unknown): boolean
-		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-	end
+	local finite = Value.finite
 
 	function Core.destination(zoneId: unknown, npcId: unknown): Destination?
 		local destinations = if type(zoneId) == "string" then DESTINATIONS[zoneId] else nil

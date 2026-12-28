@@ -1,6 +1,7 @@
 --!strict
 --!native
 local Exploration = require("./exploration")
+local Fields = require("../internal/fields")
 local MapViewportModel = require("./viewport")
 local UpdateTypes = require("./updates")
 local Value = require("../../kernel/value")
@@ -39,17 +40,17 @@ function Renderer.new<K>(deps: {
 	local MapMarkerCatalogCore = { normalize = deps.normalize }
 	local MinimapSurfacePolicy = { resolve = deps.resolve }
 	local MinimapUpdateCore = { transition = deps.update }
-	local INPUT_FIELDS: { [string]: boolean } = {
-		preferredInput = true,
-		explicitEnabled = true,
-		previousUpdateState = true,
-		sample = true,
-		zoneId = true,
-		markerRows = true,
-		exploredMap = true,
-		imageScale = true,
-		trackedWaypoint = true,
-	}
+	local INPUT_FIELDS: { [string]: boolean } = Fields.set(
+		"preferredInput",
+		"explicitEnabled",
+		"previousUpdateState",
+		"sample",
+		"zoneId",
+		"markerRows",
+		"exploredMap",
+		"imageScale",
+		"trackedWaypoint"
+	)
 
 	local function hasOnlyFields(value: unknown, fields: { [string]: boolean }): boolean
 		if type(value) ~= "table" then
@@ -130,11 +131,8 @@ function Renderer.new<K>(deps: {
 		end
 
 		local catalog = MapMarkerCatalogCore.normalize(source.markerRows)
-		if catalog == nil then
-			return nil
-		end
 		local sample = Value.raw(source.sample)
-		if sample == nil then
+		if catalog == nil or sample == nil then
 			return nil
 		end
 		local viewport = MapViewportModel.build({

@@ -418,10 +418,12 @@ local function create<E>(config: Config<E>): Family<E>
 		local seen: { [string]: boolean } = {}
 		for index = 1, count do
 			local row = tombstone(tombstones[index])
-			if row == nil or row.userId ~= userId or seen[row.characterId] then
-				return nil
-			end
-			if index > 1 and ordered(row, rows[index - 1]) then
+			if
+				row == nil
+				or row.userId ~= userId
+				or seen[row.characterId]
+				or index > 1 and ordered(row, rows[index - 1])
+			then
 				return nil
 			end
 			seen[row.characterId] = true

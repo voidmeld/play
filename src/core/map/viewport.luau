@@ -1,5 +1,6 @@
 --!strict
 --!native
+local Fields = require("../internal/fields")
 local Value = require("../../kernel/value")
 
 local MapRevealCore = require("./exploration")
@@ -43,20 +44,10 @@ export type Viewport = {
 	trackedWaypoint: MinimapGeometry.MarkerProjection?,
 }
 
-local INPUT_FIELDS: { [string]: boolean } = {
-	zoneId = true,
-	exploredMap = true,
-	markerRows = true,
-	player = true,
-	imageScale = true,
-	trackedWaypoint = true,
-}
+local INPUT_FIELDS: { [string]: boolean } =
+	Fields.set("zoneId", "exploredMap", "markerRows", "player", "imageScale", "trackedWaypoint")
 
-local MARKER_FIELDS: { [string]: boolean } = {
-	zoneId = true,
-	poiId = true,
-	position = true,
-}
+local MARKER_FIELDS: { [string]: boolean } = Fields.set("zoneId", "poiId", "position")
 
 local WAYPOINT_FIELDS: { [string]: boolean } = {
 	zoneId = true,

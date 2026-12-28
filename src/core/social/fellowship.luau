@@ -181,11 +181,9 @@ function System.fellowship(config: Config)
 			return nil
 		end
 		local raw = readState(value)
-		if raw == nil then
-			return nil
-		end
 		if
-			raw.schemaVersion ~= SCHEMA_VERSION
+			raw == nil
+			or raw.schemaVersion ~= SCHEMA_VERSION
 			or not opaque(raw.fellowshipId, config.maxId)
 			or NAME_IDS[raw.nameId] ~= true
 			or REALMS[raw.realmId] ~= true
@@ -373,11 +371,9 @@ function System.fellowship(config: Config)
 			return rejected(nil, "invalid_request")
 		end
 		local value = readFoundRequest(request)
-		if value == nil then
-			return rejected(nil, "invalid_request")
-		end
 		if
-			not opaque(value.fellowshipId, config.maxId)
+			value == nil
+			or not opaque(value.fellowshipId, config.maxId)
 			or NAME_IDS[value.nameId] ~= true
 			or REALMS[value.realmId] ~= true
 			or not opaque(value.homeSlotId, config.maxId)
@@ -431,10 +427,11 @@ function System.fellowship(config: Config)
 			return rejected(nil, "invalid_request")
 		end
 		local value = readFormationRequest(request)
-		if value == nil then
-			return rejected(nil, "invalid_request")
-		end
-		if dense(value.founders, config.requiredFounders) == nil or #value.founders ~= config.requiredFounders then
+		if
+			value == nil
+			or dense(value.founders, config.requiredFounders) == nil
+			or #value.founders ~= config.requiredFounders
+		then
 			return rejected(nil, "invalid_request")
 		end
 		local members: { Member } = {}

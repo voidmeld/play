@@ -157,6 +157,24 @@ local function silent(record: Lease.API, create: ((string) -> (Lease.Record?, st
 	}
 end
 
+type Refusal = { stored: unknown, session: string, acquisition: string, revision: number, reason: string }
+
+local function refusal(
+	reason: string,
+	revision: number,
+	stored: unknown,
+	session: string?,
+	acquisition: string?
+): Refusal
+	return {
+		stored = stored,
+		session = session or "session-a",
+		acquisition = acquisition or "acquire-a",
+		revision = revision,
+		reason = reason,
+	}
+end
+
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
@@ -388,115 +406,24 @@ return function(suite: Verify.Harness)
 			foreign.characterId = "actor-b"
 			lapsed.expiresAt = 100
 			retired.retirement = { operationId = "retire-a", fingerprint = "identity", fence = 3, retiredAtUnix = 900 }
-			local cases: { { stored: unknown, session: string, acquisition: string, revision: number, reason: string } } =
-				{
-					{ session = "session-a", acquisition = "acquire-a", revision = 4, reason = "lease_missing" },
-					{
-						stored = "corrupt",
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 4,
-						reason = "record_invalid",
-					},
-					{
-						stored = retired,
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 4,
-						reason = "character_retired",
-					},
-					{
-						stored = foreign,
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 4,
-						reason = "identity_mismatch",
-					},
-					{
-						stored = owned(),
-						session = "session-b",
-						acquisition = "acquire-a",
-						revision = 4,
-						reason = "lease_not_owned",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-b",
-						revision = 4,
-						reason = "lease_not_owned",
-					},
-					{
-						stored = free(4),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 4,
-						reason = "lease_not_owned",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 3,
-						reason = "lease_stale",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 2,
-						reason = "lease_stale",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 5,
-						reason = "lease_stale",
-					},
-					{
-						stored = lapsed,
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 4,
-						reason = "lease_expired",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 99,
-						reason = "revision_max",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 100,
-						reason = "revision_max",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 101,
-						reason = "revision_invalid",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = -1,
-						reason = "revision_invalid",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 0.5,
-						reason = "revision_invalid",
-					},
-				}
+			local cases = {
+				refusal("lease_missing", 4, nil),
+				refusal("record_invalid", 4, "corrupt"),
+				refusal("character_retired", 4, retired),
+				refusal("identity_mismatch", 4, foreign),
+				refusal("lease_not_owned", 4, owned(), "session-b", "acquire-a"),
+				refusal("lease_not_owned", 4, owned(), "session-a", "acquire-b"),
+				refusal("lease_not_owned", 4, free(4)),
+				refusal("lease_stale", 3, owned()),
+				refusal("lease_stale", 2, owned()),
+				refusal("lease_stale", 5, owned()),
+				refusal("lease_expired", 4, lapsed),
+				refusal("revision_max", 99, owned()),
+				refusal("revision_max", 100, owned()),
+				refusal("revision_invalid", 101, owned()),
+				refusal("revision_invalid", -1, owned()),
+				refusal("revision_invalid", 0.5, owned()),
+			}
 			for _, case in cases do
 				local scene = Scene.new(config())
 				if case.stored ~= nil then
@@ -738,73 +665,18 @@ return function(suite: Verify.Harness)
 		it("maps every refused release to its reason without changing the record", function()
 			local foreign = owned()
 			foreign.characterId = "actor-b"
-			local cases: { { stored: unknown, session: string, acquisition: string, revision: number, reason: string } } =
-				{
-					{ session = "session-a", acquisition = "acquire-a", revision = 4, reason = "lease_missing" },
-					{
-						stored = "corrupt",
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 4,
-						reason = "record_invalid",
-					},
-					{
-						stored = foreign,
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 4,
-						reason = "identity_mismatch",
-					},
-					{
-						stored = owned(),
-						session = "session-b",
-						acquisition = "acquire-a",
-						revision = 4,
-						reason = "lease_not_owned",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-b",
-						revision = 4,
-						reason = "lease_not_owned",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 3,
-						reason = "lease_stale",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 5,
-						reason = "lease_stale",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 101,
-						reason = "revision_invalid",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = -1,
-						reason = "revision_invalid",
-					},
-					{
-						stored = owned(),
-						session = "session-a",
-						acquisition = "acquire-a",
-						revision = 0.5,
-						reason = "revision_invalid",
-					},
-				}
+			local cases = {
+				refusal("lease_missing", 4, nil),
+				refusal("record_invalid", 4, "corrupt"),
+				refusal("identity_mismatch", 4, foreign),
+				refusal("lease_not_owned", 4, owned(), "session-b", "acquire-a"),
+				refusal("lease_not_owned", 4, owned(), "session-a", "acquire-b"),
+				refusal("lease_stale", 3, owned()),
+				refusal("lease_stale", 5, owned()),
+				refusal("revision_invalid", 101, owned()),
+				refusal("revision_invalid", -1, owned()),
+				refusal("revision_invalid", 0.5, owned()),
+			}
 			for _, case in cases do
 				local scene = Scene.new(config())
 				if case.stored ~= nil then

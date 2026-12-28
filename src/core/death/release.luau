@@ -1,6 +1,8 @@
 --!strict
 --!native
 
+local Value = require("../../kernel/value")
+
 export type Point = { x: number, y: number, z: number }
 export type Choice = "anchor" | "release" | "post" | "bind" | "revive"
 export type DebtAction = "keep" | "restore" | "forgive"
@@ -38,9 +40,7 @@ export type Release = {
 	read choose: (choice: Choice, points: Points) -> Outcome,
 }
 
-local function finite(value: unknown): boolean
-	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-end
+local finite = Value.finite
 
 local function copy(point: Point): Point
 	return { x = point.x, y = point.y, z = point.z }

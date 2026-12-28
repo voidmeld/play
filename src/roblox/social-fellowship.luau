@@ -110,10 +110,7 @@ local function configure(config: Config): API
 			return serially(actorUserId, function(): FellowshipResponse
 				local realmId = deps.realmFor(actorUserId)
 				local name = memberNameFor(actorUserId)
-				if realmId == nil or name == nil then
-					return { ok = false, state = nil, replayed = false, reason = "creation_denied" }
-				end
-				if settle(actorUserId) ~= nil then
+				if realmId == nil or name == nil or settle(actorUserId) ~= nil then
 					return { ok = false, state = nil, replayed = false, reason = "creation_denied" }
 				end
 				local slot = if deps.guildHomeCatalog ~= nil

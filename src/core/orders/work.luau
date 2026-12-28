@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local SocialShape = require("../social/shape")
 local Value = require("../../kernel/value")
 
@@ -54,47 +55,32 @@ local function readPhase(value: unknown): Phase?
 	return if value == "unaccepted" or value == "accepted" or value == "completed" then value else nil
 end
 
-local WORK_ORDER_STEP_KEYS: { [string]: boolean } = { id = true, tag = true, targetCount = true }
+local WORK_ORDER_STEP_KEYS: { [string]: boolean } = Fields.set("id", "tag", "targetCount")
 local function readWorkOrderStep(value: unknown): WorkOrderStep?
 	local raw = Value.record(value, WORK_ORDER_STEP_KEYS, false, false)
 	if raw == nil then
 		return nil
 	end
 	local id = SocialShape.string(raw.id)
-	if id == nil then
-		return nil
-	end
 	local tag = SocialShape.string(raw.tag)
-	if tag == nil then
-		return nil
-	end
 	local targetCount = SocialShape.number(raw.targetCount)
-	if targetCount == nil then
+	if id == nil or tag == nil or targetCount == nil then
 		return nil
 	end
 	return { id = id, tag = tag, targetCount = targetCount }
 end
 
-local WORK_ORDER_KEYS: { [string]: boolean } = { id = true, rewardId = true, repeatable = true, steps = true }
+local WORK_ORDER_KEYS: { [string]: boolean } = Fields.set("id", "rewardId", "repeatable", "steps")
 local function readWorkOrder(value: unknown): WorkOrder?
 	local raw = Value.record(value, WORK_ORDER_KEYS, false, false)
 	if raw == nil then
 		return nil
 	end
 	local id = SocialShape.string(raw.id)
-	if id == nil then
-		return nil
-	end
 	local rewardId = SocialShape.string(raw.rewardId)
-	if rewardId == nil then
-		return nil
-	end
 	local repeatable = SocialShape.boolean(raw.repeatable)
-	if repeatable == nil then
-		return nil
-	end
 	local steps = SocialShape.array(raw.steps, readWorkOrderStep)
-	if steps == nil then
+	if id == nil or rewardId == nil or repeatable == nil or steps == nil then
 		return nil
 	end
 	return { id = id, rewardId = rewardId, repeatable = repeatable, steps = steps }
@@ -112,19 +98,10 @@ local function readState(value: unknown): State?
 		return nil
 	end
 	local phase = readPhase(raw.phase)
-	if phase == nil then
-		return nil
-	end
 	local stepProgress = SocialShape.map(raw.stepProgress, SocialShape.string, SocialShape.number)
-	if stepProgress == nil then
-		return nil
-	end
 	local claimed = SocialShape.boolean(raw.claimed)
-	if claimed == nil then
-		return nil
-	end
 	local claims = SocialShape.map(raw.claims, SocialShape.string, SocialShape.string)
-	if claims == nil then
+	if phase == nil or stepProgress == nil or claimed == nil or claims == nil then
 		return nil
 	end
 	return {
@@ -136,45 +113,21 @@ local function readState(value: unknown): State?
 	}
 end
 
-local ORDER_FIELDS: { [string]: boolean } = {
-	id = true,
-	rewardId = true,
-	repeatable = true,
-	steps = true,
-}
+local ORDER_FIELDS = WORK_ORDER_KEYS
 
-local STEP_FIELDS: { [string]: boolean } = {
-	id = true,
-	tag = true,
-	targetCount = true,
-}
+local STEP_FIELDS = WORK_ORDER_STEP_KEYS
 
-local STATE_FIELDS: { [string]: boolean } = {
-	lastClockSec = true,
-	phase = true,
-	stepProgress = true,
-	claimed = true,
-	claims = true,
-}
+local STATE_FIELDS: { [string]: boolean } = Fields.set("lastClockSec", "phase", "stepProgress", "claimed", "claims")
 
-local COMMAND_FIELDS: { [string]: boolean } = {
-	kind = true,
-	stepTag = true,
-	amount = true,
-	eventId = true,
-}
+local COMMAND_FIELDS: { [string]: boolean } = Fields.set("kind", "stepTag", "amount", "eventId")
 
-local function finite(value: unknown): boolean
-	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-end
+local finite = Value.finite
 
 local function integral(value: unknown): boolean
 	return finite(value) and value == math.floor(assert(SocialShape.number(value)))
 end
 
-local function nonempty(value: unknown): boolean
-	return type(value) == "string" and #value > 0
-end
+local nonempty = Value.nonempty
 
 local function hasOnlyFields(value: unknown, fields: { [string]: boolean }): boolean
 	if type(value) ~= "table" then
@@ -212,11 +165,9 @@ local function projectStep(value: unknown): WorkOrderStep?
 		return nil
 	end
 	local source = readWorkOrderStep(value)
-	if source == nil then
-		return nil
-	end
 	if
-		not nonempty(source.id)
+		source == nil
+		or not nonempty(source.id)
 		or not nonempty(source.tag)
 		or not integral(source.targetCount)
 		or (assert(SocialShape.number(source.targetCount))) < 1
@@ -235,10 +186,12 @@ local function projectOrder(value: unknown): WorkOrder?
 		return nil
 	end
 	local source = readWorkOrder(value)
-	if source == nil then
-		return nil
-	end
-	if not nonempty(source.id) or not nonempty(source.rewardId) or type(source.repeatable) ~= "boolean" then
+	if
+		source == nil
+		or not nonempty(source.id)
+		or not nonempty(source.rewardId)
+		or type(source.repeatable) ~= "boolean"
+	then
 		return nil
 	end
 	local count = denseLength(source.steps)
@@ -288,19 +241,15 @@ local function copyState(value: unknown): State?
 		return nil
 	end
 	local source = readState(value)
-	if source == nil then
-		return nil
-	end
 	if
-		not finite(source.lastClockSec)
+		source == nil
+		or not finite(source.lastClockSec)
 		or (assert(SocialShape.number(source.lastClockSec))) < 0
 		or type(source.claimed) ~= "boolean"
 		or type(source.stepProgress) ~= "table"
 		or type(source.claims) ~= "table"
+		or source.phase ~= "completed" and source.claimed
 	then
-		return nil
-	end
-	if source.phase ~= "completed" and source.claimed then
 		return nil
 	end
 

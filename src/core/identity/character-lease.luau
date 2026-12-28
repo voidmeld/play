@@ -2,6 +2,7 @@
 --!native
 
 local Codec = require("../../kernel/codec")
+local Fields = require("../internal/fields")
 local Kernel = require("../../kernel/lease")
 local Value = require("../../kernel/value")
 
@@ -113,48 +114,27 @@ local function create(config: Config): API
 		acquisitionIdLimit = config.acquisitionIdLimit,
 		integerTime = false,
 	})
-	local RECORD_FIELDS: { [string]: boolean } = {
-		schemaVersion = true,
-		revision = true,
-		characterId = true,
-		zoneId = true,
-		sessionId = true,
-		acquisitionId = true,
-		expiresAt = true,
-		retirement = true,
-		arrival = true,
-	}
+	local RECORD_FIELDS: { [string]: boolean } = Fields.set(
+		"schemaVersion",
+		"revision",
+		"characterId",
+		"zoneId",
+		"sessionId",
+		"acquisitionId",
+		"expiresAt",
+		"retirement",
+		"arrival"
+	)
 
-	local RETIREMENT_FIELDS: { [string]: boolean } = {
-		operationId = true,
-		fingerprint = true,
-		fence = true,
-		retiredAtUnix = true,
-	}
+	local RETIREMENT_FIELDS: { [string]: boolean } = Fields.set("operationId", "fingerprint", "fence", "retiredAtUnix")
 
-	local ARRIVAL_FIELDS: { [string]: boolean } = {
-		sessionId = true,
-		acquisitionId = true,
-		fence = true,
-		arrivedAtUnix = true,
-	}
+	local ARRIVAL_FIELDS: { [string]: boolean } = Fields.set("sessionId", "acquisitionId", "fence", "arrivedAtUnix")
 
-	local WITNESS_FIELDS: { [string]: boolean } = {
-		characterId = true,
-		operationId = true,
-		fingerprint = true,
-		fence = true,
-		atUnix = true,
-	}
+	local WITNESS_FIELDS: { [string]: boolean } =
+		Fields.set("characterId", "operationId", "fingerprint", "fence", "atUnix")
 
-	local CLAIM_FIELDS: { [string]: boolean } = {
-		characterId = true,
-		sessionId = true,
-		acquisitionId = true,
-		revision = true,
-		fence = true,
-		atUnix = true,
-	}
+	local CLAIM_FIELDS: { [string]: boolean } =
+		Fields.set("characterId", "sessionId", "acquisitionId", "revision", "fence", "atUnix")
 
 	local function exact(value: unknown, fields: { [string]: boolean }): Value.Raw?
 		return Value.record(value, fields, false, false)

@@ -2,6 +2,7 @@
 --!native
 
 local Codec = require("../../kernel/codec")
+local Fields = require("../internal/fields")
 local Kernel = require("../../kernel/lease")
 local Result = require("../../kernel/result")
 local Value = require("../../kernel/value")
@@ -24,15 +25,8 @@ Record.MAX_FENCE = 1000000000
 Record.MAX_SAFE_INTEGER = 9007199254740991
 Record.MAX_ID_BYTES = 128
 
-local FIELDS: { [string]: boolean } = {
-	schemaVersion = true,
-	userId = true,
-	revision = true,
-	fence = true,
-	sessionId = true,
-	acquisitionId = true,
-	expiresAtUnix = true,
-}
+local FIELDS: { [string]: boolean } =
+	Fields.set("schemaVersion", "userId", "revision", "fence", "sessionId", "acquisitionId", "expiresAtUnix")
 
 local kernel = Kernel.configure({
 	maxRevision = Record.MAX_REVISION,

@@ -47,10 +47,14 @@ function Exchange.vendor(config: Config)
 	assert(config.buybackSeconds >= 0 and config.buybackSeconds < math.huge, "invalid buyback duration")
 	local function validateVendor(value: unknown): (boolean, string?)
 		local vendor = Value.raw(value)
-		if vendor == nil or type(vendor.id) ~= "string" or vendor.id == "" then
-			return false, "invalid_vendor"
-		end
-		if type(vendor.npcId) ~= "string" or vendor.npcId == "" or type(vendor.wares) ~= "table" then
+		if
+			vendor == nil
+			or type(vendor.id) ~= "string"
+			or vendor.id == ""
+			or type(vendor.npcId) ~= "string"
+			or vendor.npcId == ""
+			or type(vendor.wares) ~= "table"
+		then
 			return false, "invalid_vendor"
 		end
 		local wares = assert(Value.raw(vendor.wares))

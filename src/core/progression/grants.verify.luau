@@ -3,50 +3,27 @@ local Bdd = require("@verify/src/bdd")
 local Module = require("./grants")
 local Verify = require("@verify/src/core")
 
-local KITS: Module.ProductionRegistry = {
-	class02 = {
-		{ abilityId = "ability1", level = 1 },
-		{ abilityId = "ability2", level = 2 },
-		{ abilityId = "ability3", level = 3 },
-		{ abilityId = "ability4", level = 4 },
-		{ abilityId = "ability5", level = 5 },
-	},
-	class06 = {
-		{ abilityId = "ability1", level = 1 },
-		{ abilityId = "ability2", level = 3 },
-		{ abilityId = "ability4", level = 5 },
-		{ abilityId = "ability3", level = 7 },
-		{ abilityId = "ability5", level = 10 },
-	},
-	class05 = {
-		{ abilityId = "ability6", level = 1 },
-		{ abilityId = "ability7", level = 3 },
-		{ abilityId = "ability8", level = 5 },
-		{ abilityId = "ability9", level = 7 },
-		{ abilityId = "ability10", level = 10 },
-	},
-	class08 = {
-		{ abilityId = "ability11", level = 1 },
-		{ abilityId = "ability12", level = 3 },
-		{ abilityId = "ability13", level = 5 },
-		{ abilityId = "ability14", level = 7 },
-		{ abilityId = "ability15", level = 10 },
-	},
-	class04 = {
-		{ abilityId = "ability11", level = 1 },
-		{ abilityId = "ability12", level = 3 },
-		{ abilityId = "ability13", level = 5 },
-		{ abilityId = "ability14", level = 7 },
-		{ abilityId = "ability15", level = 10 },
-	},
-	class03 = {
-		{ abilityId = "ability11", level = 1 },
-		{ abilityId = "ability12", level = 3 },
-		{ abilityId = "ability13", level = 5 },
-		{ abilityId = "ability14", level = 7 },
-		{ abilityId = "ability15", level = 10 },
-	},
-}
+local function curve(abilities: { number }, levels: { number }): { Module.Grant }
+	local grants: { Module.Grant } = {}
+	for index, ability in abilities do
+		grants[index] = { abilityId = "ability" .. ability, level = levels[index] }
+	end
+	return grants
+end
+
+local function legacyKits(): Module.ProductionRegistry
+	local release = { 1, 3, 5, 7, 10 }
+	return {
+		class02 = curve({ 1, 2, 3, 4, 5 }, { 1, 2, 3, 4, 5 }),
+		class06 = curve({ 1, 2, 4, 3, 5 }, release),
+		class05 = curve({ 6, 7, 8, 9, 10 }, release),
+		class08 = curve({ 11, 12, 13, 14, 15 }, release),
+		class04 = curve({ 11, 12, 13, 14, 15 }, release),
+		class03 = curve({ 11, 12, 13, 14, 15 }, release),
+	}
+end
+
+local KITS = legacyKits()
 
 local AbilityGrants = Module.grants({ slotCount = 5, maxLevel = 10, kits = KITS })
 
@@ -69,13 +46,7 @@ return function(suite: Verify.Harness)
 		expect(untrained):toEqual({})
 	end)
 
-	local RELEASE_CURVE: { Module.Grant } = {
-		{ abilityId = "ability11", level = 1 },
-		{ abilityId = "ability12", level = 3 },
-		{ abilityId = "ability13", level = 5 },
-		{ abilityId = "ability14", level = 7 },
-		{ abilityId = "ability15", level = 10 },
-	}
+	local RELEASE_CURVE: { Module.Grant } = curve({ 11, 12, 13, 14, 15 }, { 1, 3, 5, 7, 10 })
 
 	local function copyGrants(value: { Module.Grant }): { Module.Grant }
 		local out: { Module.Grant } = {}
@@ -199,50 +170,7 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("preserves every legacy class kit exactly", function()
-			expect(AbilityGrants.CLASS_KITS):toEqual({
-				class02 = {
-					{ abilityId = "ability1", level = 1 },
-					{ abilityId = "ability2", level = 2 },
-					{ abilityId = "ability3", level = 3 },
-					{ abilityId = "ability4", level = 4 },
-					{ abilityId = "ability5", level = 5 },
-				},
-				class06 = {
-					{ abilityId = "ability1", level = 1 },
-					{ abilityId = "ability2", level = 3 },
-					{ abilityId = "ability4", level = 5 },
-					{ abilityId = "ability3", level = 7 },
-					{ abilityId = "ability5", level = 10 },
-				},
-				class05 = {
-					{ abilityId = "ability6", level = 1 },
-					{ abilityId = "ability7", level = 3 },
-					{ abilityId = "ability8", level = 5 },
-					{ abilityId = "ability9", level = 7 },
-					{ abilityId = "ability10", level = 10 },
-				},
-				class08 = {
-					{ abilityId = "ability11", level = 1 },
-					{ abilityId = "ability12", level = 3 },
-					{ abilityId = "ability13", level = 5 },
-					{ abilityId = "ability14", level = 7 },
-					{ abilityId = "ability15", level = 10 },
-				},
-				class04 = {
-					{ abilityId = "ability11", level = 1 },
-					{ abilityId = "ability12", level = 3 },
-					{ abilityId = "ability13", level = 5 },
-					{ abilityId = "ability14", level = 7 },
-					{ abilityId = "ability15", level = 10 },
-				},
-				class03 = {
-					{ abilityId = "ability11", level = 1 },
-					{ abilityId = "ability12", level = 3 },
-					{ abilityId = "ability13", level = 5 },
-					{ abilityId = "ability14", level = 7 },
-					{ abilityId = "ability15", level = 10 },
-				},
-			})
+			expect(AbilityGrants.CLASS_KITS):toEqual(legacyKits())
 		end)
 
 		it("compiles all twelve canonical production curves without copying them into shared source", function()

@@ -87,11 +87,7 @@ function System.create(config: Config)
 			or not observation.contested
 			or not observation.targetEligible
 			or not eligibleRelation(observation)
-		then
-			return nil
-		end
-		if
-			not finite(observation.attemptedAmount)
+			or not finite(observation.attemptedAmount)
 			or not finite(observation.effectiveAmount)
 			or not finite(observation.eligibleAmountCap)
 		then

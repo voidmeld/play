@@ -1,6 +1,8 @@
 --!strict
 --!native
 
+local Value = require("../../kernel/value")
+
 export type Point = { x: number, y: number, z: number }
 export type Ally = { partyId: unknown, alive: boolean, position: Point? }
 export type Refusal = "self" | "not_defeated" | "no_window" | "reviver_down" | "not_allied" | "out_of_reach"
@@ -33,9 +35,7 @@ export type Revive = {
 	read health: (maxHp: number) -> number,
 }
 
-local function finite(value: unknown): boolean
-	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-end
+local finite = Value.finite
 
 local function distance(a: Point, b: Point): number
 	local x, y, z = a.x - b.x, a.y - b.y, a.z - b.z

@@ -1,5 +1,7 @@
 --!strict
 --!native
+local Fields = require("../internal/fields")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 export type EventKind = string
 
@@ -88,26 +90,14 @@ function Reputation.create(config: Config)
 	local KINDS = table.freeze(table.clone(config.kinds))
 	local REALMS = table.freeze(table.clone(config.realms))
 
-	local EVENT_FIELDS: { [string]: boolean } = {
-		eventId = true,
-		kind = true,
-		accountId = true,
-		realmId = true,
-		seasonId = true,
-		units = true,
-		at = true,
-	}
+	local EVENT_FIELDS: { [string]: boolean } =
+		Fields.set("eventId", "kind", "accountId", "realmId", "seasonId", "units", "at")
 
 	local STATE_FIELDS: { [string]: boolean } = {
 		events = true,
 	}
 
-	local LADDER_FIELDS: { [string]: boolean } = {
-		seasonId = true,
-		thresholds = true,
-		pointsPerUnit = true,
-		rankNames = true,
-	}
+	local LADDER_FIELDS: { [string]: boolean } = Fields.set("seasonId", "thresholds", "pointsPerUnit", "rankNames")
 
 	type Context = {
 		rows: { Event },
@@ -115,9 +105,7 @@ function Reputation.create(config: Config)
 		lastAt: number,
 	}
 
-	local function finite(value: unknown): boolean
-		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-	end
+	local finite = Value.finite
 
 	local function integral(value: unknown): boolean
 		return (type(value) == "number" and finite(value)) and value == math.floor(value)
@@ -127,17 +115,7 @@ function Reputation.create(config: Config)
 		return type(value) == "string" and #value > 0 and #value <= MAX_TEXT
 	end
 
-	local function hasOnlyFields(value: unknown, fields: { [string]: boolean }): boolean
-		if type(value) ~= "table" then
-			return false
-		end
-		for key in value do
-			if type(key) ~= "string" or fields[key] ~= true then
-				return false
-			end
-		end
-		return true
-	end
+	local hasOnlyFields = Shape.onlyFields
 
 	local function denseLength(value: unknown): number?
 		local rows = Value.dense(value, math.huge, false)
@@ -338,10 +316,7 @@ function Reputation.create(config: Config)
 		local ctx = newContext()
 		for index = 1, count do
 			local row = projectEvent(assert(Value.raw(source.events))[index])
-			if row == nil then
-				return nil, "state_invalid"
-			end
-			if ctx.ids[row.eventId] ~= nil then
+			if row == nil or ctx.ids[row.eventId] ~= nil then
 				return nil, "state_invalid"
 			end
 			local reason = admit(ctx, row)

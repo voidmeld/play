@@ -1,6 +1,7 @@
 --!strict
 
 local Exchange = require("../core/trade/exchange")
+local RateWindow = require("../core/internal/rate-window")
 local ReceiptTypes = require("../core/trade/receipt")
 local Transfer = require("./profile-transfer")
 local Value = require("../kernel/value")
@@ -397,6 +398,17 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		return receipt, true, nil
 	end
 
+	local function enter(from: string, phase: "committed" | "resolved" | "cancelled"): (TradeReceipt?) -> TradeReceipt?
+		return function(current: TradeReceipt?): TradeReceipt?
+			if current == nil or current.phase ~= from then
+				return nil
+			end
+			local nextReceipt = table.clone(current)
+			nextReceipt.phase = phase
+			return nextReceipt
+		end
+	end
+
 	local function receiptWrite(
 		deps: Deps,
 		tradeId: string,
@@ -471,11 +483,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			or not config.related(firstProfile, secondProfile)
 			or not deps.allowed(firstId)
 			or not deps.allowed(secondId)
-		then
-			return false
-		end
-		if
-			deps.playerFor(firstId) ~= first
+			or deps.playerFor(firstId) ~= first
 			or deps.playerFor(secondId) ~= second
 			or not sameSession(firstContext, deps.contextFor(firstId))
 			or not sameSession(secondContext, deps.contextFor(secondId))
@@ -492,11 +500,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			or not config.related(firstProfile, secondProfile)
 			or firstPos == nil
 			or secondPos == nil
-		then
-			return false
-		end
-		if
-			type(firstPos.x) ~= "number"
+			or type(firstPos.x) ~= "number"
 			or type(firstPos.y) ~= "number"
 			or type(firstPos.z) ~= "number"
 			or type(secondPos.x) ~= "number"
@@ -567,7 +571,6 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		local inFlight: { [string]: boolean } = {}
 		local recoverySessions: { [string]: { [number]: Context | false } } = {}
 		local cancelRequested: { [string]: boolean } = {}
-		local rates: { [number]: { since: number, count: number } } = {}
 		local completed: { string } = {}
 		local function recoveryCurrent(tradeId: string, participantId: number?): boolean
 			local sessions: { [number]: Context | false } = recoverySessions[tradeId] or {}
@@ -615,19 +618,10 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			return true
 		end
 
-		local function rate(userId: number): boolean
-			local now = deps.clock()
-			local previous = rates[userId]
-			if previous == nil or now - previous.since >= RATE_WINDOW_SEC then
-				rates[userId] = { since = now, count = 1 }
-				return true
-			end
-			if previous.count >= RATE_LIMIT then
-				return false
-			end
-			previous.count += 1
-			return true
-		end
+		local rates: RateWindow.Rates = {}
+		local rate = RateWindow.create(rates, function(): number
+			return deps.clock()
+		end, RATE_WINDOW_SEC, RATE_LIMIT)
 
 		local function finish(tradeId: string, state: State)
 			trades[tradeId] = state
@@ -704,19 +698,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				return { ok = ok, pending = pending, reason = reason }
 			end
 			local function cancelPrepared(reason: string): Result
-				local cancelled = receiptWrite(
-					deps,
-					tradeId,
-					"cancelled",
-					function(current: TradeReceipt?): TradeReceipt?
-						if current == nil or current.phase ~= "prepared" then
-							return nil
-						end
-						local nextReceipt = table.clone(current)
-						nextReceipt.phase = "cancelled"
-						return nextReceipt
-					end
-				)
+				local cancelled = receiptWrite(deps, tradeId, "cancelled", enter("prepared", "cancelled"))
 				if cancelled == nil then
 					return done(false, true, "cancel_pending")
 				end
@@ -801,19 +783,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 							)
 						end
 						if result.outcome == "rejected" then
-							local cancelled = receiptWrite(
-								deps,
-								tradeId,
-								"cancelled",
-								function(current: TradeReceipt?): TradeReceipt?
-									if current == nil or current.phase ~= "prepared" then
-										return nil
-									end
-									local nextReceipt = table.clone(current)
-									nextReceipt.phase = "cancelled"
-									return nextReceipt
-								end
-							)
+							local cancelled = receiptWrite(deps, tradeId, "cancelled", enter("prepared", "cancelled"))
 							if cancelled ~= nil then
 								if state ~= nil then
 									local cancelledState = table.clone(state)
@@ -832,14 +802,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 						return cancelPrepared("session_replaced")
 					end
 				end
-				receipt = receiptWrite(deps, tradeId, "committed", function(current: TradeReceipt?): TradeReceipt?
-					if current == nil or current.phase ~= "prepared" then
-						return nil
-					end
-					local nextReceipt = table.clone(current)
-					nextReceipt.phase = "committed"
-					return nextReceipt
-				end)
+				receipt = receiptWrite(deps, tradeId, "committed", enter("prepared", "committed"))
 				if receipt == nil then
 					return done(false, true, "commit_pending")
 				end
@@ -909,14 +872,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				then
 					return done(false, true, "grant_pending")
 				end
-				receipt = receiptWrite(deps, tradeId, "resolved", function(current: TradeReceipt?): TradeReceipt?
-					if current == nil or current.phase ~= "committed" then
-						return nil
-					end
-					local nextReceipt = table.clone(current)
-					nextReceipt.phase = "resolved"
-					return nextReceipt
-				end)
+				receipt = receiptWrite(deps, tradeId, "resolved", enter("committed", "resolved"))
 				if receipt == nil then
 					return done(false, true, "resolve_pending")
 				end
@@ -957,19 +913,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				return { ok = false, pending = true, reason = "receipt_invalid" }
 			end
 			if receipt.phase == "prepared" then
-				local cancelled = receiptWrite(
-					deps,
-					tradeId,
-					"cancelled",
-					function(current: TradeReceipt?): TradeReceipt?
-						if current == nil or current.phase ~= "prepared" then
-							return nil
-						end
-						local nextReceipt = table.clone(current)
-						nextReceipt.phase = "cancelled"
-						return nextReceipt
-					end
-				)
+				local cancelled = receiptWrite(deps, tradeId, "cancelled", enter("prepared", "cancelled"))
 				if cancelled == nil then
 					return { ok = false, pending = true, reason = "cancel_pending" }
 				end

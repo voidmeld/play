@@ -115,10 +115,14 @@ function System.chronicle(config: Config)
 	local opaqueId = SocialShape.opaque
 
 	local function canonicalId(value: unknown): boolean
-		if type(value) ~= "string" or #value == 0 or #value > config.maxId then
-			return false
-		end
-		if string.sub(value, 1, 1) == "." or string.sub(value, -1) == "." or string.find(value, "..", 1, true) then
+		if
+			type(value) ~= "string"
+			or #value == 0
+			or #value > config.maxId
+			or string.sub(value, 1, 1) == "."
+			or string.sub(value, -1) == "."
+			or string.find(value, "..", 1, true)
+		then
 			return false
 		end
 		for segment in string.gmatch(value, "[^.]+") do
@@ -329,11 +333,9 @@ function System.chronicle(config: Config)
 			return nil
 		end
 		local raw = readState(value)
-		if raw == nil then
-			return nil
-		end
 		if
-			raw.schemaVersion ~= SCHEMA_VERSION
+			raw == nil
+			or raw.schemaVersion ~= SCHEMA_VERSION
 			or not opaqueId(raw.characterId, config.maxCharacterId)
 			or not whole(raw.revision, 0, MAX_REVISION)
 			or not whole(raw.lastClockSec, 0, MAX_TIME)

@@ -1,6 +1,8 @@
 --!strict
 --!native
 
+local Value = require("../../kernel/value")
+
 export type Config = { startLevel: number, slice: number }
 export type Debt = {
 	read START_LEVEL: number,
@@ -10,9 +12,7 @@ export type Debt = {
 	read settles: (alive: boolean, distance: number?, reach: number) -> boolean,
 }
 
-local function finite(value: unknown): boolean
-	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-end
+local finite = Value.finite
 
 local System = {}
 

@@ -1,5 +1,6 @@
 --!strict
 --!native
+local Fields = require("../internal/fields")
 local Value = require("../../kernel/value")
 type Raw = Value.Raw
 
@@ -105,57 +106,31 @@ export type Config<P> = {
 local SCHEMA_VERSION = 1
 local System = {}
 function System.run<P>(config: Config<P>): Core
-	local RUN_FIELDS: { [string]: boolean } = {
-		schemaVersion = true,
-		expeditionId = true,
-		runId = true,
-		revision = true,
-		startedAtSec = true,
-		lastClockSec = true,
-		status = true,
-		phaseIndex = true,
-		checkpointId = true,
-		attempt = true,
-		leaderId = true,
-		members = true,
-		receipts = true,
-	}
+	local RUN_FIELDS: { [string]: boolean } = Fields.set(
+		"schemaVersion",
+		"expeditionId",
+		"runId",
+		"revision",
+		"startedAtSec",
+		"lastClockSec",
+		"status",
+		"phaseIndex",
+		"checkpointId",
+		"attempt",
+		"leaderId",
+		"members",
+		"receipts"
+	)
 
-	local MEMBER_FIELDS: { [string]: boolean } = {
-		id = true,
-		connected = true,
-		disconnectedAtSec = true,
-		departed = true,
-	}
+	local MEMBER_FIELDS: { [string]: boolean } = Fields.set("id", "connected", "disconnectedAtSec", "departed")
 
-	local START_FIELDS: { [string]: boolean } = {
-		kind = true,
-		eventId = true,
-		runId = true,
-		leaderId = true,
-		memberIds = true,
-	}
+	local START_FIELDS: { [string]: boolean } = Fields.set("kind", "eventId", "runId", "leaderId", "memberIds")
 
-	local COMPLETE_FIELDS: { [string]: boolean } = {
-		kind = true,
-		eventId = true,
-		expectedRevision = true,
-		phaseId = true,
-	}
+	local COMPLETE_FIELDS: { [string]: boolean } = Fields.set("kind", "eventId", "expectedRevision", "phaseId")
 
-	local MEMBER_EVENT_FIELDS: { [string]: boolean } = {
-		kind = true,
-		eventId = true,
-		expectedRevision = true,
-		memberId = true,
-	}
+	local MEMBER_EVENT_FIELDS: { [string]: boolean } = Fields.set("kind", "eventId", "expectedRevision", "memberId")
 
-	local WIPE_FIELDS: { [string]: boolean } = {
-		kind = true,
-		eventId = true,
-		expectedRevision = true,
-		memberIds = true,
-	}
+	local WIPE_FIELDS: { [string]: boolean } = Fields.set("kind", "eventId", "expectedRevision", "memberIds")
 
 	local Reason: { [string]: string } = {
 		invalidPackage = "invalid_package",
@@ -189,9 +164,7 @@ function System.run<P>(config: Config<P>): Core
 	}
 	table.freeze(Reason)
 
-	local function finite(value: unknown): boolean
-		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-	end
+	local finite = Value.finite
 
 	local function whole(value: unknown): boolean
 		return (type(value) == "number" and finite(value)) and value >= 0 and value == math.floor(value)

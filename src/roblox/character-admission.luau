@@ -1109,10 +1109,8 @@ local function start<P, F>(config: Config<F>, deps: Dependencies<P, F>): Runtime
 						or entry.destinationId ~= snapshot.destinationId
 						or entry.leaseRevision ~= snapshot.fence
 						or snapshot.routeId ~= "return:" .. entry.acquisitionId
+						or not cleanup(player, true)
 					then
-						return false
-					end
-					if not cleanup(player, true) then
 						return false
 					end
 				end

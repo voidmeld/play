@@ -241,10 +241,10 @@ function Bank.vault<T>(config: Config<T>): Vault<T>
 				assert(Bank.adjust(destination, normalized.itemId, normalized.count, config.maxStack, math.huge))
 			bank.items = if normalized.kind == "deposit" then destinationCopy else sourceCopy
 			local destinationSlots = if normalized.kind == "deposit" then config.maxBankSlots else config.maxBagSlots
-			if items(destinationCopy, destinationSlots) == nil then
-				return nil, "destination_full"
-			end
-			if normalized.kind == "withdraw" and not config.fits(profile, destination, destinationCopy) then
+			if
+				items(destinationCopy, destinationSlots) == nil
+				or normalized.kind == "withdraw" and not config.fits(profile, destination, destinationCopy)
+			then
 				return nil, "destination_full"
 			end
 			if #bank.receiptOrder == config.maxReceipts then

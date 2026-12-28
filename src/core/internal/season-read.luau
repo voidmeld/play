@@ -152,19 +152,10 @@ local function readState(value: unknown): State?
 		return nil
 	end
 	local objectiveProgress = SocialShape.map(raw.objectiveProgress, SocialShape.string, SocialShape.number)
-	if objectiveProgress == nil then
-		return nil
-	end
 	local completedObjectives = SocialShape.map(raw.completedObjectives, SocialShape.string, SocialShape.boolean)
-	if completedObjectives == nil then
-		return nil
-	end
 	local claimedTiers = SocialShape.map(raw.claimedTiers, SocialShape.string, SocialShape.boolean)
-	if claimedTiers == nil then
-		return nil
-	end
 	local receiptOrder = SocialShape.array(raw.receiptOrder, readReceipt)
-	if receiptOrder == nil then
+	if objectiveProgress == nil or completedObjectives == nil or claimedTiers == nil or receiptOrder == nil then
 		return nil
 	end
 	local endsAtSec = SocialShape.number(raw.endsAtSec)
@@ -257,15 +248,9 @@ local function readAuthoredDefinition(value: unknown): AuthoredDefinition?
 		return nil
 	end
 	local playSources = SocialShape.array(raw.playSources, readPlaySource)
-	if playSources == nil then
-		return nil
-	end
 	local objectives = SocialShape.array(raw.objectives, readObjective)
-	if objectives == nil then
-		return nil
-	end
 	local rewards = SocialShape.array(raw.rewards, readReward)
-	if rewards == nil then
+	if playSources == nil or objectives == nil or rewards == nil then
 		return nil
 	end
 	return {

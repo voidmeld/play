@@ -511,10 +511,7 @@ function System.claims(config: Config)
 				end
 				invited = invited or row.userId == invitation.userId
 			end
-			if not invited then
-				return nil
-			end
-			if #members ~= config.memberCount then
+			if not invited or #members ~= config.memberCount then
 				return nil
 			end
 			local nextRecord = table.clone(current)

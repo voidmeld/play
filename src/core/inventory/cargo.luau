@@ -1,5 +1,7 @@
 --!strict
 --!native
+local Fields = require("../internal/fields")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 
 export type Status = "carried" | "dropped" | "banked" | "lost"
@@ -138,116 +140,54 @@ function Cargo.create(config: Config)
 		"nothing_carried",
 	}
 
-	local STATUSES: { [string]: boolean } = {
-		carried = true,
-		dropped = true,
-		banked = true,
-		lost = true,
-	}
+	local STATUSES: { [string]: boolean } = Fields.set("carried", "dropped", "banked", "lost")
 
-	local CAUSES: { [string]: boolean } = {
-		death = true,
-		disconnect = true,
-		teleport = true,
-	}
+	local CAUSES: { [string]: boolean } = Fields.set("death", "disconnect", "teleport")
 
-	local COMMAND_KINDS: { [string]: boolean } = {
-		carry = true,
-		release = true,
-		recover = true,
-		expire = true,
-		extract = true,
-	}
+	local COMMAND_KINDS: { [string]: boolean } = Fields.set("carry", "release", "recover", "expire", "extract")
 
-	local STATE_FIELDS: { [string]: boolean } = {
-		lastClockSec = true,
-		claims = true,
-		drops = true,
-		extractions = true,
-	}
+	local STATE_FIELDS: { [string]: boolean } = Fields.set("lastClockSec", "claims", "drops", "extractions")
 
-	local CLAIM_FIELDS: { [string]: boolean } = {
-		claimId = true,
-		materialId = true,
-		count = true,
-		originActorId = true,
-		status = true,
-		holderId = true,
-	}
+	local CLAIM_FIELDS: { [string]: boolean } =
+		Fields.set("claimId", "materialId", "count", "originActorId", "status", "holderId")
 
-	local DROP_FIELDS: { [string]: boolean } = {
-		dropId = true,
-		actorId = true,
-		cause = true,
-		droppedAtSec = true,
-		expiresAtSec = true,
-		claimIds = true,
-		recoveredBy = true,
-		expired = true,
-	}
+	local DROP_FIELDS: { [string]: boolean } =
+		Fields.set("dropId", "actorId", "cause", "droppedAtSec", "expiresAtSec", "claimIds", "recoveredBy", "expired")
 
 	local TOTAL_FIELDS: { [string]: boolean } = {
 		materialId = true,
 		count = true,
 	}
 
-	local EXTRACTION_FIELDS: { [string]: boolean } = {
-		extractionId = true,
-		actorId = true,
-		campId = true,
-		atSec = true,
-		claimIds = true,
-		totals = true,
-	}
+	local EXTRACTION_FIELDS: { [string]: boolean } =
+		Fields.set("extractionId", "actorId", "campId", "atSec", "claimIds", "totals")
 
-	local COMMAND_FIELDS: { [string]: boolean } = {
-		claimIds = true,
-		kind = true,
-		claimId = true,
-		actorId = true,
-		materialId = true,
-		count = true,
-		dropId = true,
-		cause = true,
-		expiresAtSec = true,
-		extractionId = true,
-		campId = true,
-	}
+	local COMMAND_FIELDS: { [string]: boolean } = Fields.set(
+		"claimIds",
+		"kind",
+		"claimId",
+		"actorId",
+		"materialId",
+		"count",
+		"dropId",
+		"cause",
+		"expiresAtSec",
+		"extractionId",
+		"campId"
+	)
 
-	local CARRY_FIELDS: { [string]: boolean } = {
-		kind = true,
-		claimId = true,
-		actorId = true,
-		materialId = true,
-		count = true,
-	}
+	local CARRY_FIELDS: { [string]: boolean } = Fields.set("kind", "claimId", "actorId", "materialId", "count")
 
-	local RELEASE_FIELDS: { [string]: boolean } = {
-		kind = true,
-		dropId = true,
-		actorId = true,
-		cause = true,
-		expiresAtSec = true,
-	}
+	local RELEASE_FIELDS: { [string]: boolean } = Fields.set("kind", "dropId", "actorId", "cause", "expiresAtSec")
 
-	local RECOVER_FIELDS: { [string]: boolean } = {
-		kind = true,
-		dropId = true,
-		actorId = true,
-	}
+	local RECOVER_FIELDS: { [string]: boolean } = Fields.set("kind", "dropId", "actorId")
 
 	local EXPIRE_FIELDS: { [string]: boolean } = {
 		kind = true,
 		dropId = true,
 	}
 
-	local EXTRACT_FIELDS: { [string]: boolean } = {
-		claimIds = true,
-		kind = true,
-		extractionId = true,
-		actorId = true,
-		campId = true,
-	}
+	local EXTRACT_FIELDS: { [string]: boolean } = Fields.set("claimIds", "kind", "extractionId", "actorId", "campId")
 
 	local FIELDS_BY_KIND: { [string]: { [string]: boolean } } = {
 		carry = CARRY_FIELDS,
@@ -281,17 +221,7 @@ function Cargo.create(config: Config)
 		return (type(value) == "number" and finite(value)) and value >= 0 and value <= MAX_AT
 	end
 
-	local function hasOnlyFields(value: unknown, fields: { [string]: boolean }): boolean
-		if type(value) ~= "table" then
-			return false
-		end
-		for key in value do
-			if type(key) ~= "string" or fields[key] ~= true then
-				return false
-			end
-		end
-		return true
-	end
+	local hasOnlyFields = Shape.onlyFields
 
 	local function denseLength(value: unknown): number?
 		local rows = Value.dense(value, math.huge, false)
@@ -308,21 +238,13 @@ function Cargo.create(config: Config)
 			or not (type(source.materialId) == "string" and text(source.materialId))
 			or not (type(source.originActorId) == "string" and text(source.originActorId))
 			or not (type(source.holderId) == "string" and text(source.holderId))
-		then
-			return nil
-		end
-		if
-			not (type(source.count) == "number" and integral(source.count))
+			or not (type(source.count) == "number" and integral(source.count))
 			or source.count < 1
 			or source.count > MAX_COUNT
-		then
-			return nil
-		end
-		if
-			source.status ~= "carried"
-			and source.status ~= "dropped"
-			and source.status ~= "banked"
-			and source.status ~= "lost"
+			or source.status ~= "carried"
+				and source.status ~= "dropped"
+				and source.status ~= "banked"
+				and source.status ~= "lost"
 		then
 			return nil
 		end
@@ -362,22 +284,12 @@ function Cargo.create(config: Config)
 		if
 			not (type(source.dropId) == "string" and text(source.dropId))
 			or not (type(source.actorId) == "string" and text(source.actorId))
-		then
-			return nil
-		end
-		if source.cause ~= "death" and source.cause ~= "disconnect" and source.cause ~= "teleport" then
-			return nil
-		end
-		if
-			not (type(source.droppedAtSec) == "number" and clock(source.droppedAtSec))
+			or source.cause ~= "death" and source.cause ~= "disconnect" and source.cause ~= "teleport"
+			or not (type(source.droppedAtSec) == "number" and clock(source.droppedAtSec))
 			or not (type(source.expiresAtSec) == "number" and clock(source.expiresAtSec))
+			or source.expiresAtSec <= source.droppedAtSec
+			or type(source.expired) ~= "boolean"
 		then
-			return nil
-		end
-		if source.expiresAtSec <= source.droppedAtSec then
-			return nil
-		end
-		if type(source.expired) ~= "boolean" then
 			return nil
 		end
 		if source.recoveredBy ~= nil and not (type(source.recoveredBy) == "string" and text(source.recoveredBy)) then
@@ -411,16 +323,15 @@ function Cargo.create(config: Config)
 		local previous: string? = nil
 		for index = 1, count do
 			local row = Value.raw(assert(Value.raw(value))[index])
-			if row == nil or not hasOnlyFields(row, TOTAL_FIELDS) then
-				return nil
-			end
-			if not (type(row.materialId) == "string" and text(row.materialId)) then
-				return nil
-			end
-			if not (type(row.count) == "number" and integral(row.count)) or row.count < 1 or row.count > MAX_COUNT then
-				return nil
-			end
-			if previous ~= nil and row.materialId <= previous then
+			if
+				row == nil
+				or not hasOnlyFields(row, TOTAL_FIELDS)
+				or not (type(row.materialId) == "string" and text(row.materialId))
+				or not (type(row.count) == "number" and integral(row.count))
+				or row.count < 1
+				or row.count > MAX_COUNT
+				or previous ~= nil and row.materialId <= previous
+			then
 				return nil
 			end
 			previous = row.materialId
@@ -438,10 +349,8 @@ function Cargo.create(config: Config)
 			not (type(source.extractionId) == "string" and text(source.extractionId))
 			or not (type(source.actorId) == "string" and text(source.actorId))
 			or not (type(source.campId) == "string" and text(source.campId))
+			or not (type(source.atSec) == "number" and clock(source.atSec))
 		then
-			return nil
-		end
-		if not (type(source.atSec) == "number" and clock(source.atSec)) then
 			return nil
 		end
 		local claimIds = projectIdList(source.claimIds)
@@ -548,10 +457,10 @@ function Cargo.create(config: Config)
 					return false
 				end
 				local drop = ctx.drops[dropIndex]
-				if claim.status == "dropped" and (drop.expired or drop.recoveredBy ~= nil) then
-					return false
-				end
-				if claim.status == "lost" and not drop.expired then
+				if
+					claim.status == "dropped" and (drop.expired or drop.recoveredBy ~= nil)
+					or claim.status == "lost" and not drop.expired
+				then
 					return false
 				end
 			end

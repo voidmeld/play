@@ -10,6 +10,9 @@ Declarations below are generated. Edit the contracts in the [API reference](api.
 Refresh this page with `lute run tools/generate-api.luau --write`.
 The gate checks exact declarations and factory return operations against source.
 
+Each module lists its exported types, then its functions and values. The indented lines after a factory are the
+operations it returns; a factory whose result type is declared in the same module lists them in that type.
+
 <details>
 <summary>Exact declarations and factory returns</summary>
 
@@ -17,15 +20,8 @@ The gate checks exact declarations and factory return operations against source.
 
 [Source](../src/checks/lint-rules/play_boundaries.luau)
 
-### `checks.lint-rules.play_boundaries.lint`
-
 ```luau
 function lint(root: syntax.CstStatBlock, file: path.Path?, context: unknown?): { Finding }
-```
-
-### `checks.lint-rules.play_boundaries.name`
-
-```luau
 name = "play_boundaries"
 ```
 
@@ -33,39 +29,12 @@ name = "play_boundaries"
 
 [Source](../src/core/actors/aggro.luau)
 
-### `core.actors.aggro.Point`
-
 ```luau
 export type Point = { x: number, z: number }
-```
-
-### `core.actors.aggro.Alert`
-
-```luau
 export type Alert = { actorId: string, remainingSec: number, totalSec: number }
-```
-
-### `core.actors.aggro.Curve`
-
-```luau
 export type Curve = { perLevel: number, minFraction: number, maxFraction: number }
-```
-
-### `core.actors.aggro.Config`
-
-```luau
 export type Config = { curve: Curve, epsilon: number? }
-```
-
-### `core.actors.aggro.View`
-
-```luau
 export type View<T> = (member: T) -> (string, string?, Point, boolean)
-```
-
-### `core.actors.aggro.Rules`
-
-```luau
 export type Rules = {
 	read radius: (base: number, ownLevel: number, otherLevel: number) -> number,
 	read reach: (base: number) -> number,
@@ -74,44 +43,16 @@ export type Rules = {
 	read advance: (alert: Alert, dt: number) -> (Alert?, boolean),
 	read peer: <T>(member: T, members: { [string]: T }, radius: number, view: View<T>) -> T?,
 }
-```
-
-### `core.actors.aggro.rules`
-
-```luau
 function System.rules(config: Config): Rules
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-radius = function radius(base: number, ownLevel: number, otherLevel: number): number
-reach = function reach(base: number): number
-alertSec = function alertSec(authored: unknown): number
-alert = function alert(actorId: string, authored: unknown): Alert?
-advance = function advance(current: Alert, dt: number): (Alert?, boolean)
-peer = function peer<T>(member: T, members: { [string]: T }, within: number, view: View<T>): T?
 ```
 
 ## `core.actors.circuit`
 
 [Source](../src/core/actors/circuit.luau)
 
-### `core.actors.circuit.Stop`
-
 ```luau
 export type Stop = { point: Route.Point, wait: number }
-```
-
-### `core.actors.circuit.Sample`
-
-```luau
 export type Sample = { point: Route.Point, index: number, resting: boolean }
-```
-
-### `core.actors.circuit.compile`
-
-```luau
 function Circuit.compile(stops: { Stop }, speed: number): (number) -> Sample
 ```
 
@@ -119,25 +60,13 @@ function Circuit.compile(stops: { Stop }, speed: number): (number) -> Sample
 
 [Source](../src/core/actors/engagement.luau)
 
-### `core.actors.engagement.Policy`
-
 ```luau
 export type Policy<T> = {
 	side: (T) -> string,
 	eligible: (T, T) -> boolean,
 	resolve: (T, T) -> (),
 }
-```
-
-### `core.actors.engagement.Fighter`
-
-```luau
 export type Fighter = { read id: string, read pos: Route.Point, read targetId: string? }
-```
-
-### `core.actors.engagement.assignTargets`
-
-```luau
 function Engagement.assignTargets(
 	attackers: { read [number]: Fighter },
 	rivals: { read [number]: Fighter },
@@ -145,11 +74,6 @@ function Engagement.assignTargets(
 	across: Route.Point?,
 	lateralWeight: number?
 ): { [string]: string }
-```
-
-### `core.actors.engagement.step`
-
-```luau
 function Engagement.step<T>(groups: { T }, policy: Policy<T>): number
 ```
 
@@ -157,39 +81,17 @@ function Engagement.step<T>(groups: { T }, policy: Policy<T>): number
 
 [Source](../src/core/actors/group.luau)
 
-### `core.actors.group.Policy`
-
 ```luau
 export type Policy<T> = (group: T, elapsed: number) -> ()
-```
-
-### `core.actors.group.advance`
-
-```luau
 function Group.advance(
 	path: { Route.Point },
 	distance: number,
 	speed: number,
 	elapsed: number
 ): (number, Route.Point, Route.Point)
-```
-
-### `core.actors.group.slot`
-
-```luau
 function Group.slot(anchor: Route.Point, heading: Route.Point, forward: number, lateral: number): Route.Point
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-x = anchor.x + heading.x * forward - heading.z * lateral
-z = anchor.z + heading.z * forward + heading.x * lateral
-```
-
-### `core.actors.group.update`
-
-```luau
+	x = anchor.x + heading.x * forward - heading.z * lateral
+	z = anchor.z + heading.z * forward + heading.x * lateral
 function Group.update<T>(group: T, elapsed: number, policies: { Policy<T> })
 ```
 
@@ -223,8 +125,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.actors.RouteAvoid` = `core.actors.route.Avoid`
 - `core.actors.RouteRoads` = `core.actors.route.Roads`
 
-### `core.actors.API`
-
 ```luau
 export type API = {
 	read circuit: typeof(Circuit),
@@ -235,47 +135,12 @@ export type API = {
 	read leash: typeof(Leash),
 	read respawn: typeof(Respawn),
 }
-```
-
-### `core.actors.aggro`
-
-```luau
 aggro = require("./actors/aggro")
-```
-
-### `core.actors.circuit`
-
-```luau
 circuit = require("./actors/circuit")
-```
-
-### `core.actors.engagement`
-
-```luau
 engagement = require("./actors/engagement")
-```
-
-### `core.actors.group`
-
-```luau
 group = require("./actors/group")
-```
-
-### `core.actors.leash`
-
-```luau
 leash = require("./actors/leash")
-```
-
-### `core.actors.respawn`
-
-```luau
 respawn = require("./actors/respawn")
-```
-
-### `core.actors.route`
-
-```luau
 route = require("./actors/route")
 ```
 
@@ -283,21 +148,9 @@ route = require("./actors/route")
 
 [Source](../src/core/actors/leash.luau)
 
-### `core.actors.leash.Point`
-
 ```luau
 export type Point = { x: number, z: number }
-```
-
-### `core.actors.leash.Pursuit`
-
-```luau
 export type Pursuit = { idleSec: number?, unreachableSec: number?, anchor: Point? }
-```
-
-### `core.actors.leash.Watch`
-
-```luau
 export type Watch = {
 	origin: Point?,
 	radius: number?,
@@ -307,17 +160,7 @@ export type Watch = {
 	unreachable: boolean,
 	fleeing: boolean,
 }
-```
-
-### `core.actors.leash.Verdict`
-
-```luau
 export type Verdict = "hold" | "leash" | "unreachable" | "timeout"
-```
-
-### `core.actors.leash.Config`
-
-```luau
 export type Config = {
 	pursuitTimeoutSec: number,
 	strayMultiplier: number,
@@ -325,11 +168,6 @@ export type Config = {
 	evadeSpeedMultiplier: number,
 	epsilon: number?,
 }
-```
-
-### `core.actors.leash.Rules`
-
-```luau
 export type Rules = {
 	read radius: (authored: unknown) -> number?,
 	read distance: (a: Point, b: Point) -> number,
@@ -338,44 +176,16 @@ export type Rules = {
 	read pursue: (state: Pursuit, watch: Watch, dt: number) -> (Pursuit, Verdict),
 	read evade: (position: Point, origin: Point, moveSpeed: number, dt: number) -> (Point, boolean),
 }
-```
-
-### `core.actors.leash.rules`
-
-```luau
 function System.rules(config: Config): Rules
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-radius = function radius(authored: unknown): number?
-distance = function distance(a: Point, b: Point): number
-inside = function inside(origin: Point?, leash: number?, point: Point): boolean
-engage = function engage(at: Point?): Pursuit
-pursue = function pursue(state: Pursuit, watch: Watch, dt: number): (Pursuit, Verdict)
-evade = function evade(position: Point, origin: Point, moveSpeed: number, dt: number): (Point, boolean)
 ```
 
 ## `core.actors.respawn`
 
 [Source](../src/core/actors/respawn.luau)
 
-### `core.actors.respawn.Config`
-
 ```luau
 export type Config = { delayTicks: number, graceSec: number, epsilon: number? }
-```
-
-### `core.actors.respawn.Grace`
-
-```luau
 export type Grace = { actorId: string, remainingSec: number }
-```
-
-### `core.actors.respawn.Rules`
-
-```luau
 export type Rules = {
 	read delay: (authored: unknown) -> number,
 	read at: (defeatTick: number, authored: unknown) -> number,
@@ -383,121 +193,32 @@ export type Rules = {
 	read grace: (killerId: string?) -> Grace?,
 	read hold: (grace: Grace?, dt: number, holds: boolean) -> Grace?,
 }
-```
-
-### `core.actors.respawn.rules`
-
-```luau
 function System.rules(config: Config): Rules
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-delay = function delay(authored: unknown): number
-at = function at(defeatTick: number, authored: unknown): number
-due = function due(nowTick: number, scheduled: number?): boolean
-grace = function grace(killerId: string?): Grace?
-hold = function hold(current: Grace?, dt: number, holds: boolean): Grace?
 ```
 
 ## `core.actors.route`
 
 [Source](../src/core/actors/route.luau)
 
-### `core.actors.route.Point`
-
 ```luau
 export type Point = { y: number?, x: number, z: number }
-```
-
-### `core.actors.route.Avoid`
-
-```luau
 export type Avoid = { read at: Point, read radius: number }
-```
-
-### `core.actors.route.Roads`
-
-```luau
 export type Roads = {
 	read nodes: { Point },
 	read links: { { [number]: number } },
 }
-```
-
-### `core.actors.route.SNAP_SLACK`
-
-```luau
 SNAP_SLACK = 30
-```
-
-### `core.actors.route.alongRoads`
-
-```luau
 function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?): { Point }
-```
-
-### `core.actors.route.distance`
-
-```luau
 function Path.distance(a: Point, b: Point): number
-```
-
-### `core.actors.route.headingAt`
-
-```luau
 function Path.headingAt(points: { Point }, s: number): Point
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-x = dx / length
-z = dz / length
-```
-
-### `core.actors.route.length`
-
-```luau
+	x = dx / length
+	z = dz / length
 function Path.length(points: { Point }): number
-```
-
-### `core.actors.route.nearestS`
-
-```luau
 function Path.nearestS(points: { Point }, target: Point): number
-```
-
-### `core.actors.route.pointAt`
-
-```luau
 function Path.pointAt(points: { Point }, s: number): Point
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-x = last.x
-z = last.z
-```
-
-### `core.actors.route.roads`
-
-```luau
+	x = last.x
+	z = last.z
 function Path.roads(routes: { { points: { Point } } }, joinDistance: number): Roads
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-nodes = nodes
-links = links
-```
-
-### `core.actors.route.truncate`
-
-```luau
 function Path.truncate(points: { Point }, s: number): { Point }
 ```
 
@@ -513,17 +234,10 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.bank.VaultConfig` = `core.bank.vault.Config<T>`
 - `core.bank.VaultVault` = `core.bank.vault.Vault<T>`
 
-### `core.bank.API`
-
 ```luau
 export type API = {
 	read vault: typeof(Vault),
 }
-```
-
-### `core.bank.vault`
-
-```luau
 vault = require("./bank/vault")
 ```
 
@@ -531,28 +245,11 @@ vault = require("./bank/vault")
 
 [Source](../src/core/bank/vault.luau)
 
-### `core.bank.vault.Inventory`
-
 ```luau
 export type Inventory = { [string]: number }
-```
-
-### `core.bank.vault.Request`
-
-```luau
 export type Request =
 	{ kind: "deposit" | "withdraw", itemId: string, count: number, bankerId: string, requestId: string }
-```
-
-### `core.bank.vault.State`
-
-```luau
 export type State = { items: Inventory, receipts: { [string]: Request }, receiptOrder: { string } }
-```
-
-### `core.bank.vault.Config`
-
-```luau
 export type Config<T> = {
 	maxStack: number,
 	maxBagSlots: number,
@@ -567,11 +264,6 @@ export type Config<T> = {
 	fits: (T, Inventory, Inventory) -> boolean,
 	transfer: (T, Request) -> T,
 }
-```
-
-### `core.bank.vault.Vault`
-
-```luau
 export type Vault<T> = {
 	read sameRequest: (Request, Request) -> boolean,
 	read default: () -> State,
@@ -579,11 +271,6 @@ export type Vault<T> = {
 	read project: (unknown) -> State?,
 	read apply: (T, unknown) -> (T?, string?),
 }
-```
-
-### `core.bank.vault.adjust`
-
-```luau
 function Bank.adjust(
 	inventory: Inventory,
 	itemId: string,
@@ -591,22 +278,12 @@ function Bank.adjust(
 	maxCount: number,
 	maxEntries: number
 ): (Inventory?, string?)
-```
-
-### `core.bank.vault.vault`
-
-```luau
 function Bank.vault<T>(config: Config<T>): Vault<T>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-sameRequest = function sameRequest(first: Request, second: Request): boolean
-default = function default(): State
-request = function request(value: unknown): Request?
-project = function project(value: unknown): State?
-apply = function(profile: T, value: unknown): (T?, string?)
+	sameRequest = function sameRequest(first: Request, second: Request): boolean
+	default = function default(): State
+	request = function request(value: unknown): Request?
+	project = function project(value: unknown): State?
+	apply = function(profile: T, value: unknown): (T?, string?)
 ```
 
 ## `core.cast`
@@ -620,17 +297,10 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.cast.QueueState` = `core.cast.queue.State<T>`
 - `core.cast.QueueWindows` = `core.cast.queue.Windows`
 
-### `core.cast.API`
-
 ```luau
 export type API = {
 	read queue: typeof(Queue),
 }
-```
-
-### `core.cast.queue`
-
-```luau
 queue = require("./cast/queue")
 ```
 
@@ -638,112 +308,35 @@ queue = require("./cast/queue")
 
 [Source](../src/core/cast/queue.luau)
 
-### `core.cast.queue.Config`
-
 ```luau
 export type Config = { windowSec: number, maxRequeues: number, minRetrySec: number }
-```
-
-### `core.cast.queue.Entry`
-
-```luau
 export type Entry<T> = { token: number, payload: T, requeues: number, dueAt: number }
-```
-
-### `core.cast.queue.State`
-
-```luau
 export type State<T> = { nextToken: number, queued: Entry<T>? }
-```
-
-### `core.cast.queue.Windows`
-
-```luau
 export type Windows = { gcdReadyAt: number, castReadyAt: number, channelReadyAt: number }
-```
-
-### `core.cast.queue.cancel`
-
-```luau
 function Queue.cancel<T>(state: State<T>, token: number?): State<T>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-nextToken = state.nextToken
-```
-
-### `core.cast.queue.empty`
-
-```luau
+	nextToken = state.nextToken
 function Queue.empty<T>(): State<T>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-nextToken = 1
-```
-
-### `core.cast.queue.ready`
-
-```luau
+	nextToken = 1
 function Queue.ready(windows: Windows, now: number): boolean
-```
-
-### `core.cast.queue.remaining`
-
-```luau
 function Queue.remaining(windows: Windows, now: number): (number, number, number)
-```
-
-### `core.cast.queue.rules`
-
-```luau
 function Queue.rules(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-shouldQueue = function shouldQueue(reason: string?, remainingSec: number?): boolean
-delayFor = function delayFor(remainingSec: number): number
-minimumCadenceSec = function(gcdSec: number): number
-enqueue = function enqueue<T>(
-		state: State<T>,
-		payload: T,
-		requeues: number,
-		reason: string?,
-		remainingSec: number?,
-		now: number
-	): (State<T>, Entry<T>?)
-```
-
-### `core.cast.queue.take`
-
-```luau
+	shouldQueue = function shouldQueue(reason: string?, remainingSec: number?): boolean
+	delayFor = function delayFor(remainingSec: number): number
+	minimumCadenceSec = function(gcdSec: number): number
+	enqueue = function enqueue<T>(
+			state: State<T>,
+			payload: T,
+			requeues: number,
+			reason: string?,
+			remainingSec: number?,
+			now: number
+		): (State<T>, Entry<T>?)
 function Queue.take<T>(state: State<T>, token: number, now: number): (State<T>, Entry<T>?)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-nextToken = state.nextToken
-```
-
-### `core.cast.queue.windows`
-
-```luau
+	nextToken = state.nextToken
 function Queue.windows(now: number, gcdSec: number, castSec: number, channelSec: number): Windows
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-gcdReadyAt = now + gcdSec
-castReadyAt = now + castSec
-channelReadyAt = now + channelSec
+	gcdReadyAt = now + gcdSec
+	castReadyAt = now + castSec
+	channelReadyAt = now + channelSec
 ```
 
 ## `core.character`
@@ -757,17 +350,10 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.character.RespawnHostDependencies` = `core.character.respawn-host.Dependencies<P, C, H, O, S>`
 - `core.character.RespawnHostHost` = `core.character.respawn-host.Host<P, C, O>`
 
-### `core.character.API`
-
 ```luau
 export type API = {
 	read respawn_host: typeof(RespawnHost),
 }
-```
-
-### `core.character.respawn_host`
-
-```luau
 respawn_host = require("./character/respawn-host")
 ```
 
@@ -775,15 +361,8 @@ respawn_host = require("./character/respawn-host")
 
 [Source](../src/core/character/respawn-host.luau)
 
-### `core.character.respawn-host.Refresh`
-
 ```luau
 export type Refresh<C> = { previous: C?, character: C?, invalid: boolean? }
-```
-
-### `core.character.respawn-host.Observation`
-
-```luau
 export type Observation<C> = {
 	characterPresent: boolean,
 	engineCharacter: C?,
@@ -793,11 +372,6 @@ export type Observation<C> = {
 	hp: number?,
 	zoneId: string,
 }
-```
-
-### `core.character.respawn-host.Dependencies`
-
-```luau
 export type Dependencies<P, C, H, O, S> = {
 	owner: O,
 	child: (O) -> O,
@@ -836,11 +410,6 @@ export type Dependencies<P, C, H, O, S> = {
 	present: (P) -> boolean,
 	refreshPending: (P, boolean) -> (),
 }
-```
-
-### `core.character.respawn-host.Host`
-
-```luau
 export type Host<P, C, O> = {
 	read pendingAt: { [P]: number },
 	read watchers: { [P]: O },
@@ -860,11 +429,6 @@ export type Host<P, C, O> = {
 	) -> boolean,
 	read dispose: () -> (),
 }
-```
-
-### `core.character.respawn-host.completeSpawn`
-
-```luau
 function Respawn.completeSpawn<F>(
 	spawn: () -> (unknown, string?, F?),
 	valid: () -> boolean,
@@ -872,11 +436,6 @@ function Respawn.completeSpawn<F>(
 	pause: () -> (),
 	restore: (F?) -> ()
 ): (boolean, string?)
-```
-
-### `core.character.respawn-host.create`
-
-```luau
 function Respawn.create<P, C, H, O, S>(deps: Dependencies<P, C, H, O, S>): Host<P, C, O>
 ```
 
@@ -889,8 +448,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.chat.channels.Bucket` = `core.net.rate-limit.Bucket`
 - `core.chat.channels.Budget` = `core.net.rate-limit.Config`
 
-### `core.chat.channels.Member`
-
 ```luau
 export type Member = {
 	id: number,
@@ -899,57 +456,17 @@ export type Member = {
 	guild: unknown,
 	warband: unknown,
 }
-```
-
-### `core.chat.channels.Audience`
-
-```luau
 export type Audience = "say" | "realm" | "party" | "guild" | "warband" | "whisper"
-```
-
-### `core.chat.channels.Rule`
-
-```luau
 export type Rule = {
 	audience: Audience,
 	sameRealm: boolean,
 	selfDelivery: boolean,
 }
-```
-
-### `core.chat.channels.allows`
-
-```luau
 function Channels.allows(rule: Rule, speaker: Member, listener: Member, reachable: boolean, pair: { number }?): boolean
-```
-
-### `core.chat.channels.consume`
-
-```luau
 function Channels.consume(bucket: Bucket?, budget: Budget, now: number, cost: number?): (boolean, Bucket)
-```
-
-### `core.chat.channels.pairName`
-
-```luau
 function Channels.pairName(prefix: string, first: number, second: number): string
-```
-
-### `core.chat.channels.parse`
-
-```luau
 function Channels.parse(input: string, commands: { [string]: string }): (string?, string)
-```
-
-### `core.chat.channels.trim`
-
-```luau
 function Channels.trim<T>(lines: { T }, limit: number): { T }
-```
-
-### `core.chat.channels.window`
-
-```luau
 function Channels.window<T>(lines: { T }, now: number, duration: number, timeOf: (T) -> number): { T }
 ```
 
@@ -965,17 +482,10 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.chat.ChannelsBucket` = `core.chat.channels.Bucket`
 - `core.chat.ChannelsBudget` = `core.chat.channels.Budget`
 
-### `core.chat.API`
-
 ```luau
 export type API = {
 	read channels: typeof(Channels),
 }
-```
-
-### `core.chat.channels`
-
-```luau
 channels = require("./chat/channels")
 ```
 
@@ -983,15 +493,8 @@ channels = require("./chat/channels")
 
 [Source](../src/core/combat/contact.luau)
 
-### `core.combat.contact.Identity`
-
 ```luau
 export type Identity = { read id: string, read characterId: string?, read epoch: number?, read contentId: string? }
-```
-
-### `core.combat.contact.Plan`
-
-```luau
 export type Plan<P> = {
 	read source: Identity,
 	read target: Identity,
@@ -1004,11 +507,6 @@ export type Plan<P> = {
 	read rangeStuds: number,
 	read payload: P,
 }
-```
-
-### `core.combat.contact.State`
-
-```luau
 export type State<P> = {
 	read plan: Plan<P>,
 	read elapsedSec: number,
@@ -1016,87 +514,30 @@ export type State<P> = {
 	read contacted: boolean,
 	read reserved: boolean,
 }
-```
-
-### `core.combat.contact.Status`
-
-```luau
 export type Status = "waiting" | "contact" | "complete" | "cancelled" | "missed"
-```
-
-### `core.combat.contact.Transition`
-
-```luau
 export type Transition<P> = { read status: Status, read next: State<P>?, read reason: string? }
-```
-
-### `core.combat.contact.Config`
-
-```luau
 export type Config<P> = { read copyPayload: (unknown) -> (P?, string?), read epsilon: number, read idLimit: number }
-```
-
-### `core.combat.contact.API`
-
-```luau
 export type API<P> = {
 	read admit: (unknown) -> Result.Result<State<P>>,
 	read advance: (unknown, unknown) -> Transition<P>,
 	read resolve: (unknown, unknown) -> Transition<P>,
 }
-```
-
-### `core.combat.contact.configure`
-
-```luau
 function configure<P>(config: Config<P>): API<P>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-admit = function admit(raw: unknown): Result.Result<State<P>>
-advance = function advance(raw: unknown, observation: unknown): Transition<P>
-resolve = function resolve(raw: unknown, observation: unknown): Transition<P>
+	admit = function admit(raw: unknown): Result.Result<State<P>>
+	advance = function advance(raw: unknown, observation: unknown): Transition<P>
+	resolve = function resolve(raw: unknown, observation: unknown): Transition<P>
 ```
 
 ## `core.combat.hits`
 
 [Source](../src/core/combat/hits.luau)
 
-### `core.combat.hits.Stream`
-
 ```luau
 export type Stream = "miss" | "crit" | "skill" | "avoid" | "block" | "flat"
-```
-
-### `core.combat.hits.Roll`
-
-```luau
 export type Roll = (stream: Stream, key: string) -> number
-```
-
-### `core.combat.hits.Miss`
-
-```luau
 export type Miss = { base: number, perLevelAbove: number, perSkillBelowCap: number, max: number }
-```
-
-### `core.combat.hits.Skill`
-
-```luau
 export type Skill = { perLevel: number, upFloor: number, favoredGap: number }
-```
-
-### `core.combat.hits.Crit`
-
-```luau
 export type Crit = { chance: number, multipliers: { [string]: number } }
-```
-
-### `core.combat.hits.Config`
-
-```luau
 export type Config = {
 	miss: Miss,
 	skill: Skill,
@@ -1105,17 +546,7 @@ export type Config = {
 	flatMiss: number,
 	roll: Roll?,
 }
-```
-
-### `core.combat.hits.StrikeKeys`
-
-```luau
 export type StrikeKeys = { miss: string?, crit: string? }
-```
-
-### `core.combat.hits.Strike`
-
-```luau
 export type Strike = {
 	damage: number,
 	kind: string,
@@ -1124,47 +555,12 @@ export type Strike = {
 	critBonus: number?,
 	keys: StrikeKeys,
 }
-```
-
-### `core.combat.hits.StrikeOutcome`
-
-```luau
 export type StrikeOutcome = "miss" | "crit" | "hit"
-```
-
-### `core.combat.hits.StrikeResult`
-
-```luau
 export type StrikeResult = { outcome: StrikeOutcome, damage: number }
-```
-
-### `core.combat.hits.DefendKeys`
-
-```luau
 export type DefendKeys = { avoid: string, block: string }
-```
-
-### `core.combat.hits.Defend`
-
-```luau
 export type Defend = { damage: number, dodge: number?, parry: number?, block: number?, keys: DefendKeys }
-```
-
-### `core.combat.hits.DefendOutcome`
-
-```luau
 export type DefendOutcome = "dodge" | "parry" | "block"
-```
-
-### `core.combat.hits.DefendResult`
-
-```luau
 export type DefendResult = { damage: number, outcome: DefendOutcome? }
-```
-
-### `core.combat.hits.Rules`
-
-```luau
 export type Rules = {
 	read roll: Roll,
 	read skillCap: (level: number?) -> number,
@@ -1183,51 +579,10 @@ export type Rules = {
 	read defend: (input: Defend) -> DefendResult,
 	read flatMiss: (key: string) -> boolean,
 }
-```
-
-### `core.combat.hits.exactHash`
-
-```luau
 function System.exactHash(key: string): number
-```
-
-### `core.combat.hits.exactRoll`
-
-```luau
 function System.exactRoll(stream: Stream, key: string): number
-```
-
-### `core.combat.hits.hash`
-
-```luau
 function System.hash(key: string): number
-```
-
-### `core.combat.hits.rules`
-
-```luau
 function System.rules(config: Config): Rules
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-roll = roll
-skillCap = function skillCap(level: number?): number
-skill = function skill(stored: unknown, level: number?, favored: boolean): number
-missChance = function missChance(
-		attackerLevel: number,
-		defenderLevel: number,
-		current: number,
-		cap: number,
-		hitBonus: number?
-	): number
-skillUpChance = function skillUpChance(current: number, cap: number): number
-train = function train(current: number, cap: number, key: string): number?
-critMultiplier = function critMultiplier(kind: string): number
-strike = function strike(input: Strike): StrikeResult
-defend = function defend(input: Defend): DefendResult
-flatMiss = function flatMiss(key: string): boolean
 ```
 
 ## `core.combat`
@@ -1263,35 +618,16 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.combat.TargetingTrack` = `core.combat.targeting.Track`
 - `core.combat.TargetingRules` = `core.combat.targeting.Rules`
 
-### `core.combat.API`
-
 ```luau
 export type API = { read contact: typeof(Contact), read hits: typeof(Hits), read targeting: typeof(Targeting) }
-```
-
-### `core.combat.contact`
-
-```luau
 contact = require("./combat/contact")
-```
-
-### `core.combat.hits`
-
-```luau
 hits = require("./combat/hits")
-```
-
-### `core.combat.targeting`
-
-```luau
 targeting = require("./combat/targeting")
 ```
 
 ## `core.combat.targeting`
 
 [Source](../src/core/combat/targeting.luau)
-
-### `core.combat.targeting.Config`
 
 ```luau
 export type Config = {
@@ -1306,17 +642,7 @@ export type Config = {
 	read tapIdleShare: number,
 	read tapFriendlyShare: number,
 }
-```
-
-### `core.combat.targeting.Source`
-
-```luau
 export type Source = { read id: string, read faction: string?, read facingX: number, read facingZ: number }
-```
-
-### `core.combat.targeting.Subject`
-
-```luau
 export type Subject = {
 	read id: string,
 	read faction: string?,
@@ -1328,11 +654,6 @@ export type Subject = {
 	read offsetX: number,
 	read offsetZ: number,
 }
-```
-
-### `core.combat.targeting.Refusal`
-
-```luau
 export type Refusal =
 	"target_dead"
 	| "target_not_ready"
@@ -1341,11 +662,6 @@ export type Refusal =
 	| "target_sheltered"
 	| "target_out_of_range"
 	| "target_out_of_sight"
-```
-
-### `core.combat.targeting.Candidate`
-
-```luau
 export type Candidate = {
 	read id: string,
 	read hostile: boolean,
@@ -1354,17 +670,7 @@ export type Candidate = {
 	read attacking: boolean,
 	read aim: number,
 }
-```
-
-### `core.combat.targeting.Tap`
-
-```luau
 export type Tap = { read id: string, read pixels: number, read hostile: boolean, read attacking: boolean }
-```
-
-### `core.combat.targeting.Cycle`
-
-```luau
 export type Cycle = {
 	signature: string,
 	ids: { string },
@@ -1372,29 +678,9 @@ export type Cycle = {
 	at: number,
 	visited: { [string]: boolean },
 }
-```
-
-### `core.combat.targeting.Pick`
-
-```luau
 export type Pick = { id: string, cycle: Cycle }
-```
-
-### `core.combat.targeting.Standing`
-
-```luau
 export type Standing = { read alive: boolean, read valid: boolean, read distance: number? }
-```
-
-### `core.combat.targeting.Track`
-
-```luau
 export type Track = { read invalidSince: number?, read outsideSince: number? }
-```
-
-### `core.combat.targeting.Rules`
-
-```luau
 export type Rules = {
 	read refusal: (source: Source, subject: Subject) -> Refusal?,
 	read admit: (source: Source, subject: Subject, rangeStuds: number) -> Refusal?,
@@ -1406,17 +692,7 @@ export type Rules = {
 	read tap: (choices: { Tap }, radius: number) -> string?,
 	read keep: (track: Track, standing: Standing, now: number) -> (boolean, Track),
 }
-```
-
-### `core.combat.targeting.aim`
-
-```luau
 function Targeting.aim(offsetX: number, offsetZ: number, facingX: number, facingZ: number): number
-```
-
-### `core.combat.targeting.nextInCycle`
-
-```luau
 function Targeting.nextInCycle(
 	previous: Cycle?,
 	selectedId: string?,
@@ -1425,47 +701,16 @@ function Targeting.nextInCycle(
 	signature: string,
 	rankedIds: () -> { string }
 ): Pick?
-```
-
-### `core.combat.targeting.rules`
-
-```luau
 function Targeting.rules(config: Config): Rules
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-refusal = function refusal(source: Source, subject: Subject): Refusal?
-admit = function admit(source: Source, subject: Subject, rangeStuds: number): Refusal?
-measure = function measure(source: Source, subject: Subject): Candidate
-candidates = function candidates(source: Source, subjects: { Subject }): { Candidate }
-choices = function choices(visible: { Candidate }): ({ Candidate }, boolean)
-order = function order(from: { Candidate }): { string }
-press = function press(cycle: Cycle?, from: { Candidate }, selectedId: string?, now: number): Pick?
-tap = function tap(from: { Tap }, radius: number): string?
-keep = function keep(track: Track, standing: Standing, now: number): (boolean, Track)
 ```
 
 ## `core.control.diminishing`
 
 [Source](../src/core/control/diminishing.luau)
 
-### `core.control.diminishing.Bucket`
-
 ```luau
 export type Bucket = { count: number, windowExpiry: number }
-```
-
-### `core.control.diminishing.State`
-
-```luau
 export type State = { [string]: Bucket }
-```
-
-### `core.control.diminishing.Category`
-
-```luau
 export type Category = {
 	family: string,
 	durationCapSec: number,
@@ -1473,48 +718,13 @@ export type Category = {
 	immunityMinSec: number,
 	immunityMaxSec: number,
 }
-```
-
-### `core.control.diminishing.Config`
-
-```luau
 export type Config = { resetSec: number, multipliers: { number }, categories: { [string]: Category } }
-```
-
-### `core.control.diminishing.Step`
-
-```luau
 export type Step = "full" | "reduced" | "immune"
-```
-
-### `core.control.diminishing.Result`
-
-```luau
 export type Result = { dr: State, grantedSec: number, multiplier: number, step: Step, immune: boolean }
-```
-
-### `core.control.diminishing.clone`
-
-```luau
 function Diminishing.clone(state: State): State
-```
-
-### `core.control.diminishing.empty`
-
-```luau
 function Diminishing.empty(): State
-```
-
-### `core.control.diminishing.rules`
-
-```luau
 function Diminishing.rules(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-apply = function apply(state: State, category: string, baseDurationSec: number, nowSec: number): Result
+	apply = function apply(state: State, category: string, baseDurationSec: number, nowSec: number): Result
 ```
 
 ## `core.control`
@@ -1530,17 +740,10 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.control.DiminishingStep` = `core.control.diminishing.Step`
 - `core.control.DiminishingResult` = `core.control.diminishing.Result`
 
-### `core.control.API`
-
 ```luau
 export type API = {
 	read diminishing: typeof(Diminishing),
 }
-```
-
-### `core.control.diminishing`
-
-```luau
 diminishing = require("./control/diminishing")
 ```
 
@@ -1556,17 +759,10 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.craft.RecipesConfig` = `core.craft.recipes.Config`
 - `core.craft.RecipesCatalog` = `core.craft.recipes.Catalog`
 
-### `core.craft.API`
-
 ```luau
 export type API = {
 	read recipes: typeof(Recipes),
 }
-```
-
-### `core.craft.recipes`
-
-```luau
 recipes = require("./craft/recipes")
 ```
 
@@ -1574,61 +770,22 @@ recipes = require("./craft/recipes")
 
 [Source](../src/core/craft/recipes.luau)
 
-### `core.craft.recipes.MaterialStack`
-
 ```luau
 export type MaterialStack = { materialId: string, source: string, quantity: number }
-```
-
-### `core.craft.recipes.Recipe`
-
-```luau
 export type Recipe = { id: string, rung: string, outputItemId: string, inputs: { MaterialStack } }
-```
-
-### `core.craft.recipes.SourceRule`
-
-```luau
 export type SourceRule = { min: number?, max: number? }
-```
-
-### `core.craft.recipes.Config`
-
-```luau
 export type Config = { sources: { [string]: boolean }, rungs: { [string]: { [string]: SourceRule } } }
-```
-
-### `core.craft.recipes.Catalog`
-
-```luau
 export type Catalog = { read projectRecipe: (unknown) -> Recipe? }
-```
-
-### `core.craft.recipes.catalog`
-
-```luau
 function Recipes.catalog(config: Config): Catalog
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-projectRecipe = function(value: unknown): Recipe?
+	projectRecipe = function(value: unknown): Recipe?
 ```
 
 ## `core.death.debt`
 
 [Source](../src/core/death/debt.luau)
 
-### `core.death.debt.Config`
-
 ```luau
 export type Config = { startLevel: number, slice: number }
-```
-
-### `core.death.debt.Debt`
-
-```luau
 export type Debt = {
 	read START_LEVEL: number,
 	read SLICE: number,
@@ -1636,22 +793,7 @@ export type Debt = {
 	read floor: (level: number, xp: number, delta: number, xpForLevel: (number) -> number) -> number,
 	read settles: (alive: boolean, distance: number?, reach: number) -> boolean,
 }
-```
-
-### `core.death.debt.debt`
-
-```luau
 function System.debt(config: Config): Debt
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-START_LEVEL = config.startLevel
-SLICE = config.slice
-amount = function amount(level: number, xp: number, xpForLevel: (number) -> number): number
-floor = function floor(level: number, xp: number, delta: number, xpForLevel: (number) -> number): number
-settles = function settles(alive: boolean, distance: number?, reach: number): boolean
 ```
 
 ## `core.death`
@@ -1687,8 +829,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.death.ReviveConfig` = `core.death.revive.Config`
 - `core.death.ReviveRevive` = `core.death.revive.Revive`
 
-### `core.death.API`
-
 ```luau
 export type API = {
 	read debt: typeof(Debt),
@@ -1696,29 +836,9 @@ export type API = {
 	read release: typeof(Release),
 	read revive: typeof(Revive),
 }
-```
-
-### `core.death.debt`
-
-```luau
 debt = require("./death/debt")
-```
-
-### `core.death.places`
-
-```luau
 places = require("./death/places")
-```
-
-### `core.death.release`
-
-```luau
 release = require("./death/release")
-```
-
-### `core.death.revive`
-
-```luau
 revive = require("./death/revive")
 ```
 
@@ -1726,62 +846,20 @@ revive = require("./death/revive")
 
 [Source](../src/core/death/places.luau)
 
-### `core.death.places.Offset`
-
 ```luau
 export type Offset = { x: number, z: number }
-```
-
-### `core.death.places.Point`
-
-```luau
 export type Point = { x: number, y: number, z: number }
-```
-
-### `core.death.places.Place`
-
-```luau
 export type Place = { poiId: string, name: string, kind: string, wake: Offset? }
-```
-
-### `core.death.places.Post`
-
-```luau
 export type Post = { poiId: string, name: string, faction: string, wake: Offset? }
-```
-
-### `core.death.places.Beacon`
-
-```luau
 export type Beacon = { poiId: string, x: number, z: number, holder: string? }
-```
-
-### `core.death.places.Offer`
-
-```luau
 export type Offer = { id: string, poiId: string, name: string, kind: "camp" | "post" }
-```
-
-### `core.death.places.Refusal`
-
-```luau
 export type Refusal = "no_camp_for_faction" | "post_unavailable" | "unknown_choice"
-```
-
-### `core.death.places.Config`
-
-```luau
 export type Config = {
 	places: { [string]: { Place } },
 	arrivals: { [string]: Place },
 	posts: { [string]: { Post } },
 	zones: { string },
 }
-```
-
-### `core.death.places.Places`
-
-```luau
 export type Places = {
 	read CAMP_CHOICE: "camp",
 	read POST_CHOICE: "post",
@@ -1805,77 +883,19 @@ export type Places = {
 	) -> { Offer },
 	read resolve: (offers: { Offer }, choice: string?) -> (Offer?, Refusal?),
 }
-```
-
-### `core.death.places.places`
-
-```luau
 function System.places(config: Config): Places
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-CAMP_CHOICE = CAMP_CHOICE
-POST_CHOICE = POST_CHOICE
-zones = function(): { string }
-forZone = function(zoneId: string): { Place }
-arrivalFor = function(zoneId: string): Place?
-wakeOffsetFor = function wakeOffsetFor(zoneId: string, poiId: string): Offset?
-wakePointFor = function wakePointFor(zoneId: string, poiId: string, anchor: Point): Point
-nameFor = function nameFor(zoneId: string, poiId: string): string?
-postsFor = function(zoneId: string): { Post }
-postFor = function postFor(zoneId: string, faction: string): Post?
-pick = function pick(zoneId: string, fellAt: Point?, positions: { [string]: Point }, arrivalAt: Point?): Place?
-nearestBeacon = function nearestBeacon(fellAt: Point?, beacons: { Beacon }): Beacon?
-offers = function offers(
-		zoneId: string,
-		faction: string,
-		campPoiId: string,
-		fellAt: Point?,
-		beacons: { Beacon },
-		atKeep: boolean?
-	): { Offer }
-resolve = function resolve(list: { Offer }, choice: string?): (Offer?, Refusal?)
 ```
 
 ## `core.death.release`
 
 [Source](../src/core/death/release.luau)
 
-### `core.death.release.Point`
-
 ```luau
 export type Point = { x: number, y: number, z: number }
-```
-
-### `core.death.release.Choice`
-
-```luau
 export type Choice = "anchor" | "release" | "post" | "bind" | "revive"
-```
-
-### `core.death.release.DebtAction`
-
-```luau
 export type DebtAction = "keep" | "restore" | "forgive"
-```
-
-### `core.death.release.Points`
-
-```luau
 export type Points = { anchor: Point, corpse: Point, release: Point?, post: Point?, bind: Point? }
-```
-
-### `core.death.release.Outcome`
-
-```luau
 export type Outcome = { target: Point, revive: boolean, clearsEcho: boolean, debt: DebtAction }
-```
-
-### `core.death.release.ResetState`
-
-```luau
 export type ResetState = {
 	playerPresent: boolean,
 	characterStatePresent: boolean,
@@ -1883,17 +903,7 @@ export type ResetState = {
 	humanoidHealth: number?,
 	actorHp: number?,
 }
-```
-
-### `core.death.release.Config`
-
-```luau
 export type Config = { holdSec: number }
-```
-
-### `core.death.release.Release`
-
-```luau
 export type Release = {
 	read HOLD_SEC: number,
 	read delaySec: (authored: number) -> number,
@@ -1916,70 +926,18 @@ export type Release = {
 	) -> string,
 	read choose: (choice: Choice, points: Points) -> Outcome,
 }
-```
-
-### `core.death.release.release`
-
-```luau
 function System.release(config: Config): Release
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-HOLD_SEC = config.holdSec
-delaySec = function delaySec(authored: number): number
-canRecover = function canRecover(hp: number?, saved: boolean, deadAt: number?, now: number, delay: number): boolean
-lethalForEngineDeath = function lethalForEngineDeath(hp: number, plannedRefresh: boolean?): number?
-lethalForReset = function lethalForReset(hp: number): number?
-acceptsReset = function acceptsReset(state: ResetState): boolean
-nextPendingAt = function nextPendingAt(
-		prevAlive: boolean?,
-		alive: boolean,
-		currentPendingAt: number?,
-		now: number,
-		actorDead: boolean?
-	): number?
-zoneOrder = function zoneOrder(tracked: { [string]: boolean }, homeZoneId: string): { string }
-zoneHolding = function zoneHolding(
-		tracked: { [string]: boolean },
-		homeZoneId: string,
-		holds: (zoneId: string) -> boolean
-	): string
-choose = function choose(choice: Choice, points: Points): Outcome
 ```
 
 ## `core.death.revive`
 
 [Source](../src/core/death/revive.luau)
 
-### `core.death.revive.Point`
-
 ```luau
 export type Point = { x: number, y: number, z: number }
-```
-
-### `core.death.revive.Ally`
-
-```luau
 export type Ally = { partyId: unknown, alive: boolean, position: Point? }
-```
-
-### `core.death.revive.Refusal`
-
-```luau
 export type Refusal = "self" | "not_defeated" | "no_window" | "reviver_down" | "not_allied" | "out_of_reach"
-```
-
-### `core.death.revive.Window`
-
-```luau
 export type Window = { generation: number, untilAt: number }
-```
-
-### `core.death.revive.Claim`
-
-```luau
 export type Claim = {
 	reviverIsTarget: boolean,
 	reviverAlive: boolean,
@@ -1990,17 +948,7 @@ export type Claim = {
 	targetDefeated: boolean,
 	windowOpen: boolean,
 }
-```
-
-### `core.death.revive.Config`
-
-```luau
 export type Config = { windowSec: number, nearbyRange: number, reach: number, healthFraction: number }
-```
-
-### `core.death.revive.Revive`
-
-```luau
 export type Revive = {
 	read WINDOW_SEC: number,
 	read NEARBY_RANGE: number,
@@ -2014,91 +962,36 @@ export type Revive = {
 	read remainingSec: (untilAt: unknown, now: number) -> number,
 	read health: (maxHp: number) -> number,
 }
-```
-
-### `core.death.revive.revive`
-
-```luau
 function System.revive(config: Config): Revive
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-WINDOW_SEC = config.windowSec
-NEARBY_RANGE = config.nearbyRange
-REACH = config.reach
-HEALTH_FRACTION = config.healthFraction
-sameParty = function sameParty(a: unknown, b: unknown): boolean
-allyNearby = function allyNearby(partyId: unknown, echo: Point, allies: { Ally }): boolean
-refusal = function refusal(claim: Claim): Refusal?
-open = function open(generation: number, now: number): Window
-isOpen = function isOpen(window: Window?, generation: number?, now: number): boolean
-remainingSec = function remainingSec(untilAt: unknown, now: number): number
-health = function health(maxHp: number): number
 ```
 
 ## `core.dialogue.choice`
 
 [Source](../src/core/dialogue/choice.luau)
 
-### `core.dialogue.choice.Sender`
-
 ```luau
 export type Sender<P> = {
 	read send: (conversation: P, index: number) -> boolean,
 	read refused: () -> (),
 }
-```
-
-### `core.dialogue.choice.once`
-
-```luau
 function Choice.once<P>(fire: (P, number) -> ()): Sender<P>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-send = function(conversation: P, index: number): boolean
-refused = function()
+	send = function(conversation: P, index: number): boolean
+	refused = function()
 ```
 
 ## `core.dialogue.conversation`
 
 [Source](../src/core/dialogue/conversation.luau)
 
-### `core.dialogue.conversation.PageKind`
-
 ```luau
 export type PageKind = "story" | "tasks"
-```
-
-### `core.dialogue.conversation.Page`
-
-```luau
 export type Page = {
 	body: string,
 	kind: PageKind,
 	objectives: { string }?,
 }
-```
-
-### `core.dialogue.conversation.RewardItem`
-
-```luau
 export type RewardItem = { id: string, name: string, count: number, iconAssetId: number? }
-```
-
-### `core.dialogue.conversation.Rewards`
-
-```luau
 export type Rewards = { xp: number?, gold: number?, items: { RewardItem } }
-```
-
-### `core.dialogue.conversation.Conversation`
-
-```luau
 export type Conversation = {
 	title: string,
 	body: string,
@@ -2113,25 +1006,10 @@ export type Conversation = {
 	rewards: Rewards?,
 	rewardsGranted: boolean?,
 }
-```
-
-### `core.dialogue.conversation.Request`
-
-```luau
 export type Request =
 	{ read kind: "choice", read npcId: string, read index: number }
 	| { read kind: "refused", read npcId: unknown, read index: unknown }
-```
-
-### `core.dialogue.conversation.Point`
-
-```luau
 export type Point = { x: number, y: number, z: number }
-```
-
-### `core.dialogue.conversation.Config`
-
-```luau
 export type Config = {
 	services: { string }?,
 	maxPages: number?,
@@ -2139,35 +1017,12 @@ export type Config = {
 	maxChoiceIndex: number?,
 	maxNpcIdLength: number?,
 }
-```
-
-### `core.dialogue.conversation.Rules`
-
-```luau
 export type Rules = {
 	read admit: (raw: unknown) -> Conversation?,
 	read choosable: (conversation: Conversation, index: unknown) -> boolean,
 	read request: (npcId: unknown, index: unknown) -> Request,
 }
-```
-
-### `core.dialogue.conversation.rules`
-
-```luau
 function Conversation.rules(config: Config?): Rules
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-admit = function admit(raw: unknown): Conversation?
-choosable = function choosable(conversation: Conversation, index: unknown): boolean
-request = function request(npcId: unknown, index: unknown): Request
-```
-
-### `core.dialogue.conversation.within`
-
-```luau
 function Conversation.within(actor: Point?, speaker: Point?, radius: number): boolean
 ```
 
@@ -2194,31 +1049,14 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.dialogue.SessionConfig` = `core.dialogue.session.Config<A, S, O>`
 - `core.dialogue.SessionSessions` = `core.dialogue.session.Sessions<A, S, O>`
 
-### `core.dialogue.API`
-
 ```luau
 export type API = {
 	read choice: typeof(Choice),
 	read conversation: typeof(Conversation),
 	read session: typeof(Session),
 }
-```
-
-### `core.dialogue.choice`
-
-```luau
 choice = require("./dialogue/choice")
-```
-
-### `core.dialogue.conversation`
-
-```luau
 conversation = require("./dialogue/conversation")
-```
-
-### `core.dialogue.session`
-
-```luau
 session = require("./dialogue/session")
 ```
 
@@ -2226,49 +1064,22 @@ session = require("./dialogue/session")
 
 [Source](../src/core/dialogue/session.luau)
 
-### `core.dialogue.session.Token`
-
 ```luau
 export type Token = { read actor: unknown }
-```
-
-### `core.dialogue.session.Refusal`
-
-```luau
 export type Refusal = "out_of_range" | "no_active_dialogue" | "invalid_choice_index" | "npc_mismatch"
-```
-
-### `core.dialogue.session.Choice`
-
-```luau
 export type Choice<O> = {
 	read conversation: Conversation,
 	read index: number,
 	read offer: O?,
 	read token: Token,
 }
-```
-
-### `core.dialogue.session.Selection`
-
-```luau
 export type Selection<O> = { read ok: true, read choice: Choice<O> } | { read ok: false, read reason: Refusal }
-```
-
-### `core.dialogue.session.Config`
-
-```luau
 export type Config<A, S, O> = {
 	admit: (raw: unknown) -> Conversation?,
 	reach: (actor: A, speaker: S) -> boolean,
 	prepare: ((actor: A, conversation: Conversation) -> (Conversation, { [number]: O }?))?,
 	changed: ((actor: A, conversation: Conversation?) -> ())?,
 }
-```
-
-### `core.dialogue.session.Sessions`
-
-```luau
 export type Sessions<A, S, O> = {
 	read open: (actor: A, raw: unknown, speaker: S?) -> Conversation?,
 	read refresh: (actor: A, raw: unknown) -> (boolean, Refusal?),
@@ -2283,29 +1094,19 @@ export type Sessions<A, S, O> = {
 	read sweep: () -> { A },
 	read active: () -> { [A]: Conversation },
 }
-```
-
-### `core.dialogue.session.new`
-
-```luau
 function Session.new<A, S, O>(config: Config<A, S, O>): Sessions<A, S, O>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-open = function open(actor: A, raw: unknown, speaker: S?): Conversation?
-refresh = function refresh(actor: A, raw: unknown): (boolean, Refusal?)
-close = function close(actor: A)
-current = function current(actor: A): Conversation?
-speaker = function speaker(actor: A): S?
-token = function token(actor: A): Token?
-offer = function offer(actor: A, index: number): O?
-reachable = function reachable(actor: A): boolean
-matches = function matches(actor: A, npcId: string): (boolean, Refusal?)
-select = function select(actor: A, index: unknown): Selection<O>
-sweep = function sweep(): { A }
-active = function active(): { [A]: Conversation }
+	open = function open(actor: A, raw: unknown, speaker: S?): Conversation?
+	refresh = function refresh(actor: A, raw: unknown): (boolean, Refusal?)
+	close = function close(actor: A)
+	current = function current(actor: A): Conversation?
+	speaker = function speaker(actor: A): S?
+	token = function token(actor: A): Token?
+	offer = function offer(actor: A, index: number): O?
+	reachable = function reachable(actor: A): boolean
+	matches = function matches(actor: A, npcId: string): (boolean, Refusal?)
+	select = function select(actor: A, index: unknown): Selection<O>
+	sweep = function sweep(): { A }
+	active = function active(): { [A]: Conversation }
 ```
 
 ## `core.effects`
@@ -2318,25 +1119,16 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.effects.TimedApplication` = `core.effects.timed.Application`
 - `core.effects.TimedRefresh` = `core.effects.timed.Refresh`
 
-### `core.effects.API`
-
 ```luau
 export type API = {
 	read timed: typeof(Timed),
 }
-```
-
-### `core.effects.timed`
-
-```luau
 timed = require("./effects/timed")
 ```
 
 ## `core.effects.timed`
 
 [Source](../src/core/effects/timed.luau)
-
-### `core.effects.timed.Entry`
 
 ```luau
 export type Entry = {
@@ -2345,91 +1137,22 @@ export type Entry = {
 	stacks: number?,
 	tickInSec: number?,
 }
-```
-
-### `core.effects.timed.Application`
-
-```luau
 export type Application = {
 	durationSec: number,
 	stacks: number?,
 	stackLimit: number?,
 	tickInSec: number?,
 }
-```
-
-### `core.effects.timed.Refresh`
-
-```luau
 export type Refresh = "reset" | "extend" | "keep"
-```
-
-### `core.effects.timed.advance`
-
-```luau
 function Timed.advance(effect: Entry, dt: number): Entry
-```
-
-### `core.effects.timed.advanceTicks`
-
-```luau
 function Timed.advanceTicks(effect: Entry, dt: number, intervalSec: number, epsilon: number?): (Entry, number)
-```
-
-### `core.effects.timed.advanceTimes`
-
-```luau
 function Timed.advanceTimes(remainingSec: number, tickInSec: number?, dt: number): (number, number?)
-```
-
-### `core.effects.timed.application`
-
-```luau
 function Timed.application(prior: Entry?, application: Application): Entry
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-remainingSec = application.durationSec
-totalSec = application.durationSec
-stacks = stacks
-tickInSec = application.tickInSec
-```
-
-### `core.effects.timed.count`
-
-```luau
 function Timed.count<A, B>(buffs: { [string]: A }, debuffs: { [string]: B }): number
-```
-
-### `core.effects.timed.dispelFirst`
-
-```luau
 function Timed.dispelFirst<T>(effects: { T }, matches: (T) -> boolean, copy: (T) -> T): ({ T }, T?)
-```
-
-### `core.effects.timed.expired`
-
-```luau
 function Timed.expired(effect: Entry, epsilon: number): boolean
-```
-
-### `core.effects.timed.refresh`
-
-```luau
 function Timed.refresh(effect: Entry, duration: number, mode: Refresh): Entry
-```
-
-### `core.effects.timed.remainingFraction`
-
-```luau
 function Timed.remainingFraction(endsAt: number, totalSec: number, now: number): number
-```
-
-### `core.effects.timed.remainingSec`
-
-```luau
 function Timed.remainingSec(endsAt: number, now: number): number
 ```
 
@@ -2437,27 +1160,10 @@ function Timed.remainingSec(endsAt: number, now: number): number
 
 [Source](../src/core/events/catalog.luau)
 
-### `core.events.catalog.Flag`
-
 ```luau
 export type Flag = string | boolean | number
-```
-
-### `core.events.catalog.Rollout`
-
-```luau
 export type Rollout = { mode: string, percent: number?, salt: string? }
-```
-
-### `core.events.catalog.Schedule`
-
-```luau
 export type Schedule = { startUnix: number, endUnix: number }
-```
-
-### `core.events.catalog.Event`
-
-```luau
 export type Event = {
 	id: string,
 	title: string,
@@ -2469,37 +1175,12 @@ export type Event = {
 	contentScale: { [string]: { string } },
 	flags: { [string]: Flag }?,
 }
-```
-
-### `core.events.catalog.Catalog`
-
-```luau
 export type Catalog = { schemaVersion: number, events: { Event } }
-```
-
-### `core.events.catalog.Config`
-
-```luau
 export type Config = { schemaVersion: number, contentKeys: { string } }
-```
-
-### `core.events.catalog.catalog`
-
-```luau
 function System.catalog(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-projectEvent = function projectEvent(value: unknown): (Event?, string?)
-validateCatalog = function validateCatalog(value: unknown): (boolean, { string })
-SCHEMA_VERSION = config.schemaVersion
-```
-
-### `core.events.catalog.finite`
-
-```luau
+	projectEvent = function projectEvent(value: unknown): (Event?, string?)
+	validateCatalog = function validateCatalog(value: unknown): (boolean, { string })
+	SCHEMA_VERSION = config.schemaVersion
 function finite(value: unknown): number?
 ```
 
@@ -2528,31 +1209,14 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.events.WatchResult` = `core.events.watch.Result`
 - `core.events.WatchConfig` = `core.events.watch.Config`
 
-### `core.events.API`
-
 ```luau
 export type API = {
 	read catalog: typeof(Catalog),
 	read schedule: typeof(Schedule),
 	read watch: typeof(Watch),
 }
-```
-
-### `core.events.catalog`
-
-```luau
 catalog = require("./events/catalog")
-```
-
-### `core.events.schedule`
-
-```luau
 schedule = require("./events/schedule")
-```
-
-### `core.events.watch`
-
-```luau
 watch = require("./events/watch")
 ```
 
@@ -2565,8 +1229,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.events.schedule.Event` = `core.events.catalog.Event`
 - `core.events.schedule.Catalog` = `core.events.catalog.Catalog`
 
-### `core.events.schedule.Context`
-
 ```luau
 export type Context = {
 	nowUnix: number,
@@ -2574,27 +1236,12 @@ export type Context = {
 	playerId: number?,
 	liveConfig: { flags: { [string]: Catalog.Flag }, killSwitches: { [string]: boolean } }?,
 }
-```
-
-### `core.events.schedule.Effect`
-
-```luau
 export type Effect = {
 	rewards: { [string]: number },
 	flags: { [string]: Catalog.Flag },
 	contentScale: { [string]: { string } },
 }
-```
-
-### `core.events.schedule.Resolution`
-
-```luau
 export type Resolution = { events: { Event }, effect: Effect }
-```
-
-### `core.events.schedule.Config`
-
-```luau
 export type Config = {
 	catalog: Catalog,
 	schemaVersion: number,
@@ -2605,43 +1252,21 @@ export type Config = {
 	killSwitch: string,
 	enabledFlag: string,
 }
-```
-
-### `core.events.schedule.schedule`
-
-```luau
 function System.schedule(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-resolve = function resolve(supplied: Catalog?, context: Context): Resolution
-validateCatalog = function validateCatalog(value: Catalog?): (boolean, { string })
-stableBucket = function stableBucket(key: string): number
-MAX_REWARD_MULTIPLIER = config.maxRewardMultiplier
-SCHEMA_VERSION = config.schemaVersion
+	resolve = function resolve(supplied: Catalog?, context: Context): Resolution
+	validateCatalog = function validateCatalog(value: Catalog?): (boolean, { string })
+	stableBucket = function stableBucket(key: string): number
+	MAX_REWARD_MULTIPLIER = config.maxRewardMultiplier
+	SCHEMA_VERSION = config.schemaVersion
 ```
 
 ## `core.events.watch`
 
 [Source](../src/core/events/watch.luau)
 
-### `core.events.watch.Phase`
-
 ```luau
 export type Phase = "dormant" | "active" | "succeeded" | "failed" | "recovery"
-```
-
-### `core.events.watch.WorkPoint`
-
-```luau
 export type WorkPoint = { id: string, actionText: string, position: { x: number, y: number, z: number } }
-```
-
-### `core.events.watch.Event`
-
-```luau
 export type Event = {
 	workPoints: { WorkPoint },
 	protectionPlacementIds: { string },
@@ -2661,11 +1286,6 @@ export type Event = {
 	recoverySec: number,
 	maxParticipants: number,
 }
-```
-
-### `core.events.watch.State`
-
-```luau
 export type State = {
 	workDone: { [string]: boolean },
 	protectionCount: number,
@@ -2683,11 +1303,6 @@ export type State = {
 	contributionEvents: { [string]: string },
 	claims: { [string]: string },
 }
-```
-
-### `core.events.watch.Result`
-
-```luau
 export type Result = {
 	state: State,
 	ok: boolean,
@@ -2696,11 +1311,6 @@ export type Result = {
 	rewardId: string?,
 	rewardTicket: string?,
 }
-```
-
-### `core.events.watch.Config`
-
-```luau
 export type Config = {
 	realms: { [string]: boolean },
 	workPointCount: number,
@@ -2709,58 +1319,46 @@ export type Config = {
 	ticketPrefix: string,
 	ordinaryTiers: { [string]: boolean },
 }
-```
-
-### `core.events.watch.watch`
-
-```luau
 function System.watch(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-projectEvent = function PublicWatchCore.projectEvent(value: unknown): Event?
-protectionBindingsValid = function PublicWatchCore.protectionBindingsValid(event: Event, placements: unknown, mobs: unknown): boolean
-emptyState = function PublicWatchCore.emptyState(): State
-sync = function PublicWatchCore.sync(state: State, event: Event, nowSec: number): Result
-join = function PublicWatchCore.join(
-		state: State,
-		event: Event,
-		actorId: string,
-		actorRealmId: string,
-		nowSec: number
-	): Result
-work = function PublicWatchCore.work(
-		state: State,
-		event: Event,
-		actorId: string,
-		realmId: string,
-		pointId: string,
-		nowSec: number
-	): Result
-protect = function PublicWatchCore.protect(
-		state: State,
-		event: Event,
-		eventId: string,
-		actorIds: { string },
-		nowSec: number
-	): Result
-leave = function PublicWatchCore.leave(state: State, event: Event, actorId: string, nowSec: number): Result
-claim = function PublicWatchCore.claim(
-		state: State,
-		event: Event,
-		actorId: string,
-		actorRealmId: string,
-		nowSec: number
-	): Result
+	projectEvent = function PublicWatchCore.projectEvent(value: unknown): Event?
+	protectionBindingsValid = function PublicWatchCore.protectionBindingsValid(event: Event, placements: unknown, mobs: unknown): boolean
+	emptyState = function PublicWatchCore.emptyState(): State
+	sync = function PublicWatchCore.sync(state: State, event: Event, nowSec: number): Result
+	join = function PublicWatchCore.join(
+			state: State,
+			event: Event,
+			actorId: string,
+			actorRealmId: string,
+			nowSec: number
+		): Result
+	work = function PublicWatchCore.work(
+			state: State,
+			event: Event,
+			actorId: string,
+			realmId: string,
+			pointId: string,
+			nowSec: number
+		): Result
+	protect = function PublicWatchCore.protect(
+			state: State,
+			event: Event,
+			eventId: string,
+			actorIds: { string },
+			nowSec: number
+		): Result
+	leave = function PublicWatchCore.leave(state: State, event: Event, actorId: string, nowSec: number): Result
+	claim = function PublicWatchCore.claim(
+			state: State,
+			event: Event,
+			actorId: string,
+			actorRealmId: string,
+			nowSec: number
+		): Result
 ```
 
 ## `core.identity.account-lease`
 
 [Source](../src/core/identity/account-lease.luau)
-
-### `core.identity.account-lease.Lease`
 
 ```luau
 export type Lease = {
@@ -2772,41 +1370,11 @@ export type Lease = {
 	acquisitionId: string | false,
 	expiresAtUnix: number,
 }
-```
-
-### `core.identity.account-lease.MAX_FENCE`
-
-```luau
 MAX_FENCE = 1000000000
-```
-
-### `core.identity.account-lease.MAX_ID_BYTES`
-
-```luau
 MAX_ID_BYTES = 128
-```
-
-### `core.identity.account-lease.MAX_REVISION`
-
-```luau
 MAX_REVISION = 1000000000
-```
-
-### `core.identity.account-lease.MAX_SAFE_INTEGER`
-
-```luau
 MAX_SAFE_INTEGER = 9007199254740991
-```
-
-### `core.identity.account-lease.SCHEMA_VERSION`
-
-```luau
 SCHEMA_VERSION = 1
-```
-
-### `core.identity.account-lease.acquire`
-
-```luau
 function Record.acquire(
 	currentRaw: unknown,
 	userIdValue: unknown,
@@ -2815,53 +1383,18 @@ function Record.acquire(
 	nowValue: unknown,
 	ttlValue: unknown
 ): (Lease?, string)
-```
-
-### `core.identity.account-lease.cleared`
-
-```luau
 function Record.cleared(outcome: unknown, userId: number, revision: number, fence: number): (boolean, string?)
-```
-
-### `core.identity.account-lease.copy`
-
-```luau
 function Record.copy(raw: unknown): Lease?
-```
-
-### `core.identity.account-lease.empty`
-
-```luau
 function Record.empty(userId: unknown): Lease?
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-schemaVersion = Record.SCHEMA_VERSION
-userId = userId
-revision = 0
-fence = 0
-sessionId = false
-acquisitionId = false
-expiresAtUnix = 0
-```
-
-### `core.identity.account-lease.equal`
-
-```luau
+	schemaVersion = Record.SCHEMA_VERSION
+	userId = userId
+	revision = 0
+	fence = 0
+	sessionId = false
+	acquisitionId = false
+	expiresAtUnix = 0
 function Record.equal(leftRaw: unknown, rightRaw: unknown): boolean
-```
-
-### `core.identity.account-lease.held`
-
-```luau
 function Record.held(outcome: unknown, userId: number, operationId: string, now: number): (Lease?, string?)
-```
-
-### `core.identity.account-lease.release`
-
-```luau
 function Record.release(
 	currentRaw: unknown,
 	userIdValue: unknown,
@@ -2870,11 +1403,6 @@ function Record.release(
 	expectedRevisionValue: unknown,
 	expectedFenceValue: unknown
 ): (Lease?, string)
-```
-
-### `core.identity.account-lease.renew`
-
-```luau
 function Record.renew(
 	currentRaw: unknown,
 	userIdValue: unknown,
@@ -2885,11 +1413,6 @@ function Record.renew(
 	nowValue: unknown,
 	ttlValue: unknown
 ): (Lease?, string)
-```
-
-### `core.identity.account-lease.validate`
-
-```luau
 function Record.validate(raw: unknown): Lease?
 ```
 
@@ -2900,8 +1423,6 @@ function Record.validate(raw: unknown): Lease?
 Types declared in another module, as `alias` = `declaration`:
 
 - `core.identity.account.DeletionState` = `core.identity.deletion.State`
-
-### `core.identity.account.Base`
 
 ```luau
 export type Base = {
@@ -2915,11 +1436,6 @@ export type Base = {
 	activeDeletion: DeletionState | false,
 	receipts: { Receipt },
 }
-```
-
-### `core.identity.account.CreationReceipt`
-
-```luau
 export type CreationReceipt = {
 	characterId: string,
 	displayName: string,
@@ -2929,52 +1445,32 @@ export type CreationReceipt = {
 	appearancePresetId: string,
 	receipt: Receipt,
 }
-```
-
-### `core.identity.account.Account`
-
-```luau
 export type Account<E> = Base & E
-```
-
-### `core.identity.account.Extension`
-
-```luau
 export type Extension<E> = {
 	read fields: { read [string]: boolean },
 	read project: (Base, unknown, DeletionState?) -> Account<E>?,
 }
-```
-
-### `core.identity.account.create`
-
-```luau
 function create<E>(policy: Policy.Policy, extension: Extension<E>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-transition = function Aggregate.transition(raw: unknown, nextRaw: unknown): (State?, string?)
-transitionDeletion = function Aggregate.transitionDeletion(raw: unknown, nextRaw: unknown): (State?, string?)
-clearDeletionTerminal = function Aggregate.clearDeletionTerminal(raw: unknown): (State?, string?)
-validate = function Aggregate.validate(candidate: unknown): State?
-validateStored = function Aggregate.validateStored(candidate: unknown): State?
-copy = function Aggregate.copy(raw: unknown): State?
-clearTerminal = function Aggregate.clearTerminal(raw: unknown): (State?, string?)
-removeCharacter = function Aggregate.removeCharacter(raw: unknown, characterId: unknown): (State?, string?)
-markCharacterLevel = function Aggregate.markCharacterLevel(raw: unknown, characterId: unknown, level: unknown): (State?, string?)
-markCharacterDeparted = function Aggregate.markCharacterDeparted(
-		raw: unknown,
-		characterId: unknown,
-		destinationId: unknown
-	): (State?, string?)
-markCharacterPlayed = function Aggregate.markCharacterPlayed(raw: unknown, characterId: unknown, playedAtUnix: unknown): (State?, string?)
-characterCard = function Aggregate.characterCard(raw: unknown, characterId: unknown): RosterCharacter?
-receiptFor = function Aggregate.receiptFor(raw: unknown, candidate: unknown): CreationReceipt?
-equal = function Aggregate.equal(leftRaw: unknown, rightRaw: unknown): boolean
-equalStored = function Aggregate.equalStored(leftRaw: unknown, rightRaw: unknown): boolean
-empty = function Aggregate.empty(userId: unknown): State?
+	transition = function Aggregate.transition(raw: unknown, nextRaw: unknown): (State?, string?)
+	transitionDeletion = function Aggregate.transitionDeletion(raw: unknown, nextRaw: unknown): (State?, string?)
+	clearDeletionTerminal = function Aggregate.clearDeletionTerminal(raw: unknown): (State?, string?)
+	validate = function Aggregate.validate(candidate: unknown): State?
+	validateStored = function Aggregate.validateStored(candidate: unknown): State?
+	copy = function Aggregate.copy(raw: unknown): State?
+	clearTerminal = function Aggregate.clearTerminal(raw: unknown): (State?, string?)
+	removeCharacter = function Aggregate.removeCharacter(raw: unknown, characterId: unknown): (State?, string?)
+	markCharacterLevel = function Aggregate.markCharacterLevel(raw: unknown, characterId: unknown, level: unknown): (State?, string?)
+	markCharacterDeparted = function Aggregate.markCharacterDeparted(
+			raw: unknown,
+			characterId: unknown,
+			destinationId: unknown
+		): (State?, string?)
+	markCharacterPlayed = function Aggregate.markCharacterPlayed(raw: unknown, characterId: unknown, playedAtUnix: unknown): (State?, string?)
+	characterCard = function Aggregate.characterCard(raw: unknown, characterId: unknown): RosterCharacter?
+	receiptFor = function Aggregate.receiptFor(raw: unknown, candidate: unknown): CreationReceipt?
+	equal = function Aggregate.equal(leftRaw: unknown, rightRaw: unknown): boolean
+	equalStored = function Aggregate.equalStored(leftRaw: unknown, rightRaw: unknown): boolean
+	empty = function Aggregate.empty(userId: unknown): State?
 ```
 
 ## `core.identity.character-lease-store`
@@ -2986,37 +1482,15 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.identity.character-lease-store.StoreOutcome` = `kernel.result.Result<Atomic.Readback>`
 - `core.identity.character-lease-store.Store` = `kernel.store.Port`
 
-### `core.identity.character-lease-store.Accepted`
-
 ```luau
 export type Accepted = { ok: true, value: Lease, reason: string?, takeoverPrior: Lease? }
-```
-
-### `core.identity.character-lease-store.Refused`
-
-```luau
 export type Refused = { ok: false, value: nil, reason: string, takeoverPrior: Lease? }
-```
-
-### `core.identity.character-lease-store.Outcome`
-
-```luau
 export type Outcome = Accepted | Refused
-```
-
-### `core.identity.character-lease-store.Config`
-
-```luau
 export type Config = {
 	read record: CharacterLease.API,
 	read identityLimit: number,
 	read zoneIdLimit: number,
 }
-```
-
-### `core.identity.character-lease-store.API`
-
-```luau
 export type API = {
 	read acquire: (
 		store: Store,
@@ -3052,87 +1526,27 @@ export type API = {
 	read restore: (store: Store, keyForCharacter: (string) -> string, rawWitness: unknown) -> Outcome,
 	read arrive: (store: Store, keyForCharacter: (string) -> string, rawClaim: unknown) -> Outcome,
 }
-```
-
-### `core.identity.character-lease-store.create`
-
-```luau
 function create(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-acquire = function Repository.acquire(
-		store: Store,
-		keyForCharacter: (string) -> string,
-		characterId: string,
-		sessionId: string,
-		acquisitionId: string,
-		now: number,
-		ttl: number,
-		sessionLive: ((string) -> boolean)?,
-		lapsedLive: ((string) -> boolean)?,
-		zoneId: string?
-	): Outcome
-renew = function Repository.renew(
-		store: Store,
-		keyForCharacter: (string) -> string,
-		characterId: string,
-		sessionId: string,
-		acquisitionId: string,
-		expectedRevision: number,
-		now: number,
-		ttl: number
-	): Outcome
-release = function Repository.release(
-		store: Store,
-		keyForCharacter: (string) -> string,
-		characterId: string,
-		sessionId: string,
-		acquisitionId: string,
-		expectedRevision: number
-	): Outcome
-retire = function Repository.retire(store: Store, keyForCharacter: (string) -> string, rawWitness: unknown): Outcome
-restore = function Repository.restore(store: Store, keyForCharacter: (string) -> string, rawWitness: unknown): Outcome
-arrive = function Repository.arrive(store: Store, keyForCharacter: (string) -> string, rawClaim: unknown): Outcome
 ```
 
 ## `core.identity.character-lease`
 
 [Source](../src/core/identity/character-lease.luau)
 
-### `core.identity.character-lease.Record`
-
 ```luau
 export type Record = CharacterLeaseRecord
-```
-
-### `core.identity.character-lease.Retirement`
-
-```luau
 export type Retirement = {
 	operationId: string,
 	fingerprint: string,
 	fence: number,
 	retiredAtUnix: number,
 }
-```
-
-### `core.identity.character-lease.Arrival`
-
-```luau
 export type Arrival = {
 	sessionId: string,
 	acquisitionId: string,
 	fence: number,
 	arrivedAtUnix: number,
 }
-```
-
-### `core.identity.character-lease.CharacterLeaseRecord`
-
-```luau
 export type CharacterLeaseRecord = {
 	schemaVersion: number,
 	revision: number,
@@ -3144,11 +1558,6 @@ export type CharacterLeaseRecord = {
 	retirement: Retirement | false,
 	arrival: Arrival | false,
 }
-```
-
-### `core.identity.character-lease.Witness`
-
-```luau
 export type Witness = {
 	characterId: string,
 	operationId: string,
@@ -3156,11 +1565,6 @@ export type Witness = {
 	fence: number,
 	atUnix: number,
 }
-```
-
-### `core.identity.character-lease.Claim`
-
-```luau
 export type Claim = {
 	characterId: string,
 	sessionId: string,
@@ -3169,11 +1573,6 @@ export type Claim = {
 	fence: number,
 	atUnix: number,
 }
-```
-
-### `core.identity.character-lease.Config`
-
-```luau
 export type Config = {
 	read schemaVersion: number,
 	read maxRevision: number,
@@ -3187,11 +1586,6 @@ export type Config = {
 	read fingerprintLimit: number,
 	read migrate: (unknown) -> unknown,
 }
-```
-
-### `core.identity.character-lease.API`
-
-```luau
 export type API = {
 	read SCHEMA_VERSION: number,
 	read MAX_REVISION: number,
@@ -3209,35 +1603,12 @@ export type API = {
 	read arrive: (raw: unknown, rawClaim: unknown) -> (CharacterLeaseRecord?, string),
 	read retired: (raw: unknown) -> boolean,
 }
-```
-
-### `core.identity.character-lease.create`
-
-```luau
 function create(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-retirementOf = function Record.retirementOf(record: CharacterLeaseRecord): Retirement?
-arrivalOf = function Record.arrivalOf(record: CharacterLeaseRecord): Arrival?
-copy = function Record.copy(stored: unknown): (CharacterLeaseRecord?, string?)
-create = function Record.create(characterId: string): (CharacterLeaseRecord?, string?)
-equal = function Record.equal(left: unknown, right: unknown): boolean
-witness = function Record.witness(raw: unknown): (Witness?, string?)
-claim = function Record.claim(raw: unknown): (Claim?, string?)
-retire = function Record.retire(raw: unknown, rawWitness: unknown): (CharacterLeaseRecord?, string)
-restore = function Record.restore(raw: unknown, rawWitness: unknown): (CharacterLeaseRecord?, string)
-arrive = function Record.arrive(raw: unknown, rawClaim: unknown): (CharacterLeaseRecord?, string)
-retired = function Record.retired(raw: unknown): boolean
 ```
 
 ## `core.identity.creation-record`
 
 [Source](../src/core/identity/creation-record.luau)
-
-### `core.identity.creation-record.Seed`
 
 ```luau
 export type Seed = {
@@ -3256,11 +1627,6 @@ export type Seed = {
 	fence: number,
 	leaseRevision: number,
 }
-```
-
-### `core.identity.creation-record.Receipt`
-
-```luau
 export type Receipt = {
 	schemaVersion: number,
 	userId: number,
@@ -3271,34 +1637,22 @@ export type Receipt = {
 	fence: number,
 	leaseRevision: number,
 }
-```
-
-### `core.identity.creation-record.create`
-
-```luau
 function create(policy: Policy.Policy)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-validate = function Record.validate(candidate: unknown): Seed?
-validateStored = function Record.validateStored(candidate: unknown): Seed?
-copy = function Record.copy(raw: unknown): Seed?
-fromTransaction = function Record.fromTransaction(raw: unknown): Seed?
-validateReceipt = function Record.validateReceipt(candidate: unknown): Receipt?
-copyReceipt = function Record.copyReceipt(raw: unknown): Receipt?
-receiptFromTransaction = function Record.receiptFromTransaction(raw: unknown): Receipt?
-receiptMatchesSeed = function Record.receiptMatchesSeed(receiptRaw: unknown, seedRaw: unknown, stored: boolean?): boolean
-matchesTransaction = function Record.matchesTransaction(seedRaw: unknown, candidate: unknown, stored: boolean?): boolean
-seedMatchesReceipt = function Record.seedMatchesReceipt(seedRaw: unknown, receiptRaw: unknown): boolean
+	validate = function Record.validate(candidate: unknown): Seed?
+	validateStored = function Record.validateStored(candidate: unknown): Seed?
+	copy = function Record.copy(raw: unknown): Seed?
+	fromTransaction = function Record.fromTransaction(raw: unknown): Seed?
+	validateReceipt = function Record.validateReceipt(candidate: unknown): Receipt?
+	copyReceipt = function Record.copyReceipt(raw: unknown): Receipt?
+	receiptFromTransaction = function Record.receiptFromTransaction(raw: unknown): Receipt?
+	receiptMatchesSeed = function Record.receiptMatchesSeed(receiptRaw: unknown, seedRaw: unknown, stored: boolean?): boolean
+	matchesTransaction = function Record.matchesTransaction(seedRaw: unknown, candidate: unknown, stored: boolean?): boolean
+	seedMatchesReceipt = function Record.seedMatchesReceipt(seedRaw: unknown, receiptRaw: unknown): boolean
 ```
 
 ## `core.identity.creation`
 
 [Source](../src/core/identity/creation.luau)
-
-### `core.identity.creation.Completion`
 
 ```luau
 export type Completion = {
@@ -3308,11 +1662,6 @@ export type Completion = {
 	fence: number?,
 	leaseRevision: number?,
 }
-```
-
-### `core.identity.creation.Receipt`
-
-```luau
 export type Receipt = {
 	[string]: unknown,
 	operationId: string,
@@ -3322,11 +1671,6 @@ export type Receipt = {
 	fence: number,
 	leaseRevision: number?,
 }
-```
-
-### `core.identity.creation.Phase`
-
-```luau
 export type Phase =
 	"prepared"
 	| "name_owned"
@@ -3335,11 +1679,6 @@ export type Phase =
 	| "lease_released"
 	| "rolling_back"
 	| "aborted"
-```
-
-### `core.identity.creation.State`
-
-```luau
 export type State = {
 	schemaVersion: number,
 	userId: number,
@@ -3360,11 +1699,6 @@ export type State = {
 	initialLeaseRevision: number,
 	rollbackNeedsNameRelease: boolean,
 }
-```
-
-### `core.identity.creation.Prepared`
-
-```luau
 export type Prepared = {
 	userId: number,
 	operationId: string,
@@ -3378,29 +1712,9 @@ export type Prepared = {
 	fence: number,
 	leaseRevision: number,
 }
-```
-
-### `core.identity.creation.Rejected`
-
-```luau
 export type Rejected = { ok: false, state: State?, reason: string }
-```
-
-### `core.identity.creation.Accepted`
-
-```luau
 export type Accepted = { ok: true, state: State, replayed: boolean, reason: nil }
-```
-
-### `core.identity.creation.Result`
-
-```luau
 export type Result = Rejected | Accepted
-```
-
-### `core.identity.creation.Plan`
-
-```luau
 export type Plan = {
 	expectedRevision: number,
 	expectedFence: number,
@@ -3408,49 +1722,32 @@ export type Plan = {
 	claim: NameClaim?,
 	character: RosterCharacter?,
 }
-```
-
-### `core.identity.creation.create`
-
-```luau
 function create(policy: Policy.Policy)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-prepare = function prepare(existing: unknown, request: unknown): Result
-plan = function plan(raw: unknown): Plan?
-observeName = function observeName(raw: unknown, candidate: unknown): Result
-observeProfile = function observeProfile(raw: unknown, candidate: unknown): Result
-observeRoster = function observeRoster(raw: unknown, candidate: unknown): Result
-requestRollback = function requestRollback(raw: unknown, candidate: unknown): Result
-observeRollback = function observeRollback(raw: unknown, candidate: unknown): Result
-observeLeaseRelease = function observeLeaseRelease(raw: unknown, candidate: unknown): Result
-takeover = function takeover(raw: unknown, candidate: unknown): Result
-validate = function(candidate: unknown): State?
-validateStored = function(candidate: unknown): State?
-fingerprint = function fingerprint(candidate: unknown): string?
-copy = function copy(state: State): State
-SCHEMA_VERSION = SCHEMA_VERSION
-MAX_REVISION = MAX_REVISION
-MAX_FENCE = MAX_FENCE
-MAX_SAFE_INTEGER = MAX_SAFE_INTEGER
+	prepare = function prepare(existing: unknown, request: unknown): Result
+	plan = function plan(raw: unknown): Plan?
+	observeName = function observeName(raw: unknown, candidate: unknown): Result
+	observeProfile = function observeProfile(raw: unknown, candidate: unknown): Result
+	observeRoster = function observeRoster(raw: unknown, candidate: unknown): Result
+	requestRollback = function requestRollback(raw: unknown, candidate: unknown): Result
+	observeRollback = function observeRollback(raw: unknown, candidate: unknown): Result
+	observeLeaseRelease = function observeLeaseRelease(raw: unknown, candidate: unknown): Result
+	takeover = function takeover(raw: unknown, candidate: unknown): Result
+	validate = function(candidate: unknown): State?
+	validateStored = function(candidate: unknown): State?
+	fingerprint = function fingerprint(candidate: unknown): string?
+	copy = function copy(state: State): State
+	SCHEMA_VERSION = SCHEMA_VERSION
+	MAX_REVISION = MAX_REVISION
+	MAX_FENCE = MAX_FENCE
+	MAX_SAFE_INTEGER = MAX_SAFE_INTEGER
 ```
 
 ## `core.identity.deletion`
 
 [Source](../src/core/identity/deletion.luau)
 
-### `core.identity.deletion.Phase`
-
 ```luau
 export type Phase = "prepared" | "roster_removed" | "name_released" | "lease_released" | "rolling_back" | "aborted"
-```
-
-### `core.identity.deletion.State`
-
-```luau
 export type State = {
 	schemaVersion: number,
 	userId: number,
@@ -3466,11 +1763,6 @@ export type State = {
 	initialFence: number,
 	initialLeaseRevision: number,
 }
-```
-
-### `core.identity.deletion.Prepared`
-
-```luau
 export type Prepared = {
 	userId: number,
 	operationId: string,
@@ -3480,29 +1772,9 @@ export type Prepared = {
 	fence: number,
 	leaseRevision: number,
 }
-```
-
-### `core.identity.deletion.Rejected`
-
-```luau
 export type Rejected = { ok: false, state: State?, reason: string }
-```
-
-### `core.identity.deletion.Accepted`
-
-```luau
 export type Accepted = { ok: true, state: State, replayed: boolean, reason: nil }
-```
-
-### `core.identity.deletion.Result`
-
-```luau
 export type Result = Rejected | Accepted
-```
-
-### `core.identity.deletion.Plan`
-
-```luau
 export type Plan = {
 	expectedRevision: number,
 	expectedFence: number,
@@ -3510,32 +1782,22 @@ export type Plan = {
 	characterId: string?,
 	release: { displayName: string, userId: number, characterId: string }?,
 }
-```
-
-### `core.identity.deletion.create`
-
-```luau
 function create(policy: Policy.Policy)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-prepare = function prepare(existing: unknown, request: unknown): Result
-plan = function plan(raw: unknown): Plan?
-observeRoster = function observeRoster(raw: unknown, candidate: unknown): Result
-observeNameRelease = function observeNameRelease(raw: unknown, candidate: unknown): Result
-observeLeaseRelease = function observeLeaseRelease(raw: unknown, candidate: unknown): Result
-requestRollback = function requestRollback(raw: unknown, candidate: unknown): Result
-observeRollback = function observeRollback(raw: unknown, candidate: unknown): Result
-takeover = function takeover(raw: unknown, candidate: unknown): Result
-validate = function validate(candidate: unknown): State?
-fingerprint = function fingerprint(candidate: unknown): string?
-copy = function copy(state: State): State
-SCHEMA_VERSION = SCHEMA_VERSION
-MAX_REVISION = MAX_REVISION
-MAX_FENCE = MAX_FENCE
-MAX_SAFE_INTEGER = MAX_SAFE_INTEGER
+	prepare = function prepare(existing: unknown, request: unknown): Result
+	plan = function plan(raw: unknown): Plan?
+	observeRoster = function observeRoster(raw: unknown, candidate: unknown): Result
+	observeNameRelease = function observeNameRelease(raw: unknown, candidate: unknown): Result
+	observeLeaseRelease = function observeLeaseRelease(raw: unknown, candidate: unknown): Result
+	requestRollback = function requestRollback(raw: unknown, candidate: unknown): Result
+	observeRollback = function observeRollback(raw: unknown, candidate: unknown): Result
+	takeover = function takeover(raw: unknown, candidate: unknown): Result
+	validate = function validate(candidate: unknown): State?
+	fingerprint = function fingerprint(candidate: unknown): string?
+	copy = function copy(state: State): State
+	SCHEMA_VERSION = SCHEMA_VERSION
+	MAX_REVISION = MAX_REVISION
+	MAX_FENCE = MAX_FENCE
+	MAX_SAFE_INTEGER = MAX_SAFE_INTEGER
 ```
 
 ## `core.identity`
@@ -3628,8 +1890,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.identity.RoutingConfig` = `core.identity.routing.Config`
 - `core.identity.RoutingAPI` = `core.identity.routing.API`
 
-### `core.identity.API`
-
 ```luau
 export type API = {
 	read account_lease: typeof(AccountLease),
@@ -3647,97 +1907,25 @@ export type API = {
 	read roster_selection: typeof(RosterSelection),
 	read routing: typeof(Routing),
 }
-```
-
-### `core.identity.account`
-
-```luau
 account = require("./identity/account")
-```
-
-### `core.identity.account_lease`
-
-```luau
 account_lease = require("./identity/account-lease")
-```
-
-### `core.identity.character_lease`
-
-```luau
 character_lease = require("./identity/character-lease")
-```
-
-### `core.identity.character_lease_store`
-
-```luau
 character_lease_store = require("./identity/character-lease-store")
-```
-
-### `core.identity.creation`
-
-```luau
 creation = require("./identity/creation")
-```
-
-### `core.identity.creation_record`
-
-```luau
 creation_record = require("./identity/creation-record")
-```
-
-### `core.identity.deletion`
-
-```luau
 deletion = require("./identity/deletion")
-```
-
-### `core.identity.name_claims`
-
-```luau
 name_claims = require("./identity/name-claims")
-```
-
-### `core.identity.name_record`
-
-```luau
 name_record = require("./identity/name-record")
-```
-
-### `core.identity.policy`
-
-```luau
 policy = require("./identity/policy")
-```
-
-### `core.identity.retirement`
-
-```luau
 retirement = require("./identity/retirement")
-```
-
-### `core.identity.roster`
-
-```luau
 roster = require("./identity/roster")
-```
-
-### `core.identity.roster_selection`
-
-```luau
 roster_selection = require("./identity/roster-selection")
-```
-
-### `core.identity.routing`
-
-```luau
 routing = require("./identity/routing")
 ```
 
 ## `core.identity.name-claims`
 
 [Source](../src/core/identity/name-claims.luau)
-
-### `core.identity.name-claims.Claim`
 
 ```luau
 export type Claim = {
@@ -3747,40 +1935,15 @@ export type Claim = {
 	claimedAtUnix: number,
 	schemaVersion: number,
 }
-```
-
-### `core.identity.name-claims.ClaimStatus`
-
-```luau
 export type ClaimStatus = "claimed" | "owned" | "taken"
-```
-
-### `core.identity.name-claims.ReleaseStatus`
-
-```luau
 export type ReleaseStatus = "released" | "absent" | "mismatch"
-```
-
-### `core.identity.name-claims.Availability`
-
-```luau
 export type Availability = "available" | "owned" | "taken"
-```
-
-### `core.identity.name-claims.create`
-
-```luau
 function create(policy: Policy.Policy)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-validate = function validate(candidate: unknown): Claim
-claim = function claim(current: unknown, requested: unknown): (Claim, ClaimStatus)
-release = function release(current: unknown, userId: unknown, characterId: unknown): (Claim?, ReleaseStatus)
-availability = function availability(current: unknown, userId: unknown, characterId: unknown): Availability
-SCHEMA_VERSION = SCHEMA_VERSION
+	validate = function validate(candidate: unknown): Claim
+	claim = function claim(current: unknown, requested: unknown): (Claim, ClaimStatus)
+	release = function release(current: unknown, userId: unknown, characterId: unknown): (Claim?, ReleaseStatus)
+	availability = function availability(current: unknown, userId: unknown, characterId: unknown): Availability
+	SCHEMA_VERSION = SCHEMA_VERSION
 ```
 
 ## `core.identity.name-record`
@@ -3791,45 +1954,31 @@ Types declared in another module, as `alias` = `declaration`:
 
 - `core.identity.name-record.Claim` = `core.identity.name-claims.Claim`
 
-### `core.identity.name-record.Record`
-
 ```luau
 export type Record = NameRecord
-```
-
-### `core.identity.name-record.create`
-
-```luau
 function create(policy: Policy.Policy)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-validate = function Record.validate(raw: unknown): NameRecord?
-copy = function Record.copy(raw: unknown): NameRecord?
-empty = function Record.empty(displayNameRaw: unknown): NameRecord?
-equal = function Record.equal(leftRaw: unknown, rightRaw: unknown): boolean
-claim = function Record.claim(currentRaw: unknown, requestedRaw: unknown): (NameRecord?, string)
-release = function Record.release(
-		currentRaw: unknown,
-		displayNameRaw: unknown,
-		userId: unknown,
-		characterId: unknown
-	): (NameRecord?, string)
-availability = function Record.availability(
-		currentRaw: unknown,
-		displayNameRaw: unknown,
-		userId: unknown,
-		characterId: unknown
-	): string
+	validate = function Record.validate(raw: unknown): NameRecord?
+	copy = function Record.copy(raw: unknown): NameRecord?
+	empty = function Record.empty(displayNameRaw: unknown): NameRecord?
+	equal = function Record.equal(leftRaw: unknown, rightRaw: unknown): boolean
+	claim = function Record.claim(currentRaw: unknown, requestedRaw: unknown): (NameRecord?, string)
+	release = function Record.release(
+			currentRaw: unknown,
+			displayNameRaw: unknown,
+			userId: unknown,
+			characterId: unknown
+		): (NameRecord?, string)
+	availability = function Record.availability(
+			currentRaw: unknown,
+			displayNameRaw: unknown,
+			userId: unknown,
+			characterId: unknown
+		): string
 ```
 
 ## `core.identity.policy`
 
 [Source](../src/core/identity/policy.luau)
-
-### `core.identity.policy.Policy`
 
 ```luau
 export type Policy = {
@@ -3851,38 +2000,16 @@ export type Policy = {
 
 [Source](../src/core/identity/retirement.luau)
 
-### `core.identity.retirement.Deletion`
-
 ```luau
 export type Deletion = { characterId: string, phase: string, fence: number }
-```
-
-### `core.identity.retirement.Retirement`
-
-```luau
 export type Retirement = { operationId: string, fingerprint: string, fence: number }
-```
-
-### `core.identity.retirement.View`
-
-```luau
 export type View = {
 	characterId: string,
 	rosterHolds: boolean,
 	deletion: Deletion | false,
 	retirement: Retirement | false,
 }
-```
-
-### `core.identity.retirement.Decision`
-
-```luau
 export type Decision = { action: string, reason: string }
-```
-
-### `core.identity.retirement.Config`
-
-```luau
 export type Config = {
 	read maxFence: number,
 	read characterIdLimit: number,
@@ -3892,29 +2019,12 @@ export type Config = {
 	read retiringPhases: { [string]: boolean },
 	read restoringPhases: { [string]: boolean },
 }
-```
-
-### `core.identity.retirement.API`
-
-```luau
 export type API = {
 	read MAX_FENCE: number,
 	read view: (raw: unknown) -> (View?, string?),
 	read decide: (raw: unknown) -> Decision,
 }
-```
-
-### `core.identity.retirement.create`
-
-```luau
 function create(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-view = function Plan.view(raw: unknown): (View?, string?)
-decide = function Plan.decide(raw: unknown): Decision
 ```
 
 ## `core.identity.roster-selection`
@@ -3925,8 +2035,6 @@ Types declared in another module, as `alias` = `declaration`:
 
 - `core.identity.roster-selection.CharacterIdentity` = `core.identity.roster.CharacterIdentity`
 
-### `core.identity.roster-selection.Projection`
-
 ```luau
 export type Projection = {
 	schemaVersion: number,
@@ -3934,65 +2042,15 @@ export type Projection = {
 	accountRevision: number,
 	realms: { [string]: { CharacterIdentity } },
 }
-```
-
-### `core.identity.roster-selection.Intent`
-
-```luau
 export type Intent = { kind: "select_character", accountRevision: number, characterId: string }
-```
-
-### `core.identity.roster-selection.Opening`
-
-```luau
 export type Opening = { kind: "create", characterId: false } | { kind: "character", characterId: string }
-```
-
-### `core.identity.roster-selection.StarterProfile`
-
-```luau
 export type StarterProfile = { characterId: string, realmId: string, level: number }
-```
-
-### `core.identity.roster-selection.Selected`
-
-```luau
 export type Selected = { read userId: number, read accountRevision: number, read characterId: string }
-```
-
-### `core.identity.roster-selection.Ready`
-
-```luau
 export type Ready = { phase: "ready", projection: Projection }
-```
-
-### `core.identity.roster-selection.Chosen`
-
-```luau
 export type Chosen = { read phase: "selected", read selection: Selected }
-```
-
-### `core.identity.roster-selection.Refused`
-
-```luau
 export type Refused = { phase: "refused", reason: string }
-```
-
-### `core.identity.roster-selection.State`
-
-```luau
 export type State = { phase: "unloaded" } | Ready | Chosen | Refused
-```
-
-### `core.identity.roster-selection.AccountKernel`
-
-```luau
 export type AccountKernel<E> = { read validate: (unknown) -> Account.Account<E>? }
-```
-
-### `core.identity.roster-selection.Kernel`
-
-```luau
 export type Kernel = {
 	read initial: () -> State,
 	read load: (unknown, unknown, unknown) -> State,
@@ -4003,43 +2061,13 @@ export type Kernel = {
 	read SCHEMA_VERSION: number,
 	read REALMS: { string },
 }
-```
-
-### `core.identity.roster-selection.API`
-
-```luau
 export type API = { read create: typeof(create) }
-```
-
-### `core.identity.roster-selection.create`
-
-```luau
 function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Kernel
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-initial = function initial(): State
-load = function load(raw: unknown, rawAccount: unknown, userId: unknown): State
-select = function select(raw: unknown, rawAccount: unknown, userId: unknown, rawIntent: unknown): State
-revalidateSelected = function revalidateSelected(
-		raw: unknown,
-		rawAccount: unknown,
-		userId: unknown,
-		rawStarter: unknown
-	): StarterProfile?
-opening = function opening(raw: unknown): Opening?
-owned = function owned(rawAccount: unknown, userId: unknown, rawId: unknown): boolean
-SCHEMA_VERSION = SCHEMA_VERSION
-REALMS = realmIds
 ```
 
 ## `core.identity.roster`
 
 [Source](../src/core/identity/roster.luau)
-
-### `core.identity.roster.CharacterIdentity`
 
 ```luau
 export type CharacterIdentity = {
@@ -4054,51 +2082,34 @@ export type CharacterIdentity = {
 	level: number,
 	lastDestinationId: string | false,
 }
-```
-
-### `core.identity.roster.Roster`
-
-```luau
 export type Roster = {
 	schemaVersion: number,
 	userId: number,
 	characters: { CharacterIdentity },
 }
-```
-
-### `core.identity.roster.create`
-
-```luau
 function create(policy: Policy.Policy)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-validate = function(candidate: unknown): Roster
-validateStored = function(candidate: unknown): Roster
-add = function add(roster: unknown, character: unknown): Roster
-remove = function(roster: unknown, characterId: unknown): (Roster, CharacterIdentity)
-removeStored = function(roster: unknown, characterId: unknown): (Roster, CharacterIdentity)
-markPlayed = function markPlayed(roster: unknown, characterId: unknown, playedAtUnix: unknown): Roster
-markLevel = function markLevel(roster: unknown, characterId: unknown, level: unknown): Roster
-markDeparted = function markDeparted(roster: unknown, characterId: unknown, destinationId: unknown): Roster
-realmCards = function realmCards(roster: unknown, realmId: unknown): { CharacterIdentity }
-profilePartitionKey = profilePartitionKey
-SCHEMA_VERSION = SCHEMA_VERSION
-ACCOUNT_LIMIT = ACCOUNT_LIMIT
-REALM_LIMIT = REALM_LIMIT
-MIN_LEVEL = MIN_LEVEL
-MAX_LEVEL = MAX_LEVEL
-NEVER_DEPARTED = NEVER_DEPARTED
-REALMS = REALMS
+	validate = function(candidate: unknown): Roster
+	validateStored = function(candidate: unknown): Roster
+	add = function add(roster: unknown, character: unknown): Roster
+	remove = function(roster: unknown, characterId: unknown): (Roster, CharacterIdentity)
+	removeStored = function(roster: unknown, characterId: unknown): (Roster, CharacterIdentity)
+	markPlayed = function markPlayed(roster: unknown, characterId: unknown, playedAtUnix: unknown): Roster
+	markLevel = function markLevel(roster: unknown, characterId: unknown, level: unknown): Roster
+	markDeparted = function markDeparted(roster: unknown, characterId: unknown, destinationId: unknown): Roster
+	realmCards = function realmCards(roster: unknown, realmId: unknown): { CharacterIdentity }
+	profilePartitionKey = profilePartitionKey
+	SCHEMA_VERSION = SCHEMA_VERSION
+	ACCOUNT_LIMIT = ACCOUNT_LIMIT
+	REALM_LIMIT = REALM_LIMIT
+	MIN_LEVEL = MIN_LEVEL
+	MAX_LEVEL = MAX_LEVEL
+	NEVER_DEPARTED = NEVER_DEPARTED
+	REALMS = REALMS
 ```
 
 ## `core.identity.routing`
 
 [Source](../src/core/identity/routing.luau)
-
-### `core.identity.routing.DestinationProjection`
 
 ```luau
 export type DestinationProjection = {
@@ -4110,40 +2121,20 @@ export type DestinationProjection = {
 	read unlockId: string,
 	read minLevel: number,
 }
-```
-
-### `core.identity.routing.PlaceBinding`
-
-```luau
 export type PlaceBinding = {
 	read destinationId: string,
 	read placeId: number,
 }
-```
-
-### `core.identity.routing.Binding`
-
-```luau
 export type Binding = {
 	read channel: string,
 	read universeId: number,
 	read sourcePlaceId: number,
 	read places: { PlaceBinding },
 }
-```
-
-### `core.identity.routing.Budget`
-
-```luau
 export type Budget = {
 	read targetSeconds: number,
 	read maxAttemptsPerSession: number,
 }
-```
-
-### `core.identity.routing.RefusalRow`
-
-```luau
 export type RefusalRow = {
 	read id: string,
 	read recoverable: boolean,
@@ -4151,19 +2142,9 @@ export type RefusalRow = {
 	read holdsAtDoor: boolean,
 	read line: string,
 }
-```
-
-### `core.identity.routing.Handoff`
-
-```luau
 export type Handoff = {
 	read freshnessSeconds: number,
 }
-```
-
-### `core.identity.routing.Policy`
-
-```luau
 export type Policy = {
 	read binding: Binding,
 	read budget: Budget,
@@ -4172,31 +2153,16 @@ export type Policy = {
 	read destinations: { [string]: DestinationProjection },
 	read placeByDestinationId: { [string]: number },
 }
-```
-
-### `core.identity.routing.Session`
-
-```luau
 export type Session = {
 	read sessionId: string,
 	read acquisitionId: string,
 	read leaseRevision: number,
 }
-```
-
-### `core.identity.routing.Character`
-
-```luau
 export type Character = {
 	read characterId: string,
 	read realmId: string,
 	read level: number,
 }
-```
-
-### `core.identity.routing.Request`
-
-```luau
 export type Request = {
 	read channel: string,
 	read universeId: number,
@@ -4212,11 +2178,6 @@ export type Request = {
 	read attempt: number,
 	read resolution: unknown,
 }
-```
-
-### `core.identity.routing.Route`
-
-```luau
 export type Route = {
 	read requestId: string,
 	read destinationId: string,
@@ -4234,11 +2195,6 @@ export type Route = {
 	read carrierExpiresAtUnix: number,
 	read attempt: number,
 }
-```
-
-### `core.identity.routing.Refusal`
-
-```luau
 export type Refusal = {
 	read requestId: string,
 	read reason: string,
@@ -4248,21 +2204,11 @@ export type Refusal = {
 	read attempt: number,
 	read line: string,
 }
-```
-
-### `core.identity.routing.Decision`
-
-```luau
 export type Decision = {
 	read outcome: string,
 	read route: Route?,
 	read refusal: Refusal?,
 }
-```
-
-### `core.identity.routing.Arrival`
-
-```luau
 export type Arrival = {
 	read channel: string,
 	read universeId: number,
@@ -4272,11 +2218,6 @@ export type Arrival = {
 	read destinationId: string,
 	read characterId: string,
 }
-```
-
-### `core.identity.routing.Config`
-
-```luau
 export type Config = {
 	read realms: { [string]: string },
 	read structuralId: (unknown) -> string?,
@@ -4288,11 +2229,6 @@ export type Config = {
 	read unknownRequestId: string,
 	read invalidBinding: RefusalRow,
 }
-```
-
-### `core.identity.routing.API`
-
-```luau
 export type API = {
 	read projectPolicy: (unknown) -> Policy?,
 	read refuse: (unknown, unknown, unknown, unknown) -> Decision,
@@ -4302,43 +2238,16 @@ export type API = {
 	read REASON_IDS: { string },
 	read REALMS: { [string]: string },
 }
-```
-
-### `core.identity.routing.create`
-
-```luau
 function create(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-projectPolicy = function Routing.projectPolicy(source: unknown): Policy?
-refuse = function Routing.refuse(policy: unknown, requestId: unknown, reason: unknown, attempt: unknown): Decision
-decide = function Routing.decide(policy: unknown, request: unknown): Decision
-accept = function Routing.accept(policy: unknown, arrival: unknown): Decision
-boundPlaceIds = function Routing.boundPlaceIds(policy: unknown): { number }
 ```
 
 ## `core.inventory.cargo`
 
 [Source](../src/core/inventory/cargo.luau)
 
-### `core.inventory.cargo.Status`
-
 ```luau
 export type Status = "carried" | "dropped" | "banked" | "lost"
-```
-
-### `core.inventory.cargo.Cause`
-
-```luau
 export type Cause = "death" | "disconnect" | "teleport"
-```
-
-### `core.inventory.cargo.Claim`
-
-```luau
 export type Claim = {
 	claimId: string,
 	materialId: string,
@@ -4347,11 +2256,6 @@ export type Claim = {
 	status: Status,
 	holderId: string,
 }
-```
-
-### `core.inventory.cargo.Drop`
-
-```luau
 export type Drop = {
 	dropId: string,
 	actorId: string,
@@ -4362,20 +2266,10 @@ export type Drop = {
 	recoveredBy: string?,
 	expired: boolean,
 }
-```
-
-### `core.inventory.cargo.Total`
-
-```luau
 export type Total = {
 	materialId: string,
 	count: number,
 }
-```
-
-### `core.inventory.cargo.Extraction`
-
-```luau
 export type Extraction = {
 	extractionId: string,
 	actorId: string,
@@ -4384,22 +2278,12 @@ export type Extraction = {
 	claimIds: { string },
 	totals: { Total },
 }
-```
-
-### `core.inventory.cargo.State`
-
-```luau
 export type State = {
 	lastClockSec: number,
 	claims: { Claim },
 	drops: { Drop },
 	extractions: { Extraction },
 }
-```
-
-### `core.inventory.cargo.Intent`
-
-```luau
 export type Intent = {
 	eventId: string,
 	kind: string,
@@ -4408,17 +2292,7 @@ export type Intent = {
 	actorId: string,
 	at: number,
 }
-```
-
-### `core.inventory.cargo.CommandKind`
-
-```luau
 export type CommandKind = "carry" | "release" | "recover" | "expire" | "extract"
-```
-
-### `core.inventory.cargo.Command`
-
-```luau
 export type Command = {
 	claimIds: { string }?,
 	kind: CommandKind,
@@ -4432,11 +2306,6 @@ export type Command = {
 	extractionId: string?,
 	campId: string?,
 }
-```
-
-### `core.inventory.cargo.Result`
-
-```luau
 export type Result = {
 	state: State,
 	replayed: boolean,
@@ -4449,11 +2318,6 @@ export type Result = {
 	extractionId: string?,
 	intents: { Intent },
 }
-```
-
-### `core.inventory.cargo.CensusRow`
-
-```luau
 export type CensusRow = {
 	materialId: string,
 	carried: number,
@@ -4461,11 +2325,6 @@ export type CensusRow = {
 	banked: number,
 	lost: number,
 }
-```
-
-### `core.inventory.cargo.Config`
-
-```luau
 export type Config = {
 	maxText: number,
 	maxCount: number,
@@ -4474,31 +2333,19 @@ export type Config = {
 	intentPrefix: string,
 	intentSeparator: string,
 }
-```
-
-### `core.inventory.cargo.create`
-
-```luau
 function Cargo.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function Claims.emptyState(): State
-projectState = function Claims.projectState(value: unknown): (State?, string?)
-retireTransient = function Claims.retireTransient(stateValue: unknown): (State?, string?)
-step = function Claims.step(stateValue: unknown, commandValue: unknown, nowSecValue: unknown): (Result?, string?)
-carriedOf = function Claims.carriedOf(stateValue: unknown, actorIdValue: unknown): ({ Total }?, string?)
-census = function Claims.census(stateValue: unknown): ({ CensusRow }?, string?)
-openDrops = function Claims.openDrops(stateValue: unknown, nowSecValue: unknown): ({ Drop }?, string?)
+	emptyState = function Claims.emptyState(): State
+	projectState = function Claims.projectState(value: unknown): (State?, string?)
+	retireTransient = function Claims.retireTransient(stateValue: unknown): (State?, string?)
+	step = function Claims.step(stateValue: unknown, commandValue: unknown, nowSecValue: unknown): (Result?, string?)
+	carriedOf = function Claims.carriedOf(stateValue: unknown, actorIdValue: unknown): ({ Total }?, string?)
+	census = function Claims.census(stateValue: unknown): ({ CensusRow }?, string?)
+	openDrops = function Claims.openDrops(stateValue: unknown, nowSecValue: unknown): ({ Drop }?, string?)
 ```
 
 ## `core.inventory.equipment`
 
 [Source](../src/core/inventory/equipment.luau)
-
-### `core.inventory.equipment.Requirements`
 
 ```luau
 export type Requirements = {
@@ -4508,11 +2355,6 @@ export type Requirements = {
 	read weaponFamily: string?,
 	read handTopology: string?,
 }
-```
-
-### `core.inventory.equipment.ItemDef`
-
-```luau
 export type ItemDef = Requirements & {
 	read slot: string?,
 	read bagSlots: number?,
@@ -4523,41 +2365,11 @@ export type ItemDef = Requirements & {
 		read repairCopper: number,
 	}?,
 }
-```
-
-### `core.inventory.equipment.ItemLookup`
-
-```luau
 export type ItemLookup = (string) -> ItemDef?
-```
-
-### `core.inventory.equipment.Equipment`
-
-```luau
 export type Equipment = { [string]: string }
-```
-
-### `core.inventory.equipment.Inventory`
-
-```luau
 export type Inventory = { [string]: number }
-```
-
-### `core.inventory.equipment.Wear`
-
-```luau
 export type Wear = { equipped: { [string]: number }, bag: { [string]: { number } }, bank: { [string]: { number } } }
-```
-
-### `core.inventory.equipment.Decision`
-
-```luau
 export type Decision = { equip: true, slot: string, reason: nil } | { equip: false, slot: nil, reason: string }
-```
-
-### `core.inventory.equipment.InventoryPort`
-
-```luau
 export type InventoryPort = {
 	read removeFromBag: (Inventory, string, number) -> (Inventory, boolean),
 	read addToBag: (Inventory, string, number) -> Inventory,
@@ -4565,11 +2377,6 @@ export type InventoryPort = {
 	read capacity: (string?) -> number,
 	read fits: (Inventory, Inventory, number) -> boolean,
 }
-```
-
-### `core.inventory.equipment.Config`
-
-```luau
 export type Config = {
 	read inventory: InventoryPort,
 	read maxStack: number,
@@ -4577,11 +2384,6 @@ export type Config = {
 	read resolveSlot: (string, Equipment) -> string?,
 	read equipDenial: (Requirements, number, string, unknown) -> string?,
 }
-```
-
-### `core.inventory.equipment.Plan`
-
-```luau
 export type Plan = {
 	ok: boolean,
 	reason: string?,
@@ -4591,11 +2393,6 @@ export type Plan = {
 	displaced: string?,
 	bagItem: string?,
 }
-```
-
-### `core.inventory.equipment.API`
-
-```luau
 export type API = {
 	read defaultWear: () -> Wear,
 	read normalizeWear: (unknown, Equipment, Inventory, { read [string]: number? }, ItemLookup) -> Wear?,
@@ -4614,60 +2411,7 @@ export type API = {
 	read planEquip: (Inventory, Equipment, string, number, string, ItemLookup, unknown, string?) -> Plan,
 	read planUnequip: (Inventory, Equipment, string, string?) -> Plan,
 }
-```
-
-### `core.inventory.equipment.equipment`
-
-```luau
 function equipment(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-defaultWear = function defaultWear(): Wear
-normalizeWear = function normalizeWear(
-		raw: unknown,
-		slots: Equipment,
-		bag: Inventory,
-		bank: { read [string]: number? },
-		getDef: ItemLookup
-	): Wear?
-copyWear = function copyWear(wear: Wear): Wear
-equipWear = function equipWear(wear: Wear, slots: Equipment, slot: string, itemId: string): Wear
-unequipWear = function unequipWear(wear: Wear, slots: Equipment, slot: string): Wear
-reconcileWear = function reconcileWear(wear: Wear, before: Equipment, after: Equipment): Wear
-transferWear = function transferWear(wear: Wear, itemId: string, count: number, kind: "deposit" | "withdraw"): Wear
-discardWear = function discardWear(wear: Wear, itemId: string, count: number): Wear
-applyWear = function applyWear(
-		wear: Wear,
-		slots: Equipment,
-		kind: "contact" | "damage",
-		getDef: ItemLookup,
-		count: number?
-	): Wear
-activeEquipment = function activeEquipment(wear: Wear, slots: Equipment, getDef: ItemLookup): Equipment
-repairQuote = function repairQuote(wear: Wear, slots: Equipment, getDef: ItemLookup): number
-repairWear = function repairWear(
-		wear: Wear,
-		slots: Equipment,
-		funds: number,
-		quoted: number,
-		getDef: ItemLookup
-	): (Wear?, number, string?)
-resolveSlot = config.resolveSlot
-equipDenial = config.equipDenial
-planEquip = function planEquip(
-		bag: Inventory,
-		slots: Equipment,
-		itemId: string,
-		level: number,
-		class: string,
-		getDef: ItemLookup,
-		learnedWeapons: unknown,
-		bagItem: string?
-	): Plan
-planUnequip = function planUnequip(bag: Inventory, slots: Equipment, slot: string, bagItem: string?): Plan
 ```
 
 ## `core.inventory`
@@ -4704,31 +2448,14 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.inventory.EquipmentPlan` = `core.inventory.equipment.Plan`
 - `core.inventory.EquipmentAPI` = `core.inventory.equipment.API`
 
-### `core.inventory.API`
-
 ```luau
 export type API = {
 	read cargo: typeof(Cargo),
 	read equipment: typeof(Equipment),
 	read stacks: typeof(Stacks),
 }
-```
-
-### `core.inventory.cargo`
-
-```luau
 cargo = require("./inventory/cargo")
-```
-
-### `core.inventory.equipment`
-
-```luau
 equipment = require("./inventory/equipment")
-```
-
-### `core.inventory.stacks`
-
-```luau
 stacks = require("./inventory/stacks")
 ```
 
@@ -4736,15 +2463,8 @@ stacks = require("./inventory/stacks")
 
 [Source](../src/core/inventory/stacks.luau)
 
-### `core.inventory.stacks.Inventory`
-
 ```luau
 export type Inventory = { [string]: number }
-```
-
-### `core.inventory.stacks.Holdings`
-
-```luau
 export type Holdings = {
 	read inventory: Inventory,
 	read equipment: { [string]: string },
@@ -4752,11 +2472,6 @@ export type Holdings = {
 	read itemWear: { equipped: { [string]: number }, bag: { [string]: { number } }, bank: { [string]: { number } } }?,
 	read boundItems: Inventory?,
 }
-```
-
-### `core.inventory.stacks.Config`
-
-```luau
 export type Config = {
 	maxStack: number,
 	baseCapacity: number,
@@ -4765,62 +2480,35 @@ export type Config = {
 		[string]: number,
 	},
 }
-```
-
-### `core.inventory.stacks.stacks`
-
-```luau
 function System.stacks(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-isValidCount = function isValidCount(count: unknown): boolean
-addToBag = function addToBag(bag: Inventory, itemId: string, count: number): Inventory
-removeFromBag = function removeFromBag(bag: Inventory, itemId: string, count: number): (Inventory, boolean)
-hasItem = function hasItem(bag: Inventory, itemId: string, count: number?): boolean
-copyBag = function copyBag(bag: Inventory): Inventory
-MAX_STACK = MAX_STACK
-BASE_CAPACITY = BASE_CAPACITY
-permanent = function permanent(itemId: string): boolean
-capacity = function capacity(bagItem: string?): number
-entries = function entries(bag: Inventory): number
-fits = function fits(before: Inventory, after: Inventory, limit: number): boolean
-normalizeBindings = function normalizeBindings(raw: unknown, profile: Holdings): Inventory
-unboundCount = function unboundCount(profile: Holdings, itemId: string): number
+	isValidCount = function isValidCount(count: unknown): boolean
+	addToBag = function addToBag(bag: Inventory, itemId: string, count: number): Inventory
+	removeFromBag = function removeFromBag(bag: Inventory, itemId: string, count: number): (Inventory, boolean)
+	hasItem = function hasItem(bag: Inventory, itemId: string, count: number?): boolean
+	copyBag = function copyBag(bag: Inventory): Inventory
+	MAX_STACK = MAX_STACK
+	BASE_CAPACITY = BASE_CAPACITY
+	permanent = function permanent(itemId: string): boolean
+	capacity = function capacity(bagItem: string?): number
+	entries = function entries(bag: Inventory): number
+	fits = function fits(before: Inventory, after: Inventory, limit: number): boolean
+	normalizeBindings = function normalizeBindings(raw: unknown, profile: Holdings): Inventory
+	unboundCount = function unboundCount(profile: Holdings, itemId: string): number
 ```
 
 ## `core.loot.decision`
 
 [Source](../src/core/loot/decision.luau)
 
-### `core.loot.decision.Choice`
-
 ```luau
 export type Choice = "need" | "greed" | "pass"
-```
-
-### `core.loot.decision.Seat`
-
-```luau
 export type Seat = { userId: string, needLegal: boolean }
-```
-
-### `core.loot.decision.Result`
-
-```luau
 export type Result = {
 	winner: string?,
 	by: "need" | "greed" | "round_robin",
 	rolls: { [string]: number },
 	cursorAfter: number,
 }
-```
-
-### `core.loot.decision.Decision`
-
-```luau
 export type Decision = {
 	id: string,
 	itemId: string,
@@ -4831,11 +2519,6 @@ export type Decision = {
 	cursor: number,
 	result: Result?,
 }
-```
-
-### `core.loot.decision.Refusal`
-
-```luau
 export type Refusal =
 	"settled"
 	| "closed"
@@ -4844,27 +2527,12 @@ export type Refusal =
 	| "already_declared"
 	| "bad_choice"
 	| "not_due"
-```
-
-### `core.loot.decision.Config`
-
-```luau
 export type Config = { windowSeconds: number }
-```
-
-### `core.loot.decision.decision`
-
-```luau
 function System.decision(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-open = function open(id: string, itemId: string, seats: { Seat }, now: number, cursor: number): Decision?
-declare = function declare(decision: Decision, userId: string, choice: unknown, now: number): (Decision?, Refusal?)
-due = function due(decision: Decision, now: number): boolean
-settle = function settle(decision: Decision, now: number): (Decision?, Refusal?)
+	open = function open(id: string, itemId: string, seats: { Seat }, now: number, cursor: number): Decision?
+	declare = function declare(decision: Decision, userId: string, choice: unknown, now: number): (Decision?, Refusal?)
+	due = function due(decision: Decision, now: number): boolean
+	settle = function settle(decision: Decision, now: number): (Decision?, Refusal?)
 ```
 
 ## `core.loot`
@@ -4884,32 +2552,18 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.loot.RollDrop` = `core.loot.roll.Drop`
 - `core.loot.RollConfig` = `core.loot.roll.Config`
 
-### `core.loot.API`
-
 ```luau
 export type API = {
 	read decision: typeof(Decision),
 	read roll: typeof(Roll),
 }
-```
-
-### `core.loot.decision`
-
-```luau
 decision = require("./loot/decision")
-```
-
-### `core.loot.roll`
-
-```luau
 roll = require("./loot/roll")
 ```
 
 ## `core.loot.roll`
 
 [Source](../src/core/loot/roll.luau)
-
-### `core.loot.roll.Roll`
 
 ```luau
 export type Roll = {
@@ -4918,11 +2572,6 @@ export type Roll = {
 	minCount: number,
 	maxCount: number,
 }
-```
-
-### `core.loot.roll.Table`
-
-```luau
 export type Table = {
 	id: string,
 	zoneId: string?,
@@ -4930,45 +2579,25 @@ export type Table = {
 	rolls: { Roll },
 	picks: number?,
 }
-```
-
-### `core.loot.roll.Drop`
-
-```luau
 export type Drop = {
 	tableId: string,
 	itemId: string,
 	count: number,
 }
-```
-
-### `core.loot.roll.Config`
-
-```luau
 export type Config = { receiptPrefix: string }
-```
-
-### `core.loot.roll.roll`
-
-```luau
 function System.roll(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-validRoll = function validRoll(raw: unknown): Roll?
-tableForMob = function tableForMob<T>(tables: { T }?, mobId: unknown): T?
-dropFor = function dropFor(tables: unknown, mobId: unknown, actorId: unknown, tickIndex: unknown): Drop?
-dropsFor = function dropsFor(tables: unknown, mobId: unknown, actorId: unknown, tickIndex: unknown): { Drop }
-receiptFor = function receiptFor(
-		drop: Drop,
-		mobId: string,
-		actorId: string,
-		tickIndex: number,
-		epoch: number?,
-		pick: number?
-	): string
+	validRoll = function validRoll(raw: unknown): Roll?
+	tableForMob = function tableForMob<T>(tables: { T }?, mobId: unknown): T?
+	dropFor = function dropFor(tables: unknown, mobId: unknown, actorId: unknown, tickIndex: unknown): Drop?
+	dropsFor = function dropsFor(tables: unknown, mobId: unknown, actorId: unknown, tickIndex: unknown): { Drop }
+	receiptFor = function receiptFor(
+			drop: Drop,
+			mobId: string,
+			actorId: string,
+			tickIndex: number,
+			epoch: number?,
+			pick: number?
+		): string
 ```
 
 ## `core.mail`
@@ -4987,17 +2616,10 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.mail.MailboxConfig` = `core.mail.mailbox.Config<T>`
 - `core.mail.MailboxMailbox` = `core.mail.mailbox.Mailbox<T>`
 
-### `core.mail.API`
-
 ```luau
 export type API = {
 	read mailbox: typeof(Mailbox),
 }
-```
-
-### `core.mail.mailbox`
-
-```luau
 mailbox = require("./mail/mailbox")
 ```
 
@@ -5005,33 +2627,11 @@ mailbox = require("./mail/mailbox")
 
 [Source](../src/core/mail/mailbox.luau)
 
-### `core.mail.mailbox.Inventory`
-
 ```luau
 export type Inventory = { [unknown]: unknown }
-```
-
-### `core.mail.mailbox.Account`
-
-```luau
 export type Account = { coin: number, inventory: Inventory }
-```
-
-### `core.mail.mailbox.Stack`
-
-```luau
 export type Stack = { itemId: string, count: number }
-```
-
-### `core.mail.mailbox.Attachments`
-
-```luau
 export type Attachments = { coin: number, items: { Stack } }
-```
-
-### `core.mail.mailbox.Phase`
-
-```luau
 export type Phase =
 	"prepared"
 	| "in_transit"
@@ -5041,11 +2641,6 @@ export type Phase =
 	| "claimed"
 	| "returned"
 	| "cancelled"
-```
-
-### `core.mail.mailbox.Envelope`
-
-```luau
 export type Envelope = {
 	id: string,
 	senderId: number,
@@ -5058,17 +2653,7 @@ export type Envelope = {
 	recipientCharacterId: string?,
 	returnedAt: number?,
 }
-```
-
-### `core.mail.mailbox.Pointer`
-
-```luau
 export type Pointer = { id: string, envelope: Envelope, intent: "hold" | "claim" }
-```
-
-### `core.mail.mailbox.Config`
-
-```luau
 export type Config<T> = {
 	maxItems: number,
 	maxCount: number,
@@ -5085,11 +2670,6 @@ export type Config<T> = {
 	capacity: (T) -> number,
 	entries: (Inventory) -> number,
 }
-```
-
-### `core.mail.mailbox.Mailbox`
-
-```luau
 export type Mailbox<T> = {
 	read attachments: (unknown) -> Attachments?,
 	read id: (number, unknown) -> string?,
@@ -5102,41 +2682,29 @@ export type Mailbox<T> = {
 	read debit: (T, Attachments) -> (T?, string?),
 	read credit: (T, Attachments) -> (T?, string?),
 }
-```
-
-### `core.mail.mailbox.mailbox`
-
-```luau
 function Mail.mailbox<T>(config: Config<T>): Mailbox<T>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-attachments = function attachments(value: unknown): Attachments?
-read = function envelope(value: unknown): Envelope?
-id = function id(senderId: number, requestId: unknown): string?
-prepare = function(
-			mailId: string,
-			senderId: number,
-			recipientId: number,
-			value: unknown,
-			now: number,
-			ttl: number
-		): Envelope?
-valid = function(value: unknown): boolean
-pointers = function(value: unknown): { [string]: Pointer }?
-sameRequest = function(first: unknown, second: unknown): boolean
-advance = function(value: unknown, action: string, at: number?): Envelope?
-debit = function(profile: T, value: Attachments): (T?, string?)
-credit = function(profile: T, value: Attachments): (T?, string?)
+	attachments = function attachments(value: unknown): Attachments?
+	read = function envelope(value: unknown): Envelope?
+	id = function id(senderId: number, requestId: unknown): string?
+	prepare = function(
+				mailId: string,
+				senderId: number,
+				recipientId: number,
+				value: unknown,
+				now: number,
+				ttl: number
+			): Envelope?
+	valid = function(value: unknown): boolean
+	pointers = function(value: unknown): { [string]: Pointer }?
+	sameRequest = function(first: unknown, second: unknown): boolean
+	advance = function(value: unknown, action: string, at: number?): Envelope?
+	debit = function(profile: T, value: Attachments): (T?, string?)
+	credit = function(profile: T, value: Attachments): (T?, string?)
 ```
 
 ## `core.map.coordinates`
 
 [Source](../src/core/map/coordinates.luau)
-
-### `core.map.coordinates.Bounds`
 
 ```luau
 export type Bounds = {
@@ -5145,43 +2713,21 @@ export type Bounds = {
 	minZ: number,
 	maxZ: number,
 }
-```
-
-### `core.map.coordinates.WorldPoint`
-
-```luau
 export type WorldPoint = {
 	x: number,
 	z: number,
 }
-```
-
-### `core.map.coordinates.NormalizedPoint`
-
-```luau
 export type NormalizedPoint = {
 	u: number,
 	v: number,
 }
-```
-
-### `core.map.coordinates.mapToWorld`
-
-```luau
 function ZoneMapProjectionCore.mapToWorld(boundsValue: unknown, normalizedValue: unknown): WorldPoint?
-```
-
-### `core.map.coordinates.worldToMap`
-
-```luau
 function ZoneMapProjectionCore.worldToMap(boundsValue: unknown, worldValue: unknown): NormalizedPoint?
 ```
 
 ## `core.map.exploration`
 
 [Source](../src/core/map/exploration.luau)
-
-### `core.map.exploration.Record`
 
 ```luau
 export type Record<K> = {
@@ -5192,65 +2738,15 @@ export type Record<K> = {
 	position: { u: number, v: number },
 	hub: boolean?,
 }
-```
-
-### `core.map.exploration.CatalogValue`
-
-```luau
 export type CatalogValue<K> = { records: { Record<K> }, byZone: { [string]: { Record<K> } } }
-```
-
-### `core.map.exploration.ExploredState`
-
-```luau
 export type ExploredState = { [string]: { [string]: true } }
-```
-
-### `core.map.exploration.Identity`
-
-```luau
 export type Identity = { zoneId: string, poiId: string }
-```
-
-### `core.map.exploration.WorldPoint`
-
-```luau
 export type WorldPoint = { x: number, z: number }
-```
-
-### `core.map.exploration.Poi`
-
-```luau
 export type Poi = { zoneId: string, poiId: string, position: WorldPoint }
-```
-
-### `core.map.exploration.Observation`
-
-```luau
 export type Observation = { zoneId: string, position: WorldPoint }
-```
-
-### `core.map.exploration.RevealResult`
-
-```luau
 export type RevealResult = { ok: boolean, reason: string?, state: ExploredState, discoveries: { Identity } }
-```
-
-### `core.map.exploration.Presentation`
-
-```luau
 export type Presentation<K> = { zoneId: string, poiId: string, name: string, kind: K, hub: boolean? }
-```
-
-### `core.map.exploration.Transition`
-
-```luau
 export type Transition<K> = { state: ExploredState, presentations: { Presentation<K> } }
-```
-
-### `core.map.exploration.System`
-
-```luau
 export type System<K> = {
 	catalog: { normalize: (unknown) -> CatalogValue<K>? },
 	reveal: {
@@ -5268,11 +2764,6 @@ export type System<K> = {
 	discovery: { project: (unknown, unknown) -> { Presentation<K> }? },
 	pipeline: { transition: (unknown, unknown, unknown, unknown) -> Transition<K>? },
 }
-```
-
-### `core.map.exploration.new`
-
-```luau
 function Exploration.new<K>(config: { read readKind: (unknown) -> K?, read revealRadius: number }): System<K>
 ```
 
@@ -5280,42 +2771,20 @@ function Exploration.new<K>(config: { read readKind: (unknown) -> K?, read revea
 
 [Source](../src/core/map/geometry.luau)
 
-### `core.map.geometry.PanOffset`
-
 ```luau
 export type PanOffset = {
 	x: number,
 	y: number,
 }
-```
-
-### `core.map.geometry.MarkerProjection`
-
-```luau
 export type MarkerProjection = {
 	x: number,
 	y: number,
 	withinWindow: boolean,
 	edgeClamped: boolean,
 }
-```
-
-### `core.map.geometry.imagePan`
-
-```luau
 function MinimapGeometry.imagePan(playerU: unknown, playerV: unknown, imageScale: unknown): PanOffset?
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-x = 0.5 - playerU * imageScale
-y = 0.5 - playerV * imageScale
-```
-
-### `core.map.geometry.projectMarker`
-
-```luau
+	x = 0.5 - playerU * imageScale
+	y = 0.5 - playerV * imageScale
 function MinimapGeometry.projectMarker(
 	playerU: unknown,
 	playerV: unknown,
@@ -5323,11 +2792,6 @@ function MinimapGeometry.projectMarker(
 	markerV: unknown,
 	imageScale: unknown
 ): MarkerProjection?
-```
-
-### `core.map.geometry.projectTrackedWaypoint`
-
-```luau
 function MinimapGeometry.projectTrackedWaypoint(
 	playerU: unknown,
 	playerV: unknown,
@@ -5335,53 +2799,26 @@ function MinimapGeometry.projectTrackedWaypoint(
 	waypointV: unknown,
 	imageScale: unknown
 ): MarkerProjection?
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-x = 0.5 + deltaX * edgeScale
-y = 0.5 + deltaY * edgeScale
-withinWindow = false
-edgeClamped = true
+	x = 0.5 + deltaX * edgeScale
+	y = 0.5 + deltaY * edgeScale
+	withinWindow = false
+	edgeClamped = true
 ```
 
 ## `core.map.grid-path`
 
 [Source](../src/core/map/grid-path.luau)
 
-### `core.map.grid-path.Cell`
-
 ```luau
 export type Cell = { x: number, y: number }
-```
-
-### `core.map.grid-path.Point`
-
-```luau
 export type Point = { read x: number, read y: number }
-```
-
-### `core.map.grid-path.Grid`
-
-```luau
 export type Grid = {
 	read width: number,
 	read height: number,
 	read open: (x: number, y: number) -> boolean,
 	read pass: ((x: number, y: number, nextX: number, nextY: number) -> boolean)?,
 }
-```
-
-### `core.map.grid-path.Options`
-
-```luau
 export type Options = { read budget: number?, read snap: number? }
-```
-
-### `core.map.grid-path.find`
-
-```luau
 function find(grid: Grid, from: Point, to: Point, options: Options?): { Cell }
 ```
 
@@ -5430,8 +2867,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.map.ViewportPoiMarker` = `core.map.viewport.PoiMarker`
 - `core.map.ViewportViewport` = `core.map.viewport.Viewport`
 
-### `core.map.API`
-
 ```luau
 export type API = {
 	read coordinates: typeof(Coordinates),
@@ -5443,53 +2878,13 @@ export type API = {
 	read updates: typeof(Updates),
 	read viewport: typeof(Viewport),
 }
-```
-
-### `core.map.coordinates`
-
-```luau
 coordinates = require("./map/coordinates")
-```
-
-### `core.map.exploration`
-
-```luau
 exploration = require("./map/exploration")
-```
-
-### `core.map.geometry`
-
-```luau
 geometry = require("./map/geometry")
-```
-
-### `core.map.gridPath`
-
-```luau
 gridPath = require("./map/grid-path")
-```
-
-### `core.map.polyline`
-
-```luau
 polyline = require("./map/polyline")
-```
-
-### `core.map.renderer`
-
-```luau
 renderer = require("./map/renderer")
-```
-
-### `core.map.updates`
-
-```luau
 updates = require("./map/updates")
-```
-
-### `core.map.viewport`
-
-```luau
 viewport = require("./map/viewport")
 ```
 
@@ -5497,21 +2892,9 @@ viewport = require("./map/viewport")
 
 [Source](../src/core/map/polyline.luau)
 
-### `core.map.polyline.PixelPoint`
-
 ```luau
 export type PixelPoint = { x: number, y: number }
-```
-
-### `core.map.polyline.simplifyPolyline`
-
-```luau
 function Polyline.simplifyPolyline(points: { PixelPoint }, tolerance: number): { PixelPoint }
-```
-
-### `core.map.polyline.smoothPolyline`
-
-```luau
 function Polyline.smoothPolyline(points: { PixelPoint }): { PixelPoint }
 ```
 
@@ -5519,15 +2902,8 @@ function Polyline.smoothPolyline(points: { PixelPoint }): { PixelPoint }
 
 [Source](../src/core/map/renderer.luau)
 
-### `core.map.renderer.PreferredInput`
-
 ```luau
 export type PreferredInput = "pointer" | "touch"
-```
-
-### `core.map.renderer.Surface`
-
-```luau
 export type Surface = {
 	preferredInput: PreferredInput,
 	enabled: boolean,
@@ -5535,11 +2911,6 @@ export type Surface = {
 	northLocked: boolean,
 	rotates: boolean,
 }
-```
-
-### `core.map.renderer.Input`
-
-```luau
 export type Input<K> = {
 	preferredInput: PreferredInput,
 	explicitEnabled: boolean?,
@@ -5551,152 +2922,78 @@ export type Input<K> = {
 	imageScale: number,
 	trackedWaypoint: MapViewportModel.TrackedWaypoint?,
 }
-```
-
-### `core.map.renderer.Result`
-
-```luau
 export type Result = {
 	surface: Surface,
 	updateState: UpdateTypes.State,
 	viewportUpdate: MapViewportModel.Viewport?,
 }
-```
-
-### `core.map.renderer.new`
-
-```luau
 function Renderer.new<K>(deps: {
 	read normalize: (unknown) -> Exploration.CatalogValue<K>?,
 	read resolve: (unknown, unknown) -> Surface?,
 	read update: (unknown, unknown) -> UpdateTypes.Result?,
 })
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-compose = function MinimapRenderCore.compose(input: unknown): Result?
+	compose = function MinimapRenderCore.compose(input: unknown): Result?
 ```
 
 ## `core.map.updates`
 
 [Source](../src/core/map/updates.luau)
 
-### `core.map.updates.NormalizedPoint`
-
 ```luau
 export type NormalizedPoint = {
 	u: number,
 	v: number,
 }
-```
-
-### `core.map.updates.Sample`
-
-```luau
 export type Sample = {
 	atSeconds: number,
 	player: NormalizedPoint,
 	markerRevision: number,
 }
-```
-
-### `core.map.updates.State`
-
-```luau
 export type State = {
 	lastSampleAtSeconds: number?,
 	lastPanAtSeconds: number?,
 	markerRevision: number?,
 }
-```
-
-### `core.map.updates.PanUpdate`
-
-```luau
 export type PanUpdate = {
 	atSeconds: number,
 	player: NormalizedPoint,
 }
-```
-
-### `core.map.updates.MarkerUpdate`
-
-```luau
 export type MarkerUpdate = {
 	atSeconds: number,
 	player: NormalizedPoint,
 	revision: number,
 }
-```
-
-### `core.map.updates.Output`
-
-```luau
 export type Output = {
 	pan: PanUpdate?,
 	markers: MarkerUpdate?,
 }
-```
-
-### `core.map.updates.Result`
-
-```luau
 export type Result = {
 	state: State,
 	output: Output,
 }
-```
-
-### `core.map.updates.new`
-
-```luau
 function Updates.new(updateHz: number)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function MinimapUpdateCore.emptyState(): State
-transition = function MinimapUpdateCore.transition(previous: unknown, nextSample: unknown): Result?
+	emptyState = function MinimapUpdateCore.emptyState(): State
+	transition = function MinimapUpdateCore.transition(previous: unknown, nextSample: unknown): Result?
 ```
 
 ## `core.map.viewport`
 
 [Source](../src/core/map/viewport.luau)
 
-### `core.map.viewport.NormalizedPoint`
-
 ```luau
 export type NormalizedPoint = {
 	u: number,
 	v: number,
 }
-```
-
-### `core.map.viewport.MarkerRow`
-
-```luau
 export type MarkerRow = {
 	zoneId: string,
 	poiId: string,
 	position: NormalizedPoint,
 }
-```
-
-### `core.map.viewport.TrackedWaypoint`
-
-```luau
 export type TrackedWaypoint = {
 	zoneId: string,
 	position: NormalizedPoint,
 }
-```
-
-### `core.map.viewport.Input`
-
-```luau
 export type Input = {
 	zoneId: string,
 	exploredMap: MapRevealCore.ExploredState,
@@ -5705,49 +3002,27 @@ export type Input = {
 	imageScale: number,
 	trackedWaypoint: TrackedWaypoint?,
 }
-```
-
-### `core.map.viewport.PoiMarker`
-
-```luau
 export type PoiMarker = {
 	zoneId: string,
 	poiId: string,
 	projection: MinimapGeometry.MarkerProjection,
 }
-```
-
-### `core.map.viewport.Viewport`
-
-```luau
 export type Viewport = {
 	imagePan: MinimapGeometry.PanOffset,
 	player: MinimapGeometry.MarkerProjection,
 	poiMarkers: { PoiMarker },
 	trackedWaypoint: MinimapGeometry.MarkerProjection?,
 }
-```
-
-### `core.map.viewport.build`
-
-```luau
 function MapViewportModel.build(value: unknown): Viewport?
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-imagePan = imagePan
-player = player
-poiMarkers = markers
-trackedWaypoint = tracked
+	imagePan = imagePan
+	player = player
+	poiMarkers = markers
+	trackedWaypoint = tracked
 ```
 
 ## `core.market.book`
 
 [Source](../src/core/market/book.luau)
-
-### `core.market.book.Listing`
 
 ```luau
 export type Listing = {
@@ -5761,17 +3036,7 @@ export type Listing = {
 	expiresAtSec: number,
 	sold: number?,
 }
-```
-
-### `core.market.book.ReceiptKind`
-
-```luau
 export type ReceiptKind = "proceeds" | "purchase" | "return"
-```
-
-### `core.market.book.Receipt`
-
-```luau
 export type Receipt = {
 	receiptId: string,
 	itemId: string?,
@@ -5783,23 +3048,8 @@ export type Receipt = {
 	goods: number,
 	issuedAtSec: number,
 }
-```
-
-### `core.market.book.Parcel`
-
-```luau
 export type Parcel = { serial: number, ownerId: number, receipts: { Receipt } }
-```
-
-### `core.market.book.Operation`
-
-```luau
 export type Operation = { fingerprint: string, atSec: number, actorId: number, awaiting: boolean? }
-```
-
-### `core.market.book.State`
-
-```luau
 export type State = {
 	schemaVersion: number,
 	realmId: string,
@@ -5814,11 +3064,6 @@ export type State = {
 	outbox: { Parcel }?,
 	spillSerial: number?,
 }
-```
-
-### `core.market.book.Result`
-
-```luau
 export type Result = {
 	ok: boolean,
 	state: State?,
@@ -5827,11 +3072,6 @@ export type Result = {
 	receipts: { Receipt }?,
 	fence: string?,
 }
-```
-
-### `core.market.book.Command`
-
-```luau
 export type Command =
 	{
 		kind: "list",
@@ -5876,11 +3116,6 @@ export type Command =
 	| { kind: "void", opId: string, itemId: string?, actorId: number? }
 	| { kind: "spill", opId: string, itemId: string?, actorId: number?, limit: number }
 	| { kind: "clear", opId: string, itemId: string?, actorId: number?, serials: { number } }
-```
-
-### `core.market.book.Search`
-
-```luau
 export type Search = {
 	limit: number?,
 	sellerId: number?,
@@ -5888,11 +3123,6 @@ export type Search = {
 	itemId: string?,
 	ceilingUnitPrice: number?,
 }
-```
-
-### `core.market.book.Config`
-
-```luau
 export type Config = {
 	listingTtlSec: number,
 	minFeeBps: number,
@@ -5918,70 +3148,36 @@ export type Config = {
 	maxSearch: number,
 	realms: { [string]: boolean },
 }
-```
-
-### `core.market.book.book`
-
-```luau
 function Market.book(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function Book.emptyState(realmId: unknown, materialId: unknown, feeBps: unknown): State?
-projectState = function Book.projectState(value: unknown): State?
-knowsOperation = function Book.knowsOperation(value: unknown, opId: unknown): boolean
-apply = function Book.apply(previous: unknown, commandValue: unknown, nowSecValue: unknown): Result
-search = function Book.search(value: unknown, query: unknown, nowSecValue: unknown): { Listing }?
-receiptsFor = function Book.receiptsFor(value: unknown, ownerId: unknown, characterValue: unknown?): { Receipt }?
-projectReceipt = function Book.projectReceipt(value: unknown): Receipt?
+	emptyState = function Book.emptyState(realmId: unknown, materialId: unknown, feeBps: unknown): State?
+	projectState = function Book.projectState(value: unknown): State?
+	knowsOperation = function Book.knowsOperation(value: unknown, opId: unknown): boolean
+	apply = function Book.apply(previous: unknown, commandValue: unknown, nowSecValue: unknown): Result
+	search = function Book.search(value: unknown, query: unknown, nowSecValue: unknown): { Listing }?
+	receiptsFor = function Book.receiptsFor(value: unknown, ownerId: unknown, characterValue: unknown?): { Receipt }?
+	projectReceipt = function Book.projectReceipt(value: unknown): Receipt?
 ```
 
 ## `core.market.conservation`
 
 [Source](../src/core/market/conservation.luau)
 
-### `core.market.conservation.Totals`
-
 ```luau
 export type Totals = { coin: number, goods: { [string]: number } }
-```
-
-### `core.market.conservation.Audit`
-
-```luau
 export type Audit = { ok: boolean, coin: number, goods: { [string]: number }, reason: string? }
-```
-
-### `core.market.conservation.Config`
-
-```luau
 export type Config = {
 	projectBook: (unknown) -> Book.State?,
 	projectWallet: (unknown) -> Wallet.State?,
 	projectLocker: ((unknown) -> Locker.State?)?,
 }
-```
-
-### `core.market.conservation.conservation`
-
-```luau
 function Conservation.conservation(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-measure = function Audit.measure(walletValues: unknown, bookValues: unknown, lockerValues: unknown?): (Totals?, string?)
-audit = function Audit.audit(walletValues: unknown, bookValues: unknown, expected: Totals, lockerValues: unknown?): Audit
+	measure = function Audit.measure(walletValues: unknown, bookValues: unknown, lockerValues: unknown?): (Totals?, string?)
+	audit = function Audit.audit(walletValues: unknown, bookValues: unknown, expected: Totals, lockerValues: unknown?): Audit
 ```
 
 ## `core.market.goods`
 
 [Source](../src/core/market/goods.luau)
-
-### `core.market.goods.ItemFacts`
 
 ```luau
 export type ItemFacts = {
@@ -5993,17 +3189,7 @@ export type ItemFacts = {
 	armorFamily: string?,
 	classReq: { string }?,
 }
-```
-
-### `core.market.goods.Class`
-
-```luau
 export type Class = { id: string, displayName: string, weaponFamilies: { string }, armorCeiling: string }
-```
-
-### `core.market.goods.Config`
-
-```luau
 export type Config<T> = {
 	books: { [string]: string },
 	order: { string },
@@ -6019,11 +3205,6 @@ export type Config<T> = {
 	classOf: (string) -> Class?,
 	unboundCount: (T, string) -> number,
 }
-```
-
-### `core.market.goods.Filters`
-
-```luau
 export type Filters = {
 	slot: string?,
 	minLevel: number?,
@@ -6032,22 +3213,12 @@ export type Filters = {
 	family: string?,
 	classId: string?,
 }
-```
-
-### `core.market.goods.catalog`
-
-```luau
 function Goods.catalog<T>(config: Config<T>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-bookIds = function catalog.bookIds(): { string }
-isCategoryBook = function catalog.isCategoryBook(bookId: unknown): boolean
-bookFor = function catalog.bookFor(value: unknown): (string?, string?)
-tradeableCount = function catalog.tradeableCount(def: unknown, profile: T): number
-matches = function catalog.matches(def: ItemFacts, value: unknown): boolean
+	bookIds = function catalog.bookIds(): { string }
+	isCategoryBook = function catalog.isCategoryBook(bookId: unknown): boolean
+	bookFor = function catalog.bookFor(value: unknown): (string?, string?)
+	tradeableCount = function catalog.tradeableCount(def: unknown, profile: T): number
+	matches = function catalog.matches(def: ItemFacts, value: unknown): boolean
 ```
 
 ## `core.market`
@@ -6084,8 +3255,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.market.WalletResult` = `core.market.wallet.Result`
 - `core.market.WalletConfig` = `core.market.wallet.Config`
 
-### `core.market.API`
-
 ```luau
 export type API = {
 	read book: typeof(Book),
@@ -6094,35 +3263,10 @@ export type API = {
 	read locker: typeof(Locker),
 	read wallet: typeof(Wallet),
 }
-```
-
-### `core.market.book`
-
-```luau
 book = require("./market/book")
-```
-
-### `core.market.conservation`
-
-```luau
 conservation = require("./market/conservation")
-```
-
-### `core.market.goods`
-
-```luau
 goods = require("./market/goods")
-```
-
-### `core.market.locker`
-
-```luau
 locker = require("./market/locker")
-```
-
-### `core.market.wallet`
-
-```luau
 wallet = require("./market/wallet")
 ```
 
@@ -6130,15 +3274,8 @@ wallet = require("./market/wallet")
 
 [Source](../src/core/market/locker.luau)
 
-### `core.market.locker.Row`
-
 ```luau
 export type Row = { bookId: string, receipt: Book.Receipt }
-```
-
-### `core.market.locker.State`
-
-```luau
 export type State = {
 	schemaVersion: number,
 	realmId: string,
@@ -6146,11 +3283,6 @@ export type State = {
 	rows: { Row },
 	applied: { [string]: number },
 }
-```
-
-### `core.market.locker.Result`
-
-```luau
 export type Result = {
 	ok: boolean,
 	state: State?,
@@ -6159,20 +3291,10 @@ export type Result = {
 	receipts: { Book.Receipt }?,
 	fence: string?,
 }
-```
-
-### `core.market.locker.Command`
-
-```luau
 export type Command =
 	{ kind: "deliver", bookId: string, serial: number, receipts: { Book.Receipt } }
 	| { kind: "ack", characterId: string?, receiptIds: { string } }
 	| { kind: "bind", characterId: string, receiptIds: { string } }
-```
-
-### `core.market.locker.Config`
-
-```luau
 export type Config = {
 	projectReceipt: (unknown) -> Book.Receipt?,
 	maxRows: number,
@@ -6181,27 +3303,15 @@ export type Config = {
 	maxTime: number,
 	realms: { [string]: boolean },
 }
-```
-
-### `core.market.locker.locker`
-
-```luau
 function Lockers.locker(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function Locker.emptyState(realmId: unknown, ownerId: unknown): State?
-projectState = function Locker.projectState(value: unknown): State?
-apply = function Locker.apply(previous: unknown, commandValue: unknown): Result
+	emptyState = function Locker.emptyState(realmId: unknown, ownerId: unknown): State?
+	projectState = function Locker.projectState(value: unknown): State?
+	apply = function Locker.apply(previous: unknown, commandValue: unknown): Result
 ```
 
 ## `core.market.wallet`
 
 [Source](../src/core/market/wallet.luau)
-
-### `core.market.wallet.Pending`
 
 ```luau
 export type Pending = {
@@ -6213,11 +3323,6 @@ export type Pending = {
 	hold: number,
 	startedAtSec: number,
 }
-```
-
-### `core.market.wallet.State`
-
-```luau
 export type State = {
 	schemaVersion: number,
 	userId: number,
@@ -6226,29 +3331,14 @@ export type State = {
 	pending: { [string]: Pending },
 	claimedOrder: { string },
 }
-```
-
-### `core.market.wallet.Ledger`
-
-```luau
 export type Ledger = {
 	schemaVersion: number,
 	pending: { [string]: Pending },
 	claimedOrder: { string },
 }
-```
-
-### `core.market.wallet.Result`
-
-```luau
 export type Result =
 	{ ok: true, state: State, replayed: boolean, reason: nil }
 	| { ok: false, state: nil, replayed: false, reason: string }
-```
-
-### `core.market.wallet.Config`
-
-```luau
 export type Config = {
 	claimedWindow: number,
 	healRetentionSec: number,
@@ -6259,77 +3349,55 @@ export type Config = {
 	maxTime: number,
 	realms: { [string]: boolean },
 }
-```
-
-### `core.market.wallet.wallet`
-
-```luau
 function Wallets.wallet(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function Wallet.emptyState(userId: unknown, coin: unknown, goods: unknown): State?
-projectState = function Wallet.projectState(value: unknown): State?
-beginConsign = function Wallet.beginConsign(
-		previous: unknown,
-		opId: unknown,
-		realmId: unknown,
-		materialId: unknown,
-		count: unknown,
-		nowSec: unknown,
-		bookId: unknown?
-	): Result
-beginBuy = function Wallet.beginBuy(
-		previous: unknown,
-		opId: unknown,
-		realmId: unknown,
-		materialId: unknown,
-		hold: unknown,
-		nowSec: unknown,
-		bookId: unknown?
-	): Result
-refund = function Wallet.refund(previous: unknown, opId: unknown): Result
-settleConsign = function Wallet.settleConsign(previous: unknown, opId: unknown): Result
-claim = function Wallet.claim(previous: unknown, receiptValue: unknown, materialId: unknown, characterId: unknown?): Result
-heal = function Wallet.heal(previous: unknown, opId: unknown, bookKnowsOperation: unknown, nowSec: unknown): Result
-npcTrade = function Wallet.npcTrade(
-		previous: unknown,
-		side: unknown,
-		materialId: unknown,
-		count: unknown,
-		unitPrice: unknown
-	): Result
-emptyLedger = function Wallet.emptyLedger(): Ledger
-compose = function Wallet.compose(userId: unknown, coin: unknown, goods: unknown, ledgerValue: unknown): State?
-projectLedger = function Wallet.projectLedger(userId: unknown, value: unknown): Ledger?
-ledgerOf = function Wallet.ledgerOf(stateValue: unknown): Ledger?
+	emptyState = function Wallet.emptyState(userId: unknown, coin: unknown, goods: unknown): State?
+	projectState = function Wallet.projectState(value: unknown): State?
+	beginConsign = function Wallet.beginConsign(
+			previous: unknown,
+			opId: unknown,
+			realmId: unknown,
+			materialId: unknown,
+			count: unknown,
+			nowSec: unknown,
+			bookId: unknown?
+		): Result
+	beginBuy = function Wallet.beginBuy(
+			previous: unknown,
+			opId: unknown,
+			realmId: unknown,
+			materialId: unknown,
+			hold: unknown,
+			nowSec: unknown,
+			bookId: unknown?
+		): Result
+	refund = function Wallet.refund(previous: unknown, opId: unknown): Result
+	settleConsign = function Wallet.settleConsign(previous: unknown, opId: unknown): Result
+	claim = function Wallet.claim(previous: unknown, receiptValue: unknown, materialId: unknown, characterId: unknown?): Result
+	heal = function Wallet.heal(previous: unknown, opId: unknown, bookKnowsOperation: unknown, nowSec: unknown): Result
+	npcTrade = function Wallet.npcTrade(
+			previous: unknown,
+			side: unknown,
+			materialId: unknown,
+			count: unknown,
+			unitPrice: unknown
+		): Result
+	emptyLedger = function Wallet.emptyLedger(): Ledger
+	compose = function Wallet.compose(userId: unknown, coin: unknown, goods: unknown, ledgerValue: unknown): State?
+	projectLedger = function Wallet.projectLedger(userId: unknown, value: unknown): Ledger?
+	ledgerOf = function Wallet.ledgerOf(stateValue: unknown): Ledger?
 ```
 
 ## `core.match.inbox`
 
 [Source](../src/core/match/inbox.luau)
 
-### `core.match.inbox.Refusal`
-
 ```luau
 export type Refusal = "PEER_LIMIT" | "ACTIVE_LIMIT" | "FULL"
-```
-
-### `core.match.inbox.Inbox`
-
-```luau
 export type Inbox<Row, Entry> = {
 	ids: { string },
 	rows: { [string]: Row },
 	pending: { [string]: Entry },
 }
-```
-
-### `core.match.inbox.Config`
-
-```luau
 export type Config<Row, Entry> = {
 	activeLimit: number,
 	peerLimit: number,
@@ -6341,25 +3409,15 @@ export type Config<Row, Entry> = {
 	token: (entry: Entry) -> string,
 	newer: (current: Row, incoming: Row) -> boolean,
 }
-```
-
-### `core.match.inbox.rules`
-
-```luau
 function Inbox.rules<Row, Entry>(config: Config<Row, Entry>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-reserve = function reserve(
-		inbox: Inbox<Row, Entry>,
-		id: string,
-		entry: Entry,
-		pinned: ((id: string) -> boolean)?
-	): (Refusal?, string?)
-project = function project(inbox: Inbox<Row, Entry>, id: string, row: Row, token: string?): boolean
-ordered = function ordered(inbox: Inbox<Row, Entry>): { Row }
+	reserve = function reserve(
+			inbox: Inbox<Row, Entry>,
+			id: string,
+			entry: Entry,
+			pinned: ((id: string) -> boolean)?
+		): (Refusal?, string?)
+	project = function project(inbox: Inbox<Row, Entry>, id: string, row: Row, token: string?): boolean
+	ordered = function ordered(inbox: Inbox<Row, Entry>): { Row }
 ```
 
 ## `core.match`
@@ -6420,8 +3478,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.match.LeaderboardIndex` = `core.match.leaderboard.Index`
 - `core.match.LeaderboardProjection` = `core.match.leaderboard.Projection<S>`
 
-### `core.match.API`
-
 ```luau
 export type API = {
 	read inbox: typeof(Inbox),
@@ -6433,53 +3489,13 @@ export type API = {
 	read search: typeof(Search),
 	read turns: typeof(Turns),
 }
-```
-
-### `core.match.inbox`
-
-```luau
 inbox = require("./match/inbox")
-```
-
-### `core.match.invitations`
-
-```luau
 invitations = require("./match/invitations")
-```
-
-### `core.match.leaderboard`
-
-```luau
 leaderboard = require("./match/leaderboard")
-```
-
-### `core.match.pairing`
-
-```luau
 pairing = require("./match/pairing")
-```
-
-### `core.match.rating`
-
-```luau
 rating = require("./match/rating")
-```
-
-### `core.match.regional_admission`
-
-```luau
 regional_admission = require("./match/regional-admission")
-```
-
-### `core.match.search`
-
-```luau
 search = require("./match/search")
-```
-
-### `core.match.turns`
-
-```luau
 turns = require("./match/turns")
 ```
 
@@ -6487,27 +3503,10 @@ turns = require("./match/turns")
 
 [Source](../src/core/match/invitations.luau)
 
-### `core.match.invitations.Status`
-
 ```luau
 export type Status = "pending" | "accepted" | "declined" | "cancelled"
-```
-
-### `core.match.invitations.Cursor`
-
-```luau
 export type Cursor = { id: string, createdAt: number }
-```
-
-### `core.match.invitations.Terms`
-
-```luau
 export type Terms<M, L> = { mode: M, language: L, sourceMatchId: string? }
-```
-
-### `core.match.invitations.Invitation`
-
-```luau
 export type Invitation<M, L> = {
 	mode: M,
 	language: L,
@@ -6521,11 +3520,6 @@ export type Invitation<M, L> = {
 	expiresAt: number,
 	status: Status,
 }
-```
-
-### `core.match.invitations.Entry`
-
-```luau
 export type Entry<M, L> = {
 	mode: M,
 	language: L,
@@ -6541,11 +3535,6 @@ export type Entry<M, L> = {
 	seed: number,
 	ready: boolean,
 }
-```
-
-### `core.match.invitations.Reference`
-
-```luau
 export type Reference<M, L> = {
 	mode: M,
 	language: L,
@@ -6555,43 +3544,18 @@ export type Reference<M, L> = {
 	userId: number,
 	invitation: Invitation<M, L>?,
 }
-```
-
-### `core.match.invitations.Mailbox`
-
-```luau
 export type Mailbox<M, L> = {
 	schemaVersion: number,
 	allowed: boolean,
 	blocked: { [string]: boolean },
 	entries: { [string]: Entry<M, L> },
 }
-```
-
-### `core.match.invitations.Outbox`
-
-```luau
 export type Outbox<M, L> = { schemaVersion: number, entries: { [string]: Reference<M, L> } }
-```
-
-### `core.match.invitations.Store`
-
-```luau
 export type Store<T> = {
 	read: (number) -> (T?, string),
 	change: (number, (T) -> string?) -> (T?, string),
 }
-```
-
-### `core.match.invitations.Source`
-
-```luau
 export type Source<M, L> = { opponent: number, mode: M, language: L }
-```
-
-### `core.match.invitations.Reply`
-
-```luau
 export type Reply<M, L, G> = {
 	ok: boolean,
 	code: string,
@@ -6602,11 +3566,6 @@ export type Reply<M, L, G> = {
 	outgoing: { Reference<M, L> }?,
 	nextSentCursor: Cursor?,
 }
-```
-
-### `core.match.invitations.Config`
-
-```luau
 export type Config<M, L, G> = {
 	mail: Store<Mailbox<M, L>>,
 	sent: Store<Outbox<M, L>>,
@@ -6621,11 +3580,6 @@ export type Config<M, L, G> = {
 	create: (Entry<M, L>) -> ("saved" | "pending" | "closed", string),
 	open: (number, string) -> (G?, string),
 }
-```
-
-### `core.match.invitations.API`
-
-```luau
 export type API<M, L, G> = {
 	read send: (number, number, string, string, M, L, boolean) -> Reply<M, L, G>,
 	read rematch: (number, string, string, string) -> Reply<M, L, G>,
@@ -6637,61 +3591,36 @@ export type API<M, L, G> = {
 	read block: (number, number) -> Reply<M, L, G>,
 	read contact: (number, number) -> (boolean, string),
 }
-```
-
-### `core.match.invitations.new`
-
-```luau
 function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-send = function send(
-		from: number,
-		to: number,
-		id: string,
-		name: string,
-		mode: M,
-		language: L,
-		immediate: boolean
-	): Reply<M, L, G>
-rematch = function again(actor: number, sourceId: string, id: string, name: string): Reply<M, L, G>
-respond = function respond(actor: number, id: string, accept: boolean): Reply<M, L, G>
-cancel = function cancel(actor: number, to: number, id: string): Reply<M, L, G>
-list = function list(actor: number): Reply<M, L, G>
-sent = function history(actor: number, cursor: Cursor?): Reply<M, L, G>
-allow = function allow(actor: number, value: boolean): Reply<M, L, G>
-block = function block(actor: number, peer: number): Reply<M, L, G>
-contact = function contact(a: number, b: number): (boolean, string)
-```
-
-### `core.match.invitations.public`
-
-```luau
+	send = function send(
+			from: number,
+			to: number,
+			id: string,
+			name: string,
+			mode: M,
+			language: L,
+			immediate: boolean
+		): Reply<M, L, G>
+	rematch = function again(actor: number, sourceId: string, id: string, name: string): Reply<M, L, G>
+	respond = function respond(actor: number, id: string, accept: boolean): Reply<M, L, G>
+	cancel = function cancel(actor: number, to: number, id: string): Reply<M, L, G>
+	list = function list(actor: number): Reply<M, L, G>
+	sent = function history(actor: number, cursor: Cursor?): Reply<M, L, G>
+	allow = function allow(actor: number, value: boolean): Reply<M, L, G>
+	block = function block(actor: number, peer: number): Reply<M, L, G>
+	contact = function contact(a: number, b: number): (boolean, string)
 function Invitations.public<M, L>(entry: Entry<M, L>): Invitation<M, L>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-id = entry.id
-createdAt = entry.createdAt
-expiresAt = entry.expiresAt
-from = entry.from
-to = entry.to
-senderName = entry.senderName
-status = entry.status
-matchId = entry.matchId
-mode = entry.mode
-language = entry.language
-sourceMatchId = entry.sourceMatchId
-```
-
-### `core.match.invitations.sameTerms`
-
-```luau
+	id = entry.id
+	createdAt = entry.createdAt
+	expiresAt = entry.expiresAt
+	from = entry.from
+	to = entry.to
+	senderName = entry.senderName
+	status = entry.status
+	matchId = entry.matchId
+	mode = entry.mode
+	language = entry.language
+	sourceMatchId = entry.sourceMatchId
 function Invitations.sameTerms<M, L>(a: Terms<M, L>, b: Terms<M, L>): boolean
 ```
 
@@ -6699,15 +3628,8 @@ function Invitations.sameTerms<M, L>(a: Terms<M, L>, b: Terms<M, L>): boolean
 
 [Source](../src/core/match/leaderboard.luau)
 
-### `core.match.leaderboard.Config`
-
 ```luau
 export type Config = { period: number, anchor: number, maximumPoints: number }
-```
-
-### `core.match.leaderboard.Ledger`
-
-```luau
 export type Ledger = {
 	schemaVersion: number,
 	points: number,
@@ -6715,11 +3637,6 @@ export type Ledger = {
 	receipts: { [string]: boolean },
 	opponents: { [string]: string },
 }
-```
-
-### `core.match.leaderboard.Contribution`
-
-```luau
 export type Contribution = {
 	read matchId: string,
 	read move: number,
@@ -6731,23 +3648,8 @@ export type Contribution = {
 	read human: boolean,
 	read eligible: boolean,
 }
-```
-
-### `core.match.leaderboard.Entry`
-
-```luau
 export type Entry = { userId: number, points: number, achievedAt: number, name: string, image: string }
-```
-
-### `core.match.leaderboard.Row`
-
-```luau
 export type Row = Entry & { rank: number }
-```
-
-### `core.match.leaderboard.Page`
-
-```luau
 export type Page = {
 	rows: { Row },
 	own: Row?,
@@ -6757,37 +3659,17 @@ export type Page = {
 	friends: boolean,
 	updating: boolean?,
 }
-```
-
-### `core.match.leaderboard.Index`
-
-```luau
 export type Index = { entries: { Entry }, seen: { [number]: Entry }, safe: number, lastPacked: number? }
-```
-
-### `core.match.leaderboard.Store`
-
-```luau
 export type Store = {
 	get: (string) -> (boolean, unknown),
 	update: (string, (unknown) -> unknown?) -> (boolean, unknown),
 }
-```
-
-### `core.match.leaderboard.Projection`
-
-```luau
 export type Projection<S> = {
 	ledger: Store,
 	decode: (unknown) -> Ledger,
 	key: (number, number, S) -> string,
 	ordered: (number, S) -> Store,
 }
-```
-
-### `core.match.leaderboard.Turn`
-
-```luau
 export type Turn = {
 	read revision: number,
 	read player: number,
@@ -6795,11 +3677,6 @@ export type Turn = {
 	read points: number,
 	read at: number?,
 }
-```
-
-### `core.match.leaderboard.Batch`
-
-```luau
 export type Batch = {
 	progress: Store,
 	key: string,
@@ -6811,82 +3688,35 @@ export type Batch = {
 	scoringKind: string,
 	emit: (number, number, number, number) -> boolean,
 }
-```
-
-### `core.match.leaderboard.batch`
-
-```luau
 function Board.batch(batch: Batch): (boolean, string)
-```
-
-### `core.match.leaderboard.empty`
-
-```luau
 function Board.empty(): Ledger
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-schemaVersion = 1
-points = 0
-achievedAt = 0
-receipts = {}
-opponents = {}
-```
-
-### `core.match.leaderboard.index`
-
-```luau
 function Board.index(): Index
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-entries = {}
-seen = {}
-safe = 0
-```
-
-### `core.match.leaderboard.pinned`
-
-```luau
+	entries = {}
+	seen = {}
+	safe = 0
 function Board.pinned(page: Page): Row?
-```
-
-### `core.match.leaderboard.rules`
-
-```luau
 function Board.rules(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-start = function start(at: number): number
-packed = function packed(points: number, at: number): number
-points = function points(value: number): number
-post = function post(ledger: Ledger, move: Contribution): Ledger
-page = function page(
-		entries: { Entry },
-		actor: number,
-		cursor: number,
-		limit: number,
-		at: number,
-		friends: { [number]: boolean }?,
-		updating: boolean?
-	): Page
-writer = function writer<S>(host: Projection<S>)
-append = function append(index: Index, at: number, user: number, value: number, name: string, image: string)
-prefix = function prefix(index: Index, complete: boolean): { Entry }
+	start = function start(at: number): number
+	packed = function packed(points: number, at: number): number
+	points = function points(value: number): number
+	post = function post(ledger: Ledger, move: Contribution): Ledger
+	page = function page(
+			entries: { Entry },
+			actor: number,
+			cursor: number,
+			limit: number,
+			at: number,
+			friends: { [number]: boolean }?,
+			updating: boolean?
+		): Page
+	writer = function writer<S>(host: Projection<S>)
+	append = function append(index: Index, at: number, user: number, value: number, name: string, image: string)
+	prefix = function prefix(index: Index, complete: boolean): { Entry }
 ```
 
 ## `core.match.pairing`
 
 [Source](../src/core/match/pairing.luau)
-
-### `core.match.pairing.Ticket`
 
 ```luau
 export type Ticket<E> = {
@@ -6895,11 +3725,6 @@ export type Ticket<E> = {
 	state: "open" | "reserved" | "matched" | "cancelled" | "expired",
 	pairId: string?,
 }
-```
-
-### `core.match.pairing.Pair`
-
-```luau
 export type Pair<E> = {
 	schemaVersion: number,
 	id: string,
@@ -6908,43 +3733,18 @@ export type Pair<E> = {
 	seed: number,
 	phase: "preparing" | "aborted" | "committed" | "complete",
 }
-```
-
-### `core.match.pairing.Reply`
-
-```luau
 export type Reply<E> = { ok: boolean, code: string, blockedBy: string?, matchId: string?, ticket: Ticket<E>? }
-```
-
-### `core.match.pairing.Store`
-
-```luau
 export type Store<T> = {
 	get: (id: string) -> (boolean, T?),
 	update: (id: string, transform: (T?) -> T?) -> (boolean, T?),
 }
-```
-
-### `core.match.pairing.Effect`
-
-```luau
 export type Effect = { ok: boolean, code: string, blockedBy: string? }
-```
-
-### `core.match.pairing.Guard`
-
-```luau
 export type Guard<E> = {
 	reserve: (Pair<E>) -> Effect,
 	release: (Pair<E>) -> Effect,
 	complete: (Pair<E>) -> Effect,
 	denied: (code: string) -> boolean,
 }
-```
-
-### `core.match.pairing.Config`
-
-```luau
 export type Config<E> = {
 	tickets: Store<Ticket<E>>,
 	pairs: Store<Pair<E>>,
@@ -6956,11 +3756,6 @@ export type Config<E> = {
 	guard: Guard<E>?,
 	create: (Pair<E>) -> Effect,
 }
-```
-
-### `core.match.pairing.API`
-
-```luau
 export type API<E> = {
 	read enqueue: (E) -> Reply<E>,
 	read get: (number, string) -> Reply<E>,
@@ -6968,37 +3763,20 @@ export type API<E> = {
 	read claim: (string, { string }, number) -> Reply<E>,
 	read repair: (string) -> Reply<E>,
 }
-```
-
-### `core.match.pairing.new`
-
-```luau
 function Pairing.new<E>(config: Config<E>): API<E>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-enqueue = function enqueue(entry: E): Reply<E>
-get = function get(actor: number, key: string): Reply<E>
-cancel = function cancel(actor: number, key: string): Reply<E>
-claim = function claim(id: string, ids: { string }, seed: number): Reply<E>
-repair = function repair(id: string): Reply<E>
+	enqueue = function enqueue(entry: E): Reply<E>
+	get = function get(actor: number, key: string): Reply<E>
+	cancel = function cancel(actor: number, key: string): Reply<E>
+	claim = function claim(id: string, ids: { string }, seed: number): Reply<E>
+	repair = function repair(id: string): Reply<E>
 ```
 
 ## `core.match.rating`
 
 [Source](../src/core/match/rating.luau)
 
-### `core.match.rating.Standing`
-
 ```luau
 export type Standing = { rating: number, games: number, wins: number, losses: number, draws: number }
-```
-
-### `core.match.rating.Change`
-
-```luau
 export type Change = {
 	before: Standing,
 	after: Standing,
@@ -7008,11 +3786,6 @@ export type Change = {
 	factor: number,
 	expected: number,
 }
-```
-
-### `core.match.rating.Config`
-
-```luau
 export type Config = {
 	initial: number,
 	floor: number,
@@ -7020,27 +3793,12 @@ export type Config = {
 	maximumFactor: number,
 	factor: (standing: Standing) -> number,
 }
-```
-
-### `core.match.rating.expected`
-
-```luau
 function Rating.expected(first: number, second: number): number
-```
-
-### `core.match.rating.rules`
-
-```luau
 function Rating.rules(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-empty = function empty(): Standing
-read = function read(value: unknown): Standing?
-pair = function pair(first: Standing, second: Standing, winner: number?): { Change }
-expected = Rating.expected
+	empty = function empty(): Standing
+	read = function read(value: unknown): Standing?
+	pair = function pair(first: Standing, second: Standing, winner: number?): { Change }
+	expected = Rating.expected
 ```
 
 ## `core.match.regional-admission`
@@ -7050,8 +3808,6 @@ expected = Rating.expected
 Types declared in another module, as `alias` = `declaration`:
 
 - `core.match.regional-admission.Change` = `kernel.result.Result<State>`
-
-### `core.match.regional-admission.Config`
 
 ```luau
 export type Config = {
@@ -7065,46 +3821,16 @@ export type Config = {
 	read allocationSeconds: number,
 	read bootSeconds: number,
 }
-```
-
-### `core.match.regional-admission.Ticket`
-
-```luau
 export type Ticket = { read userId: number, read characterId: string, read routeId: string, read fence: number }
-```
-
-### `core.match.regional-admission.Request`
-
-```luau
 export type Request = Ticket & { read matchmakingType: string, read partyId: string, read members: { number } }
-```
-
-### `core.match.regional-admission.Authority`
-
-```luau
 export type Authority = { read sessionId: string?, read fence: number, read expiresAt: number }
-```
-
-### `core.match.regional-admission.Server`
-
-```luau
 export type Server = {
 	read privateServerId: string,
 	read jobId: string,
 	read matchmakingType: string,
 	read fence: number,
 }
-```
-
-### `core.match.regional-admission.SlotState`
-
-```luau
 export type SlotState = "reserved" | "active" | "reconnect"
-```
-
-### `core.match.regional-admission.Slot`
-
-```luau
 export type Slot = {
 	state: SlotState,
 	expiresAt: number,
@@ -7118,11 +3844,6 @@ export type Slot = {
 	ownerFence: number?,
 	ownerExpiresAt: number?,
 }
-```
-
-### `core.match.regional-admission.Route`
-
-```luau
 export type Route = {
 	placeId: number,
 	allocationId: string?,
@@ -7131,17 +3852,7 @@ export type Route = {
 	accessCode: string?,
 	privateServerId: string?,
 }
-```
-
-### `core.match.regional-admission.State`
-
-```luau
 export type State = { capacity: number, revision: number, slots: { [string]: Slot }, route: Route }
-```
-
-### `core.match.regional-admission.Rules`
-
-```luau
 export type Rules = {
 	read empty: () -> State,
 	read copy: Codec.Decoder<State>,
@@ -7170,22 +3881,12 @@ export type Rules = {
 	read reconnect: (State, Authority, server: Server, userId: number, now: number) -> Change,
 	read ticketOf: (State, userId: number) -> Ticket?,
 }
-```
-
-### `core.match.regional-admission.Records`
-
-```luau
 export type Records<R> = {
 	read copy: Codec.Decoder<R>,
 	read create: (allocationId: string) -> R,
 	read view: (R) -> (State?, Authority),
 	read install: (R, State) -> R,
 }
-```
-
-### `core.match.regional-admission.Deps`
-
-```luau
 export type Deps<R> = {
 	read key: string,
 	read store: Atomic.Writer,
@@ -7197,17 +3898,7 @@ export type Deps<R> = {
 	read retrySeconds: number,
 	read maxAttempts: number,
 }
-```
-
-### `core.match.regional-admission.Grant`
-
-```luau
 export type Grant<R> = { read record: R, read accessCode: string, read privateServerId: string }
-```
-
-### `core.match.regional-admission.Handle`
-
-```luau
 export type Handle<R> = {
 	read reserve: (Request) -> Result.Result<Grant<R>>,
 	read assign: (Server) -> Result.Result<R>,
@@ -7218,83 +3909,24 @@ export type Handle<R> = {
 	read cancel: (Ticket) -> Result.Result<R>,
 	read reconnect: (userId: number, Server) -> Result.Result<Ticket>,
 }
-```
-
-### `core.match.regional-admission.host`
-
-```luau
 function Admission.host<R>(rules: Rules, deps: Deps<R>): Handle<R>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-reserve = function reserve(request: Request): Result.Result<Grant<R>>
-assign = function(server: Server): Result.Result<R>
-claim = function(ticket: Ticket, server: Server): Result.Result<R>
-restore = function(ticket: Ticket, server: Server): Result.Result<R>
-renew = function(server: Server): Result.Result<R>
-depart = function(ticket: Ticket, server: Server, deliberate: boolean): Result.Result<R>
-cancel = function(ticket: Ticket): Result.Result<R>
-reconnect = function(userId: number, server: Server): Result.Result<Ticket>
-```
-
-### `core.match.regional-admission.rules`
-
-```luau
+	reserve = function reserve(request: Request): Result.Result<Grant<R>>
+	assign = function(server: Server): Result.Result<R>
+	claim = function(ticket: Ticket, server: Server): Result.Result<R>
+	restore = function(ticket: Ticket, server: Server): Result.Result<R>
+	renew = function(server: Server): Result.Result<R>
+	depart = function(ticket: Ticket, server: Server, deliberate: boolean): Result.Result<R>
+	cancel = function(ticket: Ticket): Result.Result<R>
+	reconnect = function(userId: number, server: Server): Result.Result<Ticket>
 function Admission.rules(config: Config): Rules
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-empty = function empty(): State
-copy = function copy(raw: unknown): (State?, string?)
-allocate = function allocate(
-		current: State,
-		authority: Authority,
-		matchmakingType: string,
-		allocationId: string,
-		now: number
-	): Change
-open = function open(
-		current: State,
-		allocationId: string,
-		accessCode: string,
-		privateServerId: string,
-		now: number
-	): Change
-reserve = function reserve(current: State, authority: Authority, request: Request, now: number): Change
-assign = function assign(current: State, server: Server): Change
-claim = function claim(current: State, authority: Authority, server: Server, ticket: Ticket, now: number): Change
-restore = function restore(current: State, authority: Authority, server: Server, ticket: Ticket, now: number): Change
-renew = function renew(current: State, authority: Authority, server: Server, now: number): Change
-depart = function depart(
-		current: State,
-		authority: Authority,
-		server: Server,
-		ticket: Ticket,
-		deliberate: boolean,
-		now: number
-	): Change
-cancel = function cancel(current: State, ticket: Ticket): Change
-reconnect = function reconnect(current: State, authority: Authority, server: Server, userId: number, now: number): Change
-ticketOf = function ticketOf(state: State, userId: number): Ticket?
 ```
 
 ## `core.match.search`
 
 [Source](../src/core/match/search.luau)
 
-### `core.match.search.Ticket`
-
 ```luau
 export type Ticket = { id: string, userId: number, rating: number, createdAt: number, expiresAt: number }
-```
-
-### `core.match.search.Config`
-
-```luau
 export type Config<Entry> = {
 	maximumCandidates: number,
 	initialWindow: number,
@@ -7304,36 +3936,19 @@ export type Config<Entry> = {
 	ticket: (entry: Entry) -> Ticket,
 	samePool: (a: Entry, b: Entry) -> boolean,
 }
-```
-
-### `core.match.search.rules`
-
-```luau
 function Search.rules<Entry>(config: Config<Entry>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-active = function(entry: Entry, at: number): boolean
-window = function window(waited: number): number
-compatible = function compatible(a: Entry, b: Entry, at: number): boolean
-choose = function choose(origin: Entry, candidates: { Entry }, at: number, excluded: { [number]: boolean }): Entry?
+	active = function(entry: Entry, at: number): boolean
+	window = function window(waited: number): number
+	compatible = function compatible(a: Entry, b: Entry, at: number): boolean
+	choose = function choose(origin: Entry, candidates: { Entry }, at: number, excluded: { [number]: boolean }): Entry?
 ```
 
 ## `core.match.turns`
 
 [Source](../src/core/match/turns.luau)
 
-### `core.match.turns.Receipt`
-
 ```luau
 export type Receipt = { actor: number, fingerprint: string, revision: number }
-```
-
-### `core.match.turns.Record`
-
-```luau
 export type Record<S> = {
 	id: string,
 	players: { number },
@@ -7345,23 +3960,8 @@ export type Record<S> = {
 	state: S,
 	receipts: { [string]: Receipt },
 }
-```
-
-### `core.match.turns.Request`
-
-```luau
 export type Request = { id: string, revision: number, fingerprint: string }
-```
-
-### `core.match.turns.Refusal`
-
-```luau
 export type Refusal = "REQUEST_REUSED" | "REVISION" | "CLOCK" | "TURN" | "ENDED" | "FORBIDDEN"
-```
-
-### `core.match.turns.Admission`
-
-```luau
 export type Admission =
 	{ status: "admitted", at: number, seat: number }
 	| { status: "applied" }
@@ -7369,90 +3969,48 @@ export type Admission =
 		status: "refused",
 		reason: Refusal,
 	}
-```
-
-### `core.match.turns.Config`
-
-```luau
 export type Config = {
 	deadlines: { [string]: number },
 	clockSkew: number,
 	maximumPlayers: number,
 }
-```
-
-### `core.match.turns.rules`
-
-```luau
 function Turns.rules(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-deadline = function deadline(kind: string, now: number): number?
-new = function new<S>(id: string, players: { number }, kind: string, state: S, now: number): Record<S>
-admit = function admit<S>(
-		record: Record<S>,
-		actor: number,
-		request: Request,
-		now: number,
-		turn: number?,
-		anySeat: boolean
-	): Admission
-commit = function commit<S>(
-		record: Record<S>,
-		actor: number,
-		request: Request,
-		state: S,
-		at: number,
-		ended: boolean
-	): Record<S>
-expire = function expire<S>(
-		record: Record<S>,
-		now: number,
-		timeout: (state: S, seat: number) -> S,
-		turn: number?
-	): Record<S>
-```
-
-### `core.match.turns.seat`
-
-```luau
-function seatOf<S>(record: Record<S>, actor: number): number?
+	deadline = function deadline(kind: string, now: number): number?
+	new = function new<S>(id: string, players: { number }, kind: string, state: S, now: number): Record<S>
+	admit = function admit<S>(
+			record: Record<S>,
+			actor: number,
+			request: Request,
+			now: number,
+			turn: number?,
+			anySeat: boolean
+		): Admission
+	commit = function commit<S>(
+			record: Record<S>,
+			actor: number,
+			request: Request,
+			state: S,
+			at: number,
+			ended: boolean
+		): Record<S>
+	expire = function expire<S>(
+			record: Record<S>,
+			now: number,
+			timeout: (state: S, seat: number) -> S,
+			turn: number?
+		): Record<S>
+seat = function seatOf<S>(record: Record<S>, actor: number): number?
 ```
 
 ## `core.motion.action`
 
 [Source](../src/core/motion/action.luau)
 
-### `core.motion.action.Timing`
-
 ```luau
 export type Timing = { anticipation: number, contact: number, recovery: number, hold: boolean? }
-```
-
-### `core.motion.action.Phase`
-
-```luau
 export type Phase = "anticipation" | "hold" | "contact" | "recovery" | "done"
-```
-
-### `core.motion.action.Marks`
-
-```luau
 export type Marks = { contact: number, recovery: number?, ending: number }
-```
-
-### `core.motion.action.phase`
-
-```luau
 function phase(timing: Timing, elapsed: number, confirmed: number?, refused: boolean?): Phase
-```
-
-### `core.motion.action.position`
-
-```luau
 function position(timing: Timing, elapsed: number, marks: Marks): (number, number)
 ```
 
@@ -7460,86 +4018,24 @@ function position(timing: Timing, elapsed: number, marks: Marks): (number, numbe
 
 [Source](../src/core/motion/blend.luau)
 
-### `core.motion.blend.Fade`
-
 ```luau
 export type Fade = { weights: { [string]: number } }
-```
-
-### `core.motion.blend.Track`
-
-```luau
 export type Track = {
 	read clip: Pose.Clip,
 	read position: number,
 	read weight: number,
 	read joints: { read [string]: boolean }?,
 }
-```
-
-### `core.motion.blend.Layer`
-
-```luau
 export type Layer = { read pose: Pose.Pose, read weight: number }
-```
-
-### `core.motion.blend.Request`
-
-```luau
 export type Request = { read base: { Track }, read overlays: { Track }?, read layers: { Layer }? }
-```
-
-### `core.motion.blend.accumulate`
-
-```luau
 function Blend.accumulate(layers: { Layer }): Pose.Pose
-```
-
-### `core.motion.blend.approach`
-
-```luau
 function Blend.approach(current: number, target: number, dt: number, seconds: number): number
-```
-
-### `core.motion.blend.envelope`
-
-```luau
 function Blend.envelope(elapsed: number, attack: number, release: number): number
-```
-
-### `core.motion.blend.fade`
-
-```luau
 function Blend.fade(state: Fade, target: string, dt: number, seconds: number): { [string]: number }
-```
-
-### `core.motion.blend.new`
-
-```luau
 function Blend.new(name: string): Fade
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-weights = { [name] = 1 }
-```
-
-### `core.motion.blend.ramp`
-
-```luau
+	weights = { [name] = 1 }
 function Blend.ramp(current: number, target: number, dt: number, seconds: number): number
-```
-
-### `core.motion.blend.smooth`
-
-```luau
 function Blend.smooth(u: number): number
-```
-
-### `core.motion.blend.solve`
-
-```luau
 function Blend.solve(request: Request): Pose.Transforms
 ```
 
@@ -7570,8 +4066,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.motion.PoseChain` = `core.motion.pose.Chain`
 - `core.motion.PoseReach` = `core.motion.pose.Reach`
 
-### `core.motion.API`
-
 ```luau
 export type API = {
 	read action: typeof(Action),
@@ -7579,29 +4073,9 @@ export type API = {
 	read locomotion: typeof(Locomotion),
 	read pose: typeof(Pose),
 }
-```
-
-### `core.motion.action`
-
-```luau
 action = require("./motion/action")
-```
-
-### `core.motion.blend`
-
-```luau
 blend = require("./motion/blend")
-```
-
-### `core.motion.locomotion`
-
-```luau
 locomotion = require("./motion/locomotion")
-```
-
-### `core.motion.pose`
-
-```luau
 pose = require("./motion/pose")
 ```
 
@@ -7609,54 +4083,17 @@ pose = require("./motion/pose")
 
 [Source](../src/core/motion/locomotion.luau)
 
-### `core.motion.locomotion.Gait`
-
 ```luau
 export type Gait = { name: string, speed: number }
-```
-
-### `core.motion.locomotion.Config`
-
-```luau
 export type Config = { gaits: { Gait }, settle: number }
-```
-
-### `core.motion.locomotion.Settle`
-
-```luau
 export type Settle = { state: string?, since: number, last: number?, tally: { [string]: number } }
-```
-
-### `core.motion.locomotion.classify`
-
-```luau
 function classify(config: Config, speed: number): string
-```
-
-### `core.motion.locomotion.new`
-
-```luau
 function new(config: Config): Settle
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-state = nil
-since = 0
-last = nil
-tally = {}
-```
-
-### `core.motion.locomotion.settle`
-
-```luau
+	state = nil
+	since = 0
+	last = nil
+	tally = {}
 function settle(config: Config, state: Settle, candidate: string, now: number): string
-```
-
-### `core.motion.locomotion.step`
-
-```luau
 function step(config: Config, state: Settle, speed: number, now: number): string
 ```
 
@@ -7664,140 +4101,33 @@ function step(config: Config, state: Settle, speed: number, now: number): string
 
 [Source](../src/core/motion/pose.luau)
 
-### `core.motion.pose.Vector`
-
 ```luau
 export type Vector = { number }
-```
-
-### `core.motion.pose.Matrix`
-
-```luau
 export type Matrix = { number }
-```
-
-### `core.motion.pose.Pose`
-
-```luau
 export type Pose = { [string]: { number } }
-```
-
-### `core.motion.pose.Transforms`
-
-```luau
 export type Transforms = { [string]: Matrix }
-```
-
-### `core.motion.pose.Motor`
-
-```luau
 export type Motor = { read parent: string, read child: string, read c0: Matrix, read c1: Matrix }
-```
-
-### `core.motion.pose.Rig`
-
-```luau
 export type Rig = { read root: string, read motors: { read [string]: Motor } }
-```
-
-### `core.motion.pose.Frame`
-
-```luau
 export type Frame = { read time: number, read pose: Pose, read marker: string? }
-```
-
-### `core.motion.pose.Clip`
-
-```luau
 export type Clip = { read frames: { Frame }, read easing: ("Linear" | "Cubic")?, read looped: boolean? }
-```
-
-### `core.motion.pose.Chain`
-
-```luau
 export type Chain = { read first: string, read second: string, read last: string }
-```
-
-### `core.motion.pose.Reach`
-
-```luau
 export type Reach = { read joints: Transforms, read frames: Transforms }
-```
-
-### `core.motion.pose.duration`
-
-```luau
 function Pose.duration(clip: Clip): number
-```
-
-### `core.motion.pose.forward`
-
-```luau
 function Pose.forward(rig: Rig, transforms: Transforms): Transforms
-```
-
-### `core.motion.pose.identity`
-
-```luau
 function identity(): Matrix
-```
-
-### `core.motion.pose.interpolate`
-
-```luau
 function interpolate(a: Matrix, b: Matrix, u: number): Matrix
-```
-
-### `core.motion.pose.inverse`
-
-```luau
 function inverse(m: Matrix): Matrix
-```
-
-### `core.motion.pose.joint`
-
-```luau
 function Pose.joint(m: Matrix): { number }
-```
-
-### `core.motion.pose.multiply`
-
-```luau
 function multiply(a: Matrix, b: Matrix): Matrix
-```
-
-### `core.motion.pose.point`
-
-```luau
 function point(m: Matrix, v: Vector): Vector
-```
-
-### `core.motion.pose.reach`
-
-```luau
 function Pose.reach(rig: Rig, frames: Transforms, chain: Chain, target: Matrix, pole: Vector): (Reach?, string?)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-joints = {
-			[chain.first] = between(parent, a, first),
-			[chain.second] = between(first, b, second),
-			[chain.last] = between(second, c, target),
-		}
-frames = { [a.child] = first, [b.child] = second, [c.child] = table.clone(target) }
-```
-
-### `core.motion.pose.sample`
-
-```luau
+	joints = {
+				[chain.first] = between(parent, a, first),
+				[chain.second] = between(first, b, second),
+				[chain.last] = between(second, c, target),
+			}
+	frames = { [a.child] = first, [b.child] = second, [c.child] = table.clone(target) }
 function Pose.sample(clip: Clip, at: number): Transforms
-```
-
-### `core.motion.pose.transform`
-
-```luau
 function Pose.transform(joint: { number }): Matrix
 ```
 
@@ -7814,24 +4144,12 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.net.PayloadArguments` = `core.net.payload.Arguments`
 - `core.net.PayloadConfig` = `core.net.payload.Config`
 
-### `core.net.API`
-
 ```luau
 export type API = {
 	read rate_limit: typeof(RateLimit),
 	read payload: typeof(Payload),
 }
-```
-
-### `core.net.payload`
-
-```luau
 payload = require("./net/payload")
-```
-
-### `core.net.rate_limit`
-
-```luau
 rate_limit = require("./net/rate-limit")
 ```
 
@@ -7839,94 +4157,33 @@ rate_limit = require("./net/rate-limit")
 
 [Source](../src/core/net/payload.luau)
 
-### `core.net.payload.Bounds`
-
 ```luau
 export type Bounds = { maxArguments: number, maxEntries: number, maxDepth: number, maxString: number, maxKey: number }
-```
-
-### `core.net.payload.Arguments`
-
-```luau
 export type Arguments = { n: number, [number]: unknown }
-```
-
-### `core.net.payload.Config`
-
-```luau
 export type Config = { bounds: Bounds, atom: ((unknown) -> boolean)? }
-```
-
-### `core.net.payload.create`
-
-```luau
 function create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-decode = function decode(...: unknown): Result.Result<Arguments>
+	decode = function decode(...: unknown): Result.Result<Arguments>
 ```
 
 ## `core.net.rate-limit`
 
 [Source](../src/core/net/rate-limit.luau)
 
-### `core.net.rate-limit.Config`
-
 ```luau
 export type Config = {
 	capacity: number,
 	refillPerSec: number,
 }
-```
-
-### `core.net.rate-limit.Bucket`
-
-```luau
 export type Bucket = {
 	tokens: number,
 	lastRefill: number,
 }
-```
-
-### `core.net.rate-limit.KeyedState`
-
-```luau
 export type KeyedState = { [string]: Bucket }
-```
-
-### `core.net.rate-limit.consume`
-
-```luau
-function rl_consume(state: KeyedState, key: string, cfg: Config, now: number, n: number?): (boolean, KeyedState)
-```
-
-### `core.net.rate-limit.newBucket`
-
-```luau
-function rl_newBucket(cfg: Config, now: number): Bucket
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-tokens = cfg.capacity
-lastRefill = now
-```
-
-### `core.net.rate-limit.tryConsume`
-
-```luau
-function rl_tryConsume(bucket: Bucket, cfg: Config, now: number, n: number?): (boolean, Bucket)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-tokens = refilled - cost
-lastRefill = at
+consume = function rl_consume(state: KeyedState, key: string, cfg: Config, now: number, n: number?): (boolean, KeyedState)
+newBucket = function rl_newBucket(cfg: Config, now: number): Bucket
+tryConsume = function rl_tryConsume(bucket: Bucket, cfg: Config, now: number, n: number?): (boolean, Bucket)
+	tokens = refilled - cost
+	lastRefill = at
 ```
 
 ## `core.orders`
@@ -7948,32 +4205,18 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.orders.WorkCommand` = `core.orders.work.Command`
 - `core.orders.WorkResult` = `core.orders.work.Result`
 
-### `core.orders.API`
-
 ```luau
 export type API = {
 	read patron: typeof(Patron),
 	read work: typeof(Work),
 }
-```
-
-### `core.orders.patron`
-
-```luau
 patron = require("./orders/patron")
-```
-
-### `core.orders.work`
-
-```luau
 work = require("./orders/work")
 ```
 
 ## `core.orders.patron`
 
 [Source](../src/core/orders/patron.luau)
-
-### `core.orders.patron.Order`
 
 ```luau
 export type Order = {
@@ -7984,21 +4227,11 @@ export type Order = {
 	payout: number,
 	label: string,
 }
-```
-
-### `core.orders.patron.Catalog`
-
-```luau
 export type Catalog = {
 	weeklyCoinCap: number,
 	orders: { [string]: Order },
 	ordered: { Order },
 }
-```
-
-### `core.orders.patron.State`
-
-```luau
 export type State = {
 	schemaVersion: number,
 	weekIndex: number,
@@ -8006,11 +4239,6 @@ export type State = {
 	carry: number,
 	receiptOrder: { { turnInId: string, payout: number } },
 }
-```
-
-### `core.orders.patron.Result`
-
-```luau
 export type Result = {
 	ok: boolean,
 	state: State?,
@@ -8020,11 +4248,6 @@ export type Result = {
 	consume: number,
 	itemId: string?,
 }
-```
-
-### `core.orders.patron.Config`
-
-```luau
 export type Config = {
 	weekSec: number,
 	weekAnchorSec: number,
@@ -8036,59 +4259,32 @@ export type Config = {
 	maxTime: number,
 	realms: { [string]: boolean },
 }
-```
-
-### `core.orders.patron.patron`
-
-```luau
 function System.patron(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-catalog = function PatronOrderCore.catalog(value: unknown): (Catalog?, string?)
-emptyState = function PatronOrderCore.emptyState(): State
-projectState = function PatronOrderCore.projectState(value: unknown): State?
-weekOf = function PatronOrderCore.weekOf(atSec: number): number
-allowance = function PatronOrderCore.allowance(value: unknown, catalogValue: Catalog, atSec: number): number?
-turnIn = function PatronOrderCore.turnIn(previous: unknown, catalog: Catalog, turnInValue: unknown): Result
+	catalog = function PatronOrderCore.catalog(value: unknown): (Catalog?, string?)
+	emptyState = function PatronOrderCore.emptyState(): State
+	projectState = function PatronOrderCore.projectState(value: unknown): State?
+	weekOf = function PatronOrderCore.weekOf(atSec: number): number
+	allowance = function PatronOrderCore.allowance(value: unknown, catalogValue: Catalog, atSec: number): number?
+	turnIn = function PatronOrderCore.turnIn(previous: unknown, catalog: Catalog, turnInValue: unknown): Result
 ```
 
 ## `core.orders.work`
 
 [Source](../src/core/orders/work.luau)
 
-### `core.orders.work.Phase`
-
 ```luau
 export type Phase = "unaccepted" | "accepted" | "completed"
-```
-
-### `core.orders.work.WorkOrderStep`
-
-```luau
 export type WorkOrderStep = {
 	id: string,
 	tag: string,
 	targetCount: number,
 }
-```
-
-### `core.orders.work.WorkOrder`
-
-```luau
 export type WorkOrder = {
 	id: string,
 	rewardId: string,
 	repeatable: boolean,
 	steps: { WorkOrderStep },
 }
-```
-
-### `core.orders.work.State`
-
-```luau
 export type State = {
 	lastClockSec: number,
 	phase: Phase,
@@ -8096,28 +4292,13 @@ export type State = {
 	claimed: boolean,
 	claims: { [string]: string },
 }
-```
-
-### `core.orders.work.CommandKind`
-
-```luau
 export type CommandKind = "accept" | "progress" | "complete" | "claim"
-```
-
-### `core.orders.work.Command`
-
-```luau
 export type Command = {
 	kind: CommandKind,
 	stepTag: string?,
 	amount: number?,
 	eventId: string?,
 }
-```
-
-### `core.orders.work.Result`
-
-```luau
 export type Result = {
 	state: State,
 	phase: Phase,
@@ -8129,39 +4310,9 @@ export type Result = {
 	rewardId: string?,
 	eventId: string?,
 }
-```
-
-### `core.orders.work.emptyState`
-
-```luau
 function WorkOrderCore.emptyState(): State
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-lastClockSec = 0
-phase = "unaccepted"
-stepProgress = {}
-claimed = false
-claims = {}
-```
-
-### `core.orders.work.projectOrder`
-
-```luau
 function WorkOrderCore.projectOrder(value: unknown): WorkOrder?
-```
-
-### `core.orders.work.projectState`
-
-```luau
 function WorkOrderCore.projectState(value: unknown, orderValue: unknown): State?
-```
-
-### `core.orders.work.step`
-
-```luau
 function WorkOrderCore.step(
 	previousStateValue: unknown,
 	orderValue: unknown,
@@ -8207,8 +4358,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.persistence.StoreHostRawKeyInfo` = `core.persistence.store-host.RawKeyInfo`
 - `core.persistence.StoreHostRawTransform` = `core.persistence.store-host.RawTransform`
 
-### `core.persistence.API`
-
 ```luau
 export type API = {
 	read profile_session: typeof(ProfileSession),
@@ -8216,29 +4365,9 @@ export type API = {
 	read store_host: typeof(StoreHost),
 	read record_store: typeof(RecordStore),
 }
-```
-
-### `core.persistence.profile_session`
-
-```luau
 profile_session = require("./persistence/profile-session")
-```
-
-### `core.persistence.record_store`
-
-```luau
 record_store = require("./persistence/record-store")
-```
-
-### `core.persistence.session_lock`
-
-```luau
 session_lock = require("./persistence/session-lock")
-```
-
-### `core.persistence.store_host`
-
-```luau
 store_host = require("./persistence/store-host")
 ```
 
@@ -8246,15 +4375,8 @@ store_host = require("./persistence/store-host")
 
 [Source](../src/core/persistence/profile-session.luau)
 
-### `core.persistence.profile-session.FlightKind`
-
 ```luau
 export type FlightKind = "save" | "close" | "renewal"
-```
-
-### `core.persistence.profile-session.State`
-
-```luau
 export type State = {
 	leaseExpiresAt: number,
 	dirty: boolean,
@@ -8268,17 +4390,7 @@ export type State = {
 	leaseLost: boolean,
 	released: boolean,
 }
-```
-
-### `core.persistence.profile-session.Outcome`
-
-```luau
 export type Outcome = { ok: boolean, reason: string?, generation: number?, kind: FlightKind? }
-```
-
-### `core.persistence.profile-session.Config`
-
-```luau
 export type Config = {
 	leaseSeconds: number,
 	renewBeforeSeconds: number,
@@ -8287,24 +4399,14 @@ export type Config = {
 	ordinaryReason: string,
 	immediateReasons: { [string]: boolean },
 }
-```
-
-### `core.persistence.profile-session.create`
-
-```luau
 function Session.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-open = function M.open(now: number)
-openAcquired = function M.openAcquired(now: number, persistedExpiry: number): (State?, string?)
-dirty = function M.dirty(s: State, now: number, reason: string): Outcome
-due = function M.due(s: State, now: number): boolean
-begin = function M.begin(s: State, now: number): Outcome
-finish = function M.finish(s: State, now: number, ok: boolean): Outcome
-close = function M.close(s: State, now: number): Outcome
+	open = function M.open(now: number)
+	openAcquired = function M.openAcquired(now: number, persistedExpiry: number): (State?, string?)
+	dirty = function M.dirty(s: State, now: number, reason: string): Outcome
+	due = function M.due(s: State, now: number): boolean
+	begin = function M.begin(s: State, now: number): Outcome
+	finish = function M.finish(s: State, now: number, ok: boolean): Outcome
+	close = function M.close(s: State, now: number): Outcome
 ```
 
 ## `core.persistence.record-store`
@@ -8316,33 +4418,11 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.persistence.record-store.StoreOutcome` = `kernel.result.Result<Atomic.Readback>`
 - `core.persistence.record-store.Store` = `kernel.store.Port`
 
-### `core.persistence.record-store.Accepted`
-
 ```luau
 export type Accepted<R> = { ok: true, value: R, reason: string?, found: boolean? }
-```
-
-### `core.persistence.record-store.Refused`
-
-```luau
 export type Refused = { ok: false, value: nil, reason: string?, found: boolean? }
-```
-
-### `core.persistence.record-store.Outcome`
-
-```luau
 export type Outcome<R> = Accepted<R> | Refused
-```
-
-### `core.persistence.record-store.View`
-
-```luau
 export type View = { read partitionId: string, read subjectId: string, read revision: number }
-```
-
-### `core.persistence.record-store.Config`
-
-```luau
 export type Config<R> = {
 	read codec: Atomic.Codec<R>,
 	read empty: (string, string) -> (R?, string?),
@@ -8350,45 +4430,28 @@ export type Config<R> = {
 	read withRevision: (R, number) -> R,
 	read maxRevision: number,
 }
-```
-
-### `core.persistence.record-store.API`
-
-```luau
 export type API<R> = {
 	read read: (Store, (string, string) -> string, string, string) -> Outcome<R>,
 	read update: (Store, (string, string) -> string, unknown, unknown) -> Outcome<R>,
 }
-```
-
-### `core.persistence.record-store.configure`
-
-```luau
 function configure<R>(config: Config<R>): API<R>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-read = function read(
-		store: Store,
-		keyFor: (string, string) -> string,
-		partitionId: string,
-		subjectId: string
-	): Outcome<R>
-update = function update(
-		store: Store,
-		keyFor: (string, string) -> string,
-		snapshot: unknown,
-		desired: unknown
-	): Outcome<R>
+	read = function read(
+			store: Store,
+			keyFor: (string, string) -> string,
+			partitionId: string,
+			subjectId: string
+		): Outcome<R>
+	update = function update(
+			store: Store,
+			keyFor: (string, string) -> string,
+			snapshot: unknown,
+			desired: unknown
+		): Outcome<R>
 ```
 
 ## `core.persistence.session-lock`
 
 [Source](../src/core/persistence/session-lock.luau)
-
-### `core.persistence.session-lock.LockState`
 
 ```luau
 export type LockState = {
@@ -8396,85 +4459,27 @@ export type LockState = {
 
 	lockExpiry: number,
 }
-```
-
-### `core.persistence.session-lock.AcquireResult`
-
-```luau
 export type AcquireResult = {
 	granted: boolean,
 	newState: LockState?,
 	reason: string,
 }
-```
-
-### `core.persistence.session-lock.copy`
-
-```luau
-function sl_copy(raw: unknown): LockState
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-sessionId = if type(sessionId) == "string" and #sessionId > 0 then sessionId else nil
-lockExpiry = if type(lockExpiry) == "number"
-				and lockExpiry == lockExpiry
-				and math.abs(lockExpiry) ~= math.huge
-			then lockExpiry
-			else 0
-```
-
-### `core.persistence.session-lock.isLocked`
-
-```luau
-function sl_isLocked(state: LockState, sessionId: string, now: number): boolean
-```
-
-### `core.persistence.session-lock.release`
-
-```luau
-function sl_release(state: LockState, sessionId: string): LockState?
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-sessionId = nil
-lockExpiry = 0
-```
-
-### `core.persistence.session-lock.tryAcquire`
-
-```luau
-function sl_tryAcquire(state: LockState, requesterId: string, now: number, ttl: number): AcquireResult
+copy = function sl_copy(raw: unknown): LockState
+isLocked = function sl_isLocked(state: LockState, sessionId: string, now: number): boolean
+release = function sl_release(state: LockState, sessionId: string): LockState?
+	sessionId = nil
+	lockExpiry = 0
+tryAcquire = function sl_tryAcquire(state: LockState, requesterId: string, now: number, ttl: number): AcquireResult
 ```
 
 ## `core.persistence.store-host`
 
 [Source](../src/core/persistence/store-host.luau)
 
-### `core.persistence.store-host.Outcome`
-
 ```luau
 export type Outcome = { ok: boolean, value: unknown, reason: string? }
-```
-
-### `core.persistence.store-host.DrainOutcome`
-
-```luau
 export type DrainOutcome = { ok: boolean, flushed: number, remaining: number, reason: string? }
-```
-
-### `core.persistence.store-host.Operation`
-
-```luau
 export type Operation = "Get" | "Set" | "Update"
-```
-
-### `core.persistence.store-host.Observation`
-
-```luau
 export type Observation = {
 	store: string,
 	operation: Operation,
@@ -8483,29 +4488,9 @@ export type Observation = {
 	budgetSleeps: number,
 	retries: number,
 }
-```
-
-### `core.persistence.store-host.Observer`
-
-```luau
 export type Observer = (Observation) -> ()
-```
-
-### `core.persistence.store-host.BudgetKind`
-
-```luau
 export type BudgetKind = "get" | "set" | "update"
-```
-
-### `core.persistence.store-host.QueuedWrite`
-
-```luau
 export type QueuedWrite = { id: string, storeName: string, key: string, nextAttemptAt: number }
-```
-
-### `core.persistence.store-host.Circuit`
-
-```luau
 export type Circuit = {
 	success: () -> (),
 	failure: (number, unknown) -> (),
@@ -8521,36 +4506,16 @@ export type Circuit = {
 	isReadOnly: () -> boolean,
 	list: () -> { QueuedWrite },
 }
-```
-
-### `core.persistence.store-host.RawKeyInfo`
-
-```luau
 export type RawKeyInfo = {
 	read GetUserIds: (RawKeyInfo) -> { number },
 	read GetMetadata: (RawKeyInfo) -> { [string]: unknown },
 }
-```
-
-### `core.persistence.store-host.RawTransform`
-
-```luau
 export type RawTransform = (unknown, RawKeyInfo?) -> (unknown, ...unknown)
-```
-
-### `core.persistence.store-host.RawStore`
-
-```luau
 export type RawStore = {
 	GetAsync: (RawStore, string, unknown?) -> unknown,
 	SetAsync: (RawStore, string, unknown, { number }?) -> (),
 	UpdateAsync: (RawStore, string, RawTransform) -> ...unknown,
 }
-```
-
-### `core.persistence.store-host.RealDependencies`
-
-```luau
 export type RealDependencies = {
 	raw: RawStore,
 	sleep: (number) -> (),
@@ -8564,28 +4529,13 @@ export type RealDependencies = {
 	validUncachedOptions: (unknown) -> boolean,
 	userIdsOf: ((key: string, value: unknown) -> { number }?)?,
 }
-```
-
-### `core.persistence.store-host.MemoryStore`
-
-```luau
 export type MemoryStore = {
 	name: string,
 	get: (string) -> unknown,
 	set: (string, unknown) -> (),
 	update: (string, (unknown) -> unknown) -> unknown,
 }
-```
-
-### `core.persistence.store-host.TestOptions`
-
-```luau
 export type TestOptions = { rerun: boolean?, fault: (() -> string?)? }
-```
-
-### `core.persistence.store-host.Store`
-
-```luau
 export type Store = {
 	read name: string,
 	read backend: "real" | "memory",
@@ -8601,11 +4551,6 @@ export type Store = {
 	read readBudget: (() -> number)?,
 	read writeBudget: (() -> number)?,
 }
-```
-
-### `core.persistence.store-host.Config`
-
-```luau
 export type Config = {
 	clock: () -> number,
 	maxKeyBytes: number,
@@ -8614,32 +4559,17 @@ export type Config = {
 	retry: <T>(() -> (boolean, T), (number) -> (), () -> number) -> (boolean, T),
 	warning: (string) -> (),
 }
-```
-
-### `core.persistence.store-host.create`
-
-```luau
 function StoreHost.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-memory = function makeMemoryStore(store: MemoryStore, options: TestOptions?, observerOf: () -> Observer?): Store
-real = function makeRealStore(name: string, state: unknown, circuit: Circuit, dependencies: RealDependencies): Store
+	memory = function makeMemoryStore(store: MemoryStore, options: TestOptions?, observerOf: () -> Observer?): Store
+	real = function makeRealStore(name: string, state: unknown, circuit: Circuit, dependencies: RealDependencies): Store
+	drain = function drainQueuedWrites(
+		flush: () -> number,
+		remaining: () -> number,
+		deadline: number,
+		clock: () -> number,
+		sleep: (number) -> ()
+	): DrainOutcome
 drain = function drainQueuedWrites(
-	flush: () -> number,
-	remaining: () -> number,
-	deadline: number,
-	clock: () -> number,
-	sleep: (number) -> ()
-): DrainOutcome
-```
-
-### `core.persistence.store-host.drain`
-
-```luau
-function drainQueuedWrites(
 	flush: () -> number,
 	remaining: () -> number,
 	deadline: number,
@@ -8652,8 +4582,6 @@ function drainQueuedWrites(
 
 [Source](../src/core/professions/crafting.luau)
 
-### `core.professions.crafting.Plan`
-
 ```luau
 export type Plan = {
 	ok: boolean,
@@ -8661,11 +4589,6 @@ export type Plan = {
 	recipe: Recipe?,
 	color: string?,
 }
-```
-
-### `core.professions.crafting.Outcome`
-
-```luau
 export type Outcome = {
 	ok: boolean,
 	reason: string?,
@@ -8677,11 +4600,6 @@ export type Outcome = {
 	quality: string?,
 	produced: { itemId: string, quantity: number }?,
 }
-```
-
-### `core.professions.crafting.Config`
-
-```luau
 export type Config = {
 	core: {
 		read knows: (State, string) -> boolean,
@@ -8697,53 +4615,31 @@ export type Config = {
 		qualityItemId: (string, string) -> string,
 	},
 }
-```
-
-### `core.professions.crafting.create`
-
-```luau
 function System.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-plan = function Crafting.plan(state: State, recipeId: unknown, inventory: Inventory, stations: { [string]: boolean }): Plan
-craft = function Crafting.craft(
-		state: State,
-		recipeId: unknown,
-		inventory: Inventory,
-		stations: { [string]: boolean },
-		roll: number,
-		qualityRoll: number?,
-		maxInventoryEntries: number?
-	): Outcome
+	plan = function Crafting.plan(state: State, recipeId: unknown, inventory: Inventory, stations: { [string]: boolean }): Plan
+	craft = function Crafting.craft(
+			state: State,
+			recipeId: unknown,
+			inventory: Inventory,
+			stations: { [string]: boolean },
+			roll: number,
+			qualityRoll: number?,
+			maxInventoryEntries: number?
+		): Outcome
 ```
 
 ## `core.professions.fishing`
 
 [Source](../src/core/professions/fishing.luau)
 
-### `core.professions.fishing.Phase`
-
 ```luau
 export type Phase = "idle" | "waiting" | "bite"
-```
-
-### `core.professions.fishing.Line`
-
-```luau
 export type Line = {
 	phase: Phase,
 	castAt: number,
 	biteAt: number,
 	missAt: number,
 }
-```
-
-### `core.professions.fishing.Catch`
-
-```luau
 export type Catch = {
 	ok: boolean,
 	reason: string?,
@@ -8754,11 +4650,6 @@ export type Catch = {
 	color: string?,
 	skill: number,
 }
-```
-
-### `core.professions.fishing.Config`
-
-```luau
 export type Config = {
 	core: {
 		read knows: (State, string) -> boolean,
@@ -8773,51 +4664,24 @@ export type Config = {
 	fishTable: (string) -> { FishRow },
 	junk: { FishRow },
 }
-```
-
-### `core.professions.fishing.create`
-
-```luau
 function System.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-idle = function Fishing.idle(): Line
-cast = function Fishing.cast(line: Line, state: State, now: number, waitRoll: number): (Line?, string?)
-observe = function Fishing.observe(line: Line, now: number): Line
-hook = function Fishing.hook(line: Line, now: number): (boolean, string)
-pick = function Fishing.pick(zoneId: string, skill: number, roll: number): FishRow?
-isJunk = function Fishing.isJunk(itemId: string): boolean
-reel = function Fishing.reel(state: State, zoneId: string, rng: () -> number): Catch
+	idle = function Fishing.idle(): Line
+	cast = function Fishing.cast(line: Line, state: State, now: number, waitRoll: number): (Line?, string?)
+	observe = function Fishing.observe(line: Line, now: number): Line
+	hook = function Fishing.hook(line: Line, now: number): (boolean, string)
+	pick = function Fishing.pick(zoneId: string, skill: number, roll: number): FishRow?
+	isJunk = function Fishing.isJunk(itemId: string): boolean
+	reel = function Fishing.reel(state: State, zoneId: string, rng: () -> number): Catch
 ```
 
 ## `core.professions.gathering`
 
 [Source](../src/core/professions/gathering.luau)
 
-### `core.professions.gathering.RealmId`
-
 ```luau
 export type RealmId = string
-```
-
-### `core.professions.gathering.SpaceKind`
-
-```luau
 export type SpaceKind = "pve" | "contested"
-```
-
-### `core.professions.gathering.Phase`
-
-```luau
 export type Phase = "ready" | "gathering"
-```
-
-### `core.professions.gathering.Node`
-
-```luau
 export type Node = {
 	id: string,
 	materialId: string,
@@ -8826,11 +4690,6 @@ export type Node = {
 	respawnPeriodSec: number,
 	baseYield: number,
 }
-```
-
-### `core.professions.gathering.State`
-
-```luau
 export type State = {
 	lastClockSec: number,
 	phase: Phase,
@@ -8839,28 +4698,13 @@ export type State = {
 	harvestedSlot: number?,
 	claims: { [string]: number },
 }
-```
-
-### `core.professions.gathering.CommandKind`
-
-```luau
 export type CommandKind = "start" | "interrupt" | "complete"
-```
-
-### `core.professions.gathering.Command`
-
-```luau
 export type Command = {
 	kind: CommandKind,
 	eventId: string?,
 	gatheringRealmId: RealmId?,
 	populationMultiplier: number?,
 }
-```
-
-### `core.professions.gathering.Result`
-
-```luau
 export type Result = {
 	state: State,
 	phase: Phase,
@@ -8872,50 +4716,33 @@ export type Result = {
 	materialId: string?,
 	eventId: string?,
 }
-```
-
-### `core.professions.gathering.create`
-
-```luau
 function System.create(config: {
 	realms: { [string]: boolean },
 	minYieldMultiplier: number,
 	maxYieldMultiplier: number,
 	resolveYield: (Node, unknown, unknown) -> number?,
 })
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function GatheringCore.emptyState(): State
-projectNode = function GatheringCore.projectNode(value: unknown): Node?
-computeYield = function GatheringCore.computeYield(
-		nodeValue: unknown,
-		gatheringRealmIdValue: unknown,
-		populationMultiplierValue: unknown
-	): number?
-step = function GatheringCore.step(
-		previousStateValue: unknown,
-		nodeValue: unknown,
-		commandValue: unknown,
-		nowSecValue: unknown
-	): Result?
+	emptyState = function GatheringCore.emptyState(): State
+	projectNode = function GatheringCore.projectNode(value: unknown): Node?
+	computeYield = function GatheringCore.computeYield(
+			nodeValue: unknown,
+			gatheringRealmIdValue: unknown,
+			populationMultiplierValue: unknown
+		): number?
+	step = function GatheringCore.step(
+			previousStateValue: unknown,
+			nodeValue: unknown,
+			commandValue: unknown,
+			nowSecValue: unknown
+		): Result?
 ```
 
 ## `core.professions.harvest`
 
 [Source](../src/core/professions/harvest.luau)
 
-### `core.professions.harvest.Yield`
-
 ```luau
 export type Yield = { itemId: string, quantity: number }
-```
-
-### `core.professions.harvest.Outcome`
-
-```luau
 export type Outcome = {
 	ok: boolean,
 	reason: string?,
@@ -8925,11 +4752,6 @@ export type Outcome = {
 	color: string?,
 	skill: number,
 }
-```
-
-### `core.professions.harvest.Config`
-
-```luau
 export type Config = {
 	core: {
 		read profession: (unknown) -> Skills.Profession?,
@@ -8940,20 +4762,10 @@ export type Config = {
 	},
 	skinningId: string,
 }
-```
-
-### `core.professions.harvest.create`
-
-```luau
 function System.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-canAttempt = function Gather.canAttempt(state: State, professionId: string, row: NodeKind | SkinRow): (boolean, string?)
-harvestNode = function Gather.harvestNode(state: State, nodeKind: NodeKind, rng: () -> number): Outcome
-skinCorpse = function Gather.skinCorpse(state: State, skinRow: SkinRow, rng: () -> number): Outcome
+	canAttempt = function Gather.canAttempt(state: State, professionId: string, row: NodeKind | SkinRow): (boolean, string?)
+	harvestNode = function Gather.harvestNode(state: State, nodeKind: NodeKind, rng: () -> number): Outcome
+	skinCorpse = function Gather.skinCorpse(state: State, skinRow: SkinRow, rng: () -> number): Outcome
 ```
 
 ## `core.professions`
@@ -9017,8 +4829,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.professions.TypesSkinRow` = `core.professions.types.SkinRow`
 - `core.professions.TypesFishRow` = `core.professions.types.FishRow`
 
-### `core.professions.API`
-
 ```luau
 export type API = {
 	read crafting: typeof(Crafting),
@@ -9033,71 +4843,16 @@ export type API = {
 	read types: typeof(Types),
 	read workOrders: typeof(WorkOrders),
 }
-```
-
-### `core.professions.crafting`
-
-```luau
 crafting = require("./professions/crafting")
-```
-
-### `core.professions.fishing`
-
-```luau
 fishing = require("./professions/fishing")
-```
-
-### `core.professions.gathering`
-
-```luau
 gathering = require("./professions/gathering")
-```
-
-### `core.professions.harvest`
-
-```luau
 harvest = require("./professions/harvest")
-```
-
-### `core.professions.milestones`
-
-```luau
 milestones = require("./professions/milestones")
-```
-
-### `core.professions.progression`
-
-```luau
 progression = require("./professions/progression")
-```
-
-### `core.professions.session`
-
-```luau
 session = require("./professions/session")
-```
-
-### `core.professions.skills`
-
-```luau
 skills = require("./professions/skills")
-```
-
-### `core.professions.tokens`
-
-```luau
 tokens = require("./professions/tokens")
-```
-
-### `core.professions.types`
-
-```luau
 types = require("./professions/types")
-```
-
-### `core.professions.workOrders`
-
-```luau
 workOrders = require("./orders/work")
 ```
 
@@ -9105,62 +4860,23 @@ workOrders = require("./orders/work")
 
 [Source](../src/core/professions/milestones.luau)
 
-### `core.professions.milestones.Receipt`
-
 ```luau
 export type Receipt = { characterId: string, transactionId: string, eventKind: string }
-```
-
-### `core.professions.milestones.Definition`
-
-```luau
 export type Definition = { transactionId: string, eventKind: string }
-```
-
-### `core.professions.milestones.Config`
-
-```luau
 export type Config = { [string]: Definition }
-```
-
-### `core.professions.milestones.State`
-
-```luau
 export type State = { [string]: Receipt }
-```
-
-### `core.professions.milestones.create`
-
-```luau
 function Milestones.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-receipt = function receipt(characterId: string, name: string): Receipt
-normalize = function normalize(raw: unknown, characterId: unknown): State?
+	receipt = function receipt(characterId: string, name: string): Receipt
+	normalize = function normalize(raw: unknown, characterId: unknown): State?
 ```
 
 ## `core.professions.progression`
 
 [Source](../src/core/professions/progression.luau)
 
-### `core.professions.progression.Tokens`
-
 ```luau
 export type Tokens = { craft: string, equip: string, order: string }
-```
-
-### `core.professions.progression.WorkOrder`
-
-```luau
 export type WorkOrder = { orderId: string, capabilityRank: number, state: WorkOrders.State }
-```
-
-### `core.professions.progression.State`
-
-```luau
 export type State = {
 	revision: number,
 	gatherSlots: { [string]: number },
@@ -9168,53 +4884,26 @@ export type State = {
 	tokens: Tokens,
 	workOrder: WorkOrder,
 }
-```
-
-### `core.professions.progression.Config`
-
-```luau
 export type Config = {
 	nodeIds: { [string]: boolean },
 	milestones: Milestones.Config,
 	orders: { [string]: WorkOrders.WorkOrder },
 	maxTokenLength: number,
 }
-```
-
-### `core.professions.progression.MAX_INTEGER`
-
-```luau
 MAX_INTEGER = 9007199254740991
-```
-
-### `core.professions.progression.create`
-
-```luau
 function Progression.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-default = function default(): State
-normalize = function normalize(raw: unknown, characterId: unknown): (State?, string?)
-tokens = function projectTokens(raw: unknown): (Tokens?, string?)
-milestone = milestones.receipt
+	default = function default(): State
+	normalize = function normalize(raw: unknown, characterId: unknown): (State?, string?)
+	tokens = function projectTokens(raw: unknown): (Tokens?, string?)
+	milestone = milestones.receipt
 ```
 
 ## `core.professions.session`
 
 [Source](../src/core/professions/session.luau)
 
-### `core.professions.session.Kind`
-
 ```luau
 export type Kind = "gather" | "skin" | "craft" | "fish"
-```
-
-### `core.professions.session.Session`
-
-```luau
 export type Session = {
 	kind: Kind,
 	key: string,
@@ -9224,11 +4913,6 @@ export type Session = {
 	startZ: number,
 	startHealth: number,
 }
-```
-
-### `core.professions.session.Sample`
-
-```luau
 export type Sample = {
 	now: number,
 	x: number,
@@ -9238,34 +4922,17 @@ export type Sample = {
 	inCombat: boolean,
 	arrivalProtected: boolean?,
 }
-```
-
-### `core.professions.session.create`
-
-```luau
 function System.create(config: { moveTolerance: number, blocked: (Kind, Sample) -> string? })
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-begin = function Session.begin(kind: Kind, key: string, durationSec: number, sample: Sample): (Session?, string?)
-check = function Session.check(session: Session, sample: Sample): (string, string?)
+	begin = function Session.begin(kind: Kind, key: string, durationSec: number, sample: Sample): (Session?, string?)
+	check = function Session.check(session: Session, sample: Sample): (string, string?)
 ```
 
 ## `core.professions.skills`
 
 [Source](../src/core/professions/skills.luau)
 
-### `core.professions.skills.Kind`
-
 ```luau
 export type Kind = "gathering" | "primary_craft" | "secondary"
-```
-
-### `core.professions.skills.Profession`
-
-```luau
 export type Profession = {
 	id: string,
 	name: string,
@@ -9273,27 +4940,12 @@ export type Profession = {
 	primary: boolean,
 	order: number,
 }
-```
-
-### `core.professions.skills.State`
-
-```luau
 export type State = {
 	skills: { [string]: number },
 	recipes: { [string]: boolean },
 	questInputs: { [string]: boolean }?,
 }
-```
-
-### `core.professions.skills.Color`
-
-```luau
 export type Color = "orange" | "yellow" | "green" | "grey"
-```
-
-### `core.professions.skills.Config`
-
-```luau
 export type Config = {
 	catalogue: { Profession },
 	skillCap: number,
@@ -9307,81 +4959,52 @@ export type Config = {
 		read forRecipeItem: (unknown) -> Recipe?,
 	},
 }
-```
-
-### `core.professions.skills.create`
-
-```luau
 function Skills.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-profession = function Core.profession(id: unknown): Profession?
-default = function Core.default(): State
-normalize = function Core.normalize(raw: unknown): State
-copy = function Core.copy(state: State): State
-knows = function Core.knows(state: State, professionId: string): boolean
-skillOf = function Core.skillOf(state: State, professionId: string): number
-primaryCount = function Core.primaryCount(state: State): number
-primarySlotsFree = function Core.primarySlotsFree(state: State): number
-canLearn = function Core.canLearn(state: State, professionId: unknown): (boolean, string?)
-learn = function Core.learn(state: State, professionId: unknown): (State?, string?)
-unlearn = function Core.unlearn(state: State, professionId: unknown): (State?, string?)
-skillUpChance = function Core.skillUpChance(color: Color?): number
-rollSkillUp = function Core.rollSkillUp(
-		state: State,
-		professionId: string,
-		thresholds: Thresholds,
-		roll: number
-	): (State, boolean, Color?)
-knownRecipes = function Core.knownRecipes(state: State, professionId: string): { Recipe }
-canLearnRecipe = function Core.canLearnRecipe(state: State, recipeId: unknown, via: "trainer" | "item"): (boolean, string?)
-learnRecipe = function Core.learnRecipe(state: State, recipeId: unknown, via: "trainer" | "item"): (State?, string?)
-learnFromItem = function Core.learnFromItem(state: State, itemId: unknown): (State?, string?, Recipe?)
-trainerRoster = function Core.trainerRoster(
-		state: State,
-		professionId: string
-	): { { recipe: Recipe, status: string, cost: number } }
-sameState = function Core.sameState(left: State, right: State): boolean
-freezeState = function Core.freezeState(state: State): State
+	profession = function Core.profession(id: unknown): Profession?
+	default = function Core.default(): State
+	normalize = function Core.normalize(raw: unknown): State
+	copy = function Core.copy(state: State): State
+	knows = function Core.knows(state: State, professionId: string): boolean
+	skillOf = function Core.skillOf(state: State, professionId: string): number
+	primaryCount = function Core.primaryCount(state: State): number
+	primarySlotsFree = function Core.primarySlotsFree(state: State): number
+	canLearn = function Core.canLearn(state: State, professionId: unknown): (boolean, string?)
+	learn = function Core.learn(state: State, professionId: unknown): (State?, string?)
+	unlearn = function Core.unlearn(state: State, professionId: unknown): (State?, string?)
+	skillUpChance = function Core.skillUpChance(color: Color?): number
+	rollSkillUp = function Core.rollSkillUp(
+			state: State,
+			professionId: string,
+			thresholds: Thresholds,
+			roll: number
+		): (State, boolean, Color?)
+	knownRecipes = function Core.knownRecipes(state: State, professionId: string): { Recipe }
+	canLearnRecipe = function Core.canLearnRecipe(state: State, recipeId: unknown, via: "trainer" | "item"): (boolean, string?)
+	learnRecipe = function Core.learnRecipe(state: State, recipeId: unknown, via: "trainer" | "item"): (State?, string?)
+	learnFromItem = function Core.learnFromItem(state: State, itemId: unknown): (State?, string?, Recipe?)
+	trainerRoster = function Core.trainerRoster(
+			state: State,
+			professionId: string
+		): { { recipe: Recipe, status: string, cost: number } }
+	sameState = function Core.sameState(left: State, right: State): boolean
+	freezeState = function Core.freezeState(state: State): State
 ```
 
 ## `core.professions.tokens`
 
 [Source](../src/core/professions/tokens.luau)
 
-### `core.professions.tokens.Tokens`
-
 ```luau
 export type Tokens = { [string]: string }
-```
-
-### `core.professions.tokens.Config`
-
-```luau
 export type Config = { names: { string }, maxLength: number }
-```
-
-### `core.professions.tokens.create`
-
-```luau
 function Tokens.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-normalize = function normalize(raw: unknown, allowEmpty: boolean?): Tokens?
-matches = function matches(raw: unknown, name: string, supplied: unknown): boolean
+	normalize = function normalize(raw: unknown, allowEmpty: boolean?): Tokens?
+	matches = function matches(raw: unknown, name: string, supplied: unknown): boolean
 ```
 
 ## `core.professions.types`
 
 [Source](../src/core/professions/types.luau)
-
-### `core.professions.types.Sustain`
 
 ```luau
 export type Sustain = {
@@ -9392,35 +5015,10 @@ export type Sustain = {
 	read combat: boolean?,
 	read buff: { slot: "food" | "elixir", durationSec: number, stats: { [string]: number } }?,
 }
-```
-
-### `core.professions.types.Reagent`
-
-```luau
 export type Reagent = { read itemId: string, read quantity: number }
-```
-
-### `core.professions.types.QuestInput`
-
-```luau
 export type QuestInput = { read questId: string, read objectiveId: string, read itemId: string, read quantity: number }
-```
-
-### `core.professions.types.Thresholds`
-
-```luau
 export type Thresholds = { read orange: number, read yellow: number, read green: number, read grey: number }
-```
-
-### `core.professions.types.Source`
-
-```luau
 export type Source = string
-```
-
-### `core.professions.types.Descriptor`
-
-```luau
 export type Descriptor = {
 	read kind: "gear" | "consumable" | "material",
 	read name: string,
@@ -9435,11 +5033,6 @@ export type Descriptor = {
 	read stack: number?,
 	read sustain: Sustain?,
 }
-```
-
-### `core.professions.types.Recipe`
-
-```luau
 export type Recipe = {
 	read id: string,
 	read realmId: string?,
@@ -9461,17 +5054,7 @@ export type Recipe = {
 	read item: Descriptor,
 	read questInputs: { QuestInput }?,
 }
-```
-
-### `core.professions.types.Extra`
-
-```luau
 export type Extra = { itemId: string, chance: number, quantity: number }
-```
-
-### `core.professions.types.NodeKind`
-
-```luau
 export type NodeKind = {
 	id: string,
 	profession: string,
@@ -9485,11 +5068,6 @@ export type NodeKind = {
 	respawnSec: number,
 	extras: { Extra },
 }
-```
-
-### `core.professions.types.SkinRow`
-
-```luau
 export type SkinRow = {
 	mobId: string,
 	itemId: string,
@@ -9500,11 +5078,6 @@ export type SkinRow = {
 	skinSec: number,
 	extras: { Extra },
 }
-```
-
-### `core.professions.types.FishRow`
-
-```luau
 export type FishRow = {
 	itemId: string,
 	weight: number,
@@ -9517,15 +5090,8 @@ export type FishRow = {
 
 [Source](../src/core/progression/actionbar.luau)
 
-### `core.progression.actionbar.State`
-
 ```luau
 export type State = { custom: boolean, level: number, slots: { [string]: string } }
-```
-
-### `core.progression.actionbar.Context`
-
-```luau
 export type Context = {
 	authored: { [number]: string },
 	owned: { [string]: boolean },
@@ -9533,80 +5099,48 @@ export type Context = {
 	level: number,
 	carried: { [string]: boolean }?,
 }
-```
-
-### `core.progression.actionbar.Layout`
-
-```luau
 export type Layout = { [number]: string }
-```
-
-### `core.progression.actionbar.Intent`
-
-```luau
 export type Intent = {
 	op: string?,
 	slot: number?,
 	from: number?,
 	actionId: string?,
 }
-```
-
-### `core.progression.actionbar.Config`
-
-```luau
 export type Config = { barSize: number, barCount: number, maxActionId: number, maxLevel: number, itemPrefix: string }
-```
-
-### `core.progression.actionbar.actionbar`
-
-```luau
 function System.actionbar(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-BAR_SIZE = BAR_SIZE
-BAR_COUNT = BAR_COUNT
-SLOT_COUNT = SLOT_COUNT
-MAX_WIRE_BYTES = MAX_WIRE_BYTES
-itemId = function itemId(actionId: string): string?
-itemAction = function itemAction(id: string): string
-default = function default(): State
-copy = function copy(state: State): State
-contextFor = function contextFor(loadout: unknown, level: unknown, items: { [string]: boolean }?): Context
-effective = function effective(state: unknown, ctx: Context): Layout
-normalize = function normalize(raw: unknown, ctx: Context): State
-project = function project(raw: unknown): State?
-assign = function assign(state: unknown, ctx: Context, slot: unknown, abilityId: unknown): (State?, string?)
-swap = function swap(state: unknown, ctx: Context, first: unknown, second: unknown): (State?, string?)
-clear = function clear(state: unknown, ctx: Context, slot: unknown): (State?, string?)
-apply = function apply(state: unknown, ctx: Context, intent: unknown): (State?, string?)
-placed = function placed(layout: Layout, abilityId: string): number?
-encodeWire = function encodeWire(layout: Layout): string
-decodeWire = function decodeWire(wire: unknown, ctx: Context): Layout?
-slotFor = function slotFor(position: unknown, layer: unknown): number?
-resolvePress = function resolvePress(layout: Layout, position: unknown, layer: unknown): string?
-layerEntries = function layerEntries(
-		layout: Layout,
-		layer: unknown
-	): { { position: number, slot: number, actionId: string } }
+	BAR_SIZE = BAR_SIZE
+	BAR_COUNT = BAR_COUNT
+	SLOT_COUNT = SLOT_COUNT
+	MAX_WIRE_BYTES = MAX_WIRE_BYTES
+	itemId = function itemId(actionId: string): string?
+	itemAction = function itemAction(id: string): string
+	default = function default(): State
+	copy = function copy(state: State): State
+	contextFor = function contextFor(loadout: unknown, level: unknown, items: { [string]: boolean }?): Context
+	effective = function effective(state: unknown, ctx: Context): Layout
+	normalize = function normalize(raw: unknown, ctx: Context): State
+	project = function project(raw: unknown): State?
+	assign = function assign(state: unknown, ctx: Context, slot: unknown, abilityId: unknown): (State?, string?)
+	swap = function swap(state: unknown, ctx: Context, first: unknown, second: unknown): (State?, string?)
+	clear = function clear(state: unknown, ctx: Context, slot: unknown): (State?, string?)
+	apply = function apply(state: unknown, ctx: Context, intent: unknown): (State?, string?)
+	placed = function placed(layout: Layout, abilityId: string): number?
+	encodeWire = function encodeWire(layout: Layout): string
+	decodeWire = function decodeWire(wire: unknown, ctx: Context): Layout?
+	slotFor = function slotFor(position: unknown, layer: unknown): number?
+	resolvePress = function resolvePress(layout: Layout, position: unknown, layer: unknown): string?
+	layerEntries = function layerEntries(
+			layout: Layout,
+			layer: unknown
+		): { { position: number, slot: number, actionId: string } }
 ```
 
 ## `core.progression.consumables`
 
 [Source](../src/core/progression/consumables.luau)
 
-### `core.progression.consumables.Buff`
-
 ```luau
 export type Buff = { read slot: "food" | "elixir", read durationSec: number, read stats: { [string]: number } }
-```
-
-### `core.progression.consumables.Item`
-
-```luau
 export type Item = {
 	read resource: "hp" | "mana" | "none",
 	read verb: string,
@@ -9615,23 +5149,8 @@ export type Item = {
 	read combat: boolean?,
 	read buff: Buff?,
 }
-```
-
-### `core.progression.consumables.Channel`
-
-```luau
 export type Channel = { itemId: string, startedAt: number, tickedAt: number, endsAt: number, x: number, z: number }
-```
-
-### `core.progression.consumables.ActiveBuff`
-
-```luau
 export type ActiveBuff = { itemId: string, endsAt: number, stats: { [string]: number } }
-```
-
-### `core.progression.consumables.State`
-
-```luau
 export type State = {
 	serial: number,
 	cue: string,
@@ -9642,11 +5161,6 @@ export type State = {
 	food: ActiveBuff?,
 	elixir: ActiveBuff?,
 }
-```
-
-### `core.progression.consumables.Actor`
-
-```luau
 export type Actor = {
 	id: string,
 	classId: string?,
@@ -9662,11 +5176,6 @@ export type Actor = {
 	gcdRemainingSec: number?,
 	crowdControls: { [string]: { remainingSec: number, totalSec: number? } }?,
 }
-```
-
-### `core.progression.consumables.ActorView`
-
-```luau
 export type ActorView = {
 	read id: string,
 	read classId: string?,
@@ -9682,17 +5191,7 @@ export type ActorView = {
 	read gcdRemainingSec: number?,
 	read crowdControls: { read [string]: { read remainingSec: number, read totalSec: number? } }?,
 }
-```
-
-### `core.progression.consumables.Mob`
-
-```luau
 export type Mob = { read hp: number, read targetActorId: string?, read threat: { read [string]: number }? }
-```
-
-### `core.progression.consumables.Config`
-
-```luau
 export type Config = {
 	maxBuffStat: number,
 	maxBuffSeconds: number,
@@ -9703,72 +5202,40 @@ export type Config = {
 	finishedCue: string,
 	interruptedCue: (string) -> string,
 }
-```
-
-### `core.progression.consumables.create`
-
-```luau
 function Consumables.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-register = function Core.register(itemId: unknown, raw: unknown): boolean
-registerAll = function Core.registerAll(map: unknown): number
-item = function Core.item(itemId: unknown): Item?
-copy = function Core.copy(state: State?): State
-eligibility = function Core.eligibility(actor: ActorView?, mobs: { read [string]: Mob }?, item: Item?): string?
-begin = function Core.begin(
-		state: State?,
-		actor: ActorView,
-		mobs: { read [string]: Mob }?,
-		itemId: unknown,
-		rawSerial: unknown,
-		rawNow: unknown
-	): (State?, string?)
-interrupt = function Core.interrupt(state: State?, reason: string): State?
-interruptActor = function Core.interruptActor(actor: { sustenanceGeneration: number?, sustenance: State? }, reason: string)
-activeStats = function Core.activeStats(state: State?, now: number): { [string]: number }
-advance = function Core.advance(
-		state: State?,
-		actor: ActorView,
-		mobs: { read [string]: Mob }?,
-		now: number
-	): (State?, number, number)
+	register = function Core.register(itemId: unknown, raw: unknown): boolean
+	registerAll = function Core.registerAll(map: unknown): number
+	item = function Core.item(itemId: unknown): Item?
+	copy = function Core.copy(state: State?): State
+	eligibility = function Core.eligibility(actor: ActorView?, mobs: { read [string]: Mob }?, item: Item?): string?
+	begin = function Core.begin(
+			state: State?,
+			actor: ActorView,
+			mobs: { read [string]: Mob }?,
+			itemId: unknown,
+			rawSerial: unknown,
+			rawNow: unknown
+		): (State?, string?)
+	interrupt = function Core.interrupt(state: State?, reason: string): State?
+	interruptActor = function Core.interruptActor(actor: { sustenanceGeneration: number?, sustenance: State? }, reason: string)
+	activeStats = function Core.activeStats(state: State?, now: number): { [string]: number }
+	advance = function Core.advance(
+			state: State?,
+			actor: ActorView,
+			mobs: { read [string]: Mob }?,
+			now: number
+		): (State?, number, number)
 ```
 
 ## `core.progression.fingerprinted-transactions`
 
 [Source](../src/core/progression/fingerprinted-transactions.luau)
 
-### `core.progression.fingerprinted-transactions.Bounds`
-
 ```luau
 export type Bounds = { maxDepth: number, maxEntries: number, maxBytes: number }
-```
-
-### `core.progression.fingerprinted-transactions.Receipts`
-
-```luau
 export type Receipts = { [string]: string }
-```
-
-### `core.progression.fingerprinted-transactions.Result`
-
-```luau
 export type Result<T> = { state: T, outcome: "committed" | "replayed" | "rejected", reason: string? }
-```
-
-### `core.progression.fingerprinted-transactions.ReceiptCodec`
-
-```luau
 export type ReceiptCodec<R> = { fingerprint: (R) -> string?, create: (string) -> R }
-```
-
-### `core.progression.fingerprinted-transactions.ReceiptConfig`
-
-```luau
 export type ReceiptConfig<T, R> = {
 	maxTransactionId: number?,
 	maxRecords: number?,
@@ -9778,35 +5245,10 @@ export type ReceiptConfig<T, R> = {
 	receipts: (T) -> { [string]: R },
 	withReceipts: (T, { [string]: R }) -> T,
 }
-```
-
-### `core.progression.fingerprinted-transactions.Config`
-
-```luau
 export type Config<T> = ReceiptConfig<T, string>
-```
-
-### `core.progression.fingerprinted-transactions.create`
-
-```luau
 function create<T>(config: Config<T>)
-```
-
-### `core.progression.fingerprinted-transactions.createWithReceipts`
-
-```luau
 function createWithReceipts<T, R>(config: ReceiptConfig<T, R>, codec: ReceiptCodec<R>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-commit = function commit(profile: T, transactionId: string, payload: unknown, effect: (T) -> (T?, string?)): Result<T>
-```
-
-### `core.progression.fingerprinted-transactions.fingerprint`
-
-```luau
+	commit = function commit(profile: T, transactionId: string, payload: unknown, effect: (T) -> (T?, string?)): Result<T>
 function fingerprint(payload: unknown, bounds: Bounds): (string?, string?)
 ```
 
@@ -9814,77 +5256,35 @@ function fingerprint(payload: unknown, bounds: Bounds): (string?, string?)
 
 [Source](../src/core/progression/grants.luau)
 
-### `core.progression.grants.Grant`
-
 ```luau
 export type Grant = {
 	abilityId: string,
 	level: number,
 }
-```
-
-### `core.progression.grants.GrantIndex`
-
-```luau
 export type GrantIndex = { [string]: number }
-```
-
-### `core.progression.grants.ProductionRegistry`
-
-```luau
 export type ProductionRegistry = { [string]: { Grant } }
-```
-
-### `core.progression.grants.ProductionRegistryResult`
-
-```luau
 export type ProductionRegistryResult = {
 	ok: boolean,
 	registry: ProductionRegistry?,
 	problems: { string },
 }
-```
-
-### `core.progression.grants.Config`
-
-```luau
 export type Config = { slotCount: number, maxLevel: number, kits: ProductionRegistry }
-```
-
-### `core.progression.grants.Lesson`
-
-```luau
 export type Lesson = { read abilityId: string, read requiredLevel: number }
-```
-
-### `core.progression.grants.grants`
-
-```luau
 function System.grants(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-SLOT_COUNT = SLOT_COUNT
-MAX_LEVEL = MAX_LEVEL
-CLASS_KITS = CLASS_KITS
-forClass = function forClass(classId: string): { Grant }?
-indexOf = function indexOf(grants: { Grant }): GrantIndex
-gateFor = function gateFor(index: GrantIndex, abilityId: string): number?
-isGranted = function isGranted(index: GrantIndex, abilityId: string, level: number): boolean
-grantedIds = function grantedIds(grants: { Grant }, level: number): { string }
-problemsFor = function problemsFor(grants: { Grant }, curve: string): { string }
-problemsForClassSchema = function problemsForClassSchema(grants: { Grant }): { string }
-compileProductionRegistry = function compileProductionRegistry(
-		authoritiesValue: unknown,
-		expectedClassIds: { string }
-	): ProductionRegistryResult
-```
-
-### `core.progression.grants.trainedKit`
-
-```luau
+	SLOT_COUNT = SLOT_COUNT
+	MAX_LEVEL = MAX_LEVEL
+	CLASS_KITS = CLASS_KITS
+	forClass = function forClass(classId: string): { Grant }?
+	indexOf = function indexOf(grants: { Grant }): GrantIndex
+	gateFor = function gateFor(index: GrantIndex, abilityId: string): number?
+	isGranted = function isGranted(index: GrantIndex, abilityId: string, level: number): boolean
+	grantedIds = function grantedIds(grants: { Grant }, level: number): { string }
+	problemsFor = function problemsFor(grants: { Grant }, curve: string): { string }
+	problemsForClassSchema = function problemsForClassSchema(grants: { Grant }): { string }
+	compileProductionRegistry = function compileProductionRegistry(
+			authoritiesValue: unknown,
+			expectedClassIds: { string }
+		): ProductionRegistryResult
 function System.trainedKit(roster: { read [number]: Lesson }, level: number): ({ string }, { [string]: number })
 ```
 
@@ -9892,33 +5292,11 @@ function System.trainedKit(roster: { read [number]: Lesson }, level: number): ({
 
 [Source](../src/core/progression/hearth-host.luau)
 
-### `core.progression.hearth-host.Point`
-
 ```luau
 export type Point = { x: number, y: number, z: number }
-```
-
-### `core.progression.hearth-host.Anchor`
-
-```luau
 export type Anchor<F> = { position: Point, frame: F }
-```
-
-### `core.progression.hearth-host.Observation`
-
-```luau
 export type Observation = { position: Point?, alive: boolean, inCombat: boolean }
-```
-
-### `core.progression.hearth-host.Status`
-
-```luau
 export type Status = { bindName: string?, bindZoneId: string?, hearthReadyAt: number, returning: boolean }
-```
-
-### `core.progression.hearth-host.Rules`
-
-```luau
 export type Rules = {
 	read destination: (zoneId: unknown, npcId: unknown) -> Hearth.Destination?,
 	read homeZone: (faction: unknown) -> string?,
@@ -9933,11 +5311,6 @@ export type Rules = {
 	read hearth: (state: unknown, now: unknown, alive: boolean, inCombat: boolean) -> (Hearth.BoundState?, string?),
 	read arrived: (state: unknown) -> Hearth.State,
 }
-```
-
-### `core.progression.hearth-host.Dependencies`
-
-```luau
 export type Dependencies<P, C, R, B, F, S> = {
 	rules: Rules,
 	present: (P) -> boolean,
@@ -9961,11 +5334,6 @@ export type Dependencies<P, C, R, B, F, S> = {
 	resumes: ((departed: C, current: C, snapshot: S) -> boolean)?,
 	notify: ((P, accepted: boolean, reason: string, remainingSec: number) -> ())?,
 }
-```
-
-### `core.progression.hearth-host.Host`
-
-```luau
 export type Host<P, S> = {
 	read bind: (P, npcId: unknown) -> (boolean, string),
 	read hearth: (P) -> (boolean, string),
@@ -9974,91 +5342,44 @@ export type Host<P, S> = {
 	read recover: (P, snapshot: S?) -> (),
 	read forget: (P) -> (),
 }
-```
-
-### `core.progression.hearth-host.debounce`
-
-```luau
 function System.debounce<P>(intervalSec: number): (subject: P, now: number) -> boolean
-```
-
-### `core.progression.hearth-host.new`
-
-```luau
 function System.new<P, C, R, B, F, S>(deps: Dependencies<P, C, R, B, F, S>): Host<P, S>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-bind = function(subject: P, npcId: unknown): (boolean, string)
-hearth = function(subject: P): (boolean, string)
-resume = function(subject: P): (boolean, string)
-status = function status(subject: P): Status
-recover = function recover(subject: P, snapshot: S?)
-forget = function(subject: P)
+	bind = function(subject: P, npcId: unknown): (boolean, string)
+	hearth = function(subject: P): (boolean, string)
+	resume = function(subject: P): (boolean, string)
+	status = function status(subject: P): Status
+	recover = function recover(subject: P, snapshot: S?)
+	forget = function(subject: P)
 ```
 
 ## `core.progression.hearth`
 
 [Source](../src/core/progression/hearth.luau)
 
-### `core.progression.hearth.Destination`
-
 ```luau
 export type Destination = { npcId: string, name: string }
-```
-
-### `core.progression.hearth.Bind`
-
-```luau
 export type Bind = { zoneId: string, npcId: string }
-```
-
-### `core.progression.hearth.State`
-
-```luau
 export type State = { bind: Bind?, hearthReadyAt: number, returningTo: Bind? }
-```
-
-### `core.progression.hearth.BoundState`
-
-```luau
 export type BoundState = { bind: Bind, hearthReadyAt: number, returningTo: Bind? }
-```
-
-### `core.progression.hearth.Config`
-
-```luau
 export type Config = {
 	destinations: { [string]: { Destination } },
 	homeZones: { [string]: string },
 	cooldownSec: number,
 	bindRange: number,
 }
-```
-
-### `core.progression.hearth.hearth`
-
-```luau
 function System.hearth(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-destination = function Core.destination(zoneId: unknown, npcId: unknown): Destination?
-homeZone = function Core.homeZone(faction: unknown): string?
-normalize = function Core.normalize(raw: unknown): State
-bind = function Core.bind(
-		state: unknown,
-		zoneId: unknown,
-		npcId: unknown,
-		distance: unknown,
-		alive: boolean
-	): (BoundState?, string?)
-hearth = function Core.hearth(state: unknown, now: unknown, alive: boolean, inCombat: boolean): (BoundState?, string?)
-arrived = function Core.arrived(state: unknown): State
+	destination = function Core.destination(zoneId: unknown, npcId: unknown): Destination?
+	homeZone = function Core.homeZone(faction: unknown): string?
+	normalize = function Core.normalize(raw: unknown): State
+	bind = function Core.bind(
+			state: unknown,
+			zoneId: unknown,
+			npcId: unknown,
+			distance: unknown,
+			alive: boolean
+		): (BoundState?, string?)
+	hearth = function Core.hearth(state: unknown, now: unknown, alive: boolean, inCombat: boolean): (BoundState?, string?)
+	arrived = function Core.arrived(state: unknown): State
 ```
 
 ## `core.progression`
@@ -10163,8 +5484,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.progression.TransactionsResult` = `core.progression.transactions.Result<T>`
 - `core.progression.TransactionsConfig` = `core.progression.transactions.Config<T>`
 
-### `core.progression.API`
-
 ```luau
 export type API = {
 	read actionbar: typeof(Actionbar),
@@ -10184,101 +5503,21 @@ export type API = {
 	read tracking: typeof(Tracking),
 	read transactions: typeof(Transactions),
 }
-```
-
-### `core.progression.actionbar`
-
-```luau
 actionbar = require("./progression/actionbar")
-```
-
-### `core.progression.consumables`
-
-```luau
 consumables = require("./progression/consumables")
-```
-
-### `core.progression.fingerprinted_transactions`
-
-```luau
 fingerprinted_transactions = require("./progression/fingerprinted-transactions")
-```
-
-### `core.progression.grants`
-
-```luau
 grants = require("./progression/grants")
-```
-
-### `core.progression.hearth`
-
-```luau
 hearth = require("./progression/hearth")
-```
-
-### `core.progression.hearth_host`
-
-```luau
 hearth_host = require("./progression/hearth-host")
-```
-
-### `core.progression.levels`
-
-```luau
 levels = require("./progression/levels")
-```
-
-### `core.progression.recovery`
-
-```luau
 recovery = require("./progression/recovery")
-```
-
-### `core.progression.reputation`
-
-```luau
 reputation = require("./progression/reputation")
-```
-
-### `core.progression.season`
-
-```luau
 season = require("./progression/season")
-```
-
-### `core.progression.settlement`
-
-```luau
 settlement = require("./progression/settlement")
-```
-
-### `core.progression.standing_credit`
-
-```luau
 standing_credit = require("./progression/standing-credit")
-```
-
-### `core.progression.talent_ranks`
-
-```luau
 talent_ranks = require("./progression/talent-ranks")
-```
-
-### `core.progression.talents`
-
-```luau
 talents = require("./progression/talents")
-```
-
-### `core.progression.tracking`
-
-```luau
 tracking = require("./progression/tracking")
-```
-
-### `core.progression.transactions`
-
-```luau
 transactions = require("./progression/transactions")
 ```
 
@@ -10286,91 +5525,42 @@ transactions = require("./progression/transactions")
 
 [Source](../src/core/progression/levels.luau)
 
-### `core.progression.levels.CurveRow`
-
 ```luau
 export type CurveRow = { level: number, totalXp: number }
-```
-
-### `core.progression.levels.Curve`
-
-```luau
 export type Curve = { id: string, maxLevel: number, rows: { CurveRow } }
-```
-
-### `core.progression.levels.Config`
-
-```luau
 export type Config = { curve: unknown, curveId: string, maxLevel: number }
-```
-
-### `core.progression.levels.Progression`
-
-```luau
 export type Progression = {
 	read xp: number?,
 	read level: number?,
 }
-```
-
-### `core.progression.levels.Snapshot`
-
-```luau
 export type Snapshot = {
 	level: number,
 	experience: number,
 }
-```
-
-### `core.progression.levels.RewardProjection`
-
-```luau
 export type RewardProjection = {
 	previousLevel: number,
 	currentLevel: number,
 	leveledUp: boolean,
 }
-```
-
-### `core.progression.levels.levels`
-
-```luau
 function System.levels(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-levelForXp = function levelForXp(xp: number): number
-xpForLevel = function thresholdForLevel(level: number): number
-resolveLevel = function resolveLevel(rows: { CurveRow }, maxLevel: number, xp: number): number
-validateCurve = function validateCurve(candidate: unknown): Curve
-awardXp = function awardXp<T>(progression: T & Progression, amount: number): T & Progression
-xpBracket = function xpBracket(xp: number): (number, number)
-rewardProjection = function rewardProjection(xpAfter: number, rewardXp: number): RewardProjection
-snapshotFromValues = function snapshotFromValues(_level: unknown, experience: unknown): Snapshot
-MAX_LEVEL = MAX_LEVEL
+	levelForXp = function levelForXp(xp: number): number
+	xpForLevel = function thresholdForLevel(level: number): number
+	resolveLevel = function resolveLevel(rows: { CurveRow }, maxLevel: number, xp: number): number
+	validateCurve = function validateCurve(candidate: unknown): Curve
+	awardXp = function awardXp<T>(progression: T & Progression, amount: number): T & Progression
+	xpBracket = function xpBracket(xp: number): (number, number)
+	rewardProjection = function rewardProjection(xpAfter: number, rewardXp: number): RewardProjection
+	snapshotFromValues = function snapshotFromValues(_level: unknown, experience: unknown): Snapshot
+	MAX_LEVEL = MAX_LEVEL
 ```
 
 ## `core.progression.recovery`
 
 [Source](../src/core/progression/recovery.luau)
 
-### `core.progression.recovery.Point`
-
 ```luau
 export type Point = { x: number, y: number, z: number }
-```
-
-### `core.progression.recovery.Cost`
-
-```luau
 export type Cost = { items: number, currency: number, experience: number, durability: number, delaySec: number }
-```
-
-### `core.progression.recovery.Death`
-
-```luau
 export type Death = {
 	generation: number,
 	phase: "dead" | "released" | "resolved",
@@ -10380,11 +5570,6 @@ export type Death = {
 	anchor: Point,
 	cost: Cost,
 }
-```
-
-### `core.progression.recovery.Position`
-
-```luau
 export type Position<Travel> = {
 	x: number,
 	y: number,
@@ -10394,11 +5579,6 @@ export type Position<Travel> = {
 	recoveryZoneId: string?,
 	travel: Travel?,
 }
-```
-
-### `core.progression.recovery.AnchoredPosition`
-
-```luau
 export type AnchoredPosition = Raw & {
 	x: number,
 	y: number,
@@ -10408,54 +5588,32 @@ export type AnchoredPosition = Raw & {
 	recoveryZoneId: string,
 	travel: unknown,
 }
-```
-
-### `core.progression.recovery.Config`
-
-```luau
 export type Config = { coordinateLimit: number, lowHealthRatio: number, defaultCause: string }
-```
-
-### `core.progression.recovery.recovery`
-
-```luau
 function System.recovery(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-encodeEcho = function encodeEcho(point: Point): string
-decodeEcho = function decodeEcho(value: unknown): Point?
-lowHealth = function lowHealth(hp: number, maxHp: number): boolean
-echoDistance = function echoDistance(position: Point, echo: Point): number
-die = function die(
-		previous: Death?,
-		cause: string,
-		zoneId: string,
-		corpse: Point,
-		anchor: Point,
-		delaySec: number
-	): Death?
-release = function release(death: Death, generation: number): Death?
-recover = function recover(death: Death, generation: number): (Death?, Point?)
-anchoredLastPosition = function anchoredLastPosition(current: unknown, death: Death): Raw
-anchorPosition = function anchorPosition<Travel>(current: Position<Travel>, death: Death): Position<Travel>
+	encodeEcho = function encodeEcho(point: Point): string
+	decodeEcho = function decodeEcho(value: unknown): Point?
+	lowHealth = function lowHealth(hp: number, maxHp: number): boolean
+	echoDistance = function echoDistance(position: Point, echo: Point): number
+	die = function die(
+			previous: Death?,
+			cause: string,
+			zoneId: string,
+			corpse: Point,
+			anchor: Point,
+			delaySec: number
+		): Death?
+	release = function release(death: Death, generation: number): Death?
+	recover = function recover(death: Death, generation: number): (Death?, Point?)
+	anchoredLastPosition = function anchoredLastPosition(current: unknown, death: Death): Raw
+	anchorPosition = function anchorPosition<Travel>(current: Position<Travel>, death: Death): Position<Travel>
 ```
 
 ## `core.progression.reputation`
 
 [Source](../src/core/progression/reputation.luau)
 
-### `core.progression.reputation.EventKind`
-
 ```luau
 export type EventKind = string
-```
-
-### `core.progression.reputation.Event`
-
-```luau
 export type Event = {
 	eventId: string,
 	kind: EventKind,
@@ -10465,40 +5623,20 @@ export type Event = {
 	units: number,
 	at: number,
 }
-```
-
-### `core.progression.reputation.State`
-
-```luau
 export type State = {
 	events: { Event },
 }
-```
-
-### `core.progression.reputation.ApplyResult`
-
-```luau
 export type ApplyResult = {
 	state: State,
 	replayed: boolean,
 	points: number,
 }
-```
-
-### `core.progression.reputation.Ladder`
-
-```luau
 export type Ladder = {
 	seasonId: string,
 	thresholds: { number },
 	pointsPerUnit: { [string]: number },
 	rankNames: { [string]: { string } },
 }
-```
-
-### `core.progression.reputation.Standing`
-
-```luau
 export type Standing = {
 	accountId: string,
 	realmId: string,
@@ -10510,11 +5648,6 @@ export type Standing = {
 	pointsToNextRank: number?,
 	lifetimePoints: number,
 }
-```
-
-### `core.progression.reputation.Config`
-
-```luau
 export type Config = {
 	maxText: number,
 	maxAt: number,
@@ -10526,25 +5659,15 @@ export type Config = {
 	increasingIncrements: boolean,
 	firstGrantReachesRank: boolean,
 }
-```
-
-### `core.progression.reputation.create`
-
-```luau
 function Reputation.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function Ledger.emptyState(): State
-projectEvent = function Ledger.projectEvent(value: unknown): (Event?, string?)
-projectState = function Ledger.projectState(value: unknown): (State?, string?)
-projectLadder = function Ledger.projectLadder(value: unknown): (Ladder?, string?)
-pointsFor = function Ledger.pointsFor(ladder: Ladder, kind: EventKind, units: number): number
-rankFor = function Ledger.rankFor(ladderValue: unknown, pointsValue: unknown): (number?, string?)
-apply = function Ledger.apply(stateValue: unknown, eventValue: unknown, ladderValue: unknown): (ApplyResult?, string?)
-standings = function Ledger.standings(stateValue: unknown, ladderValue: unknown): ({ Standing }?, string?)
+	emptyState = function Ledger.emptyState(): State
+	projectEvent = function Ledger.projectEvent(value: unknown): (Event?, string?)
+	projectState = function Ledger.projectState(value: unknown): (State?, string?)
+	projectLadder = function Ledger.projectLadder(value: unknown): (Ladder?, string?)
+	pointsFor = function Ledger.pointsFor(ladder: Ladder, kind: EventKind, units: number): number
+	rankFor = function Ledger.rankFor(ladderValue: unknown, pointsValue: unknown): (number?, string?)
+	apply = function Ledger.apply(stateValue: unknown, eventValue: unknown, ladderValue: unknown): (ApplyResult?, string?)
+	standings = function Ledger.standings(stateValue: unknown, ladderValue: unknown): ({ Standing }?, string?)
 ```
 
 ## `core.progression.season`
@@ -10565,40 +5688,31 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.progression.season.Projection` = `core.internal.season-read.Projection`
 - `core.progression.season.Config` = `core.internal.season-read.Config`
 
-### `core.progression.season.season`
-
 ```luau
 function System.season(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-definition = function SeasonTrackCore.definition(value: unknown): (Definition?, string?)
-emptyState = function SeasonTrackCore.emptyState(track: { seasonId: string, endsAtSec: number }): State?
-projectState = function SeasonTrackCore.projectState(value: unknown): State?
-apply = function SeasonTrackCore.apply(previous: unknown, track: Definition, eventValue: unknown): Result
-claim = function SeasonTrackCore.claim(previous: unknown, track: Definition, tierValue: unknown): Result
-projection = function SeasonTrackCore.projection(value: unknown, track: Definition, nowSec: number): Projection?
-projectTracks = function SeasonTrackCore.projectTracks(value: unknown): { [string]: State }?
-recordIn = function SeasonTrackCore.recordIn(
-		tracksValue: unknown,
-		track: Definition,
-		event: unknown
-	): ({ [string]: State }?, Result)
-claimIn = function SeasonTrackCore.claimIn(
-		tracksValue: unknown,
-		track: Definition,
-		tier: unknown
-	): ({ [string]: State }?, Result)
-projectionIn = function SeasonTrackCore.projectionIn(tracksValue: unknown, track: Definition, nowSec: number): Projection?
+	definition = function SeasonTrackCore.definition(value: unknown): (Definition?, string?)
+	emptyState = function SeasonTrackCore.emptyState(track: { seasonId: string, endsAtSec: number }): State?
+	projectState = function SeasonTrackCore.projectState(value: unknown): State?
+	apply = function SeasonTrackCore.apply(previous: unknown, track: Definition, eventValue: unknown): Result
+	claim = function SeasonTrackCore.claim(previous: unknown, track: Definition, tierValue: unknown): Result
+	projection = function SeasonTrackCore.projection(value: unknown, track: Definition, nowSec: number): Projection?
+	projectTracks = function SeasonTrackCore.projectTracks(value: unknown): { [string]: State }?
+	recordIn = function SeasonTrackCore.recordIn(
+			tracksValue: unknown,
+			track: Definition,
+			event: unknown
+		): ({ [string]: State }?, Result)
+	claimIn = function SeasonTrackCore.claimIn(
+			tracksValue: unknown,
+			track: Definition,
+			tier: unknown
+		): ({ [string]: State }?, Result)
+	projectionIn = function SeasonTrackCore.projectionIn(tracksValue: unknown, track: Definition, nowSec: number): Projection?
 ```
 
 ## `core.progression.settlement`
 
 [Source](../src/core/progression/settlement.luau)
-
-### `core.progression.settlement.RewardReceipt`
 
 ```luau
 export type RewardReceipt<Q> = {
@@ -10609,11 +5723,6 @@ export type RewardReceipt<Q> = {
 	quality: Q,
 	clearNumber: number,
 }
-```
-
-### `core.progression.settlement.RewardHistory`
-
-```luau
 export type RewardHistory<Q> = {
 	schemaVersion: number,
 	expeditionId: string,
@@ -10623,22 +5732,12 @@ export type RewardHistory<Q> = {
 	receipts: { [string]: RewardReceipt<Q> },
 	rewardedRuns: { [string]: string },
 }
-```
-
-### `core.progression.settlement.RewardRequest`
-
-```luau
 export type RewardRequest = {
 	transactionId: string,
 	expectedRevision: number,
 	characterId: string,
 	roleId: string,
 }
-```
-
-### `core.progression.settlement.RewardGrant`
-
-```luau
 export type RewardGrant<Q> = {
 	transactionId: string,
 	itemId: string,
@@ -10646,11 +5745,6 @@ export type RewardGrant<Q> = {
 	clearNumber: number,
 	roleUpgrade: boolean,
 }
-```
-
-### `core.progression.settlement.RewardApplied`
-
-```luau
 export type RewardApplied<S, Q> = {
 	ok: true,
 	history: RewardHistory<Q>,
@@ -10658,34 +5752,14 @@ export type RewardApplied<S, Q> = {
 	reward: RewardGrant<Q>,
 	replayed: boolean,
 }
-```
-
-### `core.progression.settlement.RewardRejected`
-
-```luau
 export type RewardRejected<S, Q> = {
 	ok: false,
 	history: RewardHistory<Q>?,
 	personalState: S?,
 	reason: string,
 }
-```
-
-### `core.progression.settlement.RewardResult`
-
-```luau
 export type RewardResult<S, Q> = RewardApplied<S, Q> | RewardRejected<S, Q>
-```
-
-### `core.progression.settlement.GrantResult`
-
-```luau
 export type GrantResult<S> = { ok: true, state: S, replayed: boolean } | { ok: false, reason: string }
-```
-
-### `core.progression.settlement.Config`
-
-```luau
 export type Config<P, S, C, Q> = {
 	readPackage: (unknown) -> P?,
 	packageId: (P) -> string,
@@ -10698,17 +5772,7 @@ export type Config<P, S, C, Q> = {
 	hasReceipt: (S, string) -> boolean,
 	grant: (S, string, string, C) -> GrantResult<S>,
 }
-```
-
-### `core.progression.settlement.QueueNotice`
-
-```luau
 export type QueueNotice = "locked" | "save_pending" | "delivery_pending"
-```
-
-### `core.progression.settlement.QueueConfig`
-
-```luau
 export type QueueConfig<M, R, P> = {
 	claimKey: (string, M) -> string,
 	stage: (M, string, (boolean) -> ()) -> (),
@@ -10723,47 +5787,25 @@ export type QueueConfig<M, R, P> = {
 	reward: (M, R) -> (),
 	notice: (M, QueueNotice, string?) -> (),
 }
-```
-
-### `core.progression.settlement.rewardQueue`
-
-```luau
 function System.rewardQueue<M, R, P>(deps: QueueConfig<M, R, P>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-stage = function runtime.stage(eventId: string, members: { M })
-settled = function runtime.settled(eventId: string): boolean
-drain = function runtime.drain()
-```
-
-### `core.progression.settlement.settlement`
-
-```luau
+	stage = function runtime.stage(eventId: string, members: { M })
+	settled = function runtime.settled(eventId: string): boolean
+	drain = function runtime.drain()
 function System.settlement<P, S, C, Q>(config: Config<P, S, C, Q>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyRewardHistory = function emptyRewardHistory(expeditionId: unknown, characterId: unknown): RewardHistory<Q>?
-applyPersonalReward = function applyPersonalReward(
-		packageValue: unknown,
-		runStateValue: unknown,
-		historyValue: unknown,
-		personalStateValue: unknown,
-		catalogs: C,
-		requestValue: unknown
-	): RewardResult<S, Q>
+	emptyRewardHistory = function emptyRewardHistory(expeditionId: unknown, characterId: unknown): RewardHistory<Q>?
+	applyPersonalReward = function applyPersonalReward(
+			packageValue: unknown,
+			runStateValue: unknown,
+			historyValue: unknown,
+			personalStateValue: unknown,
+			catalogs: C,
+			requestValue: unknown
+		): RewardResult<S, Q>
 ```
 
 ## `core.progression.standing-credit`
 
 [Source](../src/core/progression/standing-credit.luau)
-
-### `core.progression.standing-credit.Outcome`
 
 ```luau
 export type Outcome = {
@@ -10775,11 +5817,6 @@ export type Outcome = {
 	read standing: number?,
 	read retryable: boolean?,
 }
-```
-
-### `core.progression.standing-credit.Config`
-
-```luau
 export type Config = {
 	clock: () -> number,
 	intervalSec: number,
@@ -10790,11 +5827,6 @@ export type Config = {
 	read: () -> { [string]: number },
 	validId: (string) -> boolean,
 }
-```
-
-### `core.progression.standing-credit.create`
-
-```luau
 function Credit.create(config: Config)
 ```
 
@@ -10807,75 +5839,18 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.progression.talent-ranks.Loadout` = `core.progression.talents.Loadout`
 - `core.progression.talent-ranks.Result` = `core.progression.talents.Result`
 
-### `core.progression.talent-ranks.Node`
-
 ```luau
 export type Node = { read id: string, read lineId: string, read tier: number, read ranks: number }
-```
-
-### `core.progression.talent-ranks.Tier`
-
-```luau
 export type Tier = { read tier: number, read gate: number, read costPerRank: number }
-```
-
-### `core.progression.talent-ranks.Line`
-
-```luau
 export type Line = { read id: string }
-```
-
-### `core.progression.talent-ranks.Spec`
-
-```luau
 export type Spec = { read class: string, read lines: List<Line>, read tiers: List<Tier>, read nodes: List<Node> }
-```
-
-### `core.progression.talent-ranks.Bucket`
-
-```luau
 export type Bucket = { ranks: { [string]: number }, respecCount: number }
-```
-
-### `core.progression.talent-ranks.RoleReason`
-
-```luau
 export type RoleReason = "ambiguous role" | "unknown role"
-```
-
-### `core.progression.talent-ranks.FULL_RANK`
-
-```luau
 FULL_RANK = "talent at full rank"
-```
-
-### `core.progression.talent-ranks.INVALID_STATE`
-
-```luau
 INVALID_STATE = "invalid talent state"
-```
-
-### `core.progression.talent-ranks.NO_POINTS`
-
-```luau
 NO_POINTS = "no talent points available"
-```
-
-### `core.progression.talent-ranks.TIER_LOCKED`
-
-```luau
 TIER_LOCKED = "tier locked"
-```
-
-### `core.progression.talent-ranks.UNKNOWN_TALENT`
-
-```luau
 UNKNOWN_TALENT = "unknown talent"
-```
-
-### `core.progression.talent-ranks.addRank`
-
-```luau
 function addRank(
 	loadout: Talents.Loadout?,
 	specs: List<Spec>,
@@ -10883,31 +5858,11 @@ function addRank(
 	points: number,
 	talentId: string
 ): Talents.Result
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-ok = true
-state = nextLoadout
-reason = nil
-```
-
-### `core.progression.talent-ranks.availablePoints`
-
-```luau
+	ok = true
+	state = nextLoadout
+	reason = nil
 function availablePoints(loadout: Talents.Loadout?, specs: List<Spec>, role: string, points: number): number
-```
-
-### `core.progression.talent-ranks.bucketOf`
-
-```luau
 function bucketOf(loadout: Talents.Loadout?, role: string): Bucket
-```
-
-### `core.progression.talent-ranks.rankRefusal`
-
-```luau
 function rankRefusal(
 	loadout: Talents.Loadout?,
 	specs: List<Spec>,
@@ -10915,51 +5870,19 @@ function rankRefusal(
 	points: number,
 	talentId: string
 ): string?
-```
-
-### `core.progression.talent-ranks.respecRole`
-
-```luau
 function respecRole(loadout: Talents.Loadout?, specs: List<Spec>, role: string): Talents.Result
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-ok = true
-state = nextLoadout
-reason = nil
-```
-
-### `core.progression.talent-ranks.specForRole`
-
-```luau
+	ok = true
+	state = nextLoadout
+	reason = nil
 function specForRole<S>(specs: List<S & Spec>, role: string): ((S & Spec)?, RoleReason?)
-```
-
-### `core.progression.talent-ranks.spendByLine`
-
-```luau
 function spendByLine(spec: Spec, ranks: { [string]: number }, belowTier: number?): { [string]: number }
-```
-
-### `core.progression.talent-ranks.spentPoints`
-
-```luau
 function spentPoints(loadout: Talents.Loadout?, specs: List<Spec>, role: string): number
-```
-
-### `core.progression.talent-ranks.stateProblem`
-
-```luau
 function stateProblem(spec: Spec, bucket: Bucket, points: number): string?
 ```
 
 ## `core.progression.talents`
 
 [Source](../src/core/progression/talents.luau)
-
-### `core.progression.talents.State`
 
 ```luau
 export type State = {
@@ -10968,152 +5891,50 @@ export type State = {
 	ranks: { [string]: number },
 	respecCount: number,
 }
-```
-
-### `core.progression.talents.Loadout`
-
-```luau
 export type Loadout = { roles: { [string]: { ranks: { [string]: number }, respecCount: number } } }
-```
-
-### `core.progression.talents.Intent`
-
-```luau
 export type Intent =
 	{ kind: "view" }
 	| { kind: "select", revision: number, talentId: string }
 	| { kind: "respec", revision: number }
-```
-
-### `core.progression.talents.Result`
-
-```luau
 export type Result = { ok: boolean, state: Loadout, reason: string? }
-```
-
-### `core.progression.talents.change`
-
-```luau
 function System.change(
 	state: State,
 	intent: Intent,
 	admission: (true | string)?,
 	advance: (Loadout, Intent) -> Result
 ): (State?, string?)
-```
-
-### `core.progression.talents.decodeIntent`
-
-```luau
 function System.decodeIntent(value: unknown): (Intent?, string?)
-```
-
-### `core.progression.talents.default`
-
-```luau
 function System.default(classId: string): State
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-classId = classId
-revision = 0
-ranks = {}
-respecCount = 0
-```
-
-### `core.progression.talents.fromLoadout`
-
-```luau
 function System.fromLoadout(classId: string, revision: number, loadout: Loadout): State
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-classId = classId
-revision = revision
-ranks = table.clone(bucket.ranks)
-respecCount = bucket.respecCount
-```
-
-### `core.progression.talents.rules`
-
-```luau
 function System.rules<R, C>(runtimeClass: (R) -> string, compile: (Loadout, string, number, R) -> (C?, string?))
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-normalize = function Core.normalize(raw: unknown, classId: string, level: number, runtime: R?): (State?, string?, C?)
-load = function Core.load(raw: unknown, classId: string, level: number, runtime: R?): (State?, string?)
-```
-
-### `core.progression.talents.toLoadout`
-
-```luau
+	normalize = function Core.normalize(raw: unknown, classId: string, level: number, runtime: R?): (State?, string?, C?)
+	load = function Core.load(raw: unknown, classId: string, level: number, runtime: R?): (State?, string?)
 function System.toLoadout(state: State): Loadout
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-roles = { [state.classId] = { ranks = table.clone(state.ranks), respecCount = state.respecCount } }
+	roles = { [state.classId] = { ranks = table.clone(state.ranks), respecCount = state.respecCount } }
 ```
 
 ## `core.progression.tracking`
 
 [Source](../src/core/progression/tracking.luau)
 
-### `core.progression.tracking.Config`
-
 ```luau
 export type Config = { statuses: { [string]: boolean } }
-```
-
-### `core.progression.tracking.tracking`
-
-```luau
 function System.tracking(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-canTrack = function canTrack(progress: unknown): boolean
+	canTrack = function canTrack(progress: unknown): boolean
 ```
 
 ## `core.progression.transactions`
 
 [Source](../src/core/progression/transactions.luau)
 
-### `core.progression.transactions.CollectionSet`
-
 ```luau
 export type CollectionSet = { [string]: boolean }
-```
-
-### `core.progression.transactions.Outcome`
-
-```luau
 export type Outcome = "committed" | "replayed" | "rejected"
-```
-
-### `core.progression.transactions.Result`
-
-```luau
 export type Result<T> = {
 	state: T,
 	outcome: Outcome,
 	reason: string?,
 }
-```
-
-### `core.progression.transactions.Config`
-
-```luau
 export type Config<T> = {
 	ledgerPrefix: string,
 	orderPrefix: string,
@@ -11124,32 +5945,20 @@ export type Config<T> = {
 	withCollections: (T, CollectionSet) -> T,
 	pinned: (T, string) -> boolean,
 }
-```
-
-### `core.progression.transactions.transactions`
-
-```luau
 function System.transactions<T>(config: Config<T>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-LEDGER_PREFIX = LEDGER_PREFIX
-MAX_TRANSACTION_ID = MAX_TRANSACTION_ID
-MAX_RECORDS = MAX_RECORDS
-Reason = Reason
-ledgerKey = function ledgerKey(transactionId: unknown): string?
-isRecorded = function isRecorded(collections: unknown, transactionId: unknown): boolean
-recordedKeys = function recordedKeys(collections: CollectionSet): { string }
-commit = function commit(profile: T, transactionId: unknown, effect: (T) -> (T?, string?)): Result<T>
+	LEDGER_PREFIX = LEDGER_PREFIX
+	MAX_TRANSACTION_ID = MAX_TRANSACTION_ID
+	MAX_RECORDS = MAX_RECORDS
+	Reason = Reason
+	ledgerKey = function ledgerKey(transactionId: unknown): string?
+	isRecorded = function isRecorded(collections: unknown, transactionId: unknown): boolean
+	recordedKeys = function recordedKeys(collections: CollectionSet): { string }
+	commit = function commit(profile: T, transactionId: unknown, effect: (T) -> (T?, string?)): Result<T>
 ```
 
 ## `core.quest.claims`
 
 [Source](../src/core/quest/claims.luau)
-
-### `core.quest.claims.Invitation`
 
 ```luau
 export type Invitation = {
@@ -11162,26 +5971,11 @@ export type Invitation = {
 	entryLevel: number?,
 	roleId: string?,
 }
-```
-
-### `core.quest.claims.ReplacementIdentity`
-
-```luau
 export type ReplacementIdentity = { userId: number, priorId: string, leaderUserId: number }
-```
-
-### `core.quest.claims.Member`
-
-```luau
 export type Member = {
 	userId: number,
 	characterId: string,
 }
-```
-
-### `core.quest.claims.Record`
-
-```luau
 export type Record = {
 	schemaVersion: number,
 	runId: string,
@@ -11203,28 +5997,13 @@ export type Record = {
 	claimedByJobId: string?,
 	claimedAtSec: number?,
 }
-```
-
-### `core.quest.claims.Target`
-
-```luau
 export type Target = {
 	placeId: number,
 	accessCode: string,
 	privateServerId: string,
 	runId: string,
 }
-```
-
-### `core.quest.claims.Transform`
-
-```luau
 export type Transform = (unknown) -> Record?
-```
-
-### `core.quest.claims.Config`
-
-```luau
 export type Config = {
 	recordTtlSec: number,
 	claimLeaseSec: number,
@@ -11233,118 +6012,69 @@ export type Config = {
 	maxText: number,
 	retryDelaysSec: { number },
 }
-```
-
-### `core.quest.claims.claims`
-
-```luau
 function System.claims(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-runKey = function Core.runKey(runId: string): string
-userKey = function Core.userKey(userId: number): string
-serverKey = function Core.serverKey(privateServerId: string): string
-isReservedServer = function Core.isReservedServer(privateServerId: unknown, privateServerOwnerId: unknown): boolean
-retryDelaysSec = function Core.retryDelaysSec(): { number }
-readRecord = function Core.readRecord(value: unknown): Record?
-validRecord = function Core.validRecord(value: unknown): boolean
-newRecord = function Core.newRecord(input: unknown, nowSec: number): (Record?, string?)
-readReplacementIdentity = function Core.readReplacementIdentity(value: unknown): ReplacementIdentity?
-createTransform = function Core.createTransform(record: Record): Transform
-claimTransform = function Core.claimTransform(privateServerId: string, jobId: string, nowSec: number): Transform
-renewTransform = function Core.renewTransform(runId: string, jobId: string, nowSec: number): Transform
-closeTransform = function Core.closeTransform(runId: string): Transform
-writeThroughTransform = function Core.writeThroughTransform(runId: string, runStateValue: unknown, jobId: string, nowSec: number): Transform
-inviteReplacementTransform = function Core.inviteReplacementTransform(invitationValue: unknown, jobId: string, nowSec: number): Transform
-replaceRosterTransform = function Core.replaceRosterTransform(
-		runId: string,
-		rawPlan: unknown,
-		rawRows: unknown,
-		jobId: string,
-		nowSec: number
-	): Transform
-rejoinTarget = function Core.rejoinTarget(record: unknown, userId: number, nowSec: number): (Target?, string?)
-teleportData = function Core.teleportData<T>(carriers: { [number]: T }): { contract: string, carriers: { [string]: T } }
-carrierFor = function Core.carrierFor(teleportData: unknown, userId: number): unknown
+	runKey = function Core.runKey(runId: string): string
+	userKey = function Core.userKey(userId: number): string
+	serverKey = function Core.serverKey(privateServerId: string): string
+	isReservedServer = function Core.isReservedServer(privateServerId: unknown, privateServerOwnerId: unknown): boolean
+	retryDelaysSec = function Core.retryDelaysSec(): { number }
+	readRecord = function Core.readRecord(value: unknown): Record?
+	validRecord = function Core.validRecord(value: unknown): boolean
+	newRecord = function Core.newRecord(input: unknown, nowSec: number): (Record?, string?)
+	readReplacementIdentity = function Core.readReplacementIdentity(value: unknown): ReplacementIdentity?
+	createTransform = function Core.createTransform(record: Record): Transform
+	claimTransform = function Core.claimTransform(privateServerId: string, jobId: string, nowSec: number): Transform
+	renewTransform = function Core.renewTransform(runId: string, jobId: string, nowSec: number): Transform
+	closeTransform = function Core.closeTransform(runId: string): Transform
+	writeThroughTransform = function Core.writeThroughTransform(runId: string, runStateValue: unknown, jobId: string, nowSec: number): Transform
+	inviteReplacementTransform = function Core.inviteReplacementTransform(invitationValue: unknown, jobId: string, nowSec: number): Transform
+	replaceRosterTransform = function Core.replaceRosterTransform(
+			runId: string,
+			rawPlan: unknown,
+			rawRows: unknown,
+			jobId: string,
+			nowSec: number
+		): Transform
+	rejoinTarget = function Core.rejoinTarget(record: unknown, userId: number, nowSec: number): (Target?, string?)
+	teleportData = function Core.teleportData<T>(carriers: { [number]: T }): { contract: string, carriers: { [string]: T } }
+	carrierFor = function Core.carrierFor(teleportData: unknown, userId: number): unknown
 ```
 
 ## `core.quest.counter`
 
 [Source](../src/core/quest/counter.luau)
 
-### `core.quest.counter.Band`
-
 ```luau
 export type Band = {
 	questId: string,
 	minLevel: number,
 }
-```
-
-### `core.quest.counter.Counts`
-
-```luau
 export type Counts = {
 	eligible: number,
 	completed: number,
 }
-```
-
-### `core.quest.counter.Config`
-
-```luau
 export type Config = { markerPrefix: string, completedStatus: string, labelFormat: string }
-```
-
-### `core.quest.counter.counter`
-
-```luau
 function System.counter(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-questIdFromMarkerName = function QuestCompletionCounter.questIdFromMarkerName(markerName: string): string?
-count = function QuestCompletionCounter.count(
-		bands: { Band }?,
-		statusByQuestId: { [string]: string },
-		level: number
-	): Counts?
-label = function QuestCompletionCounter.label(counts: Counts?): string
+	questIdFromMarkerName = function QuestCompletionCounter.questIdFromMarkerName(markerName: string): string?
+	count = function QuestCompletionCounter.count(
+			bands: { Band }?,
+			statusByQuestId: { [string]: string },
+			level: number
+		): Counts?
+	label = function QuestCompletionCounter.label(counts: Counts?): string
 ```
 
 ## `core.quest.index`
 
 [Source](../src/core/quest/index.luau)
 
-### `core.quest.index.Config`
-
 ```luau
 export type Config = { catalog: Objectives.Catalog, quests: { Objectives.Quest } }
-```
-
-### `core.quest.index.TargetBinding`
-
-```luau
 export type TargetBinding = { questId: string, objectiveId: string, targetId: string }
-```
-
-### `core.quest.index.index`
-
-```luau
 function System.index(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-objectiveBindings = function objectiveBindings(): { Objectives.Binding }
-bindingsForEvent = function bindingsForEvent(event: Objectives.Event): { Objectives.Binding }
-byTarget = function byTarget(event: string, field: string): { [string]: { TargetBinding } }
+	objectiveBindings = function objectiveBindings(): { Objectives.Binding }
+	bindingsForEvent = function bindingsForEvent(event: Objectives.Event): { Objectives.Binding }
+	byTarget = function byTarget(event: string, field: string): { [string]: { TargetBinding } }
 ```
 
 ## `core.quest`
@@ -11430,8 +6160,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.quest.RunRetreat` = `core.quest.run.Retreat`
 - `core.quest.RunCycleConfig` = `core.quest.run.CycleConfig`
 
-### `core.quest.API`
-
 ```luau
 export type API = {
 	read claims: typeof(Claims),
@@ -11444,59 +6172,14 @@ export type API = {
 	read progress: typeof(Progress),
 	read run: typeof(Run),
 }
-```
-
-### `core.quest.claims`
-
-```luau
 claims = require("./quest/claims")
-```
-
-### `core.quest.counter`
-
-```luau
 counter = require("./quest/counter")
-```
-
-### `core.quest.index`
-
-```luau
 index = require("./quest/index")
-```
-
-### `core.quest.journal`
-
-```luau
 journal = require("./quest/journal")
-```
-
-### `core.quest.lifecycle`
-
-```luau
 lifecycle = require("./quest/lifecycle")
-```
-
-### `core.quest.markers`
-
-```luau
 markers = require("./quest/markers")
-```
-
-### `core.quest.objectives`
-
-```luau
 objectives = require("./quest/objectives")
-```
-
-### `core.quest.progress`
-
-```luau
 progress = require("./quest/progress")
-```
-
-### `core.quest.run`
-
-```luau
 run = require("./quest/run")
 ```
 
@@ -11504,15 +6187,8 @@ run = require("./quest/run")
 
 [Source](../src/core/quest/journal.luau)
 
-### `core.quest.journal.QuestProgress`
-
 ```luau
 export type QuestProgress = { status: string, step: number, counts: { [string]: number }? }
-```
-
-### `core.quest.journal.Record`
-
-```luau
 export type Record = {
 	version: number,
 	zoneId: string,
@@ -11520,11 +6196,6 @@ export type Record = {
 	quests: { [string]: QuestProgress },
 	semanticEventIds: { [string]: boolean },
 }
-```
-
-### `core.quest.journal.Config`
-
-```luau
 export type Config = {
 	read version: number,
 	read maxIdLength: number,
@@ -11541,11 +6212,6 @@ export type Config = {
 	read receiptStatus: string,
 	read eventIdAllowed: (string) -> boolean,
 }
-```
-
-### `core.quest.journal.API`
-
-```luau
 export type API = {
 	read CURRENT_VERSION: number,
 	read STATUSES: { [string]: boolean },
@@ -11565,39 +6231,7 @@ export type API = {
 	) -> (Record?, string?),
 	read key: (string, string) -> string,
 }
-```
-
-### `core.quest.journal.journal`
-
-```luau
 function journal(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-CURRENT_VERSION = CURRENT_VERSION
-STATUSES = table.freeze(table.clone(STATUSES))
-create = function create(
-		zoneId: unknown,
-		characterId: unknown,
-		quests: unknown,
-		semanticEventIds: unknown?
-	): (Record?, string?)
-decode = function decode(raw: unknown): (Record?, string?)
-copyQuests = function copyQuests(raw: unknown): ({ [string]: QuestProgress }?, string?)
-copySemanticEventIds = function copySemanticEventIds(raw: unknown): ({ [string]: boolean }?, string?)
-storageQuests = function storageQuests(recordRaw: unknown): ({ [string]: QuestProgress }?, string?)
-fromStorageQuests = function fromStorageQuests(
-		zoneId: unknown,
-		characterId: unknown,
-		raw: unknown,
-		knownQuestIds: { [string]: boolean }?,
-		repair: ((string, QuestProgress) -> { [string]: number }?)?
-	): (Record?, string?)
-MAX_EVENT_ID_LENGTH = MAX_EVENT_ID_LENGTH
-MAX_EVENTS = MAX_EVENTS
-key = function key(zoneId: string, characterId: string): string
 ```
 
 ## `core.quest.lifecycle`
@@ -11612,8 +6246,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.quest.lifecycle.Quest` = `core.quest.objectives.Quest`
 - `core.quest.lifecycle.Problem` = `core.quest.objectives.Problem`
 
-### `core.quest.lifecycle.Config`
-
 ```luau
 export type Config = {
 	catalog: Objectives.Catalog,
@@ -11623,107 +6255,58 @@ export type Config = {
 	bespokeFields: { string },
 	stillnessKinds: { [string]: boolean },
 }
-```
-
-### `core.quest.lifecycle.lifecycle`
-
-```luau
 function System.lifecycle(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-projectObjective = function projectObjective(value: unknown): Objective?
-validateObjective = function validateObjective(value: unknown): { Problem }
-bindingForObjective = function bindingForObjective(questId: string, value: unknown): Binding?
-catalog = catalog
+	projectObjective = function projectObjective(value: unknown): Objective?
+	validateObjective = function validateObjective(value: unknown): { Problem }
+	bindingForObjective = function bindingForObjective(questId: string, value: unknown): Binding?
+	catalog = catalog
 ```
 
 ## `core.quest.markers`
 
 [Source](../src/core/quest/markers.luau)
 
-### `core.quest.markers.QuestStatus`
-
 ```luau
 export type QuestStatus = string
-```
-
-### `core.quest.markers.MarkerState`
-
-```luau
 export type MarkerState = "turnIn" | "available" | "inProgress" | "notCurrentlyAcceptable"
-```
-
-### `core.quest.markers.QuestEntry`
-
-```luau
 export type QuestEntry = {
 	status: QuestStatus,
 	available: boolean,
 }
-```
-
-### `core.quest.markers.Config`
-
-```luau
 export type Config = {
 	aliases: { [string]: string },
 	completedStatus: string,
 	inProgressStatus: string,
 	unstartedStatus: string,
 }
-```
-
-### `core.quest.markers.markers`
-
-```luau
 function System.markers(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-stateForEntry = function stateForEntry(entry: QuestEntry): MarkerState?
-stateForGiver = function stateForGiver(entries: { QuestEntry }): MarkerState?
-isActionable = function isActionable(state: MarkerState?): boolean
-shownState = function shownState(state: MarkerState?, occluded: boolean, visibleAtDistance: boolean): MarkerState?
-colorForState = function colorForState<T>(
-		palette: {
-			questTurnIn: T,
-			questAvailable: T,
-			questInProgress: T,
-			questLocked: T,
-		},
-		state: MarkerState?
-	): T
+	stateForEntry = function stateForEntry(entry: QuestEntry): MarkerState?
+	stateForGiver = function stateForGiver(entries: { QuestEntry }): MarkerState?
+	isActionable = function isActionable(state: MarkerState?): boolean
+	shownState = function shownState(state: MarkerState?, occluded: boolean, visibleAtDistance: boolean): MarkerState?
+	colorForState = function colorForState<T>(
+			palette: {
+				questTurnIn: T,
+				questAvailable: T,
+				questInProgress: T,
+				questLocked: T,
+			},
+			state: MarkerState?
+		): T
 ```
 
 ## `core.quest.objectives`
 
 [Source](../src/core/quest/objectives.luau)
 
-### `core.quest.objectives.Targets`
-
 ```luau
 export type Targets = { [string]: string }
-```
-
-### `core.quest.objectives.KindSpec`
-
-```luau
 export type KindSpec = {
 	event: string,
 	required: { string },
 	optional: { string }?,
 	targetIdField: string?,
 }
-```
-
-### `core.quest.objectives.Objective`
-
-```luau
 export type Objective = {
 	id: string,
 	kind: string,
@@ -11731,28 +6314,13 @@ export type Objective = {
 	targetId: string?,
 	targets: Targets,
 }
-```
-
-### `core.quest.objectives.Quest`
-
-```luau
 export type Quest = { id: string, objectives: { Objective } }
-```
-
-### `core.quest.objectives.Event`
-
-```luau
 export type Event = {
 	kind: string,
 	questId: string?,
 	objectiveId: string?,
 	targets: Targets,
 }
-```
-
-### `core.quest.objectives.Binding`
-
-```luau
 export type Binding = {
 	questId: string,
 	objectiveId: string,
@@ -11760,39 +6328,14 @@ export type Binding = {
 	event: string,
 	targets: Targets,
 }
-```
-
-### `core.quest.objectives.Problem`
-
-```luau
 export type Problem = { kind: string, field: string, detail: string }
-```
-
-### `core.quest.objectives.EventContract`
-
-```luau
 export type EventContract = { kind: string, required: { string }, allowed: { [string]: boolean } }
-```
-
-### `core.quest.objectives.Aliases`
-
-```luau
 export type Aliases = { [string]: { [string]: { [string]: { [string]: boolean } } } }
-```
-
-### `core.quest.objectives.Config`
-
-```luau
 export type Config = {
 	order: { string },
 	kinds: { [string]: KindSpec },
 	aliases: Aliases?,
 }
-```
-
-### `core.quest.objectives.Catalog`
-
-```luau
 export type Catalog = {
 	read kinds: () -> { string },
 	read events: () -> { string },
@@ -11806,66 +6349,15 @@ export type Catalog = {
 	read matches: (event: Event, binding: Binding) -> boolean,
 	read bindingsFor: (quests: { Quest }, event: Event) -> { Binding },
 }
-```
-
-### `core.quest.objectives.RoomProgress`
-
-```luau
 export type RoomProgress = { characterId: string, cycleId: string, cleared: { [string]: boolean } }
-```
-
-### `core.quest.objectives.Placement`
-
-```luau
 export type Placement = { id: string, boss: boolean?, room: number, packId: string? }
-```
-
-### `core.quest.objectives.RoomStep`
-
-```luau
 export type RoomStep =
 	{ kind: "return" }
 	| { kind: "room", index: number, name: string, cleared: number, total: number }
 	| { kind: "boss" }
-```
-
-### `core.quest.objectives.RunProjection`
-
-```luau
 export type RunProjection = { runId: string | false | nil, status: string?, phaseIndex: number? }
-```
-
-### `core.quest.objectives.absorbDefeats`
-
-```luau
 function Objectives.absorbDefeats(cleared: { [string]: boolean }, dead: { [string]: boolean })
-```
-
-### `core.quest.objectives.catalog`
-
-```luau
 function Objectives.catalog(config: Config): Catalog
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-kinds = function(): { string }
-events = function(): { string }
-known = function(kind: string): boolean
-contract = function(event: string): EventContract?
-eventOf = function eventOf(objective: Objective): string?
-targetsOf = function targetsOf(objective: Objective): Targets
-validate = function(objective: Objective): { Problem }
-binding = function binding(questId: string, objective: Objective): Binding?
-bindings = function bindings(quest: Quest): { Binding }
-matches = function matches(event: Event, candidate: Binding): boolean
-bindingsFor = function(quests: { Quest }, event: Event): { Binding }
-```
-
-### `core.quest.objectives.nextRoom`
-
-```luau
 function Objectives.nextRoom(
 	rooms: { read [number]: { read id: string } },
 	placements: { read [number]: Placement },
@@ -11873,23 +6365,8 @@ function Objectives.nextRoom(
 	order: { string },
 	roomName: (string) -> string
 ): RoomStep
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-kind = "boss"
-```
-
-### `core.quest.objectives.projectedRoom`
-
-```luau
+	kind = "boss"
 function Objectives.projectedRoom(projection: RunProjection?): (number?, boolean)
-```
-
-### `core.quest.objectives.resumeRooms`
-
-```luau
 function Objectives.resumeRooms(previous: RoomProgress?, characterId: string, cycleId: string): { [string]: boolean }
 ```
 
@@ -11901,21 +6378,9 @@ Types declared in another module, as `alias` = `declaration`:
 
 - `core.quest.progress.QuestProgress` = `core.quest.journal.QuestProgress`
 
-### `core.quest.progress.Rule`
-
 ```luau
 export type Rule = { classId: string?, minLevel: number?, ordered: boolean? }
-```
-
-### `core.quest.progress.Branch`
-
-```luau
 export type Branch = { groupId: string, armId: string }
-```
-
-### `core.quest.progress.Statuses`
-
-```luau
 export type Statuses = {
 	inProgress: string,
 	completed: string,
@@ -11924,17 +6389,7 @@ export type Statuses = {
 	replayCompleted: string,
 	replayTurnedIn: string,
 }
-```
-
-### `core.quest.progress.ObjectiveView`
-
-```luau
 export type ObjectiveView = { read id: string, read mobId: string?, read target: number? }
-```
-
-### `core.quest.progress.QuestView`
-
-```luau
 export type QuestView<O> = {
 	read id: string,
 	read objectives: { O },
@@ -11944,33 +6399,18 @@ export type QuestView<O> = {
 	read exclusiveQuestGroupId: unknown,
 	read exclusiveQuestArmId: unknown,
 }
-```
-
-### `core.quest.progress.ActorView`
-
-```luau
 export type ActorView = {
 	read quests: { [string]: QuestProgress }?,
 	read classId: string?,
 	read level: number?,
 	read realm: unknown,
 }
-```
-
-### `core.quest.progress.ContentView`
-
-```luau
 export type ContentView<Q> = {
 	read quests: { Q }?,
 	read questRules: { [string]: Rule }?,
 	read exclusiveQuestBranches: { [string]: Branch }?,
 	read exclusiveQuestGroups: { [string]: { [string]: boolean } }?,
 }
-```
-
-### `core.quest.progress.Config`
-
-```luau
 export type Config<C, A, Q, O> = {
 	read content: (C) -> ContentView<Q>,
 	read quest: (Q) -> QuestView<O>,
@@ -11979,11 +6419,6 @@ export type Config<C, A, Q, O> = {
 	read canonicalRealm: (unknown) -> boolean,
 	read statuses: Statuses,
 }
-```
-
-### `core.quest.progress.API`
-
-```luau
 export type API<C, A, Q, O> = {
 	read questRows: (C?) -> { Q },
 	read questById: (C?, string) -> Q?,
@@ -12014,50 +6449,38 @@ export type API<C, A, Q, O> = {
 	read EMPTY_QUESTS: { Q },
 	read NO_QUESTS: { [string]: QuestProgress },
 }
-```
-
-### `core.quest.progress.progress`
-
-```luau
 function progress<C, A, Q, O>(config: Config<C, A, Q, O>): API<C, A, Q, O>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-questRows = function Quest.questRows(content: C?): { Q }
-questById = function Quest.questById(content: C?, questId: string): Q?
-objectiveIndexForMob = function Quest.objectiveIndexForMob(quest: Q, mobId: string): number?
-questForMob = function Quest.questForMob(content: C?, mobId: string): (Q?, number)
-questForObjective = function Quest.questForObjective(content: C?, objectiveId: string): Q?
-objectiveTarget = function Quest.objectiveTarget(objective: O): number
-progressFor = function Quest.progressFor(actor: A, questId: string): QuestProgress?
-seededQuests = function Quest.seededQuests(questStatus: { [string]: string }?): { [string]: QuestProgress }?
-questInProgress = function Quest.questInProgress(status: string?): boolean
-isReplayStatus = function Quest.isReplayStatus(status: string?): boolean
-actorIsReplaying = function Quest.actorIsReplaying(actor: A): boolean
-completedQuestStatus = function Quest.completedQuestStatus(status: string?): string
-questRule = function Quest.questRule(content: C?, questId: string): Rule?
-allowedClass = function Quest.allowedClass(content: C?, quest: Q, actor: A): boolean
-allowedLevel = function Quest.allowedLevel(content: C?, quest: Q, actor: A): boolean
-canonicalRealm = function Quest.canonicalRealm(realm: unknown): boolean
-allowedRealm = function Quest.allowedRealm(quest: Q, actor: A): boolean
-isOrdered = function Quest.isOrdered(content: C?, questId: string): boolean
-objectiveComplete = function Quest.objectiveComplete(progress: QuestProgress, objective: O): boolean
-completedCount = function Quest.completedCount(quest: Q, progress: QuestProgress): number
-prereqsMet = function Quest.prereqsMet(quest: Q, actor: A): boolean
-allowedExclusiveBranch = function Quest.allowedExclusiveBranch(content: C?, quest: Q, actor: A): boolean
-canAcceptQuest = function Quest.canAcceptQuest(content: C?, actor: A?, quest: Q?): boolean
-completedPrefix = function Quest.completedPrefix(quest: Q, progress: QuestProgress): number
-reconcileOrdered = function Quest.reconcileOrdered(content: C?, actor: A)
-claimableObjective = function Quest.claimableObjective(content: C?, quest: Q, progress: QuestProgress, objectiveId: string?): O?
+	questRows = function Quest.questRows(content: C?): { Q }
+	questById = function Quest.questById(content: C?, questId: string): Q?
+	objectiveIndexForMob = function Quest.objectiveIndexForMob(quest: Q, mobId: string): number?
+	questForMob = function Quest.questForMob(content: C?, mobId: string): (Q?, number)
+	questForObjective = function Quest.questForObjective(content: C?, objectiveId: string): Q?
+	objectiveTarget = function Quest.objectiveTarget(objective: O): number
+	progressFor = function Quest.progressFor(actor: A, questId: string): QuestProgress?
+	seededQuests = function Quest.seededQuests(questStatus: { [string]: string }?): { [string]: QuestProgress }?
+	questInProgress = function Quest.questInProgress(status: string?): boolean
+	isReplayStatus = function Quest.isReplayStatus(status: string?): boolean
+	actorIsReplaying = function Quest.actorIsReplaying(actor: A): boolean
+	completedQuestStatus = function Quest.completedQuestStatus(status: string?): string
+	questRule = function Quest.questRule(content: C?, questId: string): Rule?
+	allowedClass = function Quest.allowedClass(content: C?, quest: Q, actor: A): boolean
+	allowedLevel = function Quest.allowedLevel(content: C?, quest: Q, actor: A): boolean
+	canonicalRealm = function Quest.canonicalRealm(realm: unknown): boolean
+	allowedRealm = function Quest.allowedRealm(quest: Q, actor: A): boolean
+	isOrdered = function Quest.isOrdered(content: C?, questId: string): boolean
+	objectiveComplete = function Quest.objectiveComplete(progress: QuestProgress, objective: O): boolean
+	completedCount = function Quest.completedCount(quest: Q, progress: QuestProgress): number
+	prereqsMet = function Quest.prereqsMet(quest: Q, actor: A): boolean
+	allowedExclusiveBranch = function Quest.allowedExclusiveBranch(content: C?, quest: Q, actor: A): boolean
+	canAcceptQuest = function Quest.canAcceptQuest(content: C?, actor: A?, quest: Q?): boolean
+	completedPrefix = function Quest.completedPrefix(quest: Q, progress: QuestProgress): number
+	reconcileOrdered = function Quest.reconcileOrdered(content: C?, actor: A)
+	claimableObjective = function Quest.claimableObjective(content: C?, quest: Q, progress: QuestProgress, objectiveId: string?): O?
 ```
 
 ## `core.quest.run`
 
 [Source](../src/core/quest/run.luau)
-
-### `core.quest.run.Package`
 
 ```luau
 export type Package = {
@@ -12068,28 +6491,13 @@ export type Package = {
 	group: { minPlayers: number, maxPlayers: number },
 	phases: { { id: string, kind: string, contentId: string } },
 }
-```
-
-### `core.quest.run.RunStatus`
-
-```luau
 export type RunStatus = "active" | "completed"
-```
-
-### `core.quest.run.Member`
-
-```luau
 export type Member = {
 	id: string,
 	connected: boolean,
 	disconnectedAtSec: number?,
 	departed: boolean,
 }
-```
-
-### `core.quest.run.RunState`
-
-```luau
 export type RunState = {
 	schemaVersion: number,
 	expeditionId: string,
@@ -12105,11 +6513,6 @@ export type RunState = {
 	members: { Member },
 	receipts: { [string]: string },
 }
-```
-
-### `core.quest.run.StartEvent`
-
-```luau
 export type StartEvent = {
 	kind: "start",
 	eventId: string,
@@ -12117,22 +6520,12 @@ export type StartEvent = {
 	leaderId: string,
 	memberIds: { string },
 }
-```
-
-### `core.quest.run.CompletePhaseEvent`
-
-```luau
 export type CompletePhaseEvent = {
 	kind: "complete_phase",
 	eventId: string,
 	expectedRevision: number,
 	phaseId: string,
 }
-```
-
-### `core.quest.run.MemberEvent`
-
-```luau
 export type MemberEvent = {
 	kind: "disconnect" | "reconnect" | "leader_departure" | "depart" | "replace",
 	replacementId: string?,
@@ -12140,75 +6533,35 @@ export type MemberEvent = {
 	expectedRevision: number,
 	memberId: string,
 }
-```
-
-### `core.quest.run.WipeEvent`
-
-```luau
 export type WipeEvent = {
 	kind: "wipe",
 	eventId: string,
 	expectedRevision: number,
 	memberIds: { string },
 }
-```
-
-### `core.quest.run.Event`
-
-```luau
 export type Event = StartEvent | CompletePhaseEvent | MemberEvent | WipeEvent
-```
-
-### `core.quest.run.Recovery`
-
-```luau
 export type Recovery = {
 	kind: "wipe" | "reconnect" | "leader_departure",
 	returnAnchorId: string,
 	memberIds: { string },
 }
-```
-
-### `core.quest.run.TransitionApplied`
-
-```luau
 export type TransitionApplied = {
 	ok: true,
 	state: RunState,
 	replayed: boolean,
 	recovery: Recovery?,
 }
-```
-
-### `core.quest.run.TransitionRejected`
-
-```luau
 export type TransitionRejected = {
 	ok: false,
 	state: RunState?,
 	reason: string,
 }
-```
-
-### `core.quest.run.TransitionResult`
-
-```luau
 export type TransitionResult = TransitionApplied | TransitionRejected
-```
-
-### `core.quest.run.Core`
-
-```luau
 export type Core = {
 	transition: (unknown, unknown, unknown, unknown) -> TransitionResult,
 	projectRunState: (unknown, unknown) -> RunState?,
 	Reason: { [string]: string },
 }
-```
-
-### `core.quest.run.Config`
-
-```luau
 export type Config<P> = {
 	readPackage: (unknown) -> P?,
 	describe: (P) -> Package,
@@ -12217,11 +6570,6 @@ export type Config<P> = {
 	replacementAllowed: (P, RunState) -> boolean,
 	maxMembers: number,
 }
-```
-
-### `core.quest.run.Tracker`
-
-```luau
 export type Tracker = {
 	runId: string,
 	attempt: number,
@@ -12233,33 +6581,18 @@ export type Tracker = {
 	pending: { [string]: boolean },
 	calledSequences: { [string]: number },
 }
-```
-
-### `core.quest.run.WaveReading`
-
-```luau
 export type WaveReading = {
 	read hp: number,
 	read maxHp: number,
 	read resolvedAbilitySequence: number?,
 	read resolvedReinforcementCount: number?,
 }
-```
-
-### `core.quest.run.WaveRoom`
-
-```luau
 export type WaveRoom = {
 	read kind: string,
 	read position: Horizontal,
 	read waves: { read [number]: { read [number]: { read placementId: string } } },
 	read adds: { read atHealthFraction: number }?,
 }
-```
-
-### `core.quest.run.WaveConfig`
-
-```luau
 export type WaveConfig<I, R, S> = {
 	room: (I, number) -> R?,
 	describe: (R) -> WaveRoom,
@@ -12273,45 +6606,15 @@ export type WaveConfig<I, R, S> = {
 	liveCap: number,
 	checkpointRadius: number,
 }
-```
-
-### `core.quest.run.Decision`
-
-```luau
 export type Decision =
 	{ kind: "wait" }
 	| { kind: "spawn_wave", waveIndex: number }
 	| { kind: "spawn_adds" }
 	| { kind: "room_cleared" }
-```
-
-### `core.quest.run.Health`
-
-```luau
 export type Health = { hp: number, maxHp: number }
-```
-
-### `core.quest.run.Reinforcement`
-
-```luau
 export type Reinforcement = { hp: number, resolvedAbilitySequence: number?, resolvedReinforcementCount: number? }
-```
-
-### `core.quest.run.Repopulation`
-
-```luau
 export type Repopulation = { dueAt: number?, phase: string?, warnedAt: number? }
-```
-
-### `core.quest.run.Retreat`
-
-```luau
 export type Retreat = { position: Point, radius: number }
-```
-
-### `core.quest.run.CycleConfig`
-
-```luau
 export type CycleConfig = {
 	warningSeconds: number,
 	perCast: number,
@@ -12319,99 +6622,48 @@ export type CycleConfig = {
 	pocketRadius: number,
 	heightTolerance: number,
 }
-```
-
-### `core.quest.run.encounters`
-
-```luau
 function System.encounters<I, R, S>(config: WaveConfig<I, R, S>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-waveSpawns = function encounters.waveSpawns(integration: I, tracker: Tracker, index: number): (Tracker, { S })
-addSpawns = function encounters.addSpawns(integration: I, tracker: Tracker): (Tracker, { S })
-calledSpawns = function encounters.calledSpawns(integration: I, tracker: Tracker, readings: Readings): (Tracker, { S })
-observe = function encounters.observe(integration: I, tracker: Tracker, readings: Readings): (Tracker, Decision)
-reachedCheckpoint = function encounters.reachedCheckpoint(
-		integration: I,
-		index: number,
-		positions: { read [number]: Horizontal }
-	): boolean
-enterRoom = function encounters.enterRoom(integration: I, runId: string, attempt: number, index: number): (Tracker, { S })
-advance = function encounters.advance(
-		integration: I,
-		tracker: Tracker,
-		readMob: (string) -> WaveReading?,
-		positions: (string) -> { read [number]: Horizontal },
-		spawn: ({ S }) -> (),
-		track: (Tracker) -> ()
-	): boolean
-```
-
-### `core.quest.run.newTracker`
-
-```luau
+	waveSpawns = function encounters.waveSpawns(integration: I, tracker: Tracker, index: number): (Tracker, { S })
+	addSpawns = function encounters.addSpawns(integration: I, tracker: Tracker): (Tracker, { S })
+	calledSpawns = function encounters.calledSpawns(integration: I, tracker: Tracker, readings: Readings): (Tracker, { S })
+	observe = function encounters.observe(integration: I, tracker: Tracker, readings: Readings): (Tracker, Decision)
+	reachedCheckpoint = function encounters.reachedCheckpoint(
+			integration: I,
+			index: number,
+			positions: { read [number]: Horizontal }
+		): boolean
+	enterRoom = function encounters.enterRoom(integration: I, runId: string, attempt: number, index: number): (Tracker, { S })
+	advance = function encounters.advance(
+			integration: I,
+			tracker: Tracker,
+			readMob: (string) -> WaveReading?,
+			positions: (string) -> { read [number]: Horizontal },
+			spawn: ({ S }) -> (),
+			track: (Tracker) -> ()
+		): boolean
 function System.newTracker(runId: string, attempt: number, phaseIndex: number): Tracker
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-runId = runId
-attempt = attempt
-phaseIndex = phaseIndex
-waveIndex = 0
-addsSpawned = false
-spawned = {}
-defeated = {}
-pending = {}
-calledSequences = {}
-```
-
-### `core.quest.run.run`
-
-```luau
 function System.run<P>(config: Config<P>): Core
-```
-
-### `core.quest.run.sharedCycle`
-
-```luau
 function System.sharedCycle(config: CycleConfig)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-respawnAt = function cycle.respawnAt(defeatedAt: number, isBoss: boolean, bossSeconds: number, trashSeconds: number): number
-callDue = function cycle.callDue(alreadyCalled: boolean, mob: Health?, fraction: number): boolean
-rollCount = function cycle.rollCount(sequence: number, mob: Reinforcement, living: number, liveCap: number?): (number, number)
-repopulation = function cycle.repopulation<T>(
-		row: T & Repopulation,
-		now: number,
-		occupied: boolean,
-		delayCap: number?
-	): (T & Repopulation, boolean)
-occupiedRetreat = function cycle.occupiedRetreat(placement: { position: Point }, room: Retreat?, positions: { Point }): boolean
-presenceActive = function cycle.presenceActive(lastActiveAt: number, now: number, idleSeconds: number): boolean
-moved = function cycle.moved(from: Point, to: Point, studs: number): boolean
+	respawnAt = function cycle.respawnAt(defeatedAt: number, isBoss: boolean, bossSeconds: number, trashSeconds: number): number
+	callDue = function cycle.callDue(alreadyCalled: boolean, mob: Health?, fraction: number): boolean
+	rollCount = function cycle.rollCount(sequence: number, mob: Reinforcement, living: number, liveCap: number?): (number, number)
+	repopulation = function cycle.repopulation<T>(
+			row: T & Repopulation,
+			now: number,
+			occupied: boolean,
+			delayCap: number?
+		): (T & Repopulation, boolean)
+	occupiedRetreat = function cycle.occupiedRetreat(placement: { position: Point }, room: Retreat?, positions: { Point }): boolean
+	presenceActive = function cycle.presenceActive(lastActiveAt: number, now: number, idleSeconds: number): boolean
+	moved = function cycle.moved(from: Point, to: Point, studs: number): boolean
 ```
 
 ## `core.social.allies`
 
 [Source](../src/core/social/allies.luau)
 
-### `core.social.allies.QualificationKind`
-
 ```luau
 export type QualificationKind = string
-```
-
-### `core.social.allies.Entry`
-
-```luau
 export type Entry = {
 	allyUserId: number,
 	qualificationKind: QualificationKind,
@@ -12419,11 +6671,6 @@ export type Entry = {
 	lastQualifiedAtSec: number,
 	expiresAtSec: number,
 }
-```
-
-### `core.social.allies.State`
-
-```luau
 export type State = {
 	schemaVersion: number,
 	userId: number,
@@ -12433,32 +6680,17 @@ export type State = {
 	entries: { Entry },
 	receipts: { [string]: string },
 }
-```
-
-### `core.social.allies.Policy`
-
-```luau
 export type Policy = PolicyFlags & {
 	blockedUserIds: { number },
 	optedOutUserIds: { number },
 	moderationDeniedUserIds: { number },
 }
-```
-
-### `core.social.allies.Result`
-
-```luau
 export type Result = {
 	ok: boolean,
 	state: State?,
 	replayed: boolean,
 	reason: string?,
 }
-```
-
-### `core.social.allies.QualifyEvent`
-
-```luau
 export type QualifyEvent = {
 	kind: "qualify",
 	eventId: string,
@@ -12467,11 +6699,6 @@ export type QualifyEvent = {
 	qualificationKind: QualificationKind,
 	qualificationReceiptId: string,
 }
-```
-
-### `core.social.allies.ReconcileEvent`
-
-```luau
 export type ReconcileEvent = {
 	kind: "reconcile",
 	eventId: string,
@@ -12480,23 +6707,8 @@ export type ReconcileEvent = {
 	qualificationKind: nil,
 	qualificationReceiptId: nil,
 }
-```
-
-### `core.social.allies.Event`
-
-```luau
 export type Event = QualifyEvent | ReconcileEvent
-```
-
-### `core.social.allies.Authority`
-
-```luau
 export type Authority = { validate: (string, QualificationKind, number, number, number) -> unknown }
-```
-
-### `core.social.allies.Config`
-
-```luau
 export type Config = {
 	retentionSec: number,
 	maxAllies: number,
@@ -12506,32 +6718,22 @@ export type Config = {
 	maxFingerprint: number,
 	qualificationKinds: { [string]: boolean },
 }
-```
-
-### `core.social.allies.allies`
-
-```luau
 function System.allies(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function RecentAlliesCore.emptyState(userId: unknown): State?
-projectState = function RecentAlliesCore.projectState(value: unknown): State?
-projectPrivate = function RecentAlliesCore.projectPrivate(
-		value: unknown,
-		policyValue: unknown,
-		requesterUserId: unknown,
-		nowSecValue: unknown
-	): { Entry }?
-transition = function RecentAlliesCore.transition(
-		previousStateValue: unknown,
-		eventValue: unknown,
-		nowSecValue: unknown,
-		policyValue: unknown,
-		qualificationAuthority: Authority?
-	): Result
+	emptyState = function RecentAlliesCore.emptyState(userId: unknown): State?
+	projectState = function RecentAlliesCore.projectState(value: unknown): State?
+	projectPrivate = function RecentAlliesCore.projectPrivate(
+			value: unknown,
+			policyValue: unknown,
+			requesterUserId: unknown,
+			nowSecValue: unknown
+		): { Entry }?
+	transition = function RecentAlliesCore.transition(
+			previousStateValue: unknown,
+			eventValue: unknown,
+			nowSecValue: unknown,
+			policyValue: unknown,
+			qualificationAuthority: Authority?
+		): Result
 ```
 
 ## `core.social.chronicle`
@@ -12554,30 +6756,23 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.social.chronicle.Event` = `core.internal.chronicle-read.Event`
 - `core.social.chronicle.Config` = `core.internal.chronicle-read.Config`
 
-### `core.social.chronicle.chronicle`
-
 ```luau
 function System.chronicle(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function VowChronicleCore.emptyState(characterId: unknown): State?
-projectState = function VowChronicleCore.projectState(value: unknown, definitionsValue: unknown): State?
-projectChronicle = function VowChronicleCore.projectChronicle(
-		value: unknown,
-		definitionsValue: unknown,
-		requesterCharacterId: unknown
-	): { Deed }?
-transition = function VowChronicleCore.transition(
-		previousStateValue: unknown,
-		definitionsValue: unknown,
-		eventValue: unknown,
-		nowSecValue: unknown,
-		accessPolicy: AccessPolicy?,
-		contributionAuthority: ContributionAuthority?
-	): Result
+	emptyState = function VowChronicleCore.emptyState(characterId: unknown): State?
+	projectState = function VowChronicleCore.projectState(value: unknown, definitionsValue: unknown): State?
+	projectChronicle = function VowChronicleCore.projectChronicle(
+			value: unknown,
+			definitionsValue: unknown,
+			requesterCharacterId: unknown
+		): { Deed }?
+	transition = function VowChronicleCore.transition(
+			previousStateValue: unknown,
+			definitionsValue: unknown,
+			eventValue: unknown,
+			nowSecValue: unknown,
+			accessPolicy: AccessPolicy?,
+			contributionAuthority: ContributionAuthority?
+		): Result
 ```
 
 ## `core.social.fellowship`
@@ -12599,35 +6794,21 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.social.fellowship.Result` = `core.internal.fellowship-read.Result`
 - `core.social.fellowship.Config` = `core.internal.fellowship-read.Config`
 
-### `core.social.fellowship.fellowship`
-
 ```luau
 function System.fellowship(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-validCreed = function FellowshipCore.validCreed(pursuits: unknown, pace: unknown, welcome: unknown): Creed?
-create = function FellowshipCore.create(request: unknown, nowSec: unknown): Result
-createFromFormation = function FellowshipCore.createFromFormation(request: unknown, nowSec: unknown): Result
-projectState = function FellowshipCore.projectState(value: unknown): State?
-transition = function FellowshipCore.transition(previous: unknown, eventValue: unknown, nowSecValue: unknown): Result
+	validCreed = function FellowshipCore.validCreed(pursuits: unknown, pace: unknown, welcome: unknown): Creed?
+	create = function FellowshipCore.create(request: unknown, nowSec: unknown): Result
+	createFromFormation = function FellowshipCore.createFromFormation(request: unknown, nowSec: unknown): Result
+	projectState = function FellowshipCore.projectState(value: unknown): State?
+	transition = function FellowshipCore.transition(previous: unknown, eventValue: unknown, nowSecValue: unknown): Result
 ```
 
 ## `core.social.formation`
 
 [Source](../src/core/social/formation.luau)
 
-### `core.social.formation.Founder`
-
 ```luau
 export type Founder = { userId: number, name: string }
-```
-
-### `core.social.formation.State`
-
-```luau
 export type State = {
 	schemaVersion: number,
 	formationId: string,
@@ -12647,11 +6828,6 @@ export type State = {
 	receipts: { [string]: string },
 	receiptOrder: { string },
 }
-```
-
-### `core.social.formation.EventDraft`
-
-```luau
 export type EventDraft = {
 	kind: string,
 	eventId: string?,
@@ -12662,17 +6838,7 @@ export type EventDraft = {
 	actorRealmId: string?,
 	actorName: string?,
 }
-```
-
-### `core.social.formation.Event`
-
-```luau
 export type Event = EventDraft & { eventId: string, expectedRevision: number }
-```
-
-### `core.social.formation.StartRequest`
-
-```luau
 export type StartRequest = {
 	formationId: string,
 	nameId: string,
@@ -12681,17 +6847,7 @@ export type StartRequest = {
 	initiatorId: number,
 	initiatorName: string,
 }
-```
-
-### `core.social.formation.Result`
-
-```luau
 export type Result = { ok: boolean, state: State?, replayed: boolean, reason: string? }
-```
-
-### `core.social.formation.Config`
-
-```luau
 export type Config = {
 	requiredFounders: number,
 	fee: number,
@@ -12707,27 +6863,15 @@ export type Config = {
 	maxRevision: number,
 	maxFingerprint: number,
 }
-```
-
-### `core.social.formation.formation`
-
-```luau
 function System.formation(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-start = function FellowshipFormationCore.start(request: unknown, nowSec: unknown): Result
-projectState = function FellowshipFormationCore.projectState(value: unknown): State?
-transition = function FellowshipFormationCore.transition(previous: unknown, eventValue: unknown, nowSecValue: unknown): Result
+	start = function FellowshipFormationCore.start(request: unknown, nowSec: unknown): Result
+	projectState = function FellowshipFormationCore.projectState(value: unknown): State?
+	transition = function FellowshipFormationCore.transition(previous: unknown, eventValue: unknown, nowSecValue: unknown): Result
 ```
 
 ## `core.social.group`
 
 [Source](../src/core/social/group.luau)
-
-### `core.social.group.Relations`
 
 ```luau
 export type Relations = {
@@ -12738,30 +6882,15 @@ export type Relations = {
 	moderationDeniedUserIds: { number },
 	optedOutUserIds: { number },
 }
-```
-
-### `core.social.group.Admission`
-
-```luau
 export type Admission = {
 	members: { Relations },
 	subject: Relations?,
 }
-```
-
-### `core.social.group.Ticket`
-
-```luau
 export type Ticket = {
 	userId: number,
 	departedAtSec: number,
 	expiresAtSec: number,
 }
-```
-
-### `core.social.group.State`
-
-```luau
 export type State = {
 	schemaVersion: number,
 	groupId: string,
@@ -12771,11 +6900,6 @@ export type State = {
 	tickets: { Ticket },
 	receipts: { [string]: string },
 }
-```
-
-### `core.social.group.Result`
-
-```luau
 export type Result = {
 	ok: boolean,
 	state: State?,
@@ -12783,50 +6907,15 @@ export type Result = {
 	reason: string?,
 	recoveredUserId: number?,
 }
-```
-
-### `core.social.group.Decision`
-
-```luau
 export type Decision = {
 	ok: boolean,
 	reason: string?,
 }
-```
-
-### `core.social.group.Request`
-
-```luau
 export type Request = { groupId: string, inviterUserId: number, candidateUserId: number }
-```
-
-### `core.social.group.Authority`
-
-```luau
 export type Authority = { validate: (string, string, number, number, number) -> unknown }
-```
-
-### `core.social.group.MemberEvent`
-
-```luau
 export type MemberEvent = { kind: "depart" | "recover", eventId: string, expectedRevision: number, userId: number }
-```
-
-### `core.social.group.ReconcileEvent`
-
-```luau
 export type ReconcileEvent = { kind: "reconcile", eventId: string, expectedRevision: number, userId: nil }
-```
-
-### `core.social.group.Event`
-
-```luau
 export type Event = MemberEvent | ReconcileEvent
-```
-
-### `core.social.group.Config`
-
-```luau
 export type Config = {
 	recoveryTtlSec: number,
 	relationsMaxAgeSec: number,
@@ -12837,39 +6926,24 @@ export type Config = {
 	maxId: number,
 	maxFingerprint: number,
 }
-```
-
-### `core.social.group.group`
-
-```luau
 function System.group(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function GroupCore.emptyState(groupId: unknown): State?
-projectState = function GroupCore.projectState(value: unknown): State?
-projectRelations = function GroupCore.projectRelations(value: unknown, nowSecValue: unknown): Relations?
-admit = function GroupCore.admit(
-		admissionValue: unknown,
-		requestValue: unknown,
-		nowSecValue: unknown,
-		groupAuthority: Authority?
-	): Decision
-visibleRoster = function GroupCore.visibleRoster(relationsValue: unknown, rosterValue: unknown, nowSecValue: unknown): { number }?
-transition = function GroupCore.transition(
-		previousStateValue: unknown,
-		eventValue: unknown,
-		nowSecValue: unknown,
-		admissionValue: unknown,
-		groupAuthority: Authority?
-	): Result
-```
-
-### `core.social.group.subjectAllows`
-
-```luau
+	emptyState = function GroupCore.emptyState(groupId: unknown): State?
+	projectState = function GroupCore.projectState(value: unknown): State?
+	projectRelations = function GroupCore.projectRelations(value: unknown, nowSecValue: unknown): Relations?
+	admit = function GroupCore.admit(
+			admissionValue: unknown,
+			requestValue: unknown,
+			nowSecValue: unknown,
+			groupAuthority: Authority?
+		): Decision
+	visibleRoster = function GroupCore.visibleRoster(relationsValue: unknown, rosterValue: unknown, nowSecValue: unknown): { number }?
+	transition = function GroupCore.transition(
+			previousStateValue: unknown,
+			eventValue: unknown,
+			nowSecValue: unknown,
+			admissionValue: unknown,
+			groupAuthority: Authority?
+		): Result
 function System.subjectAllows(own: Relations, candidateUserId: number, memberUserIds: { number }): Decision
 ```
 
@@ -12877,33 +6951,11 @@ function System.subjectAllows(own: Relations, candidateUserId: number, memberUse
 
 [Source](../src/core/social/guildbank.luau)
 
-### `core.social.guildbank.Receipt`
-
 ```luau
 export type Receipt = { receiptId: string, ownerId: number, materialId: string, count: number, issuedAtSec: number }
-```
-
-### `core.social.guildbank.Operation`
-
-```luau
 export type Operation = { fingerprint: string, atSec: number, actorId: number, keepUntilSec: number }
-```
-
-### `core.social.guildbank.Entry`
-
-```luau
 export type Entry = { atSec: number, actorId: number, kind: string, materialId: string, count: number }
-```
-
-### `core.social.guildbank.Withdrawal`
-
-```luau
 export type Withdrawal = { actorId: number, atSec: number, count: number }
-```
-
-### `core.social.guildbank.Command`
-
-```luau
 export type Command = {
 	kind: string,
 	opId: string,
@@ -12914,11 +6966,6 @@ export type Command = {
 	receiptIds: { string },
 	memberIds: { number },
 }
-```
-
-### `core.social.guildbank.State`
-
-```luau
 export type State = {
 	schemaVersion: number,
 	fellowshipId: string,
@@ -12930,11 +6977,6 @@ export type State = {
 	operationOrder: { string },
 	lastClockSec: number,
 }
-```
-
-### `core.social.guildbank.Result`
-
-```luau
 export type Result = {
 	ok: boolean,
 	state: State?,
@@ -12943,11 +6985,6 @@ export type Result = {
 	receipts: { Receipt }?,
 	fence: string?,
 }
-```
-
-### `core.social.guildbank.Config`
-
-```luau
 export type Config = {
 	maxKinds: number,
 	maxStack: number,
@@ -12967,94 +7004,40 @@ export type Config = {
 	roles: { [string]: boolean },
 	privilegedRoles: { [string]: boolean },
 }
-```
-
-### `core.social.guildbank.guildbank`
-
-```luau
 function System.guildbank(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function GuildBankCore.emptyState(fellowshipId: unknown): State?
-projectState = function GuildBankCore.projectState(value: unknown): State?
-knowsOperation = function GuildBankCore.knowsOperation(value: unknown, opId: unknown): boolean
-receiptsFor = function GuildBankCore.receiptsFor(value: unknown, ownerId: unknown): { Receipt }?
-apply = function GuildBankCore.apply(previous: unknown, commandValue: unknown, nowSecValue: unknown): Result
+	emptyState = function GuildBankCore.emptyState(fellowshipId: unknown): State?
+	projectState = function GuildBankCore.projectState(value: unknown): State?
+	knowsOperation = function GuildBankCore.knowsOperation(value: unknown, opId: unknown): boolean
+	receiptsFor = function GuildBankCore.receiptsFor(value: unknown, ownerId: unknown): { Receipt }?
+	apply = function GuildBankCore.apply(previous: unknown, commandValue: unknown, nowSecValue: unknown): Result
 ```
 
 ## `core.social.guildhome`
 
 [Source](../src/core/social/guildhome.luau)
 
-### `core.social.guildhome.Slot`
-
 ```luau
 export type Slot = { id: string, hubId: string, realmId: string, label: string }
-```
-
-### `core.social.guildhome.Config`
-
-```luau
 export type Config = { maxIdLength: number, maxLabelLength: number, maxSlots: number, realms: { [string]: boolean } }
-```
-
-### `core.social.guildhome.guildhome`
-
-```luau
 function Homes.guildhome(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-slots = function Core.slots(catalog: unknown): { Slot }?
-slotFor = function Core.slotFor(catalog: unknown, realmId: unknown): Slot?
+	slots = function Core.slots(catalog: unknown): { Slot }?
+	slotFor = function Core.slotFor(catalog: unknown, realmId: unknown): Slot?
 ```
 
 ## `core.social.guildledger`
 
 [Source](../src/core/social/guildledger.luau)
 
-### `core.social.guildledger.Pending`
-
 ```luau
 export type Pending = { fellowshipId: string, materialId: string, count: number, startedAtSec: number }
-```
-
-### `core.social.guildledger.Ledger`
-
-```luau
 export type Ledger = {
 	schemaVersion: number,
 	pending: { [string]: Pending },
 	unacked: { [string]: string },
 }
-```
-
-### `core.social.guildledger.Limits`
-
-```luau
 export type Limits = { maxItemCount: number, maxInventoryEntries: number }
-```
-
-### `core.social.guildledger.Receipt`
-
-```luau
 export type Receipt = { receiptId: string, ownerId: number, materialId: string, count: number, issuedAtSec: number? }
-```
-
-### `core.social.guildledger.ProfileInput`
-
-```luau
 export type ProfileInput = { inventory: unknown, guildBank: unknown }
-```
-
-### `core.social.guildledger.Config`
-
-```luau
 export type Config<T> = {
 	readProfile: (T) -> ProfileInput,
 	writeProfile: (T, Vault.Inventory?, Ledger) -> T,
@@ -13066,40 +7049,30 @@ export type Config<T> = {
 	maxTime: number,
 	healRetentionSec: number,
 }
-```
-
-### `core.social.guildledger.guildledger`
-
-```luau
 function System.guildledger<T>(config: Config<T>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyLedger = function GuildBankLedgerCore.emptyLedger(): Ledger
-projectLedger = function GuildBankLedgerCore.projectLedger(value: unknown): Ledger?
-beginDeposit = function GuildBankLedgerCore.beginDeposit(
-		profile: T,
-		opId: string,
-		fellowshipId: string,
-		materialId: string,
-		count: number,
-		nowSec: number,
-		limits: Limits
-	): (T?, string?)
-settle = function GuildBankLedgerCore.settle(profile: T, opId: string): (T?, string?)
-refund = function GuildBankLedgerCore.refund(profile: T, opId: string, limits: Limits): (T?, string?)
-claim = function GuildBankLedgerCore.claim(
-		profile: T,
-		receipt: unknown,
-		ownerId: number,
-		fellowshipId: string,
-		limits: Limits
-	): (T?, string?)
-acked = function GuildBankLedgerCore.acked(profile: T, receiptIds: { string }): (T?, string?)
-claimed = function GuildBankLedgerCore.claimed(profile: T, receiptId: string): boolean
-canWithdraw = function GuildBankLedgerCore.canWithdraw(profile: T): boolean
+	emptyLedger = function GuildBankLedgerCore.emptyLedger(): Ledger
+	projectLedger = function GuildBankLedgerCore.projectLedger(value: unknown): Ledger?
+	beginDeposit = function GuildBankLedgerCore.beginDeposit(
+			profile: T,
+			opId: string,
+			fellowshipId: string,
+			materialId: string,
+			count: number,
+			nowSec: number,
+			limits: Limits
+		): (T?, string?)
+	settle = function GuildBankLedgerCore.settle(profile: T, opId: string): (T?, string?)
+	refund = function GuildBankLedgerCore.refund(profile: T, opId: string, limits: Limits): (T?, string?)
+	claim = function GuildBankLedgerCore.claim(
+			profile: T,
+			receipt: unknown,
+			ownerId: number,
+			fellowshipId: string,
+			limits: Limits
+		): (T?, string?)
+	acked = function GuildBankLedgerCore.acked(profile: T, receiptIds: { string }): (T?, string?)
+	claimed = function GuildBankLedgerCore.claimed(profile: T, receiptId: string): boolean
+	canWithdraw = function GuildBankLedgerCore.canWithdraw(profile: T): boolean
 ```
 
 ## `core.social`
@@ -13224,8 +7197,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.social.WarbandResult` = `core.social.warband.Result`
 - `core.social.WarbandConfig` = `core.social.warband.Config`
 
-### `core.social.API`
-
 ```luau
 export type API = {
 	read allies: typeof(Allies),
@@ -13243,89 +7214,19 @@ export type API = {
 	read roster: typeof(Roster),
 	read warband: typeof(Warband),
 }
-```
-
-### `core.social.allies`
-
-```luau
 allies = require("./social/allies")
-```
-
-### `core.social.chronicle`
-
-```luau
 chronicle = require("./social/chronicle")
-```
-
-### `core.social.fellowship`
-
-```luau
 fellowship = require("./social/fellowship")
-```
-
-### `core.social.formation`
-
-```luau
 formation = require("./social/formation")
-```
-
-### `core.social.group`
-
-```luau
 group = require("./social/group")
-```
-
-### `core.social.guildbank`
-
-```luau
 guildbank = require("./social/guildbank")
-```
-
-### `core.social.guildhome`
-
-```luau
 guildhome = require("./social/guildhome")
-```
-
-### `core.social.guildledger`
-
-```luau
 guildledger = require("./social/guildledger")
-```
-
-### `core.social.membership`
-
-```luau
 membership = require("./social/membership")
-```
-
-### `core.social.notes`
-
-```luau
 notes = require("./social/notes")
-```
-
-### `core.social.profile`
-
-```luau
 profile = require("./social/profile")
-```
-
-### `core.social.rally`
-
-```luau
 rally = require("./social/rally")
-```
-
-### `core.social.roster`
-
-```luau
 roster = require("./social/roster")
-```
-
-### `core.social.warband`
-
-```luau
 warband = require("./social/warband")
 ```
 
@@ -13333,42 +7234,20 @@ warband = require("./social/warband")
 
 [Source](../src/core/social/membership.luau)
 
-### `core.social.membership.LootMode`
-
 ```luau
 export type LootMode = "round_robin" | "need_greed"
-```
-
-### `core.social.membership.Member`
-
-```luau
 export type Member = {
 	accountId: string,
 	characterId: string?,
 	joinedAt: number,
 	absentSince: number?,
 }
-```
-
-### `core.social.membership.Invite`
-
-```luau
 export type Invite = {
 	accountId: string,
 	invitedBy: string,
 	at: number,
 }
-```
-
-### `core.social.membership.LeaderTransfer`
-
-```luau
 export type LeaderTransfer = { accountId: string, by: string, at: number }
-```
-
-### `core.social.membership.State`
-
-```luau
 export type State = {
 	partyId: string,
 	realmId: string,
@@ -13382,20 +7261,10 @@ export type State = {
 	lastAt: number,
 	disbandedAt: number?,
 }
-```
-
-### `core.social.membership.Result`
-
-```luau
 export type Result = {
 	state: State,
 	replayed: boolean,
 }
-```
-
-### `core.social.membership.Config`
-
-```luau
 export type Config = {
 	maxMembers: number,
 	minimumPartyMembers: number,
@@ -13408,11 +7277,6 @@ export type Config = {
 	realms: { [string]: boolean },
 	defaultLootMode: LootMode,
 }
-```
-
-### `core.social.membership.Core`
-
-```luau
 export type Core = {
 	read projectState: (unknown) -> (State?, string?),
 	read open: (unknown) -> (Result?, string?),
@@ -13429,38 +7293,26 @@ export type Core = {
 	read markPresent: (unknown, unknown) -> (Result?, string?),
 	read sweep: (unknown, unknown) -> (Result?, string?),
 }
-```
-
-### `core.social.membership.membership`
-
-```luau
 function System.membership(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-projectState = function PartyCore.projectState(value: unknown): (State?, string?)
-open = function PartyCore.open(requestValue: unknown): (Result?, string?)
-invite = function PartyCore.invite(stateValue: unknown, requestValue: unknown): (Result?, string?)
-accept = function PartyCore.accept(stateValue: unknown, requestValue: unknown): (Result?, string?)
-decline = function PartyCore.decline(stateValue: unknown, requestValue: unknown): (Result?, string?)
-leave = function PartyCore.leave(stateValue: unknown, requestValue: unknown): (Result?, string?)
-kick = function PartyCore.kick(stateValue: unknown, requestValue: unknown): (Result?, string?)
-transferLeader = function PartyCore.transferLeader(stateValue: unknown, requestValue: unknown): (Result?, string?)
-acceptLeaderTransfer = function PartyCore.acceptLeaderTransfer(stateValue: unknown, requestValue: unknown): (Result?, string?)
-disband = function PartyCore.disband(stateValue: unknown, requestValue: unknown): (Result?, string?)
-setLootMode = function PartyCore.setLootMode(stateValue: unknown, requestValue: unknown): (Result?, string?)
-markAbsent = function PartyCore.markAbsent(stateValue: unknown, requestValue: unknown): (Result?, string?)
-markPresent = function PartyCore.markPresent(stateValue: unknown, requestValue: unknown): (Result?, string?)
-sweep = function PartyCore.sweep(stateValue: unknown, requestValue: unknown): (Result?, string?)
+	projectState = function PartyCore.projectState(value: unknown): (State?, string?)
+	open = function PartyCore.open(requestValue: unknown): (Result?, string?)
+	invite = function PartyCore.invite(stateValue: unknown, requestValue: unknown): (Result?, string?)
+	accept = function PartyCore.accept(stateValue: unknown, requestValue: unknown): (Result?, string?)
+	decline = function PartyCore.decline(stateValue: unknown, requestValue: unknown): (Result?, string?)
+	leave = function PartyCore.leave(stateValue: unknown, requestValue: unknown): (Result?, string?)
+	kick = function PartyCore.kick(stateValue: unknown, requestValue: unknown): (Result?, string?)
+	transferLeader = function PartyCore.transferLeader(stateValue: unknown, requestValue: unknown): (Result?, string?)
+	acceptLeaderTransfer = function PartyCore.acceptLeaderTransfer(stateValue: unknown, requestValue: unknown): (Result?, string?)
+	disband = function PartyCore.disband(stateValue: unknown, requestValue: unknown): (Result?, string?)
+	setLootMode = function PartyCore.setLootMode(stateValue: unknown, requestValue: unknown): (Result?, string?)
+	markAbsent = function PartyCore.markAbsent(stateValue: unknown, requestValue: unknown): (Result?, string?)
+	markPresent = function PartyCore.markPresent(stateValue: unknown, requestValue: unknown): (Result?, string?)
+	sweep = function PartyCore.sweep(stateValue: unknown, requestValue: unknown): (Result?, string?)
 ```
 
 ## `core.social.notes`
 
 [Source](../src/core/social/notes.luau)
-
-### `core.social.notes.Note`
 
 ```luau
 export type Note = {
@@ -13471,46 +7323,16 @@ export type Note = {
 	sentAtSec: number,
 	read: boolean,
 }
-```
-
-### `core.social.notes.State`
-
-```luau
 export type State = {
 	schemaVersion: number,
 	ownerUserId: number,
 	notes: { Note },
 	receiptOrder: { string },
 }
-```
-
-### `core.social.notes.Result`
-
-```luau
 export type Result = { ok: boolean, state: State?, changed: boolean, reason: string? }
-```
-
-### `core.social.notes.Phrase`
-
-```luau
 export type Phrase = { id: string, text: string }
-```
-
-### `core.social.notes.Catalog`
-
-```luau
 export type Catalog = { label: string, phrases: { Phrase } }
-```
-
-### `core.social.notes.Delivery`
-
-```luau
 export type Delivery = { noteId: string, fromUserId: number, fromName: string, phraseId: string }
-```
-
-### `core.social.notes.Config`
-
-```luau
 export type Config = {
 	maxNotes: number,
 	maxNameLength: number,
@@ -13523,30 +7345,18 @@ export type Config = {
 	maxTime: number,
 	presetLabel: string,
 }
-```
-
-### `core.social.notes.notes`
-
-```luau
 function System.notes(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-emptyState = function PhraseNoteCore.emptyState(ownerUserId: unknown): State?
-projectState = function PhraseNoteCore.projectState(value: unknown): State?
-phrases = function PhraseNoteCore.phrases(catalog: unknown): { Phrase }?
-deliver = function PhraseNoteCore.deliver(previous: unknown, request: unknown, nowSecValue: unknown): Result
-markRead = function PhraseNoteCore.markRead(previous: unknown, noteId: unknown): Result
-live = function PhraseNoteCore.live(notes: { Note }, nowSec: number): { Note }
+	emptyState = function PhraseNoteCore.emptyState(ownerUserId: unknown): State?
+	projectState = function PhraseNoteCore.projectState(value: unknown): State?
+	phrases = function PhraseNoteCore.phrases(catalog: unknown): { Phrase }?
+	deliver = function PhraseNoteCore.deliver(previous: unknown, request: unknown, nowSecValue: unknown): Result
+	markRead = function PhraseNoteCore.markRead(previous: unknown, noteId: unknown): Result
+	live = function PhraseNoteCore.live(notes: { Note }, nowSec: number): { Note }
 ```
 
 ## `core.social.profile`
 
 [Source](../src/core/social/profile.luau)
-
-### `core.social.profile.FellowshipIdentity`
 
 ```luau
 export type FellowshipIdentity = {
@@ -13557,18 +7367,8 @@ export type FellowshipIdentity = {
 	lastKnownStewardUserId: number,
 	observedRevision: number,
 }
-```
-
-### `core.social.profile.State`
-
-```luau
 export type State =
 	{ fellowship: FellowshipIdentity | false, recentAllies: Allies.State, vowChronicle: Chronicle.State }
-```
-
-### `core.social.profile.Config`
-
-```luau
 export type Config = {
 	maxId: number,
 	realms: { [string]: boolean },
@@ -13579,26 +7379,14 @@ export type Config = {
 	emptyChronicle: (unknown) -> Chronicle.State?,
 	projectChronicle: (unknown, unknown) -> Chronicle.State?,
 }
-```
-
-### `core.social.profile.profile`
-
-```luau
 function Profiles.profile(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-default = function(userId: unknown, characterId: unknown): State?
-project = function(value: unknown, userId: unknown, characterId: unknown): State?
+	default = function(userId: unknown, characterId: unknown): State?
+	project = function(value: unknown, userId: unknown, characterId: unknown): State?
 ```
 
 ## `core.social.rally`
 
 [Source](../src/core/social/rally.luau)
-
-### `core.social.rally.Row`
 
 ```luau
 export type Row = {
@@ -13610,11 +7398,6 @@ export type Row = {
 	realmId: string,
 	expiresAtSec: number,
 }
-```
-
-### `core.social.rally.Config`
-
-```luau
 export type Config = {
 	maxRows: number,
 	maxTime: number,
@@ -13625,57 +7408,20 @@ export type Config = {
 	realms: { [string]: boolean },
 	sharedRealm: string,
 }
-```
-
-### `core.social.rally.rally`
-
-```luau
 function Boards.rally(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-project = function(source: unknown, zone: unknown, realm: unknown, now: unknown): { Row }?
+	project = function(source: unknown, zone: unknown, realm: unknown, now: unknown): { Row }?
 ```
 
 ## `core.social.roster`
 
 [Source](../src/core/social/roster.luau)
 
-### `core.social.roster.Member`
-
 ```luau
 export type Member = { accountId: string, characterId: string? }
-```
-
-### `core.social.roster.Party`
-
-```luau
 export type Party = { partyId: string, realmId: string, disbandedAt: number?, members: { Member } }
-```
-
-### `core.social.roster.Actor`
-
-```luau
 export type Actor = { id: string, characterId: string?, realm: string?, partyId: string? }
-```
-
-### `core.social.roster.Runtime`
-
-```luau
 export type Runtime<S> = { state: S, tick: number }
-```
-
-### `core.social.roster.Result`
-
-```luau
 export type Result<S, A> = { parties: { [string]: Runtime<S> }, actors: { [string]: A } }
-```
-
-### `core.social.roster.Config`
-
-```luau
 export type Config<S, A> = {
 	project: (unknown) -> S?,
 	party: (S) -> Party,
@@ -13685,51 +7431,16 @@ export type Config<S, A> = {
 	withParty: (A, string?) -> A,
 	subject: (string) -> string,
 }
-```
-
-### `core.social.roster.Point`
-
-```luau
 export type Point = { read x: number, read y: number, read z: number }
-```
-
-### `core.social.roster.Presence`
-
-```luau
 export type Presence = { [string]: Point }
-```
-
-### `core.social.roster.RewardParty`
-
-```luau
 export type RewardParty = {
 	read realmId: string,
 	read disbandedAt: number?,
 	read members: { read [number]: { read accountId: string, read absentSince: number? } },
 }
-```
-
-### `core.social.roster.XpEvent`
-
-```luau
 export type XpEvent = { eventId: string, at: number, origin: Point, amount: number, groupBonus: number? }
-```
-
-### `core.social.roster.ContributionEvent`
-
-```luau
 export type ContributionEvent<K> = { eventId: string, at: number, origin: Point, kind: K, units: number }
-```
-
-### `core.social.roster.Share`
-
-```luau
 export type Share = { read accountId: string, read amount: number }
-```
-
-### `core.social.roster.Contribution`
-
-```luau
 export type Contribution<K> = {
 	read eventId: string,
 	read kind: K,
@@ -13738,11 +7449,6 @@ export type Contribution<K> = {
 	read units: number,
 	read at: number,
 }
-```
-
-### `core.social.roster.SharingConfig`
-
-```luau
 export type SharingConfig<K> = {
 	read projectParty: (unknown) -> (RewardParty?, string?),
 	read contributionKind: (string) -> (K & string)?,
@@ -13754,50 +7460,25 @@ export type SharingConfig<K> = {
 	read maxAmount: number,
 	read maxUnits: number,
 }
-```
-
-### `core.social.roster.Sharing`
-
-```luau
 export type Sharing<K> = {
 	read projectPresence: (unknown) -> (Presence?, string?),
 	read eligible: (party: unknown, origin: unknown, presence: unknown) -> ({ string }?, string?),
 	read shareXp: (party: unknown, event: unknown, presence: unknown) -> ({ Share }?, string?),
 	read splitContribution: (party: unknown, event: unknown, presence: unknown) -> ({ Contribution<K> }?, string?),
 }
-```
-
-### `core.social.roster.roster`
-
-```luau
 function System.roster<S, A>(config: Config<S, A>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-reduce = function reduce(
-		parties: { [string]: Runtime<S> },
-		actors: { [string]: A },
-		raw: unknown,
-		tick: number
-	): Result<S, A>?
-subject = config.subject
-```
-
-### `core.social.roster.sharing`
-
-```luau
+	reduce = function reduce(
+			parties: { [string]: Runtime<S> },
+			actors: { [string]: A },
+			raw: unknown,
+			tick: number
+		): Result<S, A>?
+	subject = config.subject
 function System.sharing<K>(config: SharingConfig<K>): Sharing<K>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-projectPresence = function projectPresence(value: unknown): (Presence?, string?)
-eligible = function eligible(partyValue: unknown, origin: unknown, presence: unknown): ({ string }?, string?)
-shareXp = function shareXp(party: unknown, value: unknown, presence: unknown): ({ Share }?, string?)
-splitContribution = function splitContribution(party: unknown, value: unknown, presence: unknown): ({ Contribution<K> }?, string?)
+	projectPresence = function projectPresence(value: unknown): (Presence?, string?)
+	eligible = function eligible(partyValue: unknown, origin: unknown, presence: unknown): ({ string }?, string?)
+	shareXp = function shareXp(party: unknown, value: unknown, presence: unknown): ({ Share }?, string?)
+	splitContribution = function splitContribution(party: unknown, value: unknown, presence: unknown): ({ Contribution<K> }?, string?)
 ```
 
 ## `core.social.shape`
@@ -13808,95 +7489,26 @@ Types declared in another module, as `alias` = `declaration`:
 
 - `core.social.shape.Raw` = `core.internal.shape.Raw`
 
-### `core.social.shape.array`
-
 ```luau
 function Shape.array<T>(value: unknown, project: (unknown) -> T?): { T }?
-```
-
-### `core.social.shape.boolean`
-
-```luau
 function Shape.boolean(value: unknown): boolean?
-```
-
-### `core.social.shape.dense`
-
-```luau
 function Shape.dense(value: unknown, maximum: number): number?
-```
-
-### `core.social.shape.denseLength`
-
-```luau
 function Shape.denseLength(value: unknown): number?
-```
-
-### `core.social.shape.exact`
-
-```luau
 function Shape.exact(value: unknown, fields: { [string]: boolean }): boolean
-```
-
-### `core.social.shape.freezeDeep`
-
-```luau
 freezeDeep = Value.freezeDeep
-```
-
-### `core.social.shape.freezeDeepWithKeys`
-
-```luau
 function Shape.freezeDeepWithKeys<T>(value: T): T
-```
-
-### `core.social.shape.map`
-
-```luau
 function Shape.map<K, V>(value: unknown, keyOf: (unknown) -> K?, valueOf: (unknown) -> V?): { [K]: V }?
-```
-
-### `core.social.shape.number`
-
-```luau
 function Shape.number(value: unknown): number?
-```
-
-### `core.social.shape.onlyFields`
-
-```luau
 function Shape.onlyFields(value: unknown, fields: { [string]: boolean }): boolean
-```
-
-### `core.social.shape.opaque`
-
-```luau
 function Shape.opaque(value: unknown, maximum: number): boolean
-```
-
-### `core.social.shape.raw`
-
-```luau
 raw = Value.raw
-```
-
-### `core.social.shape.string`
-
-```luau
 function Shape.string(value: unknown): string?
-```
-
-### `core.social.shape.whole`
-
-```luau
 function Shape.whole(value: unknown, minimum: number, maximum: number): boolean
 ```
 
 ## `core.social.warband`
 
 [Source](../src/core/social/warband.luau)
-
-### `core.social.warband.Party`
 
 ```luau
 export type Party = {
@@ -13907,35 +7519,10 @@ export type Party = {
 	absentSinceSec: number?,
 	closed: boolean?,
 }
-```
-
-### `core.social.warband.Unit`
-
-```luau
 export type Unit = { partyId: string, joinedAtSec: number, membershipRevision: number }
-```
-
-### `core.social.warband.Invite`
-
-```luau
 export type Invite = { byPartyId: string, expiresAtSec: number }
-```
-
-### `core.social.warband.Transfer`
-
-```luau
 export type Transfer = { partyId: string, expiresAtSec: number }
-```
-
-### `core.social.warband.Order`
-
-```luau
 export type Order = { kind: string, objectiveId: string, byPartyId: string, byActorId: string?, atSec: number }
-```
-
-### `core.social.warband.State`
-
-```luau
 export type State = {
 	schemaVersion: number,
 	warbandId: string,
@@ -13954,11 +7541,6 @@ export type State = {
 	rallyByActorId: string?,
 	targetByActorId: string?,
 }
-```
-
-### `core.social.warband.Event`
-
-```luau
 export type Event = {
 	kind: string,
 	actorPartyId: string,
@@ -13969,23 +7551,8 @@ export type Event = {
 	orderKind: string?,
 	objectiveId: string?,
 }
-```
-
-### `core.social.warband.Parties`
-
-```luau
 export type Parties = { [string]: Party }
-```
-
-### `core.social.warband.Result`
-
-```luau
 export type Result = { ok: boolean, state: State?, reason: string? }
-```
-
-### `core.social.warband.Config`
-
-```luau
 export type Config = {
 	maxParties: number,
 	inviteSeconds: number,
@@ -13997,27 +7564,17 @@ export type Config = {
 	maxInteger: number,
 	maxAssistants: number,
 }
-```
-
-### `core.social.warband.warband`
-
-```luau
 function System.warband(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-project = function Core.project<T>(value: T): T?
-found = function Core.found(
-		warbandId: string,
-		partyId: string,
-		party: Party,
-		membershipRevision: number,
-		now: number
-	): Result
-transition = function Core.transition(previous: State, event: Event, parties: Parties, now: number): Result
-read = function Core.read(value: unknown): State?
+	project = function Core.project<T>(value: T): T?
+	found = function Core.found(
+			warbandId: string,
+			partyId: string,
+			party: Party,
+			membershipRevision: number,
+			now: number
+		): Result
+	transition = function Core.transition(previous: State, event: Event, parties: Parties, now: number): Result
+	read = function Core.read(value: unknown): State?
 ```
 
 ## `core.stats`
@@ -14040,17 +7597,10 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.stats.SheetSheet` = `core.stats.sheet.Sheet`
 - `core.stats.SheetRules` = `core.stats.sheet.Rules`
 
-### `core.stats.API`
-
 ```luau
 export type API = {
 	read sheet: typeof(Sheet),
 }
-```
-
-### `core.stats.sheet`
-
-```luau
 sheet = require("./stats/sheet")
 ```
 
@@ -14058,69 +7608,17 @@ sheet = require("./stats/sheet")
 
 [Source](../src/core/stats/sheet.luau)
 
-### `core.stats.sheet.Values`
-
 ```luau
 export type Values = { [string]: number }
-```
-
-### `core.stats.sheet.Equipment`
-
-```luau
 export type Equipment = { [string]: string }
-```
-
-### `core.stats.sheet.Contribution`
-
-```luau
 export type Contribution = { slot: string, stats: unknown }
-```
-
-### `core.stats.sheet.Resolver`
-
-```luau
 export type Resolver = (itemId: string) -> unknown
-```
-
-### `core.stats.sheet.Term`
-
-```luau
 export type Term = { stat: string?, input: string?, per: number?, scale: number? }
-```
-
-### `core.stats.sheet.Formula`
-
-```luau
 export type Formula = { base: number?, terms: { Term }, mean: boolean?, scale: number?, cap: number? }
-```
-
-### `core.stats.sheet.Tier`
-
-```luau
 export type Tier = { levels: number, soft: Values?, hard: Values?, overSoft: number }
-```
-
-### `core.stats.sheet.Health`
-
-```luau
 export type Health = { base: number, perLevel: number, stat: string? }
-```
-
-### `core.stats.sheet.Armor`
-
-```luau
 export type Armor = { stat: string, constant: number }
-```
-
-### `core.stats.sheet.ChanceInputs`
-
-```luau
 export type ChanceInputs = { [string]: Values? }
-```
-
-### `core.stats.sheet.Config`
-
-```luau
 export type Config = {
 	keys: { string },
 	slotAccepts: (slot: string, category: string) -> boolean,
@@ -14133,11 +7631,6 @@ export type Config = {
 	effects: ((level: number, subject: unknown) -> Values)?,
 	chanceInputs: ((subject: unknown, effective: Values, resolve: Resolver) -> ChanceInputs)?,
 }
-```
-
-### `core.stats.sheet.Sheet`
-
-```luau
 export type Sheet = {
 	level: number,
 	base: Values,
@@ -14149,11 +7642,6 @@ export type Sheet = {
 	mitigation: number,
 	chances: Values,
 }
-```
-
-### `core.stats.sheet.Rules`
-
-```luau
 export type Rules = {
 	read keys: { string },
 	read level: (raw: unknown) -> number,
@@ -14170,58 +7658,17 @@ export type Rules = {
 	read chances: (effective: Values, subject: unknown, resolve: Resolver) -> Values,
 	read forSubject: (subject: unknown, resolve: Resolver) -> Sheet,
 }
-```
-
-### `core.stats.sheet.rules`
-
-```luau
 function System.rules(config: Config): Rules
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-keys = keys
-level = function level(value: unknown): number
-tierOf = function tierOf(value: number): number
-zero = function zero(): Values
-sum = function sum(left: Values, right: Values): Values
-aggregate = function aggregate(equipment: Equipment?, resolve: (itemId: string) -> Contribution?): Values
-fromDefinitions = function fromDefinitions(equipment: Equipment?, resolve: Resolver): Values
-effective = function effective(total: Values, at: number): Values
-maxHealth = function maxHealth(at: number, amount: number): number
-mitigation = function mitigation(value: number): number
-mitigate = function mitigate(damage: number, value: number): number
-value = function value(name: string, stats: Values, inputs: Values?): number
-chances = function chances(stats: Values, subject: unknown, resolve: Resolver): Values
-forSubject = function forSubject(subject: unknown, resolve: Resolver): Sheet
 ```
 
 ## `core.threat.contribution`
 
 [Source](../src/core/threat/contribution.luau)
 
-### `core.threat.contribution.Point`
-
 ```luau
 export type Point = { x: number, y: number?, z: number }
-```
-
-### `core.threat.contribution.DungeonAdmission`
-
-```luau
 export type DungeonAdmission = { dungeonId: string, cycleId: string, characterId: string }
-```
-
-### `core.threat.contribution.Relation`
-
-```luau
 export type Relation = "self" | "ally" | "enemy"
-```
-
-### `core.threat.contribution.Observation`
-
-```luau
 export type Observation = {
 	kind: string,
 	sourceActorId: string,
@@ -14233,22 +7680,12 @@ export type Observation = {
 	effectiveAmount: number,
 	eligibleAmountCap: number,
 }
-```
-
-### `core.threat.contribution.Credit`
-
-```luau
 export type Credit = {
 	category: string,
 	amount: number,
 	sourceActorId: string,
 	targetActorId: string,
 }
-```
-
-### `core.threat.contribution.ActorContribution`
-
-```luau
 export type ActorContribution = {
 	activeSec: number,
 	firstActionSec: number?,
@@ -14256,11 +7693,6 @@ export type ActorContribution = {
 	interruptSec: number?,
 	lastSeenSec: number?,
 }
-```
-
-### `core.threat.contribution.EndActor`
-
-```luau
 export type EndActor = {
 	characterId: string,
 	pos: { x: number, y: number?, z: number },
@@ -14269,22 +7701,12 @@ export type EndActor = {
 	defeatedAtSec: number?,
 	dungeonAdmission: DungeonAdmission?,
 }
-```
-
-### `core.threat.contribution.Encounter`
-
-```luau
 export type Encounter = {
 	startedAtSec: number,
 	endedAtSec: number?,
 	actors: { [string]: ActorContribution },
 	endActors: { [string]: EndActor }?,
 }
-```
-
-### `core.threat.contribution.Participant`
-
-```luau
 export type Participant = {
 	hp: number,
 	pos: Point,
@@ -14292,11 +7714,6 @@ export type Participant = {
 	defeatedAtSec: number?,
 	dungeonAdmission: DungeonAdmission?,
 }
-```
-
-### `core.threat.contribution.Config`
-
-```luau
 export type Config = {
 	read categories: { read [string]: string },
 	read eligibleRelation: (Observation) -> boolean,
@@ -14309,41 +7726,31 @@ export type Config = {
 	read interruptActiveSeconds: number,
 	read interruptKind: string,
 }
-```
-
-### `core.threat.contribution.create`
-
-```luau
 function System.create(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-asParticipant = function CombatContribution.asParticipant(actor: Participant): Participant
-record = function CombatContribution.record(encounter: Encounter?, actorId: string, kind: string, nowSec: number): Encounter
-observe = function CombatContribution.observe<Actor>(
-		encounter: Encounter?,
-		actors: { [string]: Actor },
-		participant: (Actor) -> Participant,
-		center: Point,
-		nowSec: number,
-		dt: number
-	): Encounter?
-finish = function CombatContribution.finish<Actor>(
-		encounter: Encounter?,
-		nowSec: number,
-		actors: { [string]: Actor },
-		participant: (Actor) -> Participant,
-		center: Point
-	): Encounter?
-eligibleAtEnd = function CombatContribution.eligibleAtEnd(encounter: Encounter?, actorId: string, characterId: string): boolean
-eligible = function CombatContribution.eligible(
-		encounter: Encounter?,
-		actorId: string,
-		distance: number,
-		aliveOrRecent: boolean
-	): boolean
+	asParticipant = function CombatContribution.asParticipant(actor: Participant): Participant
+	record = function CombatContribution.record(encounter: Encounter?, actorId: string, kind: string, nowSec: number): Encounter
+	observe = function CombatContribution.observe<Actor>(
+			encounter: Encounter?,
+			actors: { [string]: Actor },
+			participant: (Actor) -> Participant,
+			center: Point,
+			nowSec: number,
+			dt: number
+		): Encounter?
+	finish = function CombatContribution.finish<Actor>(
+			encounter: Encounter?,
+			nowSec: number,
+			actors: { [string]: Actor },
+			participant: (Actor) -> Participant,
+			center: Point
+		): Encounter?
+	eligibleAtEnd = function CombatContribution.eligibleAtEnd(encounter: Encounter?, actorId: string, characterId: string): boolean
+	eligible = function CombatContribution.eligible(
+			encounter: Encounter?,
+			actorId: string,
+			distance: number,
+			aliveOrRecent: boolean
+		): boolean
 ```
 
 ## `core.threat`
@@ -14367,24 +7774,12 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.threat.TableCandidate` = `core.threat.table.Candidate`
 - `core.threat.TablePruned` = `core.threat.table.Pruned`
 
-### `core.threat.API`
-
 ```luau
 export type API = {
 	read contribution: typeof(Contribution),
 	read table: typeof(Table),
 }
-```
-
-### `core.threat.contribution`
-
-```luau
 contribution = require("./threat/contribution")
-```
-
-### `core.threat.table`
-
-```luau
 table = require("./threat/table")
 ```
 
@@ -14392,88 +7787,26 @@ table = require("./threat/table")
 
 [Source](../src/core/threat/table.luau)
 
-### `core.threat.table.Config`
-
 ```luau
 export type Config = { meleeTakeover: number, rangedTakeover: number, tauntLead: number }
-```
-
-### `core.threat.table.State`
-
-```luau
 export type State = { threat: { [string]: number }, targetActorId: string }
-```
-
-### `core.threat.table.Candidate`
-
-```luau
 export type Candidate = { alive: boolean, eligible: boolean, insideLeash: boolean }
-```
-
-### `core.threat.table.Pruned`
-
-```luau
 export type Pruned = { removed: { string }, outsideLeash: { string }, wasEngaged: boolean }
-```
-
-### `core.threat.table.empty`
-
-```luau
 function Threat.empty(): State
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-threat = {}
-targetActorId = ""
-```
-
-### `core.threat.table.prune`
-
-```luau
+	threat = {}
+	targetActorId = ""
 function Threat.prune(state: State, candidates: { [string]: Candidate }): (State, Pruned)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-threat = kept
-targetActorId = bestActorId
-removed = removed
-outsideLeash = outsideLeash
-wasEngaged = state.targetActorId ~= "" or next(source) ~= nil
-```
-
-### `core.threat.table.remove`
-
-```luau
+	threat = kept
+	targetActorId = bestActorId
+	removed = removed
+	outsideLeash = outsideLeash
+	wasEngaged = state.targetActorId ~= "" or next(source) ~= nil
 function Threat.remove(state: State, actorId: string): State
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-threat = threat
-targetActorId = Threat.targetFor(threat)
-```
-
-### `core.threat.table.rules`
-
-```luau
+	threat = threat
+	targetActorId = Threat.targetFor(threat)
 function Threat.rules(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-add = function add(state: State, actorId: string, amount: number, inMelee: boolean): (State, boolean)
-taunt = function taunt(state: State, actorId: string): State
-```
-
-### `core.threat.table.targetFor`
-
-```luau
+	add = function add(state: State, actorId: string, amount: number, inMelee: boolean): (State, boolean)
+	taunt = function taunt(state: State, actorId: string): State
 function Threat.targetFor(threat: { [string]: number }): string
 ```
 
@@ -14481,27 +7814,10 @@ function Threat.targetFor(threat: { [string]: number }): string
 
 [Source](../src/core/trade/exchange.luau)
 
-### `core.trade.exchange.Stack`
-
 ```luau
 export type Stack = { itemId: string, count: number }
-```
-
-### `core.trade.exchange.Offer`
-
-```luau
 export type Offer = { coin: number, items: { Stack } }
-```
-
-### `core.trade.exchange.Phase`
-
-```luau
 export type Phase = "open" | "locked" | "confirmed" | "settled" | "cancelled"
-```
-
-### `core.trade.exchange.State`
-
-```luau
 export type State = {
 	tradeId: string,
 	expiresAt: number,
@@ -14512,11 +7828,6 @@ export type State = {
 	locks: { [number]: boolean },
 	confirms: { [number]: boolean },
 }
-```
-
-### `core.trade.exchange.Config`
-
-```luau
 export type Config = {
 	maxItems: number,
 	maxCount: number,
@@ -14525,21 +7836,11 @@ export type Config = {
 	maxRevision: number,
 	idLimit: number,
 }
-```
-
-### `core.trade.exchange.exchange`
-
-```luau
 function Trade.exchange(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-offer = function Core.offer(value: unknown): Offer?
-empty = function Core.empty(tradeId: string, firstUserId: number, secondUserId: number): State?
-step = function Core.step(state: State, actorId: number, commandValue: unknown): (State?, string?)
-settled = function Core.settled(state: State): State?
+	offer = function Core.offer(value: unknown): Offer?
+	empty = function Core.empty(tradeId: string, firstUserId: number, secondUserId: number): State?
+	step = function Core.step(state: State, actorId: number, commandValue: unknown): (State?, string?)
+	settled = function Core.settled(state: State): State?
 ```
 
 ## `core.trade`
@@ -14559,32 +7860,18 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.trade.ReceiptPointer` = `core.trade.receipt.Pointer`
 - `core.trade.ReceiptConfig` = `core.trade.receipt.Config`
 
-### `core.trade.API`
-
 ```luau
 export type API = {
 	read exchange: typeof(Exchange),
 	read receipt: typeof(Receipt),
 }
-```
-
-### `core.trade.exchange`
-
-```luau
 exchange = require("./trade/exchange")
-```
-
-### `core.trade.receipt`
-
-```luau
 receipt = require("./trade/receipt")
 ```
 
 ## `core.trade.receipt`
 
 [Source](../src/core/trade/receipt.luau)
-
-### `core.trade.receipt.Record`
 
 ```luau
 export type Record<K> = {
@@ -14597,29 +7884,9 @@ export type Record<K> = {
 	phase: "prepared" | "committed" | "resolved" | "cancelled",
 	grants: { [K]: boolean? },
 }
-```
-
-### `core.trade.receipt.Projected`
-
-```luau
 export type Projected = Record<number>
-```
-
-### `core.trade.receipt.Wire`
-
-```luau
 export type Wire = Record<string>
-```
-
-### `core.trade.receipt.Pointer`
-
-```luau
 export type Pointer = { tradeId: string, receipt: Wire }
-```
-
-### `core.trade.receipt.Config`
-
-```luau
 export type Config = {
 	offer: (unknown) -> Exchange.Offer?,
 	tradeIdLimit: number,
@@ -14629,53 +7896,21 @@ export type Config = {
 	maxTimestamp: number,
 	maxPointers: number,
 }
-```
-
-### `core.trade.receipt.receipts`
-
-```luau
 function Receipts.receipts(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-project = function Receipt.project(value: unknown): Projected?
-wire = function Receipt.wire(raw: unknown): Wire?
-pointers = function Receipt.pointers(value: unknown): { [string]: Pointer }?
+	project = function Receipt.project(value: unknown): Projected?
+	wire = function Receipt.wire(raw: unknown): Wire?
+	pointers = function Receipt.pointers(value: unknown): { [string]: Pointer }?
 ```
 
 ## `core.vendors.exchange`
 
 [Source](../src/core/vendors/exchange.luau)
 
-### `core.vendors.exchange.Inventory`
-
 ```luau
 export type Inventory = { [string]: number }
-```
-
-### `core.vendors.exchange.Account`
-
-```luau
 export type Account = { gold: number, inventory: Inventory }
-```
-
-### `core.vendors.exchange.Ware`
-
-```luau
 export type Ware = { itemId: string, price: number, stock: number? }
-```
-
-### `core.vendors.exchange.Vendor`
-
-```luau
 export type Vendor = { id: string, npcId: string, wares: { Ware } }
-```
-
-### `core.vendors.exchange.Decision`
-
-```luau
 export type Decision = {
 	ok: boolean,
 	reason: string?,
@@ -14685,27 +7920,12 @@ export type Decision = {
 	gold: number?,
 	action: string?,
 }
-```
-
-### `core.vendors.exchange.Receipt`
-
-```luau
 export type Receipt = { id: number, itemId: string, quantity: number, unitPrice: number, expiresAt: number }
-```
-
-### `core.vendors.exchange.State`
-
-```luau
 export type State = {
 	stock: { [string]: { [string]: number } },
 	buyback: { [string]: { Receipt } },
 	nextReceipt: number,
 }
-```
-
-### `core.vendors.exchange.Config`
-
-```luau
 export type Config = {
 	maxQuantity: number,
 	maxStack: number,
@@ -14717,66 +7937,43 @@ export type Config = {
 	buybackLimit: number,
 	buybackSeconds: number,
 }
-```
-
-### `core.vendors.exchange.empty`
-
-```luau
 function Exchange.empty(): State
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-stock = {}
-buyback = {}
-nextReceipt = 1
-```
-
-### `core.vendors.exchange.vendor`
-
-```luau
 function Exchange.vendor(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-validateVendor = function validateVendor(value: unknown): (boolean, string?)
-buy = function buy(
-		account: Account,
-		vendor: Vendor,
-		itemId: unknown,
-		quantity: unknown,
-		bag: string?
-	): (Account, Decision)
-sell = function sell(account: Account, vendor: Vendor, itemId: unknown, quantity: unknown): (Account, Decision)
-buyStock = function buyStock(
-		state: State,
-		account: Account,
-		vendor: Vendor,
-		itemId: unknown,
-		quantity: unknown,
-		bag: string?
-	): (State, Account, Decision)
-sellBack = function sellBack(
-		state: State,
-		account: Account,
-		vendor: Vendor,
-		sender: string,
-		itemId: unknown,
-		quantity: unknown,
-		now: number
-	): (State, Account, Decision)
-buyBack = function buyBack(
-		state: State,
-		account: Account,
-		sender: string,
-		receiptId: number,
-		quantity: unknown,
-		bag: string?,
-		now: number
-	): (State, Account, Decision)
+	validateVendor = function validateVendor(value: unknown): (boolean, string?)
+	buy = function buy(
+			account: Account,
+			vendor: Vendor,
+			itemId: unknown,
+			quantity: unknown,
+			bag: string?
+		): (Account, Decision)
+	sell = function sell(account: Account, vendor: Vendor, itemId: unknown, quantity: unknown): (Account, Decision)
+	buyStock = function buyStock(
+			state: State,
+			account: Account,
+			vendor: Vendor,
+			itemId: unknown,
+			quantity: unknown,
+			bag: string?
+		): (State, Account, Decision)
+	sellBack = function sellBack(
+			state: State,
+			account: Account,
+			vendor: Vendor,
+			sender: string,
+			itemId: unknown,
+			quantity: unknown,
+			now: number
+		): (State, Account, Decision)
+	buyBack = function buyBack(
+			state: State,
+			account: Account,
+			sender: string,
+			receiptId: number,
+			quantity: unknown,
+			bag: string?,
+			now: number
+		): (State, Account, Decision)
 ```
 
 ## `core.vendors`
@@ -14794,17 +7991,10 @@ Types declared in another module, as `alias` = `declaration`:
 - `core.vendors.ExchangeState` = `core.vendors.exchange.State`
 - `core.vendors.ExchangeConfig` = `core.vendors.exchange.Config`
 
-### `core.vendors.API`
-
 ```luau
 export type API = {
 	read exchange: typeof(Exchange),
 }
-```
-
-### `core.vendors.exchange`
-
-```luau
 exchange = require("./vendors/exchange")
 ```
 
@@ -14812,21 +8002,9 @@ exchange = require("./vendors/exchange")
 
 [Source](../src/kernel/codec.luau)
 
-### `kernel.codec.Decoder`
-
 ```luau
 export type Decoder<T> = (unknown) -> (T?, string?)
-```
-
-### `kernel.codec.Record`
-
-```luau
 export type Record<T> = { read copy: Decoder<T>, read equal: (T, T) -> boolean }
-```
-
-### `kernel.codec.Versioned`
-
-```luau
 export type Versioned<T> = {
 	read version: number,
 	read fields: { [string]: boolean },
@@ -14834,17 +8012,7 @@ export type Versioned<T> = {
 	read migrate: ((unknown) -> unknown)?,
 	read decode: (Value.Raw) -> (T?, string?),
 }
-```
-
-### `kernel.codec.RequireField`
-
-```luau
 export type RequireField = <V>(V?, string) -> V
-```
-
-### `kernel.codec.Limits`
-
-```luau
 export type Limits = {
 	read maxEntries: number,
 	read maxDepth: number,
@@ -14852,11 +8020,6 @@ export type Limits = {
 	read maxKey: number,
 	read maxBytes: number,
 }
-```
-
-### `kernel.codec.API`
-
-```luau
 export type API = {
 	read project: typeof(project),
 	read versioned: typeof(versioned),
@@ -14864,35 +8027,10 @@ export type API = {
 	read equalData: typeof(equalData),
 	read storable: typeof(storable),
 }
-```
-
-### `kernel.codec.copyData`
-
-```luau
 function copyData(value: unknown): Result.Result<unknown>
-```
-
-### `kernel.codec.equalData`
-
-```luau
 function equalData(left: unknown, right: unknown): boolean
-```
-
-### `kernel.codec.project`
-
-```luau
 function project<T>(value: unknown, invalidRecord: string, build: (Value.Raw, RequireField) -> T): (T?, string?)
-```
-
-### `kernel.codec.storable`
-
-```luau
 function storable(limits: Limits): (unknown) -> Result.Result<unknown>
-```
-
-### `kernel.codec.versioned`
-
-```luau
 function versioned<T>(config: Versioned<T>): Decoder<T>
 ```
 
@@ -14900,27 +8038,10 @@ function versioned<T>(config: Versioned<T>): Decoder<T>
 
 [Source](../src/kernel/event-log.luau)
 
-### `kernel.event-log.State`
-
 ```luau
 export type State<E> = { events: { E } }
-```
-
-### `kernel.event-log.Projection`
-
-```luau
 export type Projection<E, P> = { state: State<E>, value: P }
-```
-
-### `kernel.event-log.Change`
-
-```luau
 export type Change<E, P> = { state: State<E>, value: P, replayed: boolean }
-```
-
-### `kernel.event-log.Config`
-
-```luau
 export type Config<E, P> = {
 	maxEvents: number?,
 	maxId: number,
@@ -14932,28 +8053,16 @@ export type Config<E, P> = {
 	seed: () -> P,
 	apply: (P, E, { read [number]: E }) -> (P?, string?),
 }
-```
-
-### `kernel.event-log.create`
-
-```luau
 function create<E, P>(config: Config<E, P>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-append = function append(state: State<E>, raw: unknown): Result.Result<Change<E, P>>
-project = function project(raw: unknown): Result.Result<Projection<E, P>>
-replay = function replay(raw: unknown): Result.Result<Projection<E, P>>
-snapshot = function snapshot(state: State<E>): Result.Result<State<E>>
+	append = function append(state: State<E>, raw: unknown): Result.Result<Change<E, P>>
+	project = function project(raw: unknown): Result.Result<Projection<E, P>>
+	replay = function replay(raw: unknown): Result.Result<Projection<E, P>>
+	snapshot = function snapshot(state: State<E>): Result.Result<State<E>>
 ```
 
 ## `kernel.lease`
 
 [Source](../src/kernel/lease.luau)
-
-### `kernel.lease.Ownership`
 
 ```luau
 export type Ownership = {
@@ -14962,29 +8071,9 @@ export type Ownership = {
 	acquisitionId: string?,
 	expiresAt: number,
 }
-```
-
-### `kernel.lease.State`
-
-```luau
 export type State = Ownership & { fence: number? }
-```
-
-### `kernel.lease.Grant`
-
-```luau
 export type Grant = { read state: State, read kind: "acquired" | "owned" | "renewed" | "released" }
-```
-
-### `kernel.lease.Liveness`
-
-```luau
 export type Liveness = "alive" | "dead" | "unknown"
-```
-
-### `kernel.lease.Acquire`
-
-```luau
 export type Acquire = {
 	read sessionId: string,
 	read acquisitionId: string,
@@ -14992,23 +8081,8 @@ export type Acquire = {
 	read ttl: number,
 	read liveness: Liveness?,
 }
-```
-
-### `kernel.lease.Expected`
-
-```luau
 export type Expected = { read sessionId: string, read acquisitionId: string, read revision: number }
-```
-
-### `kernel.lease.Renewal`
-
-```luau
 export type Renewal = Expected & { read now: number, read ttl: number }
-```
-
-### `kernel.lease.Config`
-
-```luau
 export type Config = {
 	read maxRevision: number,
 	read maxTime: number,
@@ -15017,43 +8091,14 @@ export type Config = {
 	read integerTime: boolean,
 	read fenced: boolean?,
 }
-```
-
-### `kernel.lease.Service`
-
-```luau
 export type Service = {
 	read copy: (unknown) -> Result.Result<State>,
 	read acquire: (unknown, Acquire) -> Result.Result<Grant>,
 	read renew: (unknown, Renewal) -> Result.Result<Grant>,
 	read release: (unknown, Expected) -> Result.Result<Grant>,
 }
-```
-
-### `kernel.lease.API`
-
-```luau
 export type API = { read configure: typeof(configure), read withState: typeof(withState) }
-```
-
-### `kernel.lease.configure`
-
-```luau
 function configure(config: Config): Service
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-copy = function copy(raw: unknown): Result.Result<State>
-acquire = function acquire(raw: unknown, request: Acquire): Result.Result<Grant>
-renew = function renew(raw: unknown, request: Renewal): Result.Result<Grant>
-release = function release(raw: unknown, request: Expected): Result.Result<Grant>
-```
-
-### `kernel.lease.withState`
-
-```luau
 function withState<T>(record: T & Ownership, state: State): T & Ownership
 ```
 
@@ -15061,79 +8106,30 @@ function withState<T>(record: T & Ownership, state: State): T & Ownership
 
 [Source](../src/kernel/result.luau)
 
-### `kernel.result.Success`
-
 ```luau
 export type Success<T> = { read ok: true, read value: T }
-```
-
-### `kernel.result.Failure`
-
-```luau
 export type Failure = { read ok: false, read reason: string, read detail: string? }
-```
-
-### `kernel.result.Result`
-
-```luau
 export type Result<T> = Success<T> | Failure
-```
-
-### `kernel.result.API`
-
-```luau
 export type API = {
 	read ok: typeof(ok),
 	read fail: typeof(fail),
 	read reason: typeof(reason),
 	read unwrap: typeof(unwrap),
 }
-```
-
-### `kernel.result.fail`
-
-```luau
 function fail(reason: string, detail: string?): Failure
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-ok = false
-reason = function reason<T>(result: Result<T>): string?
-detail = detail
-```
-
-### `kernel.result.ok`
-
-```luau
+	ok = false
+	reason = function reason<T>(result: Result<T>): string?
+	detail = detail
 function ok<T>(value: T): Success<T>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-ok = true
-value = value
-```
-
-### `kernel.result.reason`
-
-```luau
+	ok = true
+	value = value
 function reason<T>(result: Result<T>): string?
-```
-
-### `kernel.result.unwrap`
-
-```luau
 function unwrap<T>(result: Result<T>): T
 ```
 
 ## `kernel.schema-validator`
 
 [Source](../src/kernel/schema-validator.luau)
-
-### `kernel.schema-validator.Kind`
 
 ```luau
 export type Kind =
@@ -15147,91 +8143,26 @@ export type Kind =
 	| "duplicate"
 	| "reference"
 	| "rule"
-```
-
-### `kernel.schema-validator.Problem`
-
-```luau
 export type Problem = { read kind: Kind, read path: string, read detail: string }
-```
-
-### `kernel.schema-validator.Report`
-
-```luau
 export type Report = { read ok: boolean, read problems: { Problem } }
-```
-
-### `kernel.schema-validator.Known`
-
-```luau
 export type Known = { read [string]: { read [string]: boolean } }
-```
-
-### `kernel.schema-validator.Context`
-
-```luau
 export type Context = { read problems: { Problem }, read known: Known }
-```
-
-### `kernel.schema-validator.Schema`
-
-```luau
 export type Schema = {
 	read optional: boolean,
 	read check: (value: unknown, path: string, context: Context) -> (),
 }
-```
-
-### `kernel.schema-validator.Text`
-
-```luau
 export type Text = { read max: number?, read pattern: string?, read allowEmpty: boolean? }
-```
-
-### `kernel.schema-validator.Number`
-
-```luau
 export type Number = { read min: number?, read above: number?, read max: number?, read whole: boolean? }
-```
-
-### `kernel.schema-validator.List`
-
-```luau
 export type List = {
 	read min: number?,
 	read max: number?,
 	read unique: boolean?,
 	read uniqueBy: { string }?,
 }
-```
-
-### `kernel.schema-validator.Map`
-
-```luau
 export type Map = { read key: Schema?, read min: number?, read max: number? }
-```
-
-### `kernel.schema-validator.Rule`
-
-```luau
 export type Rule = (row: Value.Raw, report: (field: string, detail: string) -> ()) -> ()
-```
-
-### `kernel.schema-validator.Record`
-
-```luau
 export type Record = { read open: boolean?, read rule: Rule? }
-```
-
-### `kernel.schema-validator.Catalog`
-
-```luau
 export type Catalog = { read row: Schema, read key: string? }
-```
-
-### `kernel.schema-validator.API`
-
-```luau
 export type API = {
 	read text: typeof(text),
 	read number: typeof(number),
@@ -15246,84 +8177,17 @@ export type API = {
 	read validateCatalogs: typeof(validateCatalogs),
 	read describe: typeof(describe),
 }
-```
-
-### `kernel.schema-validator.choice`
-
-```luau
 function choice(values: { string }): Schema
-```
-
-### `kernel.schema-validator.describe`
-
-```luau
 function describe(report: Report): string
-```
-
-### `kernel.schema-validator.flag`
-
-```luau
 function flag(): Schema
-```
-
-### `kernel.schema-validator.list`
-
-```luau
 function list(item: Schema, options: List?): Schema
-```
-
-### `kernel.schema-validator.map`
-
-```luau
 function map(item: Schema, options: Map?): Schema
-```
-
-### `kernel.schema-validator.number`
-
-```luau
 function number(options: Number?): Schema
-```
-
-### `kernel.schema-validator.optional`
-
-```luau
 function optional(schema: Schema): Schema
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-optional = true
-check = function(value: unknown, path: string, context: Context)
-```
-
-### `kernel.schema-validator.record`
-
-```luau
 function record(fields: { [string]: Schema }, options: Record?): Schema
-```
-
-### `kernel.schema-validator.reference`
-
-```luau
 function reference(catalog: string): Schema
-```
-
-### `kernel.schema-validator.text`
-
-```luau
 function text(options: Text?): Schema
-```
-
-### `kernel.schema-validator.validate`
-
-```luau
 function validate(schema: Schema, value: unknown, known: Known?): Report
-```
-
-### `kernel.schema-validator.validateCatalogs`
-
-```luau
 function validateCatalogs(
 	catalogs: { read [string]: Catalog },
 	content: { read [string]: unknown },
@@ -15339,80 +8203,23 @@ Types declared in another module, as `alias` = `declaration`:
 
 - `kernel.store.Codec` = `kernel.codec.Record<T>`
 
-### `kernel.store.Readback`
-
 ```luau
 export type Readback = unknown
-```
-
-### `kernel.store.Transform`
-
-```luau
 export type Transform = (unknown) -> unknown
-```
-
-### `kernel.store.Reader`
-
-```luau
 export type Reader = { read read: (string) -> Result.Result<Readback> }
-```
-
-### `kernel.store.Writer`
-
-```luau
 export type Writer = { read update: (string, Transform) -> Result.Result<Readback> }
-```
-
-### `kernel.store.Port`
-
-```luau
 export type Port = Reader & Writer
-```
-
-### `kernel.store.Change`
-
-```luau
 export type Change = (current: unknown, now: number) -> (unknown, string?)
-```
-
-### `kernel.store.Transactor`
-
-```luau
 export type Transactor = (key: string, change: Change) -> Result.Result<Readback>
-```
-
-### `kernel.store.API`
-
-```luau
 export type API = {
 	read compareAndSwap: typeof(compareAndSwap),
 	read committed: typeof(committed),
 	read confirm: typeof(confirm),
 	read transactor: typeof(transactor),
 }
-```
-
-### `kernel.store.committed`
-
-```luau
 function committed<T>(readback: Readback, expected: T, codec: Codec<T>): Result.Result<T>
-```
-
-### `kernel.store.compareAndSwap`
-
-```luau
 function compareAndSwap<T>(found: boolean, expected: T, desired: T, codec: Codec<T>): Transform
-```
-
-### `kernel.store.confirm`
-
-```luau
 function confirm(reader: Reader, key: string, expected: Result.Result<unknown>): Result.Result<Readback>
-```
-
-### `kernel.store.transactor`
-
-```luau
 function transactor(writer: Writer, clock: (() -> number)?): Transactor
 ```
 
@@ -15420,21 +8227,9 @@ function transactor(writer: Writer, clock: (() -> number)?): Transactor
 
 [Source](../src/kernel/value.luau)
 
-### `kernel.value.Raw`
-
 ```luau
 export type Raw = { [unknown]: unknown }
-```
-
-### `kernel.value.MetatableProbe`
-
-```luau
 export type MetatableProbe = typeof(setmetatable({}, {}))
-```
-
-### `kernel.value.API`
-
-```luau
 export type API = {
 	read raw: typeof(Value.raw),
 	read record: typeof(Value.record),
@@ -15447,73 +8242,21 @@ export type API = {
 	read freezeDeep: typeof(Value.freezeDeep),
 	read hasMetatable: typeof(Value.hasMetatable),
 }
-```
-
-### `kernel.value.dense`
-
-```luau
 function Value.dense(value: unknown, maximum: number, plain: boolean?): { unknown }?
-```
-
-### `kernel.value.finite`
-
-```luau
 function Value.finite(value: unknown): boolean
-```
-
-### `kernel.value.freezeDeep`
-
-```luau
 function Value.freezeDeep<T>(value: T): T
-```
-
-### `kernel.value.hasMetatable`
-
-```luau
 function Value.hasMetatable(value: unknown): boolean
-```
-
-### `kernel.value.identifier`
-
-```luau
 function Value.identifier(value: unknown, limit: number): string?
-```
-
-### `kernel.value.nonempty`
-
-```luau
 function Value.nonempty(value: unknown): boolean
-```
-
-### `kernel.value.opaque`
-
-```luau
 function Value.opaque(value: unknown, limit: number): string?
-```
-
-### `kernel.value.raw`
-
-```luau
 function Value.raw(value: unknown): Raw?
-```
-
-### `kernel.value.record`
-
-```luau
 function Value.record(value: unknown, fields: { [string]: boolean }, required: boolean?, plain: boolean?): Raw?
-```
-
-### `kernel.value.whole`
-
-```luau
 function Value.whole(value: unknown, low: number, high: number): number?
 ```
 
 ## `roblox.bank`
 
 [Source](../src/roblox/bank.luau)
-
-### `roblox.bank.Result`
 
 ```luau
 export type Result = {
@@ -15523,35 +8266,10 @@ export type Result = {
 	read outcome: string?,
 	read bank: Bank.State?,
 }
-```
-
-### `roblox.bank.Subject`
-
-```luau
 export type Subject = { read UserId: number }
-```
-
-### `roblox.bank.Point`
-
-```luau
 export type Point = { read x: number, read y: number, read z: number }
-```
-
-### `roblox.bank.Location`
-
-```luau
 export type Location = { read placeId: string | number, read position: Point }
-```
-
-### `roblox.bank.Banker`
-
-```luau
 export type Banker = { read id: string, read placeId: string | number, read position: Point, read enabled: boolean }
-```
-
-### `roblox.bank.Dependencies`
-
-```luau
 export type Dependencies<P, C, S> = {
 	profiles: S,
 	contextFor: (number) -> C?,
@@ -15562,41 +8280,11 @@ export type Dependencies<P, C, S> = {
 	clock: () -> number,
 	identity: ((Subject) -> number?)?,
 }
-```
-
-### `roblox.bank.Handle`
-
-```luau
 export type Handle = { read intent: (Subject, unknown) -> Result, read forget: (number) -> () }
-```
-
-### `roblox.bank.Site`
-
-```luau
 export type Site = { read id: string, read label: string, read placeId: string | number }
-```
-
-### `roblox.bank.Item`
-
-```luau
 export type Item = { read label: string, read category: string }
-```
-
-### `roblox.bank.ItemRow`
-
-```luau
 export type ItemRow = { itemId: string, label: string, category: string, carried: number, stored: number }
-```
-
-### `roblox.bank.Reply`
-
-```luau
 export type Reply = { ok: boolean, reason: string?, kind: string, count: number, label: string? }
-```
-
-### `roblox.bank.View`
-
-```luau
 export type View = {
 	bankerId: string,
 	bankerLabel: string,
@@ -15608,11 +8296,6 @@ export type View = {
 	pending: Bank.Request | false,
 	reply: Reply | false,
 }
-```
-
-### `roblox.bank.HubDependencies`
-
-```luau
 export type HubDependencies<P, C, S> = {
 	read profiles: S,
 	read contextFor: (number) -> C?,
@@ -15630,32 +8313,17 @@ export type HubDependencies<P, C, S> = {
 	read newRequestId: () -> string,
 	read identity: ((Subject) -> number?)?,
 }
-```
-
-### `roblox.bank.Hub`
-
-```luau
 export type Hub = {
 	read projection: (number) -> View?,
 	read intent: (Subject, unknown) -> Result,
 	read forget: (number) -> (),
 }
-```
-
-### `roblox.bank.Core`
-
-```luau
 export type Core<P> = {
 	read request: (unknown) -> Bank.Request?,
 	read project: (unknown) -> Bank.State?,
 	read sameRequest: (Bank.Request, Bank.Request) -> boolean,
 	read apply: (P, unknown) -> (P?, string?),
 }
-```
-
-### `roblox.bank.Config`
-
-```luau
 export type Config<P, C, S> = {
 	read core: Core<P>,
 	read read: (S, C) -> P?,
@@ -15667,11 +8335,6 @@ export type Config<P, C, S> = {
 	read rateWindowSec: number,
 	read rateLimit: number,
 }
-```
-
-### `roblox.bank.Host`
-
-```luau
 export type Host<P, C, S> = {
 	read create: (Dependencies<P, C, S>) -> (Handle?, string?),
 	read hub: (HubDependencies<P, C, S>) -> (Hub?, string?),
@@ -15679,34 +8342,17 @@ export type Host<P, C, S> = {
 	read MAX_REACH: number,
 	read RATE_LIMIT: number,
 }
-```
-
-### `roblox.bank.configure`
-
-```luau
 function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-create = function BankService.create(raw: Deps): (Handle?, string?)
-hub = function BankService.hub(deps: HubDependencies<P, C, S>): (Hub?, string?)
+	create = function BankService.create(raw: Deps): (Handle?, string?)
+	hub = function BankService.hub(deps: HubDependencies<P, C, S>): (Hub?, string?)
 ```
 
 ## `roblox.camera`
 
 [Source](../src/roblox/camera.luau)
 
-### `roblox.camera.Spring`
-
 ```luau
 export type Spring = { position: number, velocity: number }
-```
-
-### `roblox.camera.Obstruction`
-
-```luau
 export type Obstruction = {
 	anchored: boolean,
 	transparency: number,
@@ -15715,11 +8361,6 @@ export type Obstruction = {
 	actor: boolean,
 	effect: boolean,
 }
-```
-
-### `roblox.camera.Tuning`
-
-```luau
 export type Tuning = {
 	MIN_ZOOM: number,
 	MAX_ZOOM: number,
@@ -15736,62 +8377,22 @@ export type Tuning = {
 	SPRINT_LEAD: number,
 	SPRINT_SPAN: number,
 }
-```
-
-### `roblox.camera.Subject`
-
-```luau
 export type Subject = { right: number, up: number, forward: number, radius: number }
-```
-
-### `roblox.camera.ENCOUNTER_FALLBACK`
-
-```luau
 ENCOUNTER_FALLBACK = 165
-```
-
-### `roblox.camera.ENCOUNTER_YAWS`
-
-```luau
 ENCOUNTER_YAWS = table.freeze({ 45, 75, 30 })
-```
-
-### `roblox.camera.chooseFit`
-
-```luau
 function Module.chooseFit<T>(pitches: { number }, yaws: { number }, observe: (number, number) -> (T, number, number)): T?
-```
-
-### `roblox.camera.create`
-
-```luau
 function Module.create(tuning: Tuning)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-zoomLimits = function Camera.zoomLimits(classic: boolean): (number, number)
-isCameraStructure = function Camera.isCameraStructure(part: Obstruction): boolean
-smoothObstruction = function Camera.smoothObstruction(previous: number, limit: number, dt: number): number
-obstructedDistance = function Camera.obstructedDistance(distance: number, hitDistance: number?): number
-newSpring = function Camera.newSpring(position: number): Spring
-springStep = function Camera.springStep(spring: Spring, target: number, omega: number, dt: number): Spring
-shoulderOffset = function Camera.shoulderOffset(blend: number): (number, number)
-sprintWiden = function Camera.sprintWiden(speed: number, walkSpeed: number, autoRun: boolean): number
-fovTarget = function Camera.fovTarget(widen: number): number
-yields = function Camera.yields(cameraIsCustom: boolean, scriptedStateActive: boolean, classic: boolean): boolean
-```
-
-### `roblox.camera.encounterYaws`
-
-```luau
+	zoomLimits = function Camera.zoomLimits(classic: boolean): (number, number)
+	isCameraStructure = function Camera.isCameraStructure(part: Obstruction): boolean
+	smoothObstruction = function Camera.smoothObstruction(previous: number, limit: number, dt: number): number
+	obstructedDistance = function Camera.obstructedDistance(distance: number, hitDistance: number?): number
+	newSpring = function Camera.newSpring(position: number): Spring
+	springStep = function Camera.springStep(spring: Spring, target: number, omega: number, dt: number): Spring
+	shoulderOffset = function Camera.shoulderOffset(blend: number): (number, number)
+	sprintWiden = function Camera.sprintWiden(speed: number, walkSpeed: number, autoRun: boolean): number
+	fovTarget = function Camera.fovTarget(widen: number): number
+	yields = function Camera.yields(cameraIsCustom: boolean, scriptedStateActive: boolean, classic: boolean): boolean
 function Module.encounterYaws(side: number, preferred: { number }?, fallback: (number | false)?): { number }
-```
-
-### `roblox.camera.fitDistance`
-
-```luau
 function Module.fitDistance(subjects: { Subject }, aspect: number, verticalFov: number, coverage: number): number
 ```
 
@@ -15799,15 +8400,8 @@ function Module.fitDistance(subjects: { Subject }, aspect: number, verticalFov: 
 
 [Source](../src/roblox/character-admission.luau)
 
-### `roblox.character-admission.Subject`
-
 ```luau
 export type Subject = { read Character: unknown, read UserId: number, read Name: string? }
-```
-
-### `roblox.character-admission.Context`
-
-```luau
 export type Context = {
 	read userId: number,
 	read characterId: string,
@@ -15816,17 +8410,7 @@ export type Context = {
 	read acquisitionId: string,
 	read leaseRevision: number,
 }
-```
-
-### `roblox.character-admission.ProfileFacts`
-
-```luau
 export type ProfileFacts = { read userId: number, read characterId: string, read version: number }
-```
-
-### `roblox.character-admission.CharacterOutcome`
-
-```luau
 export type CharacterOutcome<F> = {
 	read ok: boolean,
 	read reason: string?,
@@ -15835,11 +8419,6 @@ export type CharacterOutcome<F> = {
 	read context: Context?,
 	read releaseReason: string?,
 }
-```
-
-### `roblox.character-admission.Route`
-
-```luau
 export type Route = {
 	read userId: number,
 	read characterId: string,
@@ -15848,11 +8427,6 @@ export type Route = {
 	read fence: number,
 	read sourcePlaceId: number?,
 }
-```
-
-### `roblox.character-admission.Snapshot`
-
-```luau
 export type Snapshot = {
 	read userId: number,
 	read characterId: string,
@@ -15860,11 +8434,6 @@ export type Snapshot = {
 	read routeId: string,
 	read fence: number,
 }
-```
-
-### `roblox.character-admission.Runtime`
-
-```luau
 export type Runtime<P> = {
 	read phase: "character_admission_started",
 	read dispose: () -> boolean,
@@ -15874,23 +8443,8 @@ export type Runtime<P> = {
 	read prepareReturn: (P) -> (Snapshot?, Snapshot?),
 	read recover: (P, unknown) -> boolean,
 }
-```
-
-### `roblox.character-admission.Refused`
-
-```luau
 export type Refused = { read phase: "character_admission_refused", read reason: string? }
-```
-
-### `roblox.character-admission.Dependencies`
-
-```luau
 export type Dependencies<P, F> = NativePorts<P & Subject, F>
-```
-
-### `roblox.character-admission.NativePorts`
-
-```luau
 export type NativePorts<P, F> = {
 	zoneKey: string,
 	placeId: number,
@@ -15953,11 +8507,6 @@ export type NativePorts<P, F> = {
 		{ read userId: number, read characterId: string, read profileVersion: number, read zoneKey: string }
 	) -> (boolean, string?),
 }
-```
-
-### `roblox.character-admission.Config`
-
-```luau
 export type Config<F> = {
 	read profileFacts: (F) -> ProfileFacts,
 	read projectProfile: (Subject, F, string?) -> (),
@@ -15974,17 +8523,7 @@ export type Config<F> = {
 	read renewSeconds: number,
 	read leaseSeconds: number,
 }
-```
-
-### `roblox.character-admission.API`
-
-```luau
 export type API = { read start: typeof(start) }
-```
-
-### `roblox.character-admission.start`
-
-```luau
 function start<P, F>(config: Config<F>, deps: Dependencies<P, F>): Runtime<P & Subject> | Refused
 ```
 
@@ -15992,30 +8531,13 @@ function start<P, F>(config: Config<F>, deps: Dependencies<P, F>): Runtime<P & S
 
 [Source](../src/roblox/character-creation.luau)
 
-### `roblox.character-creation.StoreOutcome`
-
 ```luau
 export type StoreOutcome = { read ok: boolean, read value: unknown, read reason: string? }
-```
-
-### `roblox.character-creation.Store`
-
-```luau
 export type Store = {
 	read getUncachedOutcome: ((string) -> StoreOutcome)?,
 	read updateOutcome: (string, (unknown) -> unknown) -> StoreOutcome,
 }
-```
-
-### `roblox.character-creation.Amend`
-
-```luau
 export type Amend = (unknown) -> (unknown, string?)
-```
-
-### `roblox.character-creation.Repository`
-
-```luau
 export type Repository<E> = {
 	read loadAccount: (unknown) -> Result.Result<Account.Account<E>>,
 	read compareAndSwapAccount: (unknown, unknown) -> Result.Result<Account.Account<E>>,
@@ -16026,11 +8548,6 @@ export type Repository<E> = {
 	read renewAccountLease: (unknown, unknown, unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
 	read releaseAccountLease: (unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
 }
-```
-
-### `roblox.character-creation.Ledger`
-
-```luau
 export type Ledger<E> = {
 	read loadAccount: (unknown) -> Result.Result<Account.Account<E>>,
 	read compareAndSwapAccount: (unknown, unknown) -> Result.Result<Account.Account<E>>,
@@ -16039,11 +8556,6 @@ export type Ledger<E> = {
 	read acquireAccountLease: (unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
 	read releaseAccountLease: (unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
 }
-```
-
-### `roblox.character-creation.RepositoryDependencies`
-
-```luau
 export type RepositoryDependencies = {
 	read accounts: Store,
 	read names: Store,
@@ -16052,11 +8564,6 @@ export type RepositoryDependencies = {
 	read nameKeyFor: (string) -> string?,
 	read leaseKeyFor: (number) -> string?,
 }
-```
-
-### `roblox.character-creation.Choice`
-
-```luau
 export type Choice = {
 	read displayName: string,
 	read realmId: string,
@@ -16064,65 +8571,25 @@ export type Choice = {
 	read classId: string,
 	read appearancePresetId: string,
 }
-```
-
-### `roblox.character-creation.Created`
-
-```luau
 export type Created = Choice & { read characterId: string }
-```
-
-### `roblox.character-creation.Catalog`
-
-```luau
 export type Catalog<S> = {
 	read name: ((string) -> string?)?,
 	read offered: (Choice) -> boolean,
 	read present: (Created) -> S?,
 }
-```
-
-### `roblox.character-creation.Refused`
-
-```luau
 export type Refused = { read ok: false, read error: string, read selection: nil? }
-```
-
-### `roblox.character-creation.Accepted`
-
-```luau
 export type Accepted<S> = { read ok: true, read error: nil?, read selection: S }
-```
-
-### `roblox.character-creation.Outcome`
-
-```luau
 export type Outcome<S> = Refused | Accepted<S>
-```
-
-### `roblox.character-creation.Authority`
-
-```luau
 export type Authority<S> = {
 	read submit: (unknown, unknown) -> Outcome<S>,
 	read lookup: (unknown, unknown) -> Outcome<S>,
 }
-```
-
-### `roblox.character-creation.AuthorityDependencies`
-
-```luau
 export type AuthorityDependencies<E> = {
 	read repository: Ledger<E>,
 	read now: () -> number,
 	read identity: () -> (string, string),
 	read approveName: (number, string) -> (boolean, string?),
 }
-```
-
-### `roblox.character-creation.AccountKernel`
-
-```luau
 export type AccountKernel<E> = {
 	read MAX_REVISION: number,
 	read validate: (unknown) -> Account.Account<E>?,
@@ -16134,11 +8601,6 @@ export type AccountKernel<E> = {
 	read clearTerminal: (unknown) -> (Account.Account<E>?, string?),
 	read receiptFor: (unknown, unknown) -> Account.CreationReceipt?,
 }
-```
-
-### `roblox.character-creation.Config`
-
-```luau
 export type Config<E, S> = {
 	read policy: Policy.Policy,
 	read account: AccountKernel<E>,
@@ -16148,35 +8610,18 @@ export type Config<E, S> = {
 	read upgrade: ((Account.Account<E>) -> unknown)?,
 	read preserve: ((Account.Account<E>, Account.Account<E>) -> unknown)?,
 }
-```
-
-### `roblox.character-creation.Family`
-
-```luau
 export type Family<E, S> = {
 	read ACCOUNT_LEASE_SECONDS: number,
 	read repository: (RepositoryDependencies) -> (Repository<E>?, string?),
 	read authority: (AuthorityDependencies<E>) -> (Authority<S>?, string?),
 }
-```
-
-### `roblox.character-creation.API`
-
-```luau
 export type API = { read create: typeof(create) }
-```
-
-### `roblox.character-creation.create`
-
-```luau
 function create<E, S>(config: Config<E, S>): Family<E, S>
 ```
 
 ## `roblox.character-deletion`
 
 [Source](../src/roblox/character-deletion.luau)
-
-### `roblox.character-deletion.Tombstone`
 
 ```luau
 export type Tombstone = {
@@ -16191,22 +8636,12 @@ export type Tombstone = {
 	read profile: Seed,
 	read receipt: Receipt,
 }
-```
-
-### `roblox.character-deletion.Ledger`
-
-```luau
 export type Ledger = {
 	read schemaVersion: number,
 	read userId: number,
 	read revision: number,
 	read tombstones: { Tombstone },
 }
-```
-
-### `roblox.character-deletion.Recent`
-
-```luau
 export type Recent = {
 	read characterId: string,
 	read displayName: string,
@@ -16216,35 +8651,10 @@ export type Recent = {
 	read restorableUntilUnix: number,
 	read daysRemaining: number,
 }
-```
-
-### `roblox.character-deletion.Reconciled`
-
-```luau
 export type Reconciled = { read ok: boolean, read action: string, read reason: string, read lease: unknown }
-```
-
-### `roblox.character-deletion.LedgerResult`
-
-```luau
 export type LedgerResult = { read ok: boolean, read reason: string, read ledger: Ledger? }
-```
-
-### `roblox.character-deletion.RecentResult`
-
-```luau
 export type RecentResult = { read ok: boolean, read reason: string, read entries: { Recent }? }
-```
-
-### `roblox.character-deletion.TombstoneResult`
-
-```luau
 export type TombstoneResult = { read ok: boolean, read reason: string, read tombstone: Tombstone? }
-```
-
-### `roblox.character-deletion.Persistence`
-
-```luau
 export type Persistence = {
 	read retireCharacter: (unknown) -> CharacterLeaseStore.Outcome,
 	read restoreCharacter: (unknown) -> CharacterLeaseStore.Outcome,
@@ -16254,22 +8664,12 @@ export type Persistence = {
 	read tombstoneFor: (unknown, unknown) -> TombstoneResult,
 	read exhumeCharacter: (unknown, unknown) -> TombstoneResult,
 }
-```
-
-### `roblox.character-deletion.PersistenceDependencies`
-
-```luau
 export type PersistenceDependencies = {
 	read store: Store.Port,
 	read leaseKeyFor: (string) -> string,
 	read tombstoneKeyFor: (number) -> string,
 	read clock: () -> number,
 }
-```
-
-### `roblox.character-deletion.Repository`
-
-```luau
 export type Repository<E> = {
 	read loadAccount: (unknown) -> Result.Result<Account.Account<E>>,
 	read compareAndSwapAccount: (unknown, unknown) -> Result.Result<Account.Account<E>>,
@@ -16278,98 +8678,28 @@ export type Repository<E> = {
 	read acquireAccountLease: (unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
 	read releaseAccountLease: (unknown, unknown, unknown, unknown, unknown) -> Result.Result<Lease>,
 }
-```
-
-### `roblox.character-deletion.AuthorityDependencies`
-
-```luau
 export type AuthorityDependencies<E> = {
 	read repository: Repository<E>,
 	read persistence: Persistence,
 	read now: () -> number,
 	read identity: () -> string,
 }
-```
-
-### `roblox.character-deletion.Deleted`
-
-```luau
 export type Deleted = { read deleted: true, read characterId: string, read name: string }
-```
-
-### `roblox.character-deletion.Restored`
-
-```luau
 export type Restored = { read restored: true, read characterId: string, read name: string }
-```
-
-### `roblox.character-deletion.SubmitAccepted`
-
-```luau
 export type SubmitAccepted = { read ok: true, read error: nil, read deletion: Deleted }
-```
-
-### `roblox.character-deletion.SubmitRefused`
-
-```luau
 export type SubmitRefused = { read ok: false, read error: string, read deletion: nil }
-```
-
-### `roblox.character-deletion.SubmitResult`
-
-```luau
 export type SubmitResult = SubmitAccepted | SubmitRefused
-```
-
-### `roblox.character-deletion.RestoreAccepted`
-
-```luau
 export type RestoreAccepted = { read ok: true, read error: nil, read restoration: Restored }
-```
-
-### `roblox.character-deletion.RestoreRefused`
-
-```luau
 export type RestoreRefused = { read ok: false, read error: string, read restoration: nil }
-```
-
-### `roblox.character-deletion.RestoreResult`
-
-```luau
 export type RestoreResult = RestoreAccepted | RestoreRefused
-```
-
-### `roblox.character-deletion.ListAccepted`
-
-```luau
 export type ListAccepted = { read ok: true, read error: nil, read entries: { Recent } }
-```
-
-### `roblox.character-deletion.ListRefused`
-
-```luau
 export type ListRefused = { read ok: false, read error: string, read entries: nil }
-```
-
-### `roblox.character-deletion.ListResult`
-
-```luau
 export type ListResult = ListAccepted | ListRefused
-```
-
-### `roblox.character-deletion.Authority`
-
-```luau
 export type Authority = {
 	read submit: (unknown, unknown) -> SubmitResult,
 	read restore: (unknown, unknown) -> RestoreResult,
 	read recentlyDeleted: (unknown) -> ListResult,
 }
-```
-
-### `roblox.character-deletion.AccountKernel`
-
-```luau
 export type AccountKernel<E> = {
 	read SCHEMA_VERSION: number,
 	read MAX_REVISION: number,
@@ -16379,11 +8709,6 @@ export type AccountKernel<E> = {
 	read transitionDeletion: (unknown, unknown) -> (Account.Account<E>?, string?),
 	read clearDeletionTerminal: (unknown) -> (Account.Account<E>?, string?),
 }
-```
-
-### `roblox.character-deletion.Config`
-
-```luau
 export type Config<E> = {
 	read policy: Policy.Policy,
 	read account: AccountKernel<E>,
@@ -16395,11 +8720,6 @@ export type Config<E> = {
 	read accountLeaseSeconds: number?,
 	read sealed: ((string) -> boolean)?,
 }
-```
-
-### `roblox.character-deletion.Family`
-
-```luau
 export type Family<E> = {
 	read SCHEMA_VERSION: number,
 	read RETENTION_SECONDS: number,
@@ -16417,25 +8737,13 @@ export type Family<E> = {
 	read persistence: (PersistenceDependencies) -> (Persistence?, string?),
 	read authority: (AuthorityDependencies<E>) -> (Authority?, string?),
 }
-```
-
-### `roblox.character-deletion.API`
-
-```luau
 export type API = { read create: typeof(create) }
-```
-
-### `roblox.character-deletion.create`
-
-```luau
 function create<E>(config: Config<E>): Family<E>
 ```
 
 ## `roblox.character-profile-admission`
 
 [Source](../src/roblox/character-profile-admission.luau)
-
-### `roblox.character-profile-admission.Context`
 
 ```luau
 export type Context = {
@@ -16446,28 +8754,13 @@ export type Context = {
 	read acquisitionId: string,
 	read leaseRevision: number,
 }
-```
-
-### `roblox.character-profile-admission.Lease`
-
-```luau
 export type Lease = {
 	read characterId: string,
 	read sessionId: string,
 	read acquisitionId: string,
 	read revision: number,
 }
-```
-
-### `roblox.character-profile-admission.Invalid`
-
-```luau
 export type Invalid = { reason: string, field: string? }
-```
-
-### `roblox.character-profile-admission.Outcome`
-
-```luau
 export type Outcome<F> = {
 	read ok: boolean,
 	read reason: string?,
@@ -16477,11 +8770,6 @@ export type Outcome<F> = {
 	read releaseReason: string?,
 	read profileInvalid: Invalid?,
 }
-```
-
-### `roblox.character-profile-admission.Request`
-
-```luau
 export type Request = {
 	read userId: number,
 	read characterId: string,
@@ -16489,56 +8777,21 @@ export type Request = {
 	read acquisitionId: string,
 	read account: unknown,
 }
-```
-
-### `roblox.character-profile-admission.Carrier`
-
-```luau
 export type Carrier = { read userId: number, read characterId: string }
-```
-
-### `roblox.character-profile-admission.Released`
-
-```luau
 export type Released = { read ok: boolean, read reason: string? }
-```
-
-### `roblox.character-profile-admission.Admit`
-
-```luau
 export type Admit<F> = (unknown, ((string) -> ())?) -> Outcome<F>
-```
-
-### `roblox.character-profile-admission.AccountKernel`
-
-```luau
 export type AccountKernel<E> = { read validate: (unknown) -> Account.Account<E>? }
-```
-
-### `roblox.character-profile-admission.Seeding`
-
-```luau
 export type Seeding<F> = {
 	read offered: (Seed) -> boolean,
 	read project: (F, Seed) -> F?,
 	read matches: (unknown, Seed) -> boolean,
 }
-```
-
-### `roblox.character-profile-admission.Profiles`
-
-```luau
 export type Profiles<F> = {
 	read key: (string) -> string?,
 	read context: (Context?) -> Context?,
 	read normalize: (unknown, Context?, number) -> (F?, string?, Invalid?),
 	read blank: (Context?, number) -> (F?, string?),
 }
-```
-
-### `roblox.character-profile-admission.Ports`
-
-```luau
 export type Ports<F> = {
 	read loadAccount: (number) -> unknown,
 	read acquireLease: (number, string, string, string) -> unknown,
@@ -16548,11 +8801,6 @@ export type Ports<F> = {
 	read clock: () -> number,
 	read profiles: Profiles<F>,
 }
-```
-
-### `roblox.character-profile-admission.StoreDependencies`
-
-```luau
 export type StoreDependencies<F> = {
 	read loadAccount: (number) -> unknown,
 	read store: Atomic.Port,
@@ -16561,43 +8809,23 @@ export type StoreDependencies<F> = {
 	read liveHolder: (unknown, number) -> string?,
 	read clock: () -> number,
 }
-```
-
-### `roblox.character-profile-admission.LeaseBinding`
-
-```luau
 export type LeaseBinding = {
 	read acquire: (string, string, string, number, number) -> LeaseStore.Outcome,
 	read renew: (string, string, string, number) -> LeaseStore.Outcome,
 	read release: (string, string, string, number) -> LeaseStore.Outcome,
 }
-```
-
-### `roblox.character-profile-admission.Binding`
-
-```luau
 export type Binding<F> = {
 	read admit: Admit<F>,
 	read release: (number, string, string, string, number) -> Released,
 	read fence: (unknown) -> Released,
 	read lease: LeaseBinding,
 }
-```
-
-### `roblox.character-profile-admission.Config`
-
-```luau
 export type Config<E, F> = {
 	read account: AccountKernel<E>,
 	read seed: Seeding<F>,
 	read leases: LeaseStore.API,
 	read leaseSeconds: number,
 }
-```
-
-### `roblox.character-profile-admission.Family`
-
-```luau
 export type Family<F> = {
 	read LEASE_SECONDS: number,
 	read validateRequest: (unknown) -> Request?,
@@ -16605,49 +8833,22 @@ export type Family<F> = {
 	read admitter: (Ports<F>) -> Admit<F>,
 	read binding: (StoreDependencies<F>) -> Binding<F>,
 }
-```
-
-### `roblox.character-profile-admission.API`
-
-```luau
 export type API = { read create: typeof(create) }
-```
-
-### `roblox.character-profile-admission.create`
-
-```luau
 function create<E, F>(config: Config<E, F>): Family<F>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-LEASE_SECONDS = leaseSeconds
-validateRequest = function validRequest(raw: unknown): Request?
-carrier = function carrier(rawAccount: unknown, storedProfile: unknown): (Carrier?, string?)
-admitter = function admitter(ports: Ports<F>): Admit<F>
-binding = function binding(deps: StoreDependencies<F>): Binding<F>
+	LEASE_SECONDS = leaseSeconds
+	validateRequest = function validRequest(raw: unknown): Request?
+	carrier = function carrier(rawAccount: unknown, storedProfile: unknown): (Carrier?, string?)
+	admitter = function admitter(ports: Ports<F>): Admit<F>
+	binding = function binding(deps: StoreDependencies<F>): Binding<F>
 ```
 
 ## `roblox.chat`
 
 [Source](../src/roblox/chat.luau)
 
-### `roblox.chat.DirectQuery`
-
 ```luau
 export type DirectQuery = (number, { number }) -> { number }
-```
-
-### `roblox.chat.directAllowed`
-
-```luau
 function Chat.directAllowed(query: DirectQuery, requester: number, target: number): boolean
-```
-
-### `roblox.chat.permission`
-
-```luau
 function Chat.permission(
 	query: () -> boolean,
 	waitFor: (number) -> (),
@@ -16656,11 +8857,6 @@ function Chat.permission(
 	attempts: number,
 	retry: number
 ): string
-```
-
-### `roblox.chat.removeForeign`
-
-```luau
 function Chat.removeForeign<Channel>(
 	children: { Channel },
 	nameOf: (Channel) -> string,
@@ -16668,11 +8864,6 @@ function Chat.removeForeign<Channel>(
 	keep: (string) -> boolean,
 	destroy: (Channel) -> ()
 ): { string }
-```
-
-### `roblox.chat.seat`
-
-```luau
 function Chat.seat<Channel>(
 	channels: { Channel },
 	userId: number,
@@ -16685,33 +8876,11 @@ function Chat.seat<Channel>(
 
 [Source](../src/roblox/consumables.luau)
 
-### `roblox.consumables.Actor`
-
 ```luau
 export type Actor = Consumables.ActorView & { read characterId: string? }
-```
-
-### `roblox.consumables.Snapshot`
-
-```luau
 export type Snapshot = { actor: Actor?, mobs: { read [string]: Consumables.Mob }?, now: number }
-```
-
-### `roblox.consumables.Status`
-
-```luau
 export type Status = { cue: string, hpRemaining: number, manaRemaining: number, hpGained: number?, manaGained: number? }
-```
-
-### `roblox.consumables.CommitResult`
-
-```luau
 export type CommitResult = { read ok: boolean, read outcome: string, read reason: string? }
-```
-
-### `roblox.consumables.Rules`
-
-```luau
 export type Rules = {
 	read item: (unknown) -> Consumables.Item?,
 	read begin: (
@@ -16723,11 +8892,6 @@ export type Rules = {
 		unknown
 	) -> (Consumables.State?, string?),
 }
-```
-
-### `roblox.consumables.Dependencies`
-
-```luau
 export type Dependencies<P, C, B> = {
 	core: Rules,
 	present: (P) -> boolean,
@@ -16747,59 +8911,27 @@ export type Dependencies<P, C, B> = {
 	idleCue: string,
 	movementToleranceSquared: number,
 }
-```
-
-### `roblox.consumables.Handle`
-
-```luau
 export type Handle<P> = {
 	read use: (P, unknown, unknown) -> (boolean, string),
 	read status: (P) -> Status,
 	read enforce: (P) -> (),
 	read forget: (P) -> (),
 }
-```
-
-### `roblox.consumables.UseRequest`
-
-```luau
 export type UseRequest = { kind: "use", itemId: string, order: number } | { kind: "refused" }
-```
-
-### `roblox.consumables.create`
-
-```luau
 function Service.create<P, C, B>(deps: Dependencies<P, C, B>): Handle<P>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-use = function use(player: P, rawItemId: unknown, rawOrder: unknown): (boolean, string)
-status = function status(player: P): Status
-enforce = function enforce(player: P)
-forget = function(player)
-```
-
-### `roblox.consumables.decodeUseRequest`
-
-```luau
+	use = function use(player: P, rawItemId: unknown, rawOrder: unknown): (boolean, string)
+	status = function status(player: P): Status
+	enforce = function enforce(player: P)
+	forget = function(player)
 function Service.decodeUseRequest(item: (unknown) -> Consumables.Item?, itemId: unknown, order: unknown): UseRequest
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-kind = "use"
-itemId = itemId
-order = order
+	kind = "use"
+	itemId = itemId
+	order = order
 ```
 
 ## `roblox.contact-markers`
 
 [Source](../src/roblox/contact-markers.luau)
-
-### `roblox.contact-markers.Host`
 
 ```luau
 export type Host<C, T> = {
@@ -16808,54 +8940,22 @@ export type Host<C, T> = {
 	marker: (T, () -> ()) -> () -> (),
 	admit: (C, T, string, number) -> boolean,
 }
-```
-
-### `roblox.contact-markers.create`
-
-```luau
 function Module.create<C, T>(host: Host<C, T>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-watch = function Contacts.watch(character: C): () -> ()
-onContact = function Contacts.onContact(character: C, id: string, at: number, present: () -> (), confirmed: boolean?): () -> ()
-confirmed = function Contacts.confirmed(character: C, id: string, at: number?): boolean
-retrigger = function Contacts.retrigger(character: C, track: T, id: string?, at: number?)
+	watch = function Contacts.watch(character: C): () -> ()
+	onContact = function Contacts.onContact(character: C, id: string, at: number, present: () -> (), confirmed: boolean?): () -> ()
+	confirmed = function Contacts.confirmed(character: C, id: string, at: number?): boolean
+	retrigger = function Contacts.retrigger(character: C, track: T, id: string?, at: number?)
 ```
 
 ## `roblox.conversation-camera`
 
 [Source](../src/roblox/conversation-camera.luau)
 
-### `roblox.conversation-camera.Point`
-
 ```luau
 export type Point = { x: number, y: number, z: number }
-```
-
-### `roblox.conversation-camera.Rect`
-
-```luau
 export type Rect = { x: number, y: number, width: number, height: number }
-```
-
-### `roblox.conversation-camera.View`
-
-```luau
 export type View = { eye: Point, look: Point }
-```
-
-### `roblox.conversation-camera.State`
-
-```luau
 export type State = { key: string?, released: boolean, blend: Dynamics.Spring }
-```
-
-### `roblox.conversation-camera.Tuning`
-
-```luau
 export type Tuning = {
 	gap: number,
 	minimumSpace: number,
@@ -16867,11 +8967,6 @@ export type Tuning = {
 	touchThresholdSquared: number,
 	stickThresholdSquared: number,
 }
-```
-
-### `roblox.conversation-camera.create`
-
-```luau
 function Module.create(
 	Action: {
 		read newSpring: (number) -> Dynamics.Spring,
@@ -16879,62 +8974,40 @@ function Module.create(
 	},
 	tuning: Tuning
 )
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-new = function Core.new(): State
-step = function Core.step(
-		state: State,
-		key: string?,
-		available: boolean,
-		override: boolean,
-		dt: number,
-		departed: boolean?
-	): State
-space = function Core.space(safe: Rect, card: Rect): Rect?
-views = function Core.views(
-		focus: Point,
-		toward: Point,
-		width: number,
-		height: number,
-		fov: number,
-		region: Rect,
-		radius: number?
-	): { View }
-choose = function Core.choose(views: { View }, clear: (View) -> boolean): View?
-cameraGesture = function Core.cameraGesture(kind: string, x: number, y: number, rotating: boolean, processed: boolean): boolean
+	new = function Core.new(): State
+	step = function Core.step(
+			state: State,
+			key: string?,
+			available: boolean,
+			override: boolean,
+			dt: number,
+			departed: boolean?
+		): State
+	space = function Core.space(safe: Rect, card: Rect): Rect?
+	views = function Core.views(
+			focus: Point,
+			toward: Point,
+			width: number,
+			height: number,
+			fov: number,
+			region: Rect,
+			radius: number?
+		): { View }
+	choose = function Core.choose(views: { View }, clear: (View) -> boolean): View?
+	cameraGesture = function Core.cameraGesture(kind: string, x: number, y: number, rotating: boolean, processed: boolean): boolean
 ```
 
 ## `roblox.cue-mixer`
 
 [Source](../src/roblox/cue-mixer.luau)
 
-### `roblox.cue-mixer.MixSpec`
-
 ```luau
 export type MixSpec = { family: string, maxVoices: number, minIntervalSec: number, voiceSec: number }
-```
-
-### `roblox.cue-mixer.DuckSpec`
-
-```luau
 export type DuckSpec = { bedGain: number, voiceBedGain: number, families: { string } }
-```
-
-### `roblox.cue-mixer.CueSource`
-
-```luau
 export type CueSource = {
 	specFor: (cueId: string) -> MixSpec?,
 	duck: () -> DuckSpec,
 }
-```
-
-### `roblox.cue-mixer.Mixer`
-
-```luau
 export type Mixer = {
 	read admit: (self: Mixer, cueId: string) -> boolean,
 	read gate: (self: Mixer, cueId: string) -> boolean,
@@ -16942,29 +9015,12 @@ export type Mixer = {
 	read duckGain: (self: Mixer) -> number,
 	read setVoiceActive: (self: Mixer, active: boolean) -> (),
 }
-```
-
-### `roblox.cue-mixer.new`
-
-```luau
 function SoundCueMix.new(catalog: CueSource, clock: () -> number): Mixer
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-admit = function admit(_self: Mixer, cueId: string): boolean
-gate = function gate(self: Mixer, cueId: string): boolean
-activeVoices = function activeVoices(_self: Mixer, family: string): number
-duckGain = function duckGain(self: Mixer): number
-setVoiceActive = function setVoiceActive(_self: Mixer, active: boolean)
 ```
 
 ## `roblox.cue-playback`
 
 [Source](../src/roblox/cue-playback.luau)
-
-### `roblox.cue-playback.VoiceProps`
 
 ```luau
 export type VoiceProps = {
@@ -16974,11 +9030,6 @@ export type VoiceProps = {
 	RollOffMinDistance: number?,
 	RollOffMaxDistance: number?,
 }
-```
-
-### `roblox.cue-playback.PlaySpec`
-
-```luau
 export type PlaySpec = {
 	soundId: string,
 	volume: number,
@@ -16988,17 +9039,7 @@ export type PlaySpec = {
 	rollOffMaxDistance: number,
 	voiceSec: number,
 }
-```
-
-### `roblox.cue-playback.Source`
-
-```luau
 export type Source = { specFor: (string) -> PlaySpec? }
-```
-
-### `roblox.cue-playback.Deps`
-
-```luau
 export type Deps<N, V> = {
 	mountVoice: (string, VoiceProps, N) -> (() -> (), V),
 	play: (V) -> (),
@@ -17008,17 +9049,7 @@ export type Deps<N, V> = {
 	catalog: Source,
 	tailSec: number,
 }
-```
-
-### `roblox.cue-playback.animator`
-
-```luau
 function Playback.animator(host: { clock: () -> number, connect: (() -> ()) -> () -> () })
-```
-
-### `roblox.cue-playback.make`
-
-```luau
 function Playback.make<N, V>(deps: Deps<N, V>): (cueId: string, at: N?) -> boolean
 ```
 
@@ -17026,42 +9057,18 @@ function Playback.make<N, V>(deps: Deps<N, V>): (cueId: string, at: N?) -> boole
 
 [Source](../src/roblox/data-store.luau)
 
-### `roblox.data-store.RetryPolicy`
-
 ```luau
 export type RetryPolicy = { attempts: number, baseDelay: number, maxDelay: number }
-```
-
-### `roblox.data-store.firstKey`
-
-```luau
 function DataStore.firstKey(maxPages: number, first: () -> string?, advance: () -> boolean): string?
-```
-
-### `roblox.data-store.hashMaps`
-
-```luau
 function DataStore.hashMaps<S, M>(resolve: ("MemoryStoreService") -> S & { read GetHashMap: (S, string) -> M }): (string) -> M
-```
-
-### `roblox.data-store.retryPolicy`
-
-```luau
 function DataStore.retryPolicy(policy: RetryPolicy)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-delay = function delay(attempt: number, jitter: number): number
-run = function run<T>(op: () -> (boolean, T), sleep: (number) -> (), jitter: () -> number): (boolean, T)
+	delay = function delay(attempt: number, jitter: number): number
+	run = function run<T>(op: () -> (boolean, T), sleep: (number) -> (), jitter: () -> number): (boolean, T)
 ```
 
 ## `roblox.equipment-queue`
 
 [Source](../src/roblox/equipment-queue.luau)
-
-### `roblox.equipment-queue.Deps`
 
 ```luau
 export type Deps<P, C> = {
@@ -17071,11 +9078,6 @@ export type Deps<P, C> = {
 	perform: (P, C, () -> boolean) -> (),
 	warn: (string) -> (),
 }
-```
-
-### `roblox.equipment-queue.Queue`
-
-```luau
 export type Queue<P, C> = {
 	read request: (P, C) -> (),
 	read invalidate: (P) -> (),
@@ -17084,30 +9086,18 @@ export type Queue<P, C> = {
 	read running: (P) -> boolean,
 	read dispose: () -> (),
 }
-```
-
-### `roblox.equipment-queue.create`
-
-```luau
 function EquipmentApplyQueue.create<P, C>(deps: Deps<P, C>): Queue<P, C>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-request = function queue.request(player: P, character: C)
-invalidate = function queue.invalidate(player: P)
-forget = function queue.forget(player: P)
-generation = function queue.generation(player: P): number?
-running = function queue.running(player: P): boolean
-dispose = function queue.dispose()
+	request = function queue.request(player: P, character: C)
+	invalidate = function queue.invalidate(player: P)
+	forget = function queue.forget(player: P)
+	generation = function queue.generation(player: P): number?
+	running = function queue.running(player: P): boolean
+	dispose = function queue.dispose()
 ```
 
 ## `roblox.equipment-rig`
 
 [Source](../src/roblox/equipment-rig.luau)
-
-### `roblox.equipment-rig.Ownership`
 
 ```luau
 export type Ownership<O, C> = {
@@ -17118,32 +9108,12 @@ export type Ownership<O, C> = {
 	read checkpoint: (O) -> C,
 	read rollback: (O, C) -> (),
 }
-```
-
-### `roblox.equipment-rig.MeshCache`
-
-```luau
 export type MeshCache<K, V> = {
 	read peek: (K) -> V?,
 	read get: (K) -> V?,
 }
-```
-
-### `roblox.equipment-rig.Failure`
-
-```luau
 export type Failure<A> = { application: A, reason: string }
-```
-
-### `roblox.equipment-rig.BatchState`
-
-```luau
 export type BatchState<P, O> = { accessoryOwners: { [P]: O } }
-```
-
-### `roblox.equipment-rig.BatchHost`
-
-```luau
 export type BatchHost<A, P, O> = {
 	read slot: (A) -> string,
 	read pieceSlot: (P) -> string?,
@@ -17156,11 +9126,6 @@ export type BatchHost<A, P, O> = {
 	read assertCurrent: () -> (),
 	read refused: (A, string) -> (),
 }
-```
-
-### `roblox.equipment-rig.applyBatch`
-
-```luau
 function applyBatch<A, P, O>(
 	host: BatchHost<A, P, O>,
 	state: BatchState<P, O>,
@@ -17171,40 +9136,20 @@ function applyBatch<A, P, O>(
 	retiredOwners: { [O]: boolean },
 	retiredPieces: { [P]: boolean }
 ): ({ A }, { Failure<A> })
-```
-
-### `roblox.equipment-rig.lifetime`
-
-```luau
 function lifetime<O, C, N>(ownership: Ownership<O, C>, adopt: (N) -> (), report: (string) -> ())
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-withOwner = function withOwner<T...>(build: () -> T...): T...
-attempt = function attempt<T...>(build: () -> T...): T...
-assertCurrent = function assertCurrent(fence: (() -> boolean)?)
-afterExternal = function afterExternal(fence: (() -> boolean)?, ok: boolean, value: N)
-stale = stale
-disposeLoose = function()
-```
-
-### `roblox.equipment-rig.meshCache`
-
-```luau
+	withOwner = function withOwner<T...>(build: () -> T...): T...
+	attempt = function attempt<T...>(build: () -> T...): T...
+	assertCurrent = function assertCurrent(fence: (() -> boolean)?)
+	afterExternal = function afterExternal(fence: (() -> boolean)?, ok: boolean, value: N)
+	stale = stale
+	disposeLoose = function()
 function meshCache<K, V>(cache: MeshCache<K, V>, ceiling: number)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-resolve = function resolve(key: K, step: () -> (), clock: () -> number): V
-refuse = function(key: K)
-isRefused = function(key: K): boolean
-isInFlight = function(key: K): boolean
-refusedCount = function(): number
-reset = function()
+	resolve = function resolve(key: K, step: () -> (), clock: () -> number): V
+	refuse = function(key: K)
+	isRefused = function(key: K): boolean
+	isInFlight = function(key: K): boolean
+	refusedCount = function(): number
+	reset = function()
 ```
 
 ## `roblox.guild-bank`
@@ -17216,27 +9161,10 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.guild-bank.Bank` = `roblox.social-records.Ledger<string, BankTypes.State, BankTypes.Receipt>`
 - `roblox.guild-bank.BankResult` = `roblox.social-records.Settled<BankTypes.State, BankTypes.Receipt>`
 
-### `roblox.guild-bank.Material`
-
 ```luau
 export type Material = { read id: string, read label: string }
-```
-
-### `roblox.guild-bank.MaterialRow`
-
-```luau
 export type MaterialRow = { read materialId: string, read label: string, read held: number, read stock: number }
-```
-
-### `roblox.guild-bank.LogRow`
-
-```luau
 export type LogRow = { read kind: string, read actorId: number, read materialId: string, read count: number }
-```
-
-### `roblox.guild-bank.Projection`
-
-```luau
 export type Projection = {
 	read available: boolean,
 	read role: "member" | "steward",
@@ -17244,23 +9172,8 @@ export type Projection = {
 	read materials: { MaterialRow },
 	read log: { LogRow },
 }
-```
-
-### `roblox.guild-bank.ProfileAccess`
-
-```luau
 export type ProfileAccess<P> = { read read: () -> P?, read update: ((P) -> P) -> (), read save: () -> boolean }
-```
-
-### `roblox.guild-bank.Membership`
-
-```luau
 export type Membership = { fellowshipId: string, role: "member" | "steward", memberIds: { number } }
-```
-
-### `roblox.guild-bank.Dependencies`
-
-```luau
 export type Dependencies<P> = {
 	bank: Bank,
 	materials: { Material },
@@ -17269,17 +9182,7 @@ export type Dependencies<P> = {
 	clock: () -> number,
 	newOpId: () -> string,
 }
-```
-
-### `roblox.guild-bank.Outcome`
-
-```luau
 export type Outcome = { ok: boolean, reason: string?, pending: boolean }
-```
-
-### `roblox.guild-bank.Handle`
-
-```luau
 export type Handle = {
 	read join: (number) -> Outcome,
 	read deposit: (number, unknown, unknown) -> Outcome,
@@ -17288,11 +9191,6 @@ export type Handle = {
 	read refresh: (number) -> Outcome,
 	read forget: (number) -> (),
 }
-```
-
-### `roblox.guild-bank.ProfileLedger`
-
-```luau
 export type ProfileLedger<P> = {
 	read projectLedger: (unknown) -> LedgerTypes.Ledger?,
 	read beginDeposit: (P, string, string, string, number, number, LedgerTypes.Limits) -> (P?, string?),
@@ -17303,11 +9201,6 @@ export type ProfileLedger<P> = {
 	read claimed: (P, string) -> boolean,
 	read canWithdraw: (P) -> boolean,
 }
-```
-
-### `roblox.guild-bank.Config`
-
-```luau
 export type Config<P> = {
 	read ledger: ProfileLedger<P>,
 	read copy: (P) -> P,
@@ -17323,89 +9216,42 @@ export type Config<P> = {
 	read memberDailyWithdrawal: number,
 	read logRows: number,
 }
-```
-
-### `roblox.guild-bank.API`
-
-```luau
 export type API<P> = { read mount: (Dependencies<P>) -> (Handle?, string?) }
-```
-
-### `roblox.guild-bank.BankCore`
-
-```luau
 export type BankCore = {
 	read emptyState: (unknown) -> BankTypes.State?,
 	read projectState: (unknown) -> BankTypes.State?,
 	read apply: (unknown, unknown, unknown) -> BankTypes.Result,
 }
-```
-
-### `roblox.guild-bank.LedgerDependencies`
-
-```luau
 export type LedgerDependencies = {
 	read store: Records.Store,
 	read keyFor: (string) -> string,
 	read clock: () -> number,
 }
-```
-
-### `roblox.guild-bank.bankLedger`
-
-```luau
 function bankLedger(core: BankCore, deps: LedgerDependencies): (Bank?, string?)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-store = deps.store
-keyFor = deps.keyFor
-clock = deps.clock
-core = {
-			empty = function(fellowshipId: string): BankTypes.State?
-				return core.emptyState(fellowshipId)
-			end,
-			project = core.projectState,
-			apply = function(state: BankTypes.State, command: unknown, now: number): BankTypes.Result
-				return core.apply(state, command, now)
-			end,
-			invalid = "bank_invalid",
-		}
-```
-
-### `roblox.guild-bank.configure`
-
-```luau
+	store = deps.store
+	keyFor = deps.keyFor
+	clock = deps.clock
+	core = {
+				empty = function(fellowshipId: string): BankTypes.State?
+					return core.emptyState(fellowshipId)
+				end,
+				project = core.projectState,
+				apply = function(state: BankTypes.State, command: unknown, now: number): BankTypes.Result
+					return core.apply(state, command, now)
+				end,
+				invalid = "bank_invalid",
+			}
 function configure<P>(config: Config<P>): API<P>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-mount = function GuildBankService.mount(deps: Dependencies<P>): (Handle?, string?)
+	mount = function GuildBankService.mount(deps: Dependencies<P>): (Handle?, string?)
 ```
 
 ## `roblox.hit-pause`
 
 [Source](../src/roblox/hit-pause.luau)
 
-### `roblox.hit-pause.HitClass`
-
 ```luau
 export type HitClass = "light" | "heavy" | "finisher"
-```
-
-### `roblox.hit-pause.Durations`
-
-```luau
 export type Durations = { read light: number, read heavy: number, read finisher: number }
-```
-
-### `roblox.hit-pause.Host`
-
-```luau
 export type Host<B, T> = {
 	clock: () -> number,
 	connect: (() -> ()) -> () -> (),
@@ -17414,89 +9260,37 @@ export type Host<B, T> = {
 	adjust: (T, number) -> (),
 	playing: (T) -> boolean,
 }
-```
-
-### `roblox.hit-pause.Pause`
-
-```luau
 export type Pause<B> = {
 	read hit: (class: HitClass, bodies: { B }) -> number,
 	read release: () -> (),
 	read held: () -> number,
 }
-```
-
-### `roblox.hit-pause.Rgb`
-
-```luau
 export type Rgb = { read r: number, read g: number, read b: number }
-```
-
-### `roblox.hit-pause.FlashStyle`
-
-```luau
 export type FlashStyle = { color: Rgb?, fill: number?, seconds: number?, linger: number? }
-```
-
-### `roblox.hit-pause.FlashHost`
-
-```luau
 export type FlashHost<N, H> = {
 	present: (N) -> boolean,
 	mount: (N, Rgb, number) -> (H?, () -> ()),
 	fade: (H, number) -> (),
 	schedule: (number, () -> ()) -> (),
 }
-```
-
-### `roblox.hit-pause.DEFAULT_DURATIONS`
-
-```luau
 DEFAULT_DURATIONS = table.freeze({ light = 0.05, heavy = 0.095, finisher = 0.13 })
-```
-
-### `roblox.hit-pause.DEFAULT_FLASH`
-
-```luau
 DEFAULT_FLASH = table.freeze({
 	color = table.freeze({ r = 1, g = 1, b = 1 }),
 	fill = 0.4,
 	seconds = 0.09,
 	linger = 0.02,
 })
-```
-
-### `roblox.hit-pause.classify`
-
-```luau
 function HitPause.classify(heavy: boolean, finisher: boolean): HitClass
-```
-
-### `roblox.hit-pause.create`
-
-```luau
 function HitPause.create<B, T>(host: Host<B, T>, durations: Durations?): Pause<B>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-hit = function hit(class: HitClass, bodies: { B }): number
-release = function release()
-held = function held(): number
-```
-
-### `roblox.hit-pause.flasher`
-
-```luau
+	hit = function hit(class: HitClass, bodies: { B }): number
+	release = function release()
+	held = function held(): number
 function HitPause.flasher<N, H>(host: FlashHost<N, H>, style: FlashStyle?): (target: N) -> boolean
 ```
 
 ## `roblox.input-bindings`
 
 [Source](../src/roblox/input-bindings.luau)
-
-### `roblox.input-bindings.Action`
 
 ```luau
 export type Action<C> = {
@@ -17510,58 +9304,31 @@ export type Action<C> = {
 	touch: "thumbstick" | "button" | "screen",
 	affordance: string,
 }
-```
-
-### `roblox.input-bindings.create`
-
-```luau
 function Module.create<C>(actions: { Action<C> }, labels: { [string]: string }, modifier: string)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-get = function Bindings.get(id: string): Action<C>
-keyboardNames = function Bindings.keyboardNames(id: string): { string }
-primaryKeyboard = function Bindings.primaryKeyboard(id: string): string
-gamepad = function Bindings.gamepad(id: string): string?
-matches = function Bindings.matches(id: string, name: string): boolean
-keyboardLabel = function Bindings.keyboardLabel(id: string): string
-gamepadLabel = function Bindings.gamepadLabel(id: string): string?
-matchesCode = function Bindings.matchesCode<K>(id: string, code: unknown, keys: { [string]: K }): boolean
-matchesInput = function Bindings.matchesInput<K>(id: string, code: unknown, keys: { [string]: K }, held: (string) -> boolean): boolean
-forContext = function Bindings.forContext(context: C): { Action<C> }
+	get = function Bindings.get(id: string): Action<C>
+	keyboardNames = function Bindings.keyboardNames(id: string): { string }
+	primaryKeyboard = function Bindings.primaryKeyboard(id: string): string
+	gamepad = function Bindings.gamepad(id: string): string?
+	matches = function Bindings.matches(id: string, name: string): boolean
+	keyboardLabel = function Bindings.keyboardLabel(id: string): string
+	gamepadLabel = function Bindings.gamepadLabel(id: string): string?
+	matchesCode = function Bindings.matchesCode<K>(id: string, code: unknown, keys: { [string]: K }): boolean
+	matchesInput = function Bindings.matchesInput<K>(id: string, code: unknown, keys: { [string]: K }, held: (string) -> boolean): boolean
+	forContext = function Bindings.forContext(context: C): { Action<C> }
 ```
 
 ## `roblox.input-contexts`
 
 [Source](../src/roblox/input-contexts.luau)
 
-### `roblox.input-contexts.Template`
-
 ```luau
 export type Template = { folder: string, name: string }
-```
-
-### `roblox.input-contexts.Surfaces`
-
-```luau
 export type Surfaces = {
 	template: (string, string) -> unknown?,
 	existing: (string) -> unknown?,
 	adopt: (unknown, string) -> unknown?,
 }
-```
-
-### `roblox.input-contexts.Mounted`
-
-```luau
 export type Mounted = typeof(mounted("", {}, nil))
-```
-
-### `roblox.input-contexts.create`
-
-```luau
 function Contexts.create<N, A>(host: {
 	find: (N, string) -> N?,
 	wait: (N, string, number) -> N?,
@@ -17571,18 +9338,8 @@ function Contexts.create<N, A>(host: {
 	name: (N) -> string,
 	minimumWait: number,
 })
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-action = function Input.action(context: N, name: string): A
-context = function Input.context(root: N, path: { string }, required: { string }, deadline: number): N
-```
-
-### `roblox.input-contexts.mount`
-
-```luau
+	action = function Input.action(context: N, name: string): A
+	context = function Input.context(root: N, path: { string }, required: { string }, deadline: number): N
 function Contexts.mount(plan: { Template }, raw: Surfaces?, phases: { mounted: string, refused: string }): Mounted
 ```
 
@@ -17590,58 +9347,26 @@ function Contexts.mount(plan: { Template }, raw: Surfaces?, phases: { mounted: s
 
 [Source](../src/roblox/input-profile.luau)
 
-### `roblox.input-profile.Device`
-
 ```luau
 export type Device = "keyboard" | "gamepad" | "touch"
-```
-
-### `roblox.input-profile.TouchAffordance`
-
-```luau
 export type TouchAffordance = "thumbstick" | "button" | "screen"
-```
-
-### `roblox.input-profile.Action`
-
-```luau
 export type Action = {
 	id: string,
 	keyboard: string,
 	gamepad: string,
 	touch: TouchAffordance,
 }
-```
-
-### `roblox.input-profile.Profile`
-
-```luau
 export type Profile = {
 	id: string,
 	actions: { Action },
 }
-```
-
-### `roblox.input-profile.Session`
-
-```luau
 export type Session = typeof(session("", nil, nil, nil, nil))
-```
-
-### `roblox.input-profile.create`
-
-```luau
 function Module.create(profiles: { [string]: Profile }, phases: { mounted: string, refused: string })
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-profile = function Input.profile(name: unknown): Profile?
-reach = function Input.reach(profile: unknown, device: unknown): { string }
-parity = function Input.parity(profile: unknown): boolean
-coverage = function Input.coverage(profile: unknown, hosts: unknown): boolean
-start = function Input.start(rawDependencies: Dependencies): Session
+	profile = function Input.profile(name: unknown): Profile?
+	reach = function Input.reach(profile: unknown, device: unknown): { string }
+	parity = function Input.parity(profile: unknown): boolean
+	coverage = function Input.coverage(profile: unknown, hosts: unknown): boolean
+	start = function Input.start(rawDependencies: Dependencies): Session
 ```
 
 ## `roblox.inventory`
@@ -17652,21 +9377,9 @@ Types declared in another module, as `alias` = `declaration`:
 
 - `roblox.inventory.Inventory` = `core.inventory.stacks.Inventory`
 
-### `roblox.inventory.RewardItem`
-
 ```luau
 export type RewardItem = { id: string, count: number }
-```
-
-### `roblox.inventory.Reader`
-
-```luau
 export type Reader<R, P> = (R) -> P?
-```
-
-### `roblox.inventory.Service`
-
-```luau
 export type Service<S, R, P> = {
 	read getItems: (Reader<R, P>, S) -> Inventory,
 	read getCount: (Reader<R, P>, S, string) -> number,
@@ -17675,11 +9388,6 @@ export type Service<S, R, P> = {
 	read removeItem: (S, string, number) -> boolean,
 	read commitRewardTransaction: (S, string, { RewardItem }, number, number?, string?) -> boolean,
 }
-```
-
-### `roblox.inventory.Config`
-
-```luau
 export type Config<S, C, R, P> = {
 	read context: (S) -> C?,
 	read readable: (C) -> R,
@@ -17700,30 +9408,20 @@ export type Config<S, C, R, P> = {
 	read recorded: (P, string) -> boolean,
 	read reward: (P, string, Inventory, number, number, string?) -> P,
 }
-```
-
-### `roblox.inventory.create`
-
-```luau
 function create<S, C, R, P>(config: Config<S, C, R, P>): Service<S, R, P>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-getItems = function getItems(read: Reader<R, P>, subject: S): Inventory
-getCount = function getCount(read: Reader<R, P>, subject: S, id: string): number
-hasItem = function(read: Reader<R, P>, subject: S, id: string, count: number?): boolean
-addItem = function addItem(subject: S, id: string, count: number): boolean
-removeItem = function removeItem(subject: S, id: string, count: number): boolean
-commitRewardTransaction = function commitRewardTransaction(
-		subject: S,
-		id: string,
-		items: { RewardItem },
-		experience: number,
-		gold: number?,
-		season: string?
-	): boolean
+	getItems = function getItems(read: Reader<R, P>, subject: S): Inventory
+	getCount = function getCount(read: Reader<R, P>, subject: S, id: string): number
+	hasItem = function(read: Reader<R, P>, subject: S, id: string, count: number?): boolean
+	addItem = function addItem(subject: S, id: string, count: number): boolean
+	removeItem = function removeItem(subject: S, id: string, count: number): boolean
+	commitRewardTransaction = function commitRewardTransaction(
+			subject: S,
+			id: string,
+			items: { RewardItem },
+			experience: number,
+			gold: number?,
+			season: string?
+		): boolean
 ```
 
 ## `roblox.leased-record-session`
@@ -17737,8 +9435,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.leased-record-session.StoreOutcome` = `core.persistence.record-store.StoreOutcome`
 - `roblox.leased-record-session.OutcomeStore` = `core.persistence.record-store.Store`
 
-### `roblox.leased-record-session.Dependencies`
-
 ```luau
 export type Dependencies = {
 	store: OutcomeStore,
@@ -17747,11 +9443,6 @@ export type Dependencies = {
 	leaseZoneFamily: { string }?,
 	clock: () -> number,
 }
-```
-
-### `roblox.leased-record-session.Accepted`
-
-```luau
 export type Accepted<R> = {
 	ok: true,
 	reason: string?,
@@ -17760,53 +9451,18 @@ export type Accepted<R> = {
 	lease: Lease,
 	zoneSnapshot: Records.Accepted<R>,
 }
-```
-
-### `roblox.leased-record-session.Refused`
-
-```luau
 export type Refused =
 	{ ok: false, reason: string?, releaseReason: string?, session: nil, lease: nil, zoneSnapshot: nil }
-```
-
-### `roblox.leased-record-session.Outcome`
-
-```luau
 export type Outcome<R> = Accepted<R> | Refused
-```
-
-### `roblox.leased-record-session.SaveAccepted`
-
-```luau
 export type SaveAccepted<R> = { ok: true, reason: string?, lease: Lease, zoneSnapshot: Records.Accepted<R> }
-```
-
-### `roblox.leased-record-session.SaveRefused`
-
-```luau
 export type SaveRefused = { ok: false, reason: string?, lease: Lease?, zoneSnapshot: nil }
-```
-
-### `roblox.leased-record-session.SaveOutcome`
-
-```luau
 export type SaveOutcome<R> = SaveAccepted<R> | SaveRefused
-```
-
-### `roblox.leased-record-session.SessionPort`
-
-```luau
 export type SessionPort = {
 	read openAcquired: (number, number) -> (SessionState?, string?),
 	read dirty: (SessionState, number, string) -> Sessions.Outcome,
 	read begin: (SessionState, number) -> Sessions.Outcome,
 	read finish: (SessionState, number, boolean) -> Sessions.Outcome,
 }
-```
-
-### `roblox.leased-record-session.Config`
-
-```luau
 export type Config<R> = {
 	read leaseRecord: LeaseRecords.API,
 	read leaseStore: LeaseStores.API,
@@ -17818,40 +9474,25 @@ export type Config<R> = {
 	read leaseSeconds: number,
 	read dirtyReason: string,
 }
-```
-
-### `roblox.leased-record-session.API`
-
-```luau
 export type API<R> = {
 	read acquireAndHydrate: (Dependencies, string, string, string, string) -> Outcome<R>,
 	read savePayload: (Dependencies, SessionState, unknown, unknown, unknown) -> SaveOutcome<R>,
 }
-```
-
-### `roblox.leased-record-session.configure`
-
-```luau
 function configure<R>(config: Config<R>): API<R>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-acquireAndHydrate = function Coordinator.acquireAndHydrate(
-		dependencies: Dependencies,
-		zoneId: string,
-		characterId: string,
-		sessionId: string,
-		acquisitionId: string
-	): Outcome<R>
-savePayload = function Coordinator.savePayload(
-		dependencies: Dependencies,
-		session: SessionState,
-		leaseRaw: unknown,
-		zoneSnapshot: unknown,
-		questsRaw: unknown
-	): SaveOutcome<R>
+	acquireAndHydrate = function Coordinator.acquireAndHydrate(
+			dependencies: Dependencies,
+			zoneId: string,
+			characterId: string,
+			sessionId: string,
+			acquisitionId: string
+		): Outcome<R>
+	savePayload = function Coordinator.savePayload(
+			dependencies: Dependencies,
+			session: SessionState,
+			leaseRaw: unknown,
+			zoneSnapshot: unknown,
+			questsRaw: unknown
+		): SaveOutcome<R>
 ```
 
 ## `roblox.mail`
@@ -17864,8 +9505,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.mail.Envelope` = `core.mail.mailbox.Envelope`
 - `roblox.mail.Pointer` = `core.mail.mailbox.Pointer`
 
-### `roblox.mail.Result`
-
 ```luau
 export type Result = {
 	ok: boolean,
@@ -17874,23 +9513,8 @@ export type Result = {
 	envelope: Envelope?,
 	outcomes: { [string]: Result }?,
 }
-```
-
-### `roblox.mail.Outcome`
-
-```luau
 export type Outcome = { read ok: boolean, read value: unknown, read reason: string? }
-```
-
-### `roblox.mail.Effect`
-
-```luau
 export type Effect<P> = (P) -> (P?, string?)
-```
-
-### `roblox.mail.Dependencies`
-
-```luau
 export type Dependencies<P, Surface> = {
 	profiles: Surface,
 	envelopes: {
@@ -17909,11 +9533,6 @@ export type Dependencies<P, Surface> = {
 	ttlSec: number,
 	requireSessions: boolean?,
 }
-```
-
-### `roblox.mail.Service`
-
-```luau
 export type Service = {
 	read send: (unknown, unknown) -> Result,
 	read claim: (unknown, string) -> Result,
@@ -17923,11 +9542,6 @@ export type Service = {
 	read admit: (number, { [string]: boolean }?) -> Result,
 	read status: (unknown, string) -> Result,
 }
-```
-
-### `roblox.mail.Config`
-
-```luau
 export type Config<P, Surface> = {
 	read identity: (unknown) -> unknown,
 	read core: Mail.Mailbox<P>,
@@ -17948,28 +9562,13 @@ export type Config<P, Surface> = {
 	read rateLimit: number,
 	read lettersPerLoad: number?,
 }
-```
-
-### `roblox.mail.Host`
-
-```luau
 export type Host<P, Surface> = {
 	read create: (Dependencies<P, Surface>?) -> (Service?, string?),
 	read hub: (HubDependencies<P, Surface>) -> (Hub?, string?),
 	read inbox: (InboxDependencies) -> (Inbox?, string?),
 	read RATE_LIMIT: number,
 }
-```
-
-### `roblox.mail.InboxList`
-
-```luau
 export type InboxList = { ok: boolean, entries: { [string]: Envelope }?, reason: string? }
-```
-
-### `roblox.mail.Inbox`
-
-```luau
 export type Inbox = {
 	read envelopes: {
 		read getOutcome: (string) -> Outcome,
@@ -17980,34 +9579,14 @@ export type Inbox = {
 	read releaseRecipient: ((number, string, Envelope) -> boolean)?,
 	read list: (number) -> InboxList,
 }
-```
-
-### `roblox.mail.InboxDependencies`
-
-```luau
 export type InboxDependencies = {
 	read store: Records.Store,
 	read envelopeKey: (string) -> string,
 	read indexKey: (number) -> string,
 	read limit: number,
 }
-```
-
-### `roblox.mail.HubItem`
-
-```luau
 export type HubItem = { itemId: string, label: string, count: number }
-```
-
-### `roblox.mail.HubRecipient`
-
-```luau
 export type HubRecipient = { userId: number, characterId: string, displayName: string }
-```
-
-### `roblox.mail.HubRow`
-
-```luau
 export type HubRow = {
 	id: string,
 	senderId: number,
@@ -18027,11 +9606,6 @@ export type HubRow = {
 	canReclaim: boolean,
 	stored: boolean,
 }
-```
-
-### `roblox.mail.HubReply`
-
-```luau
 export type HubReply = {
 	ok: boolean,
 	pending: boolean?,
@@ -18040,11 +9614,6 @@ export type HubReply = {
 	envelope: Envelope?,
 	outcomes: { [string]: Result }?,
 }
-```
-
-### `roblox.mail.HubInbox`
-
-```luau
 export type HubInbox = {
 	ok: boolean,
 	pending: boolean?,
@@ -18054,17 +9623,7 @@ export type HubInbox = {
 	remaining: number?,
 	reply: HubReply?,
 }
-```
-
-### `roblox.mail.HubAccount`
-
-```luau
 export type HubAccount = { read coin: number, read inventory: { [string]: number } }
-```
-
-### `roblox.mail.HubDependencies`
-
-```luau
 export type HubDependencies<P, Surface> = {
 	profiles: Surface,
 	inbox: Inbox,
@@ -18087,11 +9646,6 @@ export type HubDependencies<P, Surface> = {
 	unknownName: string?,
 	coinSubject: string?,
 }
-```
-
-### `roblox.mail.HubView`
-
-```luau
 export type HubView = {
 	available: boolean,
 	rows: { HubRow },
@@ -18104,53 +9658,26 @@ export type HubView = {
 	maxEntries: number,
 	recipients: { HubRecipient },
 }
-```
-
-### `roblox.mail.Hub`
-
-```luau
 export type Hub = {
 	read projection: (number) -> HubView?,
 	read intent: (unknown, unknown) -> Result,
 	read refresh: (number) -> HubInbox,
 	read forget: (number) -> (),
 }
-```
-
-### `roblox.mail.configure`
-
-```luau
 function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surface>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-create = function MailService.create(depsValue: Deps?): (Service?, string?)
-hub = function MailService.hub(depsValue: HubDependencies<P, Surface>): (Hub?, string?)
-inbox = function MailService.inbox(deps: InboxDependencies): (Inbox?, string?)
+	create = function MailService.create(depsValue: Deps?): (Service?, string?)
+	hub = function MailService.hub(depsValue: HubDependencies<P, Surface>): (Hub?, string?)
+	inbox = function MailService.inbox(deps: InboxDependencies): (Inbox?, string?)
 ```
 
 ## `roblox.market-profile-wallet`
 
 [Source](../src/roblox/market-profile-wallet.luau)
 
-### `roblox.market-profile-wallet.Inventory`
-
 ```luau
 export type Inventory = { [string]: number }
-```
-
-### `roblox.market-profile-wallet.Wallet`
-
-```luau
 export type Wallet =
 	{ read read: () -> Wallets.State?, read write: (unknown) -> boolean, read room: (string) -> number }
-```
-
-### `roblox.market-profile-wallet.Dependencies`
-
-```luau
 export type Dependencies<P, I> = {
 	userId: number,
 	materials: { string },
@@ -18161,21 +9688,11 @@ export type Dependencies<P, I> = {
 	maxInventoryEntries: number,
 	items: I?,
 }
-```
-
-### `roblox.market-profile-wallet.Core`
-
-```luau
 export type Core = {
 	read ledgerOf: (unknown) -> Wallets.Ledger?,
 	read compose: (unknown, unknown, unknown, unknown) -> Wallets.State?,
 	read projectState: (unknown) -> Wallets.State?,
 }
-```
-
-### `roblox.market-profile-wallet.Config`
-
-```luau
 export type Config<P, I> = {
 	read wallet: Core,
 	read items: I,
@@ -18189,34 +9706,19 @@ export type Config<P, I> = {
 	read fits: (Inventory, Inventory, number) -> boolean,
 	read unboundCount: (P, string) -> number,
 }
-```
-
-### `roblox.market-profile-wallet.Host`
-
-```luau
 export type Host<P, I> = {
 	read create: (Dependencies<P, I>) -> (Wallet?, string?),
 	read applyDelta: (P, Wallets.State, Wallets.State, number, number) -> (P?, string?),
 }
-```
-
-### `roblox.market-profile-wallet.configure`
-
-```luau
 function configure<P, I>(config: Config<P, I>): Host<P, I>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-applyDelta = function MarketProfileWallet.applyDelta(
-		profile: Profile,
-		base: State,
-		nextState: State,
-		maxItemCount: number,
-		maxInventoryEntries: number
-	): (Profile?, string?)
-create = function MarketProfileWallet.create(raw: Dependencies<P, I>): (Wallet?, string?)
+	applyDelta = function MarketProfileWallet.applyDelta(
+			profile: Profile,
+			base: State,
+			nextState: State,
+			maxItemCount: number,
+			maxInventoryEntries: number
+		): (Profile?, string?)
+	create = function MarketProfileWallet.create(raw: Dependencies<P, I>): (Wallet?, string?)
 ```
 
 ## `roblox.market-settlement`
@@ -18228,37 +9730,20 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.market-settlement.BookResult` = `roblox.social-records.Settled<Book.State, Book.Receipt>`
 - `roblox.market-settlement.LockerResult` = `roblox.social-records.Settled<Locker.State, Book.Receipt>`
 
-### `roblox.market-settlement.BookService`
-
 ```luau
 export type BookService = {
 	read read: (string, string) -> BookResult,
 	read apply: (string, string, unknown) -> BookResult,
 }
-```
-
-### `roblox.market-settlement.LockerService`
-
-```luau
 export type LockerService = {
 	read read: (string, number) -> LockerResult,
 	read apply: (string, number, unknown) -> LockerResult,
 }
-```
-
-### `roblox.market-settlement.WalletAccess`
-
-```luau
 export type WalletAccess = {
 	read read: () -> Wallet.State?,
 	read write: (Wallet.State) -> boolean,
 	read room: ((string) -> number)?,
 }
-```
-
-### `roblox.market-settlement.Dependencies`
-
-```luau
 export type Dependencies = {
 	book: BookService,
 	wallet: WalletAccess,
@@ -18267,17 +9752,7 @@ export type Dependencies = {
 	lockers: LockerService?,
 	characterId: string?,
 }
-```
-
-### `roblox.market-settlement.Outcome`
-
-```luau
 export type Outcome = { ok: boolean, reason: string?, opId: string?, pending: boolean }
-```
-
-### `roblox.market-settlement.Service`
-
-```luau
 export type Service = {
 	read consign: (string, string, number, number, string?) -> Outcome,
 	read buy: (string, string, number, number, string?) -> Outcome,
@@ -18286,11 +9761,6 @@ export type Service = {
 	read claimEvery: (string, { string }) -> Outcome,
 	read heal: () -> Outcome,
 }
-```
-
-### `roblox.market-settlement.WalletOps`
-
-```luau
 export type WalletOps = {
 	read beginConsign: (unknown, unknown, unknown, unknown, unknown, unknown, unknown?) -> Wallet.Result,
 	read beginBuy: (unknown, unknown, unknown, unknown, unknown, unknown, unknown?) -> Wallet.Result,
@@ -18299,22 +9769,12 @@ export type WalletOps = {
 	read claim: (unknown, unknown, unknown, unknown?) -> Wallet.Result,
 	read heal: (unknown, unknown, unknown, unknown) -> Wallet.Result,
 }
-```
-
-### `roblox.market-settlement.Relief`
-
-```luau
 export type Relief = {
 	read receipts: number,
 	read owners: number,
 	read unclaimed: number,
 	read listings: number,
 }
-```
-
-### `roblox.market-settlement.Config`
-
-```luau
 export type Config = {
 	read wallet: WalletOps,
 	read receiptsFor: (unknown, unknown, unknown?) -> { Book.Receipt }?,
@@ -18322,75 +9782,30 @@ export type Config = {
 	read claimBatch: number?,
 	read relief: Relief?,
 }
-```
-
-### `roblox.market-settlement.Host`
-
-```luau
 export type Host = { read create: (Dependencies?) -> (Service?, string?) }
-```
-
-### `roblox.market-settlement.BookCore`
-
-```luau
 export type BookCore = {
 	read emptyState: (unknown, unknown, unknown) -> Book.State?,
 	read projectState: (unknown) -> Book.State?,
 	read apply: (unknown, unknown, unknown) -> Book.Result,
 }
-```
-
-### `roblox.market-settlement.LedgerDependencies`
-
-```luau
 export type LedgerDependencies = {
 	read store: Records.Store,
 	read keyFor: (string, string) -> string,
 	read clock: () -> number,
 }
-```
-
-### `roblox.market-settlement.LockerCore`
-
-```luau
 export type LockerCore = {
 	read emptyState: (unknown, unknown) -> Locker.State?,
 	read projectState: (unknown) -> Locker.State?,
 	read apply: (unknown, unknown) -> Locker.Result,
 }
-```
-
-### `roblox.market-settlement.LockerDependencies`
-
-```luau
 export type LockerDependencies = {
 	read store: Records.Store,
 	read keyFor: (string, number) -> string,
 	read clock: () -> number,
 }
-```
-
-### `roblox.market-settlement.bookLedger`
-
-```luau
 function bookLedger(core: BookCore, deps: LedgerDependencies): (BookService?, string?)
-```
-
-### `roblox.market-settlement.configure`
-
-```luau
 function configure(config: Config): Host
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-create = function MarketSettlement.create(raw: Dependencies?): (Service?, string?)
-```
-
-### `roblox.market-settlement.lockerLedger`
-
-```luau
+	create = function MarketSettlement.create(raw: Dependencies?): (Service?, string?)
 function lockerLedger(core: LockerCore, deps: LockerDependencies): (LockerService?, string?)
 ```
 
@@ -18398,19 +9813,12 @@ function lockerLedger(core: LockerCore, deps: LockerDependencies): (LockerServic
 
 [Source](../src/roblox/market.luau)
 
-### `roblox.market.Wallet`
-
 ```luau
 export type Wallet = {
 	read read: () -> Wallets.State?,
 	read write: (Wallets.State) -> boolean,
 	read room: (string) -> number,
 }
-```
-
-### `roblox.market.Item`
-
-```luau
 export type Item<R> = {
 	read id: string,
 	read name: string,
@@ -18422,23 +9830,8 @@ export type Item<R> = {
 	read classReq: { string }?,
 	read sellValue: number?,
 }
-```
-
-### `roblox.market.Items`
-
-```luau
 export type Items<R> = { read get: (string) -> Item<R>? }
-```
-
-### `roblox.market.Material`
-
-```luau
 export type Material = { id: string, label: string, npcFloor: number, npcCeiling: number }
-```
-
-### `roblox.market.Catalog`
-
-```luau
 export type Catalog = {
 	materials: { Material },
 	maxQuantity: number,
@@ -18448,11 +9841,6 @@ export type Catalog = {
 	visibleListings: number,
 	searchLimit: number,
 }
-```
-
-### `roblox.market.ItemRow`
-
-```luau
 export type ItemRow<R> = {
 	read listingId: string?,
 	read bookId: string,
@@ -18467,11 +9855,6 @@ export type ItemRow<R> = {
 	read own: boolean,
 	read expiresAtSec: number,
 }
-```
-
-### `roblox.market.ItemPage`
-
-```luau
 export type ItemPage<R> = {
 	read ok: boolean,
 	read reason: string?,
@@ -18479,11 +9862,6 @@ export type ItemPage<R> = {
 	read total: number,
 	read page: number,
 }
-```
-
-### `roblox.market.ListableItem`
-
-```luau
 export type ListableItem<R> = {
 	read itemId: string,
 	read name: string,
@@ -18493,11 +9871,6 @@ export type ListableItem<R> = {
 	read count: number,
 	read suggestedPrice: number,
 }
-```
-
-### `roblox.market.Projection`
-
-```luau
 export type Projection = {
 	read available: boolean,
 	read realmId: string | false,
@@ -18508,11 +9881,6 @@ export type Projection = {
 	read maxUnitPrice: number?,
 	read search: SearchProjection?,
 }
-```
-
-### `roblox.market.Dependencies`
-
-```luau
 export type Dependencies<R> = {
 	read book: BookService,
 	read catalog: Catalog,
@@ -18525,11 +9893,6 @@ export type Dependencies<R> = {
 	read items: Items<R>?,
 	read lockers: LockerService?,
 }
-```
-
-### `roblox.market.Service`
-
-```luau
 export type Service<R> = {
 	read join: (number) -> Outcome,
 	read list: (number, unknown, unknown, unknown) -> Outcome,
@@ -18546,11 +9909,6 @@ export type Service<R> = {
 	read projection: (number) -> Projection,
 	read forget: (number) -> (),
 }
-```
-
-### `roblox.market.ItemFilters`
-
-```luau
 export type ItemFilters = {
 	read page: number?,
 	read ceilingUnitPrice: number?,
@@ -18564,21 +9922,11 @@ export type ItemFilters = {
 	read family: string?,
 	read classId: string?,
 }
-```
-
-### `roblox.market.GoodsOps`
-
-```luau
 export type GoodsOps = {
 	read bookIds: () -> { string },
 	read isCategoryBook: (unknown) -> boolean,
 	read bookFor: (unknown) -> (string?, string?),
 }
-```
-
-### `roblox.market.Config`
-
-```luau
 export type Config<R> = {
 	read items: Items<R>,
 	read goods: GoodsOps,
@@ -18593,31 +9941,14 @@ export type Config<R> = {
 	read maxSearchLimit: number,
 	read maxSearchPrice: number,
 }
-```
-
-### `roblox.market.Host`
-
-```luau
 export type Host<R> = { read mount: (Dependencies<R>) -> (Service<R>?, string?), read MAX_ACTIVE_LISTINGS: number }
-```
-
-### `roblox.market.configure`
-
-```luau
 function configure<R>(config: Config<R>): Host<R>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-mount = function MarketService.mount(raw: Dependencies<R>): (Service<R>?, string?)
+	mount = function MarketService.mount(raw: Dependencies<R>): (Service<R>?, string?)
 ```
 
 ## `roblox.messaging`
 
 [Source](../src/roblox/messaging.luau)
-
-### `roblox.messaging.Host`
 
 ```luau
 export type Host<T> = {
@@ -18627,52 +9958,25 @@ export type Host<T> = {
 	subscribe: (string, (unknown) -> ()) -> () -> (),
 	warn: (string, string) -> (),
 }
-```
-
-### `roblox.messaging.bind`
-
-```luau
 function Messaging.bind<T>(host: Host<T>, topic: string, decode: (unknown) -> T?)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-publish = function publish(payload: T)
-subscribe = function subscribe(onNotice: (T) -> ()): (() -> ())
-```
-
-### `roblox.messaging.native`
-
-```luau
+	publish = function publish(payload: T)
+	subscribe = function subscribe(onNotice: (T) -> ()): (() -> ())
 function Messaging.native<S, C>(resolve: (
 	"MessagingService"
 ) -> S & {
 	read PublishAsync: (S, string, unknown) -> (),
 	read SubscribeAsync: (S, string, (unknown) -> ()) -> C & { read Disconnect: (C) -> () },
 })
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-publish = function publish(topic: string, payload: unknown)
-subscribe = function subscribe(topic: string, receive: (unknown) -> ()): () -> ()
+	publish = function publish(topic: string, payload: unknown)
+	subscribe = function subscribe(topic: string, receive: (unknown) -> ()): () -> ()
 ```
 
 ## `roblox.movement-intake`
 
 [Source](../src/roblox/movement-intake.luau)
 
-### `roblox.movement-intake.Point`
-
 ```luau
 export type Point = { x: number, z: number }
-```
-
-### `roblox.movement-intake.State`
-
-```luau
 export type State = {
 	hp: number,
 	facing: Point?,
@@ -18680,29 +9984,9 @@ export type State = {
 	movementEpoch: number?,
 	movementSequence: number?,
 }
-```
-
-### `roblox.movement-intake.Observation`
-
-```luau
 export type Observation = { x: number, z: number, hp: number }
-```
-
-### `roblox.movement-intake.Normalized`
-
-```luau
 export type Normalized = { sequence: number, intent: Point, strafe: boolean?, epoch: number? }
-```
-
-### `roblox.movement-intake.Ack`
-
-```luau
 export type Ack = { epoch: number, sequence: number, intent: Point, acceptedCount: number }
-```
-
-### `roblox.movement-intake.Dependencies`
-
-```luau
 export type Dependencies<P, B> = {
 	clock: () -> number,
 	registerClose: (() -> ()) -> () -> (),
@@ -18732,17 +10016,7 @@ export type Dependencies<P, B> = {
 	},
 	mark: (string, string?) -> (),
 }
-```
-
-### `roblox.movement-intake.StopResult`
-
-```luau
 export type StopResult = { read phase: string }
-```
-
-### `roblox.movement-intake.Started`
-
-```luau
 export type Started<P> = {
 	read phase: "movement_authority_started",
 	read admitPlayer: (P) -> boolean,
@@ -18750,17 +10024,7 @@ export type Started<P> = {
 	read stop: () -> StopResult,
 	read dispose: () -> StopResult,
 }
-```
-
-### `roblox.movement-intake.Refused`
-
-```luau
 export type Refused = { read phase: "movement_authority_refused", read reason: string }
-```
-
-### `roblox.movement-intake.start`
-
-```luau
 function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P> | Refused
 ```
 
@@ -18768,27 +10032,10 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 
 [Source](../src/roblox/movement-sender.luau)
 
-### `roblox.movement-sender.Planar`
-
 ```luau
 export type Planar = { read x: number, read z: number }
-```
-
-### `roblox.movement-sender.Refused`
-
-```luau
 export type Refused = { read phase: "movement_sender_refused", read reason: string }
-```
-
-### `roblox.movement-sender.Stopped`
-
-```luau
 export type Stopped = { read phase: "movement_sender_stopped" | "movement_sender_stop_failed" }
-```
-
-### `roblox.movement-sender.Started`
-
-```luau
 export type Started = {
 	read phase: "movement_sender_started",
 	read activate: (unknown) -> boolean,
@@ -18797,35 +10044,10 @@ export type Started = {
 	read stop: () -> Stopped,
 	read dispose: () -> Stopped,
 }
-```
-
-### `roblox.movement-sender.StartResult`
-
-```luau
 export type StartResult = Started | Refused
-```
-
-### `roblox.movement-sender.Payload`
-
-```luau
 export type Payload = { read intent: Planar, read sequence: number, read sentAt: number, read epoch: number? }
-```
-
-### `roblox.movement-sender.Connection`
-
-```luau
 export type Connection = { read Disconnect: ((Connection) -> ())? }
-```
-
-### `roblox.movement-sender.Subscription`
-
-```luau
 export type Subscription = Connection | (() -> ())
-```
-
-### `roblox.movement-sender.Dependencies`
-
-```luau
 export type Dependencies = {
 	clock: () -> number,
 	remote: { send: (Payload) -> boolean, connect: ((unknown) -> ()) -> Subscription },
@@ -18835,11 +10057,6 @@ export type Dependencies = {
 	camera: { read: () -> unknown },
 	mark: (string) -> (),
 }
-```
-
-### `roblox.movement-sender.start`
-
-```luau
 function MovementSender.start(dependencies: Dependencies): StartResult
 ```
 
@@ -18853,26 +10070,14 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.nameplates.ScreenPlate` = `roblox.screen-labels.ScreenPlate`
 - `roblox.nameplates.ScreenPlacement` = `roblox.screen-labels.ScreenPlacement`
 
-### `roblox.nameplates.DistanceView`
-
 ```luau
 export type DistanceView = { visible: boolean, transparency: number }
-```
-
-### `roblox.nameplates.Meta`
-
-```luau
 export type Meta = {
 	read displayName: string,
 	read tone: string,
 	read displayLevel: number?,
 	read secondaryLine: string?,
 }
-```
-
-### `roblox.nameplates.Layout`
-
-```luau
 export type Layout = {
 	widthPx: number,
 	heightPx: number,
@@ -18883,17 +10088,7 @@ export type Layout = {
 	secondaryHeightPx: number,
 	secondaryLine: string?,
 }
-```
-
-### `roblox.nameplates.Measure`
-
-```luau
 export type Measure = (text: string, textSizePx: number, widthPx: number?) -> (number, number?)
-```
-
-### `roblox.nameplates.ToneStyle`
-
-```luau
 export type ToneStyle = {
 	widthPx: number,
 	heightPx: number,
@@ -18905,17 +10100,7 @@ export type ToneStyle = {
 	unfocusedFadeStart: number?,
 	returningRange: number?,
 }
-```
-
-### `roblox.nameplates.HealthBar`
-
-```luau
 export type HealthBar = { heightPx: number, gapPx: number, textSizePx: number, levelWidthPx: number }
-```
-
-### `roblox.nameplates.ModelConfig`
-
-```luau
 export type ModelConfig = {
 	tones: { [string]: ToneStyle },
 	healthBar: HealthBar,
@@ -18927,11 +10112,6 @@ export type ModelConfig = {
 	reachMarginStuds: number?,
 	decorate: ((meta: Meta) -> string?)?,
 }
-```
-
-### `roblox.nameplates.Model`
-
-```luau
 export type Model = {
 	read maxVisibleDistance: number,
 	read style: (tone: string) -> ToneStyle,
@@ -18948,39 +10128,14 @@ export type Model = {
 	read screenHeightPx: (layout: Layout, tone: string) -> number,
 	read layoutFor: (meta: Meta, viewportWidthPx: number?, measure: Measure?, barLabel: string?) -> Layout,
 }
-```
-
-### `roblox.nameplates.Sight`
-
-```luau
 export type Sight = { occluded: boolean }
-```
-
-### `roblox.nameplates.SightCache`
-
-```luau
 export type SightCache = {
 	read read: (id: string, probed: boolean, now: number, measure: () -> Sight) -> Sight,
 	read prune: (seen: { [string]: boolean }) -> (),
 	read size: () -> number,
 }
-```
-
-### `roblox.nameplates.PassGate`
-
-```luau
 export type PassGate = { read due: (now: number, key: { number }, forced: boolean) -> boolean }
-```
-
-### `roblox.nameplates.Admission`
-
-```luau
 export type Admission = { visibleAtDistance: boolean, occluded: boolean, focused: boolean }
-```
-
-### `roblox.nameplates.ScreenConfig`
-
-```luau
 export type ScreenConfig = {
 	maximum: number,
 	farDistance: number,
@@ -18988,11 +10143,6 @@ export type ScreenConfig = {
 	focusPriority: number,
 	defaultPriority: number,
 }
-```
-
-### `roblox.nameplates.Screen`
-
-```luau
 export type Screen = {
 	read placementForScreen: (
 		plates: { ScreenPlate },
@@ -19001,249 +10151,59 @@ export type Screen = {
 		screenBounds: ScreenRect?
 	) -> { [string]: ScreenPlacement },
 }
-```
-
-### `roblox.nameplates.MIN_LABEL_WIDTH_PX`
-
-```luau
 MIN_LABEL_WIDTH_PX = 48
-```
-
-### `roblox.nameplates.MIN_SAFE_LABEL_WIDTH_PX`
-
-```luau
 MIN_SAFE_LABEL_WIDTH_PX = 96
-```
-
-### `roblox.nameplates.MOVING_INTERVAL_SECONDS`
-
-```luau
 MOVING_INTERVAL_SECONDS = 1 / 30
-```
-
-### `roblox.nameplates.NAME_HORIZONTAL_PADDING_PX`
-
-```luau
 NAME_HORIZONTAL_PADDING_PX = 24
-```
-
-### `roblox.nameplates.SAFE_GUTTER_PX`
-
-```luau
 SAFE_GUTTER_PX = 16
-```
-
-### `roblox.nameplates.SIGHT_REFRESH_SECONDS`
-
-```luau
 SIGHT_REFRESH_SECONDS = 0.25
-```
-
-### `roblox.nameplates.STILL_INTERVAL_SECONDS`
-
-```luau
 STILL_INTERVAL_SECONDS = 0.1
-```
-
-### `roblox.nameplates.admitsToScreen`
-
-```luau
 function Nameplates.admitsToScreen(admission: Admission): boolean
-```
-
-### `roblox.nameplates.defaultMeasure`
-
-```luau
 function Nameplates.defaultMeasure(text: string, textSizePx: number): number
-```
-
-### `roblox.nameplates.fade`
-
-```luau
 function Nameplates.fade(distanceStuds: number, fadeStart: number, cutoff: number): DistanceView
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-visible = true
-transparency = math.clamp(progress * FADE_EDGE_TRANSPARENCY, 0, FADE_EDGE_TRANSPARENCY)
-```
-
-### `roblox.nameplates.labelWidthPx`
-
-```luau
+	visible = true
+	transparency = math.clamp(progress * FADE_EDGE_TRANSPARENCY, 0, FADE_EDGE_TRANSPARENCY)
 function Nameplates.labelWidthPx(text: string, textSizePx: number, measure: Measure?): number
-```
-
-### `roblox.nameplates.maxLabelWidthFor`
-
-```luau
 function Nameplates.maxLabelWidthFor(viewportWidthPx: number): number
-```
-
-### `roblox.nameplates.model`
-
-```luau
 function Nameplates.model(config: ModelConfig): Model
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-maxVisibleDistance = maxVisible
-style = function style(tone: string): ToneStyle
-meta = function(displayName: unknown, tone: unknown, displayLevel: unknown, secondaryLine: unknown): Meta?
-viewForDistance = function(
-			tone: string,
-			distanceStuds: number,
-			focused: boolean?,
-			returning: boolean?
-		): DistanceView
-beyondEveryRange = function(distanceStuds: number): boolean
-shouldShowHealth = function(tone: string, currentHp: number, maxHp: number, hasThreat: boolean): boolean
-nameplateHeightPx = function(tone: string, showingHealth: boolean): number
-screenHeightPx = function screenHeight(layout: Layout, tone: string): number
-layoutFor = function(meta: Meta, viewportWidthPx: number?, measure: Measure?, barLabel: string?): Layout
-```
-
-### `roblox.nameplates.passGate`
-
-```luau
 function Nameplates.passGate(movingInterval: number?, stillInterval: number?): PassGate
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-due = function(now: number, key: { number }, forced: boolean): boolean
-```
-
-### `roblox.nameplates.roleLineTopPx`
-
-```luau
+	due = function(now: number, key: { number }, forced: boolean): boolean
 function Nameplates.roleLineTopPx(nameTextSizePx: number, nameLines: number): number
-```
-
-### `roblox.nameplates.sameDistanceView`
-
-```luau
 function Nameplates.sameDistanceView(left: DistanceView?, right: DistanceView?): boolean
-```
-
-### `roblox.nameplates.screen`
-
-```luau
 function Nameplates.screen(config: ScreenConfig): Screen
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-placementForScreen = function(
-			plates: { ScreenPlate },
-			hudReserves: { ScreenRect }?,
-			topbarFloorY: number?,
-			screenBounds: ScreenRect?
-		): { [string]: ScreenPlacement }
-```
-
-### `roblox.nameplates.secondaryTextSizeFor`
-
-```luau
 function Nameplates.secondaryTextSizeFor(nameTextSizePx: number): number
-```
-
-### `roblox.nameplates.sightCache`
-
-```luau
 function Nameplates.sightCache(refreshSeconds: number?): SightCache
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-read = function(id: string, probed: boolean, now: number, measure: () -> Sight): Sight
-prune = function(seen: { [string]: boolean })
-size = function(): number
 ```
 
 ## `roblox.npc-motion`
 
 [Source](../src/roblox/npc-motion.luau)
 
-### `roblox.npc-motion.Planar`
-
 ```luau
 export type Planar = { x: number, z: number }
-```
-
-### `roblox.npc-motion.Point`
-
-```luau
 export type Point = { x: number, y: number?, z: number }
-```
-
-### `roblox.npc-motion.Observed`
-
-```luau
 export type Observed = { position: Planar, facing: Planar }
-```
-
-### `roblox.npc-motion.Projection`
-
-```luau
 export type Projection = { position: Planar, facing: Planar, planarSpeed: number }
-```
-
-### `roblox.npc-motion.Changes`
-
-```luau
 export type Changes = { transform: boolean, planarSpeed: boolean }
-```
-
-### `roblox.npc-motion.distance`
-
-```luau
 function Motion.distance(a: Point, b: Point): number
-```
-
-### `roblox.npc-motion.movement`
-
-```luau
 function Motion.movement(epsilon: number)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-insideLeash = function Movement.insideLeash(origin: Point?, radius: number?, point: Point): boolean
-moveToward = function Movement.moveToward(pos: Point, target: Point, maxDistance: number): Point
-```
-
-### `roblox.npc-motion.projection`
-
-```luau
+	insideLeash = function Movement.insideLeash(origin: Point?, radius: number?, point: Point): boolean
+	moveToward = function Movement.moveToward(pos: Point, target: Point, maxDistance: number): Point
 function Motion.projection(tuning: { epsilon: number, facingEpsilon: number, minimumDt: number })
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-anchoredSurfaceY = function anchoredSurfaceY(anchorY: number, hitY: number?): number
-groundedPivotY = function groundedPivotY(
-		terrainY: number,
-		hipHeight: number,
-		rootHalfHeight: number,
-		rootToPivotY: number
-	): number
-plan = function plan(
-		previous: Projection?,
-		observed: Observed,
-		position: Planar,
-		target: Planar?,
-		dt: number
-	): (Projection, Changes)
+	anchoredSurfaceY = function anchoredSurfaceY(anchorY: number, hitY: number?): number
+	groundedPivotY = function groundedPivotY(
+			terrainY: number,
+			hipHeight: number,
+			rootHalfHeight: number,
+			rootToPivotY: number
+		): number
+	plan = function plan(
+			previous: Projection?,
+			observed: Observed,
+			position: Planar,
+			target: Planar?,
+			dt: number
+		): (Projection, Changes)
 ```
 
 ## `roblox.party-run`
@@ -19255,33 +10215,11 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.party-run.RunState` = `core.quest.run.RunState`
 - `roblox.party-run.TransitionResult` = `core.quest.run.TransitionResult`
 
-### `roblox.party-run.Refused`
-
 ```luau
 export type Refused = { ok: false, reason: string }
-```
-
-### `roblox.party-run.Rejected`
-
-```luau
 export type Rejected<S> = { ok: false, reason: string, state: S? }
-```
-
-### `roblox.party-run.Refusal`
-
-```luau
 export type Refusal = { ok: false, reason: string, state: unknown }
-```
-
-### `roblox.party-run.Applied`
-
-```luau
 export type Applied<V> = { ok: true, value: V, replayed: boolean }
-```
-
-### `roblox.party-run.Identity`
-
-```luau
 export type Identity = {
 	read requestId: string,
 	read runId: string,
@@ -19289,38 +10227,18 @@ export type Identity = {
 	read fingerprint: string,
 	read memberIds: { string },
 }
-```
-
-### `roblox.party-run.Plan`
-
-```luau
 export type Plan<A> = {
 	state: RunState,
 	acceptance: A,
 	expectedRevision: number,
 }
-```
-
-### `roblox.party-run.Planned`
-
-```luau
 export type Planned<A> = {
 	ok: true,
 	state: RunState,
 	acceptance: A,
 	expectedRevision: number,
 }
-```
-
-### `roblox.party-run.Retired`
-
-```luau
 export type Retired = { ok: true, replayed: boolean }
-```
-
-### `roblox.party-run.Steps`
-
-```luau
 export type Steps<A, M> = {
 	read accept: (unknown) -> Applied<A> | Refusal,
 	read enter: (string, string, number) -> TransitionResult,
@@ -19332,20 +10250,10 @@ export type Steps<A, M> = {
 	read runState: (string) -> RunState?,
 	read retire: (string, number) -> Retired | Rejected<RunState>,
 }
-```
-
-### `roblox.party-run.Ledger`
-
-```luau
 export type Ledger<A, M> = Steps<A, M> & {
 	read acceptance: (string) -> A?,
 	read restore: (unknown, unknown) -> Applied<RunState> | Refusal,
 }
-```
-
-### `roblox.party-run.LedgerConfig`
-
-```luau
 export type LedgerConfig<A, M> = {
 	read core: Run.Core,
 	read package: unknown,
@@ -19356,37 +10264,17 @@ export type LedgerConfig<A, M> = {
 	read memberId: (M) -> string,
 	read substitute: (A, string, M, string) -> (A?, string?),
 }
-```
-
-### `roblox.party-run.PartyMember`
-
-```luau
 export type PartyMember = {
 	userId: number,
 	displayName: string,
 	present: boolean,
 }
-```
-
-### `roblox.party-run.Party`
-
-```luau
 export type Party = {
 	read partyId: string,
 	read leaderUserId: number,
 	read members: { PartyMember },
 }
-```
-
-### `roblox.party-run.PartyProjection`
-
-```luau
 export type PartyProjection = { party: Party | false | nil }
-```
-
-### `roblox.party-run.Run`
-
-```luau
 export type Run<Rd, X> = {
 	runId: string,
 	partyId: string,
@@ -19395,11 +10283,6 @@ export type Run<Rd, X> = {
 	closed: boolean,
 	extension: X,
 }
-```
-
-### `roblox.party-run.Admission`
-
-```luau
 export type Admission<Rd> = {
 	read ok: boolean,
 	read reason: string?,
@@ -19407,23 +10290,8 @@ export type Admission<Rd> = {
 	read runId: string?,
 	read request: unknown,
 }
-```
-
-### `roblox.party-run.Replacement`
-
-```luau
 export type Replacement<M, Row> = { ok: true, member: M, row: Row } | Refused
-```
-
-### `roblox.party-run.ViewKind`
-
-```luau
 export type ViewKind = "run" | "ready" | "refused"
-```
-
-### `roblox.party-run.View`
-
-```luau
 export type View<Rd, Row, X> = {
 	kind: ViewKind,
 	userId: number,
@@ -19437,20 +10305,10 @@ export type View<Rd, Row, X> = {
 	replacementReady: boolean?,
 	leaderUserId: number?,
 }
-```
-
-### `roblox.party-run.Seat`
-
-```luau
 export type Seat<Row> = {
 	read user: (Row) -> number,
 	read character: (Row) -> string?,
 }
-```
-
-### `roblox.party-run.JourneyConfig`
-
-```luau
 export type JourneyConfig<R, Row, Rd, P, X, A, M> = {
 	read ledger: Steps<A, M>,
 	read returnId: string,
@@ -19477,53 +10335,13 @@ export type JourneyConfig<R, Row, Rd, P, X, A, M> = {
 	read completed: ((Run<Rd, X>) -> ())?,
 	read pending: ((Run<Rd, X>) -> boolean)?,
 }
-```
-
-### `roblox.party-run.Started`
-
-```luau
 export type Started = { ok: true, runId: string, state: RunState }
-```
-
-### `roblox.party-run.StartResult`
-
-```luau
 export type StartResult = Refused | Started
-```
-
-### `roblox.party-run.ReplacementSeatResult`
-
-```luau
 export type ReplacementSeatResult<Rd, X> = Refused | { ok: true, run: Run<Rd, X>, state: RunState }
-```
-
-### `roblox.party-run.ReplacementResult`
-
-```luau
 export type ReplacementResult = Refused | { ok: true, state: RunState }
-```
-
-### `roblox.party-run.MemberResult`
-
-```luau
 export type MemberResult = TransitionResult | Refused | { ok: true, pending: true } | { ok: true, closed: true }
-```
-
-### `roblox.party-run.RestoreResult`
-
-```luau
 export type RestoreResult = Refused | { ok: true, replayed: boolean }
-```
-
-### `roblox.party-run.LeaveResult`
-
-```luau
 export type LeaveResult = Refused | { ok: true }
-```
-
-### `roblox.party-run.Journey`
-
-```luau
 export type Journey<Rd, P, X> = {
 	read readiness: (number, unknown?) -> P,
 	read project: (Run<Rd, X>, number, string?) -> P,
@@ -19548,11 +10366,6 @@ export type Journey<Rd, P, X> = {
 	read runForUser: (number) -> Run<Rd, X>?,
 	read stop: () -> (),
 }
-```
-
-### `roblox.party-run.Reason`
-
-```luau
 Reason = table.freeze({
 	invalidConfiguration = "invalid_configuration",
 	invalidRequest = "invalid_request",
@@ -19580,17 +10393,7 @@ Reason = table.freeze({
 	memberMissing = "member_missing",
 	restoreInvalid = "restore_invalid",
 })
-```
-
-### `roblox.party-run.journey`
-
-```luau
 function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P, X, A, M>): (Journey<Rd, P, X>?, string?)
-```
-
-### `roblox.party-run.ledger`
-
-```luau
 function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?)
 ```
 
@@ -19603,19 +10406,12 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.party.StoreOutcome` = `kernel.result.Result<unknown>`
 - `roblox.party.Store` = `kernel.store.Port`
 
-### `roblox.party.Dependencies`
-
 ```luau
 export type Dependencies = {
 	store: Store,
 	keyForParty: (string) -> string,
 	readMembership: (string) -> unknown,
 }
-```
-
-### `roblox.party.PartyOutcome`
-
-```luau
 export type PartyOutcome = {
 	ok: boolean,
 	reason: string?,
@@ -19623,11 +10419,6 @@ export type PartyOutcome = {
 	found: boolean,
 	party: CoreState?,
 }
-```
-
-### `roblox.party.Service`
-
-```luau
 export type Service = {
 	open: (request: unknown) -> PartyOutcome,
 	invite: (request: unknown) -> PartyOutcome,
@@ -19644,34 +10435,14 @@ export type Service = {
 	sweep: (request: unknown) -> PartyOutcome,
 	read: (partyId: unknown) -> PartyOutcome,
 }
-```
-
-### `roblox.party.MountResult`
-
-```luau
 export type MountResult = {
 	ok: boolean,
 	service: Service?,
 	reason: string?,
 }
-```
-
-### `roblox.party.Config`
-
-```luau
 export type Config = { core: Membership.Core, schemaVersion: number, maxText: number }
-```
-
-### `roblox.party.party`
-
-```luau
 function System.party(config: Config)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-mount = function PartyService.mount(dependencies: Dependencies?): MountResult
+	mount = function PartyService.mount(dependencies: Dependencies?): MountResult
 ```
 
 ## `roblox.persistence.store`
@@ -19682,39 +10453,20 @@ Types declared in another module, as `alias` = `declaration`:
 
 - `roblox.persistence.store.Port` = `kernel.store.Port`
 
-### `roblox.persistence.store.Backend`
-
 ```luau
 export type Backend = {
 	read getUncachedOutcome: ((string) -> Host.Outcome)?,
 	read updateOutcome: (string, Store.Transform) -> Host.Outcome,
 }
-```
-
-### `roblox.persistence.store.API`
-
-```luau
 export type API = { read new: typeof(new) }
-```
-
-### `roblox.persistence.store.new`
-
-```luau
 function new(host: Backend): Port
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-read = function read(key: string): Result.Result<Store.Readback>
-update = function update(key: string, transform: Store.Transform): Result.Result<Store.Readback>
+	read = function read(key: string): Result.Result<Store.Readback>
+	update = function update(key: string, transform: Store.Transform): Result.Result<Store.Readback>
 ```
 
 ## `roblox.professions`
 
 [Source](../src/roblox/professions.luau)
-
-### `roblox.professions.Fields`
 
 ```luau
 export type Fields = {
@@ -19724,21 +10476,11 @@ export type Fields = {
 	read bagItem: string?,
 	professions: State,
 }
-```
-
-### `roblox.professions.CommitResult`
-
-```luau
 export type CommitResult = {
 	ok: boolean,
 	outcome: "committed" | "replayed" | "rejected" | "not_durable",
 	reason: string?,
 }
-```
-
-### `roblox.professions.ProfilePort`
-
-```luau
 export type ProfilePort<C, F> = {
 	read: (C) -> F?,
 	updateProfile: (C, (F) -> F) -> (),
@@ -19747,17 +10489,7 @@ export type ProfilePort<C, F> = {
 	requestSave: ((C) -> ())?,
 	saveProfile: ((C) -> boolean)?,
 }
-```
-
-### `roblox.professions.SkinTarget`
-
-```luau
 export type SkinTarget = { key: string, mobId: string, x: number, z: number }
-```
-
-### `roblox.professions.World`
-
-```luau
 export type World<P> = {
 	node: (string) -> { kindId: string, x: number, z: number }?,
 	sample: (P) -> Sample?,
@@ -19766,71 +10498,16 @@ export type World<P> = {
 	nearWater: (P) -> boolean,
 	corpse: (P) -> SkinTarget?,
 }
-```
-
-### `roblox.professions.WorkKind`
-
-```luau
 export type WorkKind = "gather" | "skin" | "craft"
-```
-
-### `roblox.professions.GatherPayload`
-
-```luau
 export type GatherPayload = { nodeId: string, nodeKind: Types.NodeKind }
-```
-
-### `roblox.professions.SkinPayload`
-
-```luau
 export type SkinPayload = { corpseKey: string, skinRow: Types.SkinRow }
-```
-
-### `roblox.professions.CraftPayload`
-
-```luau
 export type CraftPayload = { recipeId: string }
-```
-
-### `roblox.professions.WorkPayload`
-
-```luau
 export type WorkPayload = GatherPayload | SkinPayload | CraftPayload
-```
-
-### `roblox.professions.WorkMetadata`
-
-```luau
 export type WorkMetadata = { session: ActionSession, trackReceipt: string }
-```
-
-### `roblox.professions.GatherEntry`
-
-```luau
 export type GatherEntry = WorkMetadata & { kind: "gather", payload: GatherPayload }
-```
-
-### `roblox.professions.SkinEntry`
-
-```luau
 export type SkinEntry = WorkMetadata & { kind: "skin", payload: SkinPayload }
-```
-
-### `roblox.professions.CraftEntry`
-
-```luau
 export type CraftEntry = WorkMetadata & { kind: "craft", payload: CraftPayload }
-```
-
-### `roblox.professions.WorkEntry`
-
-```luau
 export type WorkEntry = GatherEntry | SkinEntry | CraftEntry
-```
-
-### `roblox.professions.RecipeView`
-
-```luau
 export type RecipeView = {
 	id: string,
 	name: string,
@@ -19845,17 +10522,7 @@ export type RecipeView = {
 	outputQuantity: number,
 	reagents: { Types.Reagent },
 }
-```
-
-### `roblox.professions.RecipeItemView`
-
-```luau
 export type RecipeItemView = { itemId: string, name: string, canLearn: boolean, reason: string? }
-```
-
-### `roblox.professions.ProfessionView`
-
-```luau
 export type ProfessionView = {
 	id: string,
 	name: string,
@@ -19865,11 +10532,6 @@ export type ProfessionView = {
 	recipes: { RecipeView },
 	recipeItems: { RecipeItemView },
 }
-```
-
-### `roblox.professions.ProfessionLesson`
-
-```luau
 export type ProfessionLesson = {
 	id: string,
 	name: string,
@@ -19878,11 +10540,6 @@ export type ProfessionLesson = {
 	reason: string?,
 	cost: number,
 }
-```
-
-### `roblox.professions.RecipeLesson`
-
-```luau
 export type RecipeLesson = {
 	id: string,
 	name: string,
@@ -19892,28 +10549,13 @@ export type RecipeLesson = {
 	requiredSkill: number,
 	preview: string,
 }
-```
-
-### `roblox.professions.SupplyView`
-
-```luau
 export type SupplyView = { itemId: string, price: number, stock: number?, canBuy: boolean, reason: string? }
-```
-
-### `roblox.professions.TrainerBook`
-
-```luau
 export type TrainerBook = {
 	group: string,
 	professions: { ProfessionLesson },
 	recipes: { RecipeLesson },
 	supplies: { SupplyView },
 }
-```
-
-### `roblox.professions.Book`
-
-```luau
 export type Book<X> = {
 	professions: { ProfessionView },
 	primaryFree: number,
@@ -19922,11 +10564,6 @@ export type Book<X> = {
 	chapterProgress: X?,
 	repair: { price: number, requestId: string, pending: boolean, canRepair: boolean }?,
 }
-```
-
-### `roblox.professions.ResultExtras`
-
-```luau
 export type ResultExtras = {
 	yields: { Harvest.Yield }?,
 	produced: { itemId: string, quantity: number }?,
@@ -19941,27 +10578,12 @@ export type ResultExtras = {
 	itemId: string?,
 	price: number?,
 }
-```
-
-### `roblox.professions.ResultMessage`
-
-```luau
 export type ResultMessage = ResultExtras & { kind: "result", action: string, ok: boolean, reason: string? }
-```
-
-### `roblox.professions.Message`
-
-```luau
 export type Message<X> =
 	ResultMessage
 	| { kind: "book", book: Book<X>, open: boolean? }
 	| { kind: "cast", action: WorkKind | "fish", key: string, duration: number, endsAt: number }
 	| { kind: "bite" }
-```
-
-### `roblox.professions.Handle`
-
-```luau
 export type Handle<P> = {
 	read handle: (P, unknown, unknown, unknown) -> (),
 	read interrupt: (P, string) -> (),
@@ -19969,11 +10591,6 @@ export type Handle<P> = {
 	read forget: (P) -> (),
 	read harvestedSlots: () -> { [string]: number },
 }
-```
-
-### `roblox.professions.CorePort`
-
-```luau
 export type CorePort = {
 	read SKILL_CAP: number,
 	read catalogue: { Profession },
@@ -19989,11 +10606,6 @@ export type CorePort = {
 	read learnFromItem: (State, unknown) -> (State?, string?, Recipe?),
 	read trainerRoster: (State, string) -> { { recipe: Recipe, status: string, cost: number } },
 }
-```
-
-### `roblox.professions.Policy`
-
-```luau
 export type Policy<F, X> = {
 	read core: CorePort,
 	read crafting: {
@@ -20070,11 +10682,6 @@ export type Policy<F, X> = {
 		{ [string]: { [string]: number } }
 	) -> (State, { [string]: number }, boolean),
 }
-```
-
-### `roblox.professions.Deps`
-
-```luau
 export type Deps<P, C, F, X> = {
 	read questCounts: ((P) -> { [string]: { [string]: number } }?)?,
 	read profiles: ProfilePort<C, F>,
@@ -20087,49 +10694,22 @@ export type Deps<P, C, F, X> = {
 	read eventId: () -> string,
 	read commit: (C, string, (F) -> (F?, string?)) -> CommitResult,
 }
-```
-
-### `roblox.professions.IntentPayload`
-
-```luau
 export type IntentPayload = { action: string, arg: string?, extra: string? }
-```
-
-### `roblox.professions.decodeIntent`
-
-```luau
 function Service.decodeIntent(action: unknown, arg: unknown, extra: unknown): IntentPayload?
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-action = action
-arg = arg
-extra = extra
-```
-
-### `roblox.professions.new`
-
-```luau
+	action = action
+	arg = arg
+	extra = extra
 function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy<F & Fields, X>): Handle<P>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-handle = function service.handle(player: P, action: unknown, arg: unknown, extra: unknown)
-interrupt = function service.interrupt(player: P, reason: string)
-step = function service.step()
-forget = function service.forget(player: P)
-harvestedSlots = function service.harvestedSlots(): { [string]: number }
+	handle = function service.handle(player: P, action: unknown, arg: unknown, extra: unknown)
+	interrupt = function service.interrupt(player: P, reason: string)
+	step = function service.step()
+	forget = function service.forget(player: P)
+	harvestedSlots = function service.harvestedSlots(): { [string]: number }
 ```
 
 ## `roblox.profile-sessions`
 
 [Source](../src/roblox/profile-sessions.luau)
-
-### `roblox.profile-sessions.Owner`
 
 ```luau
 export type Owner = {
@@ -20138,17 +10718,7 @@ export type Owner = {
 	read dispose: () -> (),
 	read size: () -> number,
 }
-```
-
-### `roblox.profile-sessions.Outcome`
-
-```luau
 export type Outcome = { ok: boolean, reason: string?, expiresAt: number? }
-```
-
-### `roblox.profile-sessions.Dependencies`
-
-```luau
 export type Dependencies<C, P> = {
 	clock: () -> number,
 	schedule: (number, () -> ()) -> () -> (),
@@ -20164,58 +10734,26 @@ export type Dependencies<C, P> = {
 	same: (C, C) -> boolean,
 	write: (P, C, number, () -> boolean, boolean, number) -> Outcome,
 }
-```
-
-### `roblox.profile-sessions.new`
-
-```luau
 function Sessions.new<C, P>(owner: Owner, deps: Dependencies<C, P>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-admit = function admit(context: C, leaseExpiresAt: number, profile: () -> P?, onReleased: () -> ())
-save = function save(context: C): Outcome
-requestSave = function requestSave(context: C): boolean
-unload = function unload(context: C): Outcome
-drain = function drain(): { [string]: Outcome }
-isAdmitted = function isAdmitted(context: C): boolean
-ownedTaskCount = function ownedTaskCount(context: C): number
-dispose = function dispose()
+	admit = function admit(context: C, leaseExpiresAt: number, profile: () -> P?, onReleased: () -> ())
+	save = function save(context: C): Outcome
+	requestSave = function requestSave(context: C): boolean
+	unload = function unload(context: C): Outcome
+	drain = function drain(): { [string]: Outcome }
+	isAdmitted = function isAdmitted(context: C): boolean
+	ownedTaskCount = function ownedTaskCount(context: C): number
+	dispose = function dispose()
 ```
 
 ## `roblox.profile-transaction`
 
 [Source](../src/roblox/profile-transaction.luau)
 
-### `roblox.profile-transaction.Outcome`
-
 ```luau
 export type Outcome = "committed" | "rolled_back" | "ambiguous" | "rejected"
-```
-
-### `roblox.profile-transaction.Restoration`
-
-```luau
 export type Restoration = "not_applied" | "restored" | "superseded" | "failed"
-```
-
-### `roblox.profile-transaction.Result`
-
-```luau
 export type Result = { outcome: Outcome, restoration: Restoration, reason: string?, saveReason: string? }
-```
-
-### `roblox.profile-transaction.SessionPort`
-
-```luau
 export type SessionPort<C> = { read isAdmitted: (C) -> boolean, read save: (C) -> Sessions.Outcome }
-```
-
-### `roblox.profile-transaction.Dependencies`
-
-```luau
 export type Dependencies<C, P> = {
 	sessions: SessionPort<C>,
 	keyFor: (C) -> string,
@@ -20226,26 +10764,14 @@ export type Dependencies<C, P> = {
 	equal: (P, P) -> boolean,
 	verify: (P, P) -> boolean,
 }
-```
-
-### `roblox.profile-transaction.new`
-
-```luau
 function new<C, P>(deps: Dependencies<C, P>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-commit = function commit(context: C, change: (P) -> (P?, string?)): Result
-finalize = function finalize(context: C, previous: P, expected: P): Result
+	commit = function commit(context: C, change: (P) -> (P?, string?)): Result
+	finalize = function finalize(context: C, previous: P, expected: P): Result
 ```
 
 ## `roblox.profile-transfer`
 
 [Source](../src/roblox/profile-transfer.luau)
-
-### `roblox.profile-transfer.Identity`
 
 ```luau
 export type Identity = {
@@ -20256,53 +10782,18 @@ export type Identity = {
 	read acquisitionId: string,
 	read leaseRevision: number,
 }
-```
-
-### `roblox.profile-transfer.Outcome`
-
-```luau
 export type Outcome = "committed" | "replayed" | "rejected" | "not_durable"
-```
-
-### `roblox.profile-transfer.Result`
-
-```luau
 export type Result = {
 	ok: boolean,
 	outcome: Outcome,
 	reason: string?,
 }
-```
-
-### `roblox.profile-transfer.Reader`
-
-```luau
 export type Reader<P> = {
 	read profile: (Identity) -> Readable<P?>?,
 }
-```
-
-### `roblox.profile-transfer.exclusive`
-
-```luau
 function exclusive<K, T, F>(busy: { [K]: boolean }, key: K, refused: F, body: () -> T): T | F
-```
-
-### `roblox.profile-transfer.profileFor`
-
-```luau
 function profileFor<P>(reader: Reader<P>, contextFor: (number) -> Identity?, userId: number): (P?, Identity?)
-```
-
-### `roblox.profile-transfer.sameSession`
-
-```luau
 function sameSession(left: Identity?, right: Identity?): boolean
-```
-
-### `roblox.profile-transfer.settle`
-
-```luau
 function settle(
 	contextFor: (number) -> Identity?,
 	userId: number,
@@ -20323,15 +10814,8 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.quest-durability.QuestRecord` = `core.quest.journal.Record`
 - `roblox.quest-durability.OutcomeStore` = `kernel.store.Port`
 
-### `roblox.quest-durability.Quests`
-
 ```luau
 export type Quests = { [string]: Journal.QuestProgress }
-```
-
-### `roblox.quest-durability.SessionDependencies`
-
-```luau
 export type SessionDependencies = {
 	store: OutcomeStore,
 	leaseKeyFor: (string) -> string,
@@ -20339,84 +10823,24 @@ export type SessionDependencies = {
 	leaseZoneFamily: { string }?,
 	clock: () -> number,
 }
-```
-
-### `roblox.quest-durability.Deps`
-
-```luau
 export type Deps = SessionDependencies & {
 	schedule: (number, () -> ()) -> (),
 	scheduleLeaseRenewal: ((number, () -> ()) -> ())?,
 	saveDelaySeconds: number?,
 }
-```
-
-### `roblox.quest-durability.Acquired`
-
-```luau
 export type Acquired<Z> = { ok: true, reason: string?, session: SessionState, lease: Lease, zoneSnapshot: Z }
-```
-
-### `roblox.quest-durability.Refused`
-
-```luau
 export type Refused = { ok: false, reason: string?, session: nil, lease: nil, zoneSnapshot: nil }
-```
-
-### `roblox.quest-durability.Acquisition`
-
-```luau
 export type Acquisition<Z> = Acquired<Z> | Refused
-```
-
-### `roblox.quest-durability.Saved`
-
-```luau
 export type Saved<Z> = { ok: true, reason: string?, lease: Lease, zoneSnapshot: Z }
-```
-
-### `roblox.quest-durability.SaveRefused`
-
-```luau
 export type SaveRefused = { ok: false, reason: string?, lease: Lease?, zoneSnapshot: nil }
-```
-
-### `roblox.quest-durability.SaveOutcome`
-
-```luau
 export type SaveOutcome<Z> = Saved<Z> | SaveRefused
-```
-
-### `roblox.quest-durability.SessionPort`
-
-```luau
 export type SessionPort<Z> = {
 	read acquireAndHydrate: (SessionDependencies, string, string, string, string) -> Acquisition<Z>,
 	read saveZoneQuests: (SessionDependencies, SessionState, Lease, Z, Quests) -> SaveOutcome<Z>,
 }
-```
-
-### `roblox.quest-durability.SnapshotView`
-
-```luau
 export type SnapshotView = { read found: boolean, read revision: number, read quests: unknown }
-```
-
-### `roblox.quest-durability.LapseRecovery`
-
-```luau
 export type LapseRecovery = { read reasons: { [string]: boolean }, read maxAttempts: number }
-```
-
-### `roblox.quest-durability.RepairProgress`
-
-```luau
 export type RepairProgress = (string, string, string, Journal.QuestProgress) -> { [string]: number }?
-```
-
-### `roblox.quest-durability.Config`
-
-```luau
 export type Config<Z> = {
 	read journal: Journal.API,
 	read copyLease: index<LeaseRecordTypes.API, "copy">,
@@ -20433,11 +10857,6 @@ export type Config<Z> = {
 	read lapseRecovery: LapseRecovery?,
 	read repairProgress: RepairProgress?,
 }
-```
-
-### `roblox.quest-durability.AttachAccepted`
-
-```luau
 export type AttachAccepted = {
 	ok: true,
 	reason: string?,
@@ -20447,11 +10866,6 @@ export type AttachAccepted = {
 	record: QuestRecord,
 	repaired: { string }?,
 }
-```
-
-### `roblox.quest-durability.AttachRefused`
-
-```luau
 export type AttachRefused = {
 	ok: false,
 	reason: string?,
@@ -20461,41 +10875,11 @@ export type AttachRefused = {
 	record: nil?,
 	repaired: nil?,
 }
-```
-
-### `roblox.quest-durability.AttachOutcome`
-
-```luau
 export type AttachOutcome = AttachAccepted | AttachRefused
-```
-
-### `roblox.quest-durability.Result`
-
-```luau
 export type Result = { ok: boolean, reason: string?, skipped: boolean? }
-```
-
-### `roblox.quest-durability.DirtyResult`
-
-```luau
 export type DirtyResult = { read ok: boolean, read reason: string? }
-```
-
-### `roblox.quest-durability.DirtyRefusal`
-
-```luau
 export type DirtyRefusal = { read index: number, read characterId: string?, read reason: string }
-```
-
-### `roblox.quest-durability.DirtyBatchResult`
-
-```luau
 export type DirtyBatchResult = { read ok: boolean, read refused: { DirtyRefusal } }
-```
-
-### `roblox.quest-durability.Handle`
-
-```luau
 export type Handle = {
 	read attach: (string, string, string, string) -> AttachOutcome,
 	read flush: (string) -> Result,
@@ -20511,45 +10895,18 @@ export type Handle = {
 	read canWrite: (string) -> boolean,
 	read phase: (string) -> string?,
 }
-```
-
-### `roblox.quest-durability.API`
-
-```luau
 export type API = { read new: (Deps) -> Handle }
-```
-
-### `roblox.quest-durability.configure`
-
-```luau
 function configure<Z>(config: Config<Z>): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-new = function new(deps: Deps): Handle
+	new = function new(deps: Deps): Handle
 ```
 
 ## `roblox.remote-admission`
 
 [Source](../src/roblox/remote-admission.luau)
 
-### `roblox.remote-admission.Handler`
-
 ```luau
 export type Handler<P> = (P, Payload.Arguments) -> ()
-```
-
-### `roblox.remote-admission.InvokeHandler`
-
-```luau
 export type InvokeHandler<P> = (P, ...unknown) -> ...unknown
-```
-
-### `roblox.remote-admission.Refusal`
-
-```luau
 export type Refusal<P> = {
 	read player: P,
 	read handler: Handler<P> | InvokeHandler<P>,
@@ -20558,11 +10915,6 @@ export type Refusal<P> = {
 	read reason: string,
 	read payloadSize: number,
 }
-```
-
-### `roblox.remote-admission.Options`
-
-```luau
 export type Options<P> = {
 	lane: RateLimit.Config?,
 	cost: (number | ((P, ...unknown) -> number))?,
@@ -20570,29 +10922,9 @@ export type Options<P> = {
 	refusedRecord: ((Refusal<P>) -> ())?,
 	refusedArgs: InvokeHandler<P>?,
 }
-```
-
-### `roblox.remote-admission.Invoker`
-
-```luau
 export type Invoker<P> = { read call: (P, ...unknown) -> ...unknown, read remove: () -> () }
-```
-
-### `roblox.remote-admission.Lane`
-
-```luau
 export type Lane<P> = { read admit: (P, ...unknown) -> boolean, read remove: () -> () }
-```
-
-### `roblox.remote-admission.Dispatch`
-
-```luau
 export type Dispatch = { accepted: number, refused: number, reason: string? }
-```
-
-### `roblox.remote-admission.Dependencies`
-
-```luau
 export type Dependencies<E, P> = {
 	clock: () -> number,
 	keyFor: (P) -> string,
@@ -20611,34 +10943,22 @@ export type Dependencies<E, P> = {
 	own: (() -> ()) -> (),
 	notify: (string, P, string) -> (),
 }
-```
-
-### `roblox.remote-admission.new`
-
-```luau
 function new<E, P>(deps: Dependencies<E, P>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-serve = function serve(name: string, event: E, handler: Handler<P>, options: Options<P>?): () -> ()
-register = function register(name: string, handler: Handler<P>, supplied: Options<P>?): () -> ()
-registerRaw = function registerRaw(name: string, handler: InvokeHandler<P>, options: Options<P>?): () -> ()
-serveInvoke = function serveInvoke(name: string, handler: InvokeHandler<P>, options: Options<P>?): Invoker<P>
-lane = function lane(name: string, options: Options<P>?): Lane<P>
-dispatch = function dispatchAdmitted(name: string, player: P, ...: unknown): boolean
-receive = function receive(name: string, player: P, ...: unknown): Dispatch
-forget = function forget(key: string)
-served = function served(name: string): number
-dispose = function dispose()
+	serve = function serve(name: string, event: E, handler: Handler<P>, options: Options<P>?): () -> ()
+	register = function register(name: string, handler: Handler<P>, supplied: Options<P>?): () -> ()
+	registerRaw = function registerRaw(name: string, handler: InvokeHandler<P>, options: Options<P>?): () -> ()
+	serveInvoke = function serveInvoke(name: string, handler: InvokeHandler<P>, options: Options<P>?): Invoker<P>
+	lane = function lane(name: string, options: Options<P>?): Lane<P>
+	dispatch = function dispatchAdmitted(name: string, player: P, ...: unknown): boolean
+	receive = function receive(name: string, player: P, ...: unknown): Dispatch
+	forget = function forget(key: string)
+	served = function served(name: string): number
+	dispose = function dispose()
 ```
 
 ## `roblox.remote-events`
 
 [Source](../src/roblox/remote-events.luau)
-
-### `roblox.remote-events.Host`
 
 ```luau
 export type Host<Event, Player, Handler, Options> = {
@@ -20648,52 +10968,25 @@ export type Host<Event, Player, Handler, Options> = {
 	receive: (string, Player, ...unknown) -> (),
 	own: (() -> ()) -> (),
 }
-```
-
-### `roblox.remote-events.transport`
-
-```luau
 function Events.transport<Event, Player, Handler, Options>(host: Host<Event, Player, Handler, Options>)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-serve = function serve(name: string, event: Event, handler: Handler, options: Options?): () -> ()
+	serve = function serve(name: string, event: Event, handler: Handler, options: Options?): () -> ()
 ```
 
 ## `roblox.roster-lobby-assembly`
 
 [Source](../src/roblox/roster-lobby-assembly.luau)
 
-### `roblox.roster-lobby-assembly.Loaded`
-
 ```luau
 export type Loaded<T> = { read ok: boolean, read value: T?, read reason: string? }
-```
-
-### `roblox.roster-lobby-assembly.Keys`
-
-```luau
 export type Keys = {
 	read lease: (string) -> string,
 	read tombstone: (number) -> string,
 }
-```
-
-### `roblox.roster-lobby-assembly.Profiles`
-
-```luau
 export type Profiles = {
 	read key: (string) -> string?,
 	read live: (unknown, number) -> boolean,
 	read arrived: (unknown, number, string, string) -> boolean,
 }
-```
-
-### `roblox.roster-lobby-assembly.AdmitterPorts`
-
-```luau
 export type AdmitterPorts<F> = {
 	read loadAccount: (number) -> unknown,
 	read acquireLease: (number, string, string, string) -> Loaded<Lobby.Lease>,
@@ -20702,32 +10995,17 @@ export type AdmitterPorts<F> = {
 	read createProfile: (ProfileAdmission.Context, F) -> Loaded<unknown>,
 	read clock: () -> number,
 }
-```
-
-### `roblox.roster-lobby-assembly.RosterKernel`
-
-```luau
 export type RosterKernel = {
 	read validate: (unknown) -> Roster.Roster,
 	read ACCOUNT_LIMIT: number,
 	read REALM_LIMIT: number,
 }
-```
-
-### `roblox.roster-lobby-assembly.Retirement`
-
-```luau
 export type Retirement = {
 	read prefix: string,
 	read retiredId: (Roster.CharacterIdentity) -> string?,
 	read refused: ((number, string, string) -> ())?,
 	read retired: ((number, string, string) -> ())?,
 }
-```
-
-### `roblox.roster-lobby-assembly.RetiringDependencies`
-
-```luau
 export type RetiringDependencies<E> = {
 	read loadAccount: (unknown) -> Result.Result<Account.Account<E>>,
 	read submit: (unknown, unknown) -> Deletion.SubmitResult,
@@ -20735,21 +11013,11 @@ export type RetiringDependencies<E> = {
 	read accountLimit: number,
 	read retirement: Retirement,
 }
-```
-
-### `roblox.roster-lobby-assembly.Destinations`
-
-```luau
 export type Destinations = {
 	read destinations: { Routing.DestinationProjection },
 	read resolve: (Lobby.Selected, { string }, string) -> unknown,
 	read homeZone: (unknown) -> string?,
 }
-```
-
-### `roblox.roster-lobby-assembly.Config`
-
-```luau
 export type Config<E, S, F> = {
 	read repository: Creation.Repository<E>,
 	read store: Store.Port,
@@ -20769,11 +11037,6 @@ export type Config<E, S, F> = {
 	read guid: () -> string,
 	read clock: () -> number,
 }
-```
-
-### `roblox.roster-lobby-assembly.Listed`
-
-```luau
 export type Listed = {
 	read characterId: string,
 	read displayName: string,
@@ -20781,21 +11044,11 @@ export type Listed = {
 	read level: number,
 	read daysRemaining: number,
 }
-```
-
-### `roblox.roster-lobby-assembly.Deleting`
-
-```luau
 export type Deleting = {
 	read recent: (number) -> { unknown }?,
 	read delete: (number, string) -> Deletion.SubmitResult,
 	read restore: (number, string) -> Deletion.RestoreResult,
 }
-```
-
-### `roblox.roster-lobby-assembly.Assembly`
-
-```luau
 export type Assembly<E, S, F> = {
 	read accounts: Lobby.Accounts<Account.Account<E>>,
 	read admission: Lobby.Admission<Account.Account<E>>,
@@ -20805,28 +11058,13 @@ export type Assembly<E, S, F> = {
 	read persistence: Deletion.Persistence,
 	read loadAccount: (number) -> Loaded<Account.Account<E>>,
 }
-```
-
-### `roblox.roster-lobby-assembly.API`
-
-```luau
 export type API = {
 	read assemble: typeof(assemble),
 	read retiring: typeof(retiring),
 	read destinations: typeof(destinations),
 	read chooseDestination: typeof(chooseDestination),
 }
-```
-
-### `roblox.roster-lobby-assembly.assemble`
-
-```luau
 function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, string?)
-```
-
-### `roblox.roster-lobby-assembly.chooseDestination`
-
-```luau
 function chooseDestination(
 	config: Destinations,
 	selected: Lobby.Selected,
@@ -20834,24 +11072,8 @@ function chooseDestination(
 	profile: unknown,
 	requested: string
 ): string?
-```
-
-### `roblox.roster-lobby-assembly.destinations`
-
-```luau
 function destinations(config: Destinations): Lobby.Destinations
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-choose = function(selected: Lobby.Selected, card: Lobby.Card?, profile: unknown, requested: string): string?
-resolve = function(selected: Lobby.Selected, card: Lobby.Card?, destinationId: string): unknown
-```
-
-### `roblox.roster-lobby-assembly.retiring`
-
-```luau
+	choose = function(selected: Lobby.Selected, card: Lobby.Card?, profile: unknown, requested: string): string?
 function retiring<E>(deps: RetiringDependencies<E>): (number) -> Result.Result<Account.Account<E>>
 ```
 
@@ -20864,21 +11086,9 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.roster-lobby.Card` = `core.identity.roster.CharacterIdentity`
 - `roblox.roster-lobby.Roster` = `core.identity.roster.Roster`
 
-### `roblox.roster-lobby.Disconnectable`
-
 ```luau
 export type Disconnectable = { Disconnect: (Disconnectable) -> () }
-```
-
-### `roblox.roster-lobby.Subscription`
-
-```luau
 export type Subscription = (() -> ()) | Disconnectable
-```
-
-### `roblox.roster-lobby.Context`
-
-```luau
 export type Context = {
 	read userId: number,
 	read characterId: string,
@@ -20887,39 +11097,19 @@ export type Context = {
 	read acquisitionId: string,
 	read leaseRevision: number,
 }
-```
-
-### `roblox.roster-lobby.Lease`
-
-```luau
 export type Lease = {
 	read characterId: string,
 	read sessionId: string,
 	read acquisitionId: string,
 	read revision: number,
 }
-```
-
-### `roblox.roster-lobby.Selected`
-
-```luau
 export type Selected = { read characterId: string, read realmId: string, read level: number }
-```
-
-### `roblox.roster-lobby.Choice`
-
-```luau
 export type Choice = {
 	read realmId: string,
 	read peopleId: string,
 	read classId: string,
 	read appearancePresetId: string,
 }
-```
-
-### `roblox.roster-lobby.Carrier`
-
-```luau
 export type Carrier = {
 	read userId: number,
 	read characterId: string,
@@ -20928,17 +11118,7 @@ export type Carrier = {
 	read destinationPlaceId: number,
 	read expiresAtUnix: number,
 }
-```
-
-### `roblox.roster-lobby.Receipt`
-
-```luau
 export type Receipt = { read userId: number, read characterId: string, read profileVersion: number }
-```
-
-### `roblox.roster-lobby.Boundary`
-
-```luau
 export type Boundary = {
 	read stage: string,
 	read source: string,
@@ -20946,35 +11126,10 @@ export type Boundary = {
 	read requestId: string,
 	read actor: string,
 }
-```
-
-### `roblox.roster-lobby.Outcome`
-
-```luau
 export type Outcome = { read phase: string, read reason: string?, read stop: (() -> string)? }
-```
-
-### `roblox.roster-lobby.Loaded`
-
-```luau
 export type Loaded<A> = { read ok: boolean, read value: A?, read reason: string? }
-```
-
-### `roblox.roster-lobby.Released`
-
-```luau
 export type Released = { read ok: boolean }
-```
-
-### `roblox.roster-lobby.Invalid`
-
-```luau
 export type Invalid = { read reason: string, read field: string? }
-```
-
-### `roblox.roster-lobby.Admitted`
-
-```luau
 export type Admitted = {
 	read ok: boolean,
 	read reason: string?,
@@ -20983,11 +11138,6 @@ export type Admitted = {
 	read releaseReason: string?,
 	read profileInvalid: Invalid?,
 }
-```
-
-### `roblox.roster-lobby.AdmissionRequest`
-
-```luau
 export type AdmissionRequest<A> = {
 	read userId: number,
 	read characterId: string,
@@ -20995,58 +11145,18 @@ export type AdmissionRequest<A> = {
 	read acquisitionId: string,
 	read account: A,
 }
-```
-
-### `roblox.roster-lobby.ProjectionRequest`
-
-```luau
 export type ProjectionRequest = { read requestId: string }
-```
-
-### `roblox.roster-lobby.SelectionRequest`
-
-```luau
 export type SelectionRequest = { read requestId: string, read characterId: string, read accountRevision: number }
-```
-
-### `roblox.roster-lobby.DepartureRequest`
-
-```luau
 export type DepartureRequest = { read requestId: string, read destinationId: string }
-```
-
-### `roblox.roster-lobby.CreationRequest`
-
-```luau
 export type CreationRequest = Choice & { read requestId: string, read displayName: string }
-```
-
-### `roblox.roster-lobby.DeletionRequest`
-
-```luau
 export type DeletionRequest = { read requestId: string, read kind: string, read characterId: string? }
-```
-
-### `roblox.roster-lobby.Handler`
-
-```luau
 export type Handler<P> = (boolean, P, unknown) -> ()
-```
-
-### `roblox.roster-lobby.Channels`
-
-```luau
 export type Channels = {
 	read projection: (unknown) -> unknown,
 	read selection: (unknown) -> boolean,
 	read departure: (unknown) -> boolean,
 	read present: () -> boolean,
 }
-```
-
-### `roblox.roster-lobby.Players`
-
-```luau
 export type Players<P> = {
 	read userId: (P) -> number?,
 	read present: (P) -> boolean,
@@ -21055,11 +11165,6 @@ export type Players<P> = {
 	read connectRemoving: ((P) -> ()) -> Subscription,
 	read mark: (P, string) -> (),
 }
-```
-
-### `roblox.roster-lobby.Accounts`
-
-```luau
 export type Accounts<A> = {
 	read load: (number) -> Loaded<A>,
 	read validate: (unknown) -> Roster,
@@ -21068,31 +11173,16 @@ export type Accounts<A> = {
 	read accountLimit: number,
 	read realmLimit: number,
 }
-```
-
-### `roblox.roster-lobby.Selection`
-
-```luau
 export type Selection<A> = {
 	read initial: () -> unknown,
 	read load: (unknown, A, number) -> unknown,
 	read select: (unknown, A, number, unknown) -> unknown,
 	read revalidate: (unknown, A, number, unknown) -> Selected?,
 }
-```
-
-### `roblox.roster-lobby.Admission`
-
-```luau
 export type Admission<A> = {
 	read admit: (AdmissionRequest<A>, ((string) -> ())?) -> Admitted,
 	read leaseHeldSeconds: (string) -> number?,
 }
-```
-
-### `roblox.roster-lobby.Profiles`
-
-```luau
 export type Profiles = {
 	read load: (Context) -> unknown,
 	read current: (Context) -> unknown,
@@ -21100,21 +11190,11 @@ export type Profiles = {
 	read project: (unknown, number, string) -> unknown,
 	read lockedByAnotherSession: (unknown) -> boolean,
 }
-```
-
-### `roblox.roster-lobby.Sessions`
-
-```luau
 export type Sessions<P> = {
 	read bind: (P, Context) -> (boolean, string?),
 	read release: (P, Context?) -> boolean,
 	read current: (P) -> Context?,
 }
-```
-
-### `roblox.roster-lobby.Wire`
-
-```luau
 export type Wire = {
 	read decodeProjection: (unknown) -> ProjectionRequest?,
 	read projected: (string, unknown, number, unknown) -> unknown,
@@ -21126,11 +11206,6 @@ export type Wire = {
 	read departureAccepted: (string, string) -> unknown,
 	read departureRefused: (string, string) -> unknown,
 }
-```
-
-### `roblox.roster-lobby.Creation`
-
-```luau
 export type Creation<P> = {
 	read decode: (unknown) -> CreationRequest?,
 	read choose: (CreationRequest) -> (Choice?, string?),
@@ -21140,11 +11215,6 @@ export type Creation<P> = {
 	read paused: (() -> boolean)?,
 	read created: ((P, Choice) -> ())?,
 }
-```
-
-### `roblox.roster-lobby.Deletion`
-
-```luau
 export type Deletion = {
 	read decode: (unknown) -> DeletionRequest?,
 	read recent: (number) -> { unknown }?,
@@ -21153,26 +11223,11 @@ export type Deletion = {
 	read published: (string, unknown, { unknown }, number) -> unknown,
 	read refused: (string, string) -> unknown,
 }
-```
-
-### `roblox.roster-lobby.Destinations`
-
-```luau
 export type Destinations = {
 	read choose: (Selected, Card?, unknown, string) -> string?,
 	read resolve: (Selected, Card?, string) -> unknown,
 }
-```
-
-### `roblox.roster-lobby.Party`
-
-```luau
 export type Party = { read partyId: string, read members: { number } }
-```
-
-### `roblox.roster-lobby.Reservation`
-
-```luau
 export type Reservation = {
 	read applies: (string) -> boolean,
 	read party: ((number) -> Party?)?,
@@ -21180,11 +11235,6 @@ export type Reservation = {
 	read cancel: (Carrier) -> unknown,
 	read matchmakingType: string?,
 }
-```
-
-### `roblox.roster-lobby.Teleport`
-
-```luau
 export type Teleport<P, O> = {
 	read createOptions: () -> (O, (() -> ())?),
 	read carry: (O, Carrier, string?) -> (),
@@ -21192,11 +11242,6 @@ export type Teleport<P, O> = {
 	read teleport: (number, P, O) -> unknown,
 	read connectFailed: ((P, number, O) -> ()) -> Subscription,
 }
-```
-
-### `roblox.roster-lobby.Serve`
-
-```luau
 export type Serve<P> = {
 	read projection: ((boolean, P, unknown) -> unknown) -> () -> (),
 	read selection: (Handler<P>) -> Subscription,
@@ -21204,22 +11249,12 @@ export type Serve<P> = {
 	read creation: ((Handler<P>) -> Subscription)?,
 	read deletion: (Handler<P>) -> Subscription,
 }
-```
-
-### `roblox.roster-lobby.Send`
-
-```luau
 export type Send<P> = {
 	read selection: (P, unknown) -> (),
 	read departure: (P, unknown) -> (),
 	read creation: ((P, unknown) -> ())?,
 	read deletion: (P, unknown) -> (),
 }
-```
-
-### `roblox.roster-lobby.Hooks`
-
-```luau
 export type Hooks<P> = {
 	read visitStarted: ((P) -> ())?,
 	read visitEnded: ((P) -> ())?,
@@ -21230,11 +11265,6 @@ export type Hooks<P> = {
 	read timing: ((string, number) -> (string) -> ())?,
 	read log: ((string) -> ())?,
 }
-```
-
-### `roblox.roster-lobby.Ports`
-
-```luau
 export type Ports<P, A, O> = {
 	read players: Players<P>,
 	read accounts: Accounts<A>,
@@ -21264,11 +11294,6 @@ export type Ports<P, A, O> = {
 	read dispose: () -> boolean,
 	read report: (string) -> unknown,
 }
-```
-
-### `roblox.roster-lobby.EntryStatus`
-
-```luau
 export type EntryStatus = {
 	read userId: number,
 	read cancelled: boolean?,
@@ -21277,22 +11302,12 @@ export type EntryStatus = {
 	read token: string?,
 	read creating: boolean?,
 }
-```
-
-### `roblox.roster-lobby.Snapshot`
-
-```luau
 export type Snapshot = {
 	read userId: number?,
 	read present: boolean?,
 	read allowed: boolean?,
 	read entry: EntryStatus?,
 }
-```
-
-### `roblox.roster-lobby.API`
-
-```luau
 export type API = {
 	read start: <P, A, O>(Ports<P, A, O>) -> Outcome,
 	read refusal: (Snapshot) -> string?,
@@ -21300,11 +11315,6 @@ export type API = {
 	read CREATION_REASONS: { [string]: string },
 	read DELETION_REASONS: { [string]: string },
 }
-```
-
-### `roblox.roster-lobby.CREATION_REASONS`
-
-```luau
 CREATION_REASONS = {
 	invalid_authorship = "name_invalid",
 	name_claim_invalid = "name_invalid",
@@ -21313,11 +11323,6 @@ CREATION_REASONS = {
 	name_taken = "name_taken",
 	roster_conflict = "roster_full",
 }
-```
-
-### `roblox.roster-lobby.DELETION_REASONS`
-
-```luau
 DELETION_REASONS = {
 	invalid_request = "invalid_request",
 	identity_invalid = "invalid_request",
@@ -21328,42 +11333,20 @@ DELETION_REASONS = {
 	tombstone_expired = "tombstone_expired",
 	name_taken = "name_taken",
 }
-```
-
-### `roblox.roster-lobby.SELECTION_REASONS`
-
-```luau
 SELECTION_REASONS = {
 	revision_stale = "stale_revision",
 	intent_stale = "stale_revision",
 	character_unowned = "character_unowned",
 }
-```
-
-### `roblox.roster-lobby.refusal`
-
-```luau
 function refusal(snapshot: Snapshot): string?
-```
-
-### `roblox.roster-lobby.start`
-
-```luau
 function start<P, A, O>(ports: Ports<P, A, O>): Outcome
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-phase = "started"
-stop = function(): string
+	phase = "started"
+	stop = function(): string
 ```
 
 ## `roblox.screen-labels`
 
 [Source](../src/roblox/screen-labels.luau)
-
-### `roblox.screen-labels.ScreenRect`
 
 ```luau
 export type ScreenRect = {
@@ -21372,37 +11355,17 @@ export type ScreenRect = {
 	right: number,
 	bottom: number,
 }
-```
-
-### `roblox.screen-labels.ScreenPlate`
-
-```luau
 export type ScreenPlate = {
 	id: string,
 	distanceStuds: number,
 	rect: ScreenRect,
 	priority: number?,
 }
-```
-
-### `roblox.screen-labels.ScreenPlacement`
-
-```luau
 export type ScreenPlacement = {
 	rect: ScreenRect,
 	collapsed: boolean,
 }
-```
-
-### `roblox.screen-labels.contains`
-
-```luau
 function Labels.contains(outer: ScreenRect, inner: ScreenRect): boolean
-```
-
-### `roblox.screen-labels.create`
-
-```luau
 function Labels.create(tuning: {
 	maximum: number,
 	farDistance: number,
@@ -21410,43 +11373,14 @@ function Labels.create(tuning: {
 	focusPriority: number,
 	defaultPriority: number,
 })
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-placementForScreen = function placementForScreen(
-		plates: { ScreenPlate },
-		hudReserves: { ScreenRect }?,
-		topbarFloorY: number?,
-		screenBounds: ScreenRect?
-	): { [string]: ScreenPlacement }
-```
-
-### `roblox.screen-labels.horizontalAvoidance`
-
-```luau
+	placementForScreen = function placementForScreen(
+			plates: { ScreenPlate },
+			hudReserves: { ScreenRect }?,
+			topbarFloorY: number?,
+			screenBounds: ScreenRect?
+		): { [string]: ScreenPlacement }
 function Labels.horizontalAvoidance(label: ScreenRect, band: ScreenRect, gap: number): number
-```
-
-### `roblox.screen-labels.rect`
-
-```luau
 function Labels.rect(left: number, top: number, width: number, height: number): ScreenRect
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-left = left
-top = top
-right = left + math.max(width, 0)
-bottom = top + math.max(height, 0)
-```
-
-### `roblox.screen-labels.rectsOverlap`
-
-```luau
 function rectsOverlap(left: ScreenRect, right: ScreenRect): boolean
 ```
 
@@ -21461,26 +11395,14 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.social-fellowship.PendingFellowshipInviteView` = `roblox.internal.social-views.PendingFellowshipInviteView`
 - `roblox.social-fellowship.FellowshipView` = `roblox.internal.social-views.FellowshipView`
 
-### `roblox.social-fellowship.BankMembership`
-
 ```luau
 export type BankMembership = { fellowshipId: string, role: "member" | "steward", memberIds: { number } }
-```
-
-### `roblox.social-fellowship.FellowshipResponse`
-
-```luau
 export type FellowshipResponse = {
 	read ok: boolean,
 	read state: FellowshipState?,
 	read replayed: boolean,
 	read reason: string?,
 }
-```
-
-### `roblox.social-fellowship.Dependencies`
-
-```luau
 export type Dependencies = {
 	read fellowshipRecords: RecordService?,
 	read realmFor: (number) -> string?,
@@ -21488,11 +11410,6 @@ export type Dependencies = {
 	read guildHomeCatalog: (() -> unknown)?,
 	read relationsFor: ((number, { number }, number) -> GroupCoreTypes.Relations?)?,
 }
-```
-
-### `roblox.social-fellowship.Service`
-
-```luau
 export type Service = {
 	read createFellowship: (number, string) -> FellowshipResponse,
 	read fellowshipInvite: (number, number) -> FellowshipResponse,
@@ -21508,11 +11425,6 @@ export type Service = {
 	read fellowshipEnsureSettled: (number) -> (),
 	read forgetPlayer: (number) -> (),
 }
-```
-
-### `roblox.social-fellowship.Config`
-
-```luau
 export type Config = {
 	read slots: (unknown) -> { Homes.Slot }?,
 	read slotFor: (unknown, unknown) -> Homes.Slot?,
@@ -21524,32 +11436,10 @@ export type Config = {
 	read fellowshipId: (string) -> string,
 	read memberFallback: (number) -> string,
 }
-```
-
-### `roblox.social-fellowship.API`
-
-```luau
 export type API = {
 	read create: (Dependencies, SocialHost.Host, (number) -> string?, () -> string, (string) -> ()) -> Service,
 }
-```
-
-### `roblox.social-fellowship.configure`
-
-```luau
 function configure(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-create = function create(
-		deps: Dependencies,
-		host: SocialHost.Host,
-		memberNameFor: (number) -> string?,
-		newEventId: () -> string,
-		notifyFellowship: (string) -> ()
-	): Service
 ```
 
 ## `roblox.social-formation`
@@ -21563,19 +11453,12 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.social-formation.ActiveFormationView` = `roblox.internal.social-views.ActiveFormationView`
 - `roblox.social-formation.FormationView` = `roblox.internal.social-views.FormationView`
 
-### `roblox.social-formation.FeePort`
-
 ```luau
 export type FeePort = {
 	read hold: (number, string) -> Transfer.Result,
 	read commit: (number, string) -> Transfer.Result,
 	read refund: (number, string) -> Transfer.Result,
 }
-```
-
-### `roblox.social-formation.FormationResponse`
-
-```luau
 export type FormationResponse = {
 	read ok: boolean,
 	read state: FormationState?,
@@ -21584,11 +11467,6 @@ export type FormationResponse = {
 	read fellowshipId: string?,
 	read founderUserId: number?,
 }
-```
-
-### `roblox.social-formation.Dependencies`
-
-```luau
 export type Dependencies = {
 	read fellowshipRecords: RecordService?,
 	read realmFor: (number) -> string?,
@@ -21597,11 +11475,6 @@ export type Dependencies = {
 	read relationsFor: ((number, { number }, number) -> GroupCoreTypes.Relations?)?,
 	read guildFee: FeePort?,
 }
-```
-
-### `roblox.social-formation.Service`
-
-```luau
 export type Service = {
 	read start: (number, string) -> FormationResponse,
 	read invite: (number, number) -> FormationResponse,
@@ -21610,11 +11483,6 @@ export type Service = {
 	read projection: (number) -> FormationView | false,
 	read settle: (number) -> FormationResponse,
 }
-```
-
-### `roblox.social-formation.Config`
-
-```luau
 export type Config = {
 	read slotFor: (unknown, unknown) -> Homes.Slot?,
 	read admit: (unknown, unknown, unknown, GroupCoreTypes.Authority?) -> GroupCoreTypes.Decision,
@@ -21622,32 +11490,10 @@ export type Config = {
 	read fee: number,
 	read proposerFallback: string,
 }
-```
-
-### `roblox.social-formation.API`
-
-```luau
 export type API = {
 	read create: (Dependencies, SocialHost.Host, (number) -> string?, () -> string, (string) -> ()) -> Service,
 }
-```
-
-### `roblox.social-formation.configure`
-
-```luau
 function configure(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-create = function create(
-		deps: Dependencies,
-		host: SocialHost.Host,
-		memberNameFor: (number) -> string?,
-		newEventId: () -> string,
-		notifyFellowship: (string) -> ()
-	): Service
 ```
 
 ## `roblox.social-host`
@@ -21658,15 +11504,8 @@ Types declared in another module, as `alias` = `declaration`:
 
 - `roblox.social-host.Membership` = `roblox.social-records.Membership`
 
-### `roblox.social-host.Response`
-
 ```luau
 export type Response = Records.Result | Fellowship.Result
-```
-
-### `roblox.social-host.Host`
-
-```luau
 export type Host = {
 	read serially: <T>(actorUserId: number, body: () -> T) -> T | Records.Refusal,
 	read loadRecord: (fellowshipId: string, fresh: boolean) -> Records.Result,
@@ -21682,11 +11521,6 @@ export type Host = {
 	read claimThenCommit: (actorUserId: number, fellowshipId: string, commit: () -> Records.Result) -> Response,
 	read isMember: (state: Fellowship.State, userId: number) -> boolean,
 }
-```
-
-### `roblox.social-host.fellowships`
-
-```luau
 function SocialHost.fellowships(source: Records.Service?): Host
 ```
 
@@ -21694,27 +11528,10 @@ function SocialHost.fellowships(source: Records.Service?): Host
 
 [Source](../src/roblox/social-notes.luau)
 
-### `roblox.social-notes.Response`
-
 ```luau
 export type Response = { ok: boolean, reason: string? }
-```
-
-### `roblox.social-notes.Recipient`
-
-```luau
 export type Recipient = { read userId: number, read displayName: string, read source: "guild" | "nearby" | "recent" }
-```
-
-### `roblox.social-notes.Candidate`
-
-```luau
 export type Candidate = { read userId: number, read displayName: string, read source: "nearby" | "recent" }
-```
-
-### `roblox.social-notes.Projection`
-
-```luau
 export type Projection = {
 	read available: boolean,
 	read hidden: boolean,
@@ -21723,11 +11540,6 @@ export type Projection = {
 	read phrases: { PhraseNoteCore.Phrase },
 	read label: string?,
 }
-```
-
-### `roblox.social-notes.Dependencies`
-
-```luau
 export type Dependencies = {
 	read phraseNotes: Records.Inbox?,
 	read phraseCatalog: (() -> unknown)?,
@@ -21737,17 +11549,7 @@ export type Dependencies = {
 	read notifyNote: ((number) -> ())?,
 	read canReadNotes: ((number) -> boolean)?,
 }
-```
-
-### `roblox.social-notes.FellowshipView`
-
-```luau
 export type FellowshipView = { read members: { { read userId: number, read displayName: string } } }
-```
-
-### `roblox.social-notes.Service`
-
-```luau
 export type Service = {
 	read recipients: (number) -> { Recipient },
 	read projection: (number) -> Projection,
@@ -21757,22 +11559,12 @@ export type Service = {
 	read noticed: (number) -> (),
 	read forget: (number) -> (),
 }
-```
-
-### `roblox.social-notes.Config`
-
-```luau
 export type Config = {
 	read phrases: (unknown) -> { PhraseNoteCore.Phrase }?,
 	read live: ({ PhraseNoteCore.Note }, number) -> { PhraseNoteCore.Note },
 	read presetLabel: string,
 	read sendIntervalSec: number,
 }
-```
-
-### `roblox.social-notes.API`
-
-```luau
 export type API = {
 	read create: (
 		Dependencies,
@@ -21781,23 +11573,7 @@ export type API = {
 		(number) -> string?
 	) -> Service,
 }
-```
-
-### `roblox.social-notes.configure`
-
-```luau
 function configure(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-create = function create(
-		deps: Dependencies,
-		fellowshipProjection: (number) -> FellowshipView | false,
-		candidateProjection: (number) -> { Candidate },
-		memberNameFor: (number) -> string?
-	): Service
 ```
 
 ## `roblox.social-panel`
@@ -21808,21 +11584,9 @@ Types declared in another module, as `alias` = `declaration`:
 
 - `roblox.social-panel.BankTransfer` = `core.bank.vault.Request`
 
-### `roblox.social-panel.CreedDraft`
-
 ```luau
 export type CreedDraft = { read pursuits: { string }?, read pace: string?, read welcome: string? }
-```
-
-### `roblox.social-panel.Creed`
-
-```luau
 export type Creed = { pursuits: { string }, pace: string, welcome: string }
-```
-
-### `roblox.social-panel.ItemFilters`
-
-```luau
 export type ItemFilters = {
 	bookId: string?,
 	slot: string?,
@@ -21834,11 +11598,6 @@ export type ItemFilters = {
 	classId: string?,
 	page: number?,
 }
-```
-
-### `roblox.social-panel.MarketItems`
-
-```luau
 export type MarketItems = {
 	read filters: ItemFilters,
 	read rows: { read [number]: Market.ItemRow<string> },
@@ -21847,11 +11606,6 @@ export type MarketItems = {
 	read own: { read [number]: Market.ItemRow<string> },
 	read inventory: { read [number]: Market.ListableItem<string> },
 }
-```
-
-### `roblox.social-panel.Projection`
-
-```luau
 export type Projection = {
 	read purse: number?,
 	read candidates: { Party.CandidateView }?,
@@ -21874,17 +11628,7 @@ export type Projection = {
 	read mail: MailHub.HubView?,
 	read whispers: { Whispers.View }?,
 }
-```
-
-### `roblox.social-panel.TradeOffer`
-
-```luau
 export type TradeOffer = { coin: number, items: { { itemId: string, count: number } } }
-```
-
-### `roblox.social-panel.TradeCommand`
-
-```luau
 export type TradeCommand = {
 	kind: string,
 	tradeId: string?,
@@ -21892,11 +11636,6 @@ export type TradeCommand = {
 	targetUserId: number?,
 	offer: TradeOffer?,
 }
-```
-
-### `roblox.social-panel.MailCommand`
-
-```luau
 export type MailCommand =
 	{ kind: "refresh" }
 	| { kind: "lookup", characterName: string }
@@ -21908,39 +11647,14 @@ export type MailCommand =
 		recipientCharacterId: string,
 		attachments: { coin: number, items: { { itemId: string, count: number } } },
 	}
-```
-
-### `roblox.social-panel.MailIntent`
-
-```luau
 export type MailIntent = { kind: "attachment_mail", command: MailCommand }
-```
-
-### `roblox.social-panel.TradeIntent`
-
-```luau
 export type TradeIntent = { kind: "direct_trade", command: TradeCommand }
-```
-
-### `roblox.social-panel.CreedIntent`
-
-```luau
 export type CreedIntent = { kind: "fellowship_creed", pursuits: { string }, pace: string, welcome: string }
-```
-
-### `roblox.social-panel.MaterialIntent`
-
-```luau
 export type MaterialIntent = {
 	kind: "market_npc_sell" | "market_npc_buy" | "guild_bank_deposit" | "guild_bank_withdraw",
 	materialId: string,
 	count: number,
 }
-```
-
-### `roblox.social-panel.Intent`
-
-```luau
 export type Intent =
 	{
 		kind: "refresh"
@@ -21996,17 +11710,7 @@ export type Intent =
 	| { kind: "market_item_search", filters: ItemFilters }
 	| { kind: "market_search", materialId: string, ceilingUnitPrice: number }
 	| MaterialIntent
-```
-
-### `roblox.social-panel.Review`
-
-```luau
 export type Review = { pane: string, title: string, lines: { string }, confirm: string, commit: () -> () }
-```
-
-### `roblox.social-panel.Slot`
-
-```luau
 export type Slot = {
 	key: string,
 	itemId: string,
@@ -22015,11 +11719,6 @@ export type Slot = {
 	selected: boolean?,
 	activated: (() -> ())?,
 }
-```
-
-### `roblox.social-panel.TradeSide`
-
-```luau
 export type TradeSide = {
 	key: string,
 	label: string,
@@ -22028,17 +11727,7 @@ export type TradeSide = {
 	confirmed: boolean,
 	slots: { Slot },
 }
-```
-
-### `roblox.social-panel.RowAction`
-
-```luau
 export type RowAction = { key: string, text: string, selected: boolean, activated: () -> () }
-```
-
-### `roblox.social-panel.RowKind`
-
-```luau
 export type RowKind =
 	"label"
 	| "button"
@@ -22050,11 +11739,6 @@ export type RowKind =
 	| "letter"
 	| "exchange"
 	| "progress"
-```
-
-### `roblox.social-panel.Row`
-
-```luau
 export type Row = {
 	key: string,
 	kind: RowKind,
@@ -22072,17 +11756,7 @@ export type Row = {
 	placeholder: string?,
 	focused: ((boolean) -> ())?,
 }
-```
-
-### `roblox.social-panel.MailDraft`
-
-```luau
 export type MailDraft = { userText: string?, characterId: string?, itemId: string?, count: number, coin: number }
-```
-
-### `roblox.social-panel.State`
-
-```luau
 export type State = {
 	pane: string,
 	chatScope: string,
@@ -22097,11 +11771,6 @@ export type State = {
 	selectedTrade: string,
 	review: Review?,
 }
-```
-
-### `roblox.social-panel.Host`
-
-```luau
 export type Host = {
 	send: (Intent) -> (),
 	review: (Review?) -> (),
@@ -22121,11 +11790,6 @@ export type Host = {
 	toggleMute: (number, string) -> (),
 	block: (number) -> (),
 }
-```
-
-### `roblox.social-panel.Builder`
-
-```luau
 export type Builder = {
 	section: (string) -> (),
 	append: (Row) -> (),
@@ -22134,11 +11798,6 @@ export type Builder = {
 	ask: (string, string, string, { string }, string, () -> ()) -> (),
 	say: (string, string, ...string | number) -> string,
 }
-```
-
-### `roblox.social-panel.Content`
-
-```luau
 export type Content = {
 	text: { [string]: string },
 	coin: (number) -> string,
@@ -22148,189 +11807,62 @@ export type Content = {
 	itemFilters: { [string]: { string | number } },
 	extend: ((Builder) -> ())?,
 }
-```
-
-### `roblox.social-panel.Input`
-
-```luau
 export type Input = { projection: Projection, state: State, host: Host, content: Content }
-```
-
-### `roblox.social-panel.amount`
-
-```luau
 function Panel.amount(text: string, current: number, minimum: number, maximum: number): number
-```
-
-### `roblox.social-panel.creedNext`
-
-```luau
 function Panel.creedNext(content: Content, value: CreedDraft | false | nil, field: string): Creed
-```
-
-### `roblox.social-panel.creedText`
-
-```luau
 function Panel.creedText(content: Content, value: CreedDraft | false | nil): string
-```
-
-### `roblox.social-panel.founded`
-
-```luau
 function Panel.founded(epochSec: number?): string?
-```
-
-### `roblox.social-panel.guildInviteable`
-
-```luau
 function Panel.guildInviteable(projection: Projection): { Candidate }?
-```
-
-### `roblox.social-panel.inviteable`
-
-```luau
 function Panel.inviteable(projection: Projection): { Candidate }?
-```
-
-### `roblox.social-panel.itemDraft`
-
-```luau
 function Panel.itemDraft(
 	row: { read count: number, read suggestedPrice: number },
 	draft: { read count: number?, read price: number? }?
 ): { count: number, price: number }
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-count = math.clamp(count, 1, row.count)
-price = math.clamp(price, 1, 1000000)
-```
-
-### `roblox.social-panel.itemFilterLabel`
-
-```luau
+	count = math.clamp(count, 1, row.count)
+	price = math.clamp(price, 1, 1000000)
 function Panel.itemFilterLabel(content: Content, filters: ItemFilters, field: string): string
-```
-
-### `roblox.social-panel.itemFilterNext`
-
-```luau
 function Panel.itemFilterNext(content: Content, filters: ItemFilters?, field: string): ItemFilters
-```
-
-### `roblox.social-panel.itemFilterPage`
-
-```luau
 function Panel.itemFilterPage(filters: ItemFilters?, delta: number, total: number, pageSize: number): ItemFilters?
-```
-
-### `roblox.social-panel.marketDraft`
-
-```luau
 function Panel.marketDraft(
 	material: MaterialDraft,
 	draft: { read count: number?, read price: number? }?,
 	market: { read maxQuantity: number?, read maxUnitPrice: number? }
 ): { count: number, price: number, canList: boolean }
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-count = math.clamp(count, 1, math.max(countCap, 1))
-price = math.clamp(price, 1, market.maxUnitPrice or 1)
-canList = countCap >= 1
-```
-
-### `roblox.social-panel.marketOffer`
-
-```luau
+	count = math.clamp(count, 1, math.max(countCap, 1))
+	price = math.clamp(price, 1, market.maxUnitPrice or 1)
+	canList = countCap >= 1
 function Panel.marketOffer(listings: { read [number]: Listing }, quantity: number): Offer?
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-quantity = quantity
-ceilingUnitPrice = ceiling
-maxCoin = quantity * ceiling
-```
-
-### `roblox.social-panel.marketSearchNext`
-
-```luau
+	quantity = quantity
+	ceilingUnitPrice = ceiling
+	maxCoin = quantity * ceiling
 function Panel.marketSearchNext(
 	search: Search,
 	materialIds: { string },
 	maxUnitPrice: number,
 	field: "material" | "ceiling"
 ): Search
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-materialId = search.materialId
-ceilingUnitPrice = cycle(steps, search.ceilingUnitPrice)
-```
-
-### `roblox.social-panel.marketSearchOffer`
-
-```luau
+	materialId = search.materialId
+	ceilingUnitPrice = cycle(steps, search.ceilingUnitPrice)
 function Panel.marketSearchOffer(
 	row: { read own: boolean, read count: number, read unitPrice: number },
 	quantity: number,
 	coin: number
 ): Offer?
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-quantity = quantity
-ceilingUnitPrice = row.unitPrice
-maxCoin = quantity * row.unitPrice
-```
-
-### `roblox.social-panel.noteComposer`
-
-```luau
+	quantity = quantity
+	ceilingUnitPrice = row.unitPrice
+	maxCoin = quantity * row.unitPrice
 function Panel.noteComposer(projection: Projection, recipientUserId: number | false)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-recipients = recipients
-selected = selected
-phrases = phrases
-```
-
-### `roblox.social-panel.rows`
-
-```luau
+	recipients = recipients
+	selected = selected
+	phrases = phrases
 function Panel.rows(input: Input): { Row }
-```
-
-### `roblox.social-panel.say`
-
-```luau
 function say(text: { [string]: string }, key: string, default: string, ...: string | number): string
-```
-
-### `roblox.social-panel.summary`
-
-```luau
 function Panel.summary(what: string, whom: string?, price: string?, fee: string?): { string }
 ```
 
 ## `roblox.social-party`
 
 [Source](../src/roblox/social-party.luau)
-
-### `roblox.social-party.Handle`
 
 ```luau
 export type Handle = {
@@ -22349,41 +11881,11 @@ export type Handle = {
 	read sweep: (unknown) -> PartyOutcome,
 	read read: (unknown) -> PartyOutcome,
 }
-```
-
-### `roblox.social-party.Admission`
-
-```luau
 export type Admission = { read ok: true, read partyId: string, read members: { number }, read reason: nil }
-```
-
-### `roblox.social-party.AdmissionOutcome`
-
-```luau
 export type AdmissionOutcome = Admission | { read ok: false, read reason: string, read partyId: nil, read members: nil }
-```
-
-### `roblox.social-party.MembershipOutcome`
-
-```luau
 export type MembershipOutcome = { read ok: boolean, read partyId: unknown }
-```
-
-### `roblox.social-party.AdmissionParty`
-
-```luau
 export type AdmissionParty = { read read: (unknown) -> PartyOutcome }
-```
-
-### `roblox.social-party.RallyJoinResult`
-
-```luau
 export type RallyJoinResult = { ok: false, reason: string } | { ok: true, objectiveId: string, replayed: boolean }
-```
-
-### `roblox.social-party.Dependencies`
-
-```luau
 export type Dependencies = {
 	read projectPartyMembership: (string, string?) -> string?,
 	read projectPartySnapshot: ((PartyTypes.State) -> string?)?,
@@ -22397,11 +11899,6 @@ export type Dependencies = {
 	read objectiveRows: () -> unknown,
 	read inviteAllowed: ((number, number) -> boolean)?,
 }
-```
-
-### `roblox.social-party.PartyResponse`
-
-```luau
 export type PartyResponse = {
 	read ok: boolean,
 	read reason: string?,
@@ -22411,17 +11908,7 @@ export type PartyResponse = {
 	read dissolved: boolean?,
 	read strandedUserIds: { number }?,
 }
-```
-
-### `roblox.social-party.CandidateView`
-
-```luau
 export type CandidateView = { read userId: number, read displayName: string, read source: "nearby" | "recent" }
-```
-
-### `roblox.social-party.PartyMemberView`
-
-```luau
 export type PartyMemberView = {
 	read userId: number,
 	read displayName: string,
@@ -22430,28 +11917,13 @@ export type PartyMemberView = {
 	read canRemove: boolean,
 	read canPromote: boolean,
 }
-```
-
-### `roblox.social-party.PendingPartyInvite`
-
-```luau
 export type PendingPartyInvite = { read partyId: string, read inviterUserId: number?, read inviterName: string }
-```
-
-### `roblox.social-party.PartyLeaderTransferView`
-
-```luau
 export type PartyLeaderTransferView = {
 	read recipientUserId: number?,
 	read fromUserId: number?,
 	read expiresAtSec: number,
 	read canAccept: boolean,
 }
-```
-
-### `roblox.social-party.PartyView`
-
-```luau
 export type PartyView = {
 	read partyId: string,
 	read viewerUserId: number,
@@ -22459,28 +11931,13 @@ export type PartyView = {
 	read members: { PartyMemberView },
 	read leaderTransfer: PartyLeaderTransferView | false,
 }
-```
-
-### `roblox.social-party.PartyProjection`
-
-```luau
 export type PartyProjection = {
 	read candidates: { CandidateView },
 	read incoming: PendingPartyInvite | false,
 	read party: PartyView | false,
 	read joinedRallyObjectiveId: string | false,
 }
-```
-
-### `roblox.social-party.ProjectionRefusal`
-
-```luau
 export type ProjectionRefusal = { accountId: string, reason: string }
-```
-
-### `roblox.social-party.Config`
-
-```luau
 export type Config = {
 	read lootMode: PartyTypes.LootMode,
 	read rally: (unknown, string, string, number) -> { Rally.Row }?,
@@ -22494,11 +11951,6 @@ export type Config = {
 	read inviterFallback: string,
 	read reportProjectionRefusal: (string, string) -> (),
 }
-```
-
-### `roblox.social-party.Service`
-
-```luau
 export type Service = {
 	read projectionRefusals: () -> { ProjectionRefusal },
 	read party: Handle,
@@ -22522,38 +11974,16 @@ export type Service = {
 	read joinRally: (number, string, string) -> RallyJoinResult,
 	read leaveRally: (number) -> { ok: boolean, replayed: boolean },
 }
-```
-
-### `roblox.social-party.Host`
-
-```luau
 export type Host = {
 	read create: (Dependencies, Handle) -> Service,
 	read projectionRefusals: () -> { ProjectionRefusal },
 }
-```
-
-### `roblox.social-party.admission`
-
-```luau
 function admission(
 	readMembership: ((string) -> MembershipOutcome)?,
 	party: AdmissionParty,
 	soloId: (number) -> string
 ): (number) -> AdmissionOutcome
-```
-
-### `roblox.social-party.configure`
-
-```luau
 function configure(config: Config): Host
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-create = function create(deps: Dependencies, partySource: PartyHandle): Service
-projectionRefusals = function()
 ```
 
 ## `roblox.social-records`
@@ -22565,8 +11995,6 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.social-records.Outcome` = `kernel.result.Result<unknown>`
 - `roblox.social-records.Store` = `kernel.store.Port`
 
-### `roblox.social-records.FellowshipPort`
-
 ```luau
 export type FellowshipPort = {
 	create: (unknown, unknown) -> Fellowship.Result,
@@ -22574,31 +12002,16 @@ export type FellowshipPort = {
 	projectState: (unknown) -> Fellowship.State?,
 	transition: (unknown, unknown, unknown) -> Fellowship.Result,
 }
-```
-
-### `roblox.social-records.FormationPort`
-
-```luau
 export type FormationPort = {
 	start: (unknown, unknown) -> Formation.Result,
 	projectState: (unknown) -> Formation.State?,
 	transition: (unknown, unknown, unknown) -> Formation.Result,
 }
-```
-
-### `roblox.social-records.WarbandPort`
-
-```luau
 export type WarbandPort = {
 	project: (unknown) -> Warband.State?,
 	found: (string, string, Warband.Party, number, number) -> Warband.Result,
 	transition: (Warband.State, Warband.Event, Warband.Parties, number) -> Warband.Result,
 }
-```
-
-### `roblox.social-records.Dependencies`
-
-```luau
 export type Dependencies = {
 	store: Store,
 	keyFor: (string) -> string,
@@ -22610,71 +12023,16 @@ export type Dependencies = {
 	formation: FormationPort,
 	warband: WarbandPort,
 }
-```
-
-### `roblox.social-records.Refusal`
-
-```luau
 export type Refusal = { ok: false, state: nil, replayed: boolean, reason: string }
-```
-
-### `roblox.social-records.RecordResult`
-
-```luau
 export type RecordResult<T> = { ok: true, state: T, replayed: boolean, reason: nil } | Refusal
-```
-
-### `roblox.social-records.Result`
-
-```luau
 export type Result = RecordResult<Fellowship.State>
-```
-
-### `roblox.social-records.FormationResult`
-
-```luau
 export type FormationResult = RecordResult<Formation.State>
-```
-
-### `roblox.social-records.Status`
-
-```luau
 export type Status = { ok: boolean, reason: string? }
-```
-
-### `roblox.social-records.ProposerResult`
-
-```luau
 export type ProposerResult = Status & { formationId: string? }
-```
-
-### `roblox.social-records.Membership`
-
-```luau
 export type Membership = { read fellowshipId: string, read pending: boolean, read revision: number }
-```
-
-### `roblox.social-records.MembershipResult`
-
-```luau
 export type MembershipResult = { ok: boolean, membership: Membership?, reason: string? }
-```
-
-### `roblox.social-records.WarbandMembership`
-
-```luau
 export type WarbandMembership = { warbandId: string, revision: number, pending: boolean }
-```
-
-### `roblox.social-records.WarbandMembershipResult`
-
-```luau
 export type WarbandMembershipResult = { ok: boolean, membership: WarbandMembership?, reason: string? }
-```
-
-### `roblox.social-records.LedgerOutcome`
-
-```luau
 export type LedgerOutcome<State, Receipt> = {
 	ok: boolean,
 	state: State?,
@@ -22683,11 +12041,6 @@ export type LedgerOutcome<State, Receipt> = {
 	receipts: { Receipt }?,
 	fence: string?,
 }
-```
-
-### `roblox.social-records.Settled`
-
-```luau
 export type Settled<State, Receipt> = {
 	ok: boolean,
 	state: State?,
@@ -22697,53 +12050,28 @@ export type Settled<State, Receipt> = {
 	ambiguous: boolean,
 	fence: string?,
 }
-```
-
-### `roblox.social-records.LedgerCore`
-
-```luau
 export type LedgerCore<Subject, State, Receipt> = {
 	empty: (Subject) -> State?,
 	project: (unknown) -> State?,
 	apply: (State, unknown, number) -> LedgerOutcome<State, Receipt>,
 	invalid: string,
 }
-```
-
-### `roblox.social-records.LedgerDependencies`
-
-```luau
 export type LedgerDependencies<Subject, State, Receipt> = {
 	store: Store,
 	keyFor: (Subject) -> string,
 	clock: () -> number,
 	core: LedgerCore<Subject, State, Receipt>,
 }
-```
-
-### `roblox.social-records.Ledger`
-
-```luau
 export type Ledger<Subject, State, Receipt> = {
 	read read: (Subject) -> Settled<State, Receipt>,
 	read apply: (Subject, unknown) -> Settled<State, Receipt>,
 }
-```
-
-### `roblox.social-records.InboxCore`
-
-```luau
 export type InboxCore = {
 	emptyState: (unknown) -> Notes.State?,
 	projectState: (unknown) -> Notes.State?,
 	deliver: (unknown, unknown, unknown) -> Notes.Result,
 	markRead: (unknown, unknown) -> Notes.Result,
 }
-```
-
-### `roblox.social-records.InboxDependencies`
-
-```luau
 export type InboxDependencies = {
 	store: Store,
 	keyFor: (number) -> string,
@@ -22752,33 +12080,13 @@ export type InboxDependencies = {
 	core: InboxCore,
 	invalid: string,
 }
-```
-
-### `roblox.social-records.InboxResult`
-
-```luau
 export type InboxResult = { ok: boolean, notes: { Notes.Note }?, reason: string? }
-```
-
-### `roblox.social-records.Inbox`
-
-```luau
 export type Inbox = {
 	read inbox: (number) -> InboxResult,
 	read deliver: (number, string, number, string) -> InboxResult,
 	read markRead: (number, string) -> InboxResult,
 }
-```
-
-### `roblox.social-records.KeyedOutcome`
-
-```luau
 export type KeyedOutcome<Item> = { ok: boolean, value: Item?, reason: string? }
-```
-
-### `roblox.social-records.KeyedDependencies`
-
-```luau
 export type KeyedDependencies<Item> = {
 	store: Store,
 	keyFor: (string) -> string,
@@ -22788,20 +12096,10 @@ export type KeyedDependencies<Item> = {
 	prefix: string,
 	invalid: string,
 }
-```
-
-### `roblox.social-records.Keyed`
-
-```luau
 export type Keyed<Item> = {
 	read getOutcome: (string) -> KeyedOutcome<Item>,
 	read updateOutcome: (string, (Item?) -> Item?) -> KeyedOutcome<Item>,
 }
-```
-
-### `roblox.social-records.IndexDependencies`
-
-```luau
 export type IndexDependencies<Entry> = {
 	store: Store,
 	keyFor: (number) -> string,
@@ -22811,27 +12109,12 @@ export type IndexDependencies<Entry> = {
 	same: (Entry, Entry) -> boolean,
 	limit: number,
 }
-```
-
-### `roblox.social-records.IndexListing`
-
-```luau
 export type IndexListing<Entry> = { ok: boolean, entries: { [string]: Entry }?, reason: string? }
-```
-
-### `roblox.social-records.Index`
-
-```luau
 export type Index<Entry> = {
 	read add: (number, Entry) -> (boolean, string?),
 	read remove: (number, Entry) -> boolean,
 	read list: (number) -> IndexListing<Entry>,
 }
-```
-
-### `roblox.social-records.Service`
-
-```luau
 export type Service = {
 	read readWarband: (string) -> Warband.Result,
 	read foundWarband: (string, string, Warband.Party, number) -> Warband.Result,
@@ -22855,83 +12138,31 @@ export type Service = {
 	read confirmMembership: (number, string) -> MembershipResult,
 	read releaseMembership: (number, Membership) -> MembershipResult,
 }
-```
-
-### `roblox.social-records.create`
-
-```luau
 function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
-```
-
-### `roblox.social-records.inbox`
-
-```luau
 function SocialRecords.inbox(dependencies: InboxDependencies): (Inbox?, string?)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-inbox = function inbox(userId: number): InboxResult
-deliver = function deliver(fromUserId: number, fromName: string, toUserId: number, phraseId: string): InboxResult
-markRead = function markRead(userId: number, noteId: string): InboxResult
-```
-
-### `roblox.social-records.index`
-
-```luau
+	inbox = function inbox(userId: number): InboxResult
+	deliver = function deliver(fromUserId: number, fromName: string, toUserId: number, phraseId: string): InboxResult
+	markRead = function markRead(userId: number, noteId: string): InboxResult
 function SocialRecords.index<Entry>(dependencies: IndexDependencies<Entry>): (Index<Entry>?, string?)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-add = function(userId: number, entry: Entry): (boolean, string?)
-remove = function(userId: number, entry: Entry): boolean
-list = function list(userId: number): IndexListing<Entry>
-```
-
-### `roblox.social-records.keyed`
-
-```luau
+	add = function(userId: number, entry: Entry): (boolean, string?)
+	remove = function(userId: number, entry: Entry): boolean
+	list = function list(userId: number): IndexListing<Entry>
 function SocialRecords.keyed<Item>(dependencies: KeyedDependencies<Item>): (Keyed<Item>?, string?)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-getOutcome = function getOutcome(id: string): KeyedOutcome<Item>
-updateOutcome = function updateOutcome(id: string, transform: (Item?) -> Item?): KeyedOutcome<Item>
-```
-
-### `roblox.social-records.ledger`
-
-```luau
+	getOutcome = function getOutcome(id: string): KeyedOutcome<Item>
+	updateOutcome = function updateOutcome(id: string, transform: (Item?) -> Item?): KeyedOutcome<Item>
 function SocialRecords.ledger<Subject, State, Receipt>(
 	dependencies: LedgerDependencies<Subject, State, Receipt>
 ): (Ledger<Subject, State, Receipt>?, string?)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-read = function read(subject: Subject): Settled<State, Receipt>
-apply = function apply(subject: Subject, command: unknown): Settled<State, Receipt>
+	read = function read(subject: Subject): Settled<State, Receipt>
+	apply = function apply(subject: Subject, command: unknown): Settled<State, Receipt>
 ```
 
 ## `roblox.social-warband`
 
 [Source](../src/roblox/social-warband.luau)
 
-### `roblox.social-warband.PartyResult`
-
 ```luau
 export type PartyResult = { read ok: boolean, read found: boolean?, read party: Party?, read reason: string? }
-```
-
-### `roblox.social-warband.Dependencies`
-
-```luau
 export type Dependencies = {
 	records: Records?,
 	membership: (string) -> unknown,
@@ -22941,11 +12172,6 @@ export type Dependencies = {
 	objectiveAllowed: (number, string, string) -> boolean,
 	inviteAllowed: (number, number) -> boolean,
 }
-```
-
-### `roblox.social-warband.Summary`
-
-```luau
 export type Summary = {
 	partyId: string,
 	leaderUserId: number,
@@ -22955,11 +12181,6 @@ export type Summary = {
 	commander: boolean,
 	assistant: boolean,
 }
-```
-
-### `roblox.social-warband.Projection`
-
-```luau
 export type Projection = {
 	rallyHosts: { { leaderUserId: number, leaderName: string, objectiveId: string } },
 	requests: { { leaderUserId: number, leaderName: string, objectiveId: string } },
@@ -22979,27 +12200,12 @@ export type Projection = {
 	targetByActorId: string?,
 	refusal: string?,
 }
-```
-
-### `roblox.social-warband.Result`
-
-```luau
 export type Result = { ok: boolean, reason: string?, audience: { number } }
-```
-
-### `roblox.social-warband.Handle`
-
-```luau
 export type Handle = {
 	read act: (number, string, number, number, string, string) -> Result,
 	read project: (number, boolean?) -> Projection,
 	read refresh: () -> { number },
 }
-```
-
-### `roblox.social-warband.Config`
-
-```luau
 export type Config = {
 	read unitOf: (State, string) -> Core.Unit?,
 	read command: (State, string) -> boolean,
@@ -23009,87 +12215,35 @@ export type Config = {
 	read warbandId: (string, number, number) -> string,
 	read memberFallback: (number) -> string,
 }
-```
-
-### `roblox.social-warband.API`
-
-```luau
 export type API = { read create: (Dependencies) -> Handle }
-```
-
-### `roblox.social-warband.configure`
-
-```luau
 function configure(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-create = function WarbandSocial.create(deps: Dependencies): Handle
+	create = function WarbandSocial.create(deps: Dependencies): Handle
 ```
 
 ## `roblox.social-whispers`
 
 [Source](../src/roblox/social-whispers.luau)
 
-### `roblox.social-whispers.Response`
-
 ```luau
 export type Response = { ok: boolean, reason: string?, channelName: string? }
-```
-
-### `roblox.social-whispers.View`
-
-```luau
 export type View = { read userId: number, read displayName: string, read channelName: string }
-```
-
-### `roblox.social-whispers.Dependencies`
-
-```luau
 export type Dependencies = {
 	read openWhisper: ((number, number) -> (string?, string?))?,
 	read closeWhisper: ((string) -> ())?,
 	read realmFor: (number) -> string?,
 }
-```
-
-### `roblox.social-whispers.Service`
-
-```luau
 export type Service = {
 	read open: (number, number) -> Response,
 	read projection: (number) -> { View },
 	read close: (number) -> { number },
 }
-```
-
-### `roblox.social-whispers.Config`
-
-```luau
 export type Config = {
 	read pairName: (number, number) -> string,
 	read memberFallback: (number) -> string,
 }
-```
-
-### `roblox.social-whispers.API`
-
-```luau
 export type API = { read create: (Dependencies, (number) -> string?) -> Service }
-```
-
-### `roblox.social-whispers.configure`
-
-```luau
 function configure(config: Config): API
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-create = function create(deps: Dependencies, memberNameFor: (number) -> string?): Service
+	create = function create(deps: Dependencies, memberNameFor: (number) -> string?): Service
 ```
 
 ## `roblox.target-selection`
@@ -23101,94 +12255,40 @@ Types declared in another module, as `alias` = `declaration`:
 - `roblox.target-selection.Cycle` = `core.combat.targeting.Cycle`
 - `roblox.target-selection.Pick` = `core.combat.targeting.Pick`
 
-### `roblox.target-selection.Candidate`
-
 ```luau
 export type Candidate<P> = { npcId: string, screenPos: P }
-```
-
-### `roblox.target-selection.Release`
-
-```luau
 export type Release = typeof(Selection.release(1, 1))
-```
-
-### `roblox.target-selection.create`
-
-```luau
 function Selection.create<P>(coordinates: (P) -> (number, number))
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-pickNearestToTap = function Projected.pickNearestToTap(tap: P, candidates: { Candidate<P> }, radius: number): string?
-tapSelection = function Projected.tapSelection(resolved: string?, tap: P, candidates: { Candidate<P> }, radius: number): string?
-```
-
-### `roblox.target-selection.nextInCycle`
-
-```luau
+	pickNearestToTap = function Projected.pickNearestToTap(tap: P, candidates: { Candidate<P> }, radius: number): string?
+	tapSelection = function Projected.tapSelection(resolved: string?, tap: P, candidates: { Candidate<P> }, radius: number): string?
 nextInCycle = Targeting.nextInCycle
-```
-
-### `roblox.target-selection.pickNext`
-
-```luau
 function Selection.pickNext(candidates: { string }, current: string?): string?
-```
-
-### `roblox.target-selection.release`
-
-```luau
 function Selection.release(range: number, seconds: number)
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-observe = function(distance: number?, now: number): boolean
-reset = function()
+	observe = function(distance: number?, now: number): boolean
+	reset = function()
 ```
 
 ## `roblox.thumbstick`
 
 [Source](../src/roblox/thumbstick.luau)
 
-### `roblox.thumbstick.Vec2`
-
 ```luau
 export type Vec2 = { x: number, y: number }
-```
-
-### `roblox.thumbstick.Stick`
-
-```luau
 export type Stick = {
 	anchor: Vec2,
 	knob: Vec2,
 	vector: Vec2,
 }
-```
-
-### `roblox.thumbstick.create`
-
-```luau
 function Module.create(options: { radiusPx: number, deadZone: number, zoneWidth: number, zoneHeight: number })
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-DEAD_ZONE = options.deadZone
-RADIUS_PX = options.radiusPx
-ZONE_WIDTH_SCALE = options.zoneWidth
-ZONE_HEIGHT_SCALE = options.zoneHeight
-anchorAt = function anchorAt(point: Vec2): Stick
-drag = function drag(stick: Stick, point: Vec2, radiusPx: number?, deadZone: number?): Stick
-release = function release(): Vec2
-vectorFor = function vectorFor(offset: Vec2, radiusPx: number, deadZone: number): Vec2
-knobFor = function knobFor(offset: Vec2, radiusPx: number): Vec2
+	DEAD_ZONE = options.deadZone
+	RADIUS_PX = options.radiusPx
+	ZONE_WIDTH_SCALE = options.zoneWidth
+	ZONE_HEIGHT_SCALE = options.zoneHeight
+	anchorAt = function anchorAt(point: Vec2): Stick
+	drag = function drag(stick: Stick, point: Vec2, radiusPx: number?, deadZone: number?): Stick
+	release = function release(): Vec2
+	vectorFor = function vectorFor(offset: Vec2, radiusPx: number, deadZone: number): Vec2
+	knobFor = function knobFor(offset: Vec2, radiusPx: number): Vec2
 ```
 
 ## `roblox.trade`
@@ -23199,43 +12299,16 @@ Types declared in another module, as `alias` = `declaration`:
 
 - `roblox.trade.Context` = `roblox.profile-transfer.Identity`
 
-### `roblox.trade.Subject`
-
 ```luau
 export type Subject = { read UserId: number }
-```
-
-### `roblox.trade.Location`
-
-```luau
 export type Location = { read x: number, read y: number, read z: number }
-```
-
-### `roblox.trade.Account`
-
-```luau
 export type Account = {
 	coin: number,
 	inventory: { [string]: number },
 	pending: { [string]: ReceiptTypes.Pointer }?,
 }
-```
-
-### `roblox.trade.State`
-
-```luau
 export type State = Exchange.State & { sessions: { [number]: Context }?, characters: { [number]: string }? }
-```
-
-### `roblox.trade.ReceiptOutcome`
-
-```luau
 export type ReceiptOutcome = { read ok: boolean, read value: unknown, read reason: string? }
-```
-
-### `roblox.trade.Dependencies`
-
-```luau
 export type Dependencies<P, Surface> = {
 	read profiles: Surface,
 	read receipts: {
@@ -23252,11 +12325,6 @@ export type Dependencies<P, Surface> = {
 	read identity: ((Subject) -> unknown)?,
 	read schedule: ((number, () -> ()) -> ())?,
 }
-```
-
-### `roblox.trade.Result`
-
-```luau
 export type Result = {
 	ok: boolean,
 	reason: string?,
@@ -23265,11 +12333,6 @@ export type Result = {
 	state: State?,
 	outcomes: { [string]: Result }?,
 }
-```
-
-### `roblox.trade.Service`
-
-```luau
 export type Service = {
 	read intent: (Subject, unknown) -> Result,
 	read recover: (string, number?) -> Result,
@@ -23279,37 +12342,17 @@ export type Service = {
 	read state: (string) -> State?,
 	read stateFor: (number) -> State?,
 }
-```
-
-### `roblox.trade.ExchangeOps`
-
-```luau
 export type ExchangeOps = {
 	read offer: (unknown) -> Exchange.Offer?,
 	read empty: (string, number, number) -> Exchange.State?,
 	read step: (Exchange.State, number, unknown) -> (Exchange.State?, string?),
 	read settled: (Exchange.State) -> Exchange.State?,
 }
-```
-
-### `roblox.trade.ReceiptOps`
-
-```luau
 export type ReceiptOps = {
 	read project: (unknown) -> ReceiptTypes.Projected?,
 	read wire: (unknown) -> ReceiptTypes.Wire?,
 }
-```
-
-### `roblox.trade.Effect`
-
-```luau
 export type Effect<P> = (P) -> (P?, string?)
-```
-
-### `roblox.trade.Config`
-
-```luau
 export type Config<P, Surface> = {
 	read exchange: ExchangeOps,
 	read receipts: ReceiptOps,
@@ -23336,11 +12379,6 @@ export type Config<P, Surface> = {
 	read tradeTtlSec: number,
 	read intentRemote: string?,
 }
-```
-
-### `roblox.trade.Host`
-
-```luau
 export type Host<P, Surface> = {
 	read create: (Dependencies<P, Surface>) -> (Service?, string?),
 	read mount: (MountDependencies<P, Surface>) -> (Mounted?, string?),
@@ -23349,19 +12387,9 @@ export type Host<P, Surface> = {
 	read RATE_LIMIT: number,
 	read TRADE_TTL_SEC: number,
 }
-```
-
-### `roblox.trade.Bus`
-
-```luau
 export type Bus = {
 	read serve: (string, (Subject, unknown) -> ()) -> () -> (),
 }
-```
-
-### `roblox.trade.MountDependencies`
-
-```luau
 export type MountDependencies<P, Surface> = Dependencies<P, Surface> & {
 	read bus: Bus,
 	read result: (Subject, Result) -> (),
@@ -23369,41 +12397,11 @@ export type MountDependencies<P, Surface> = Dependencies<P, Surface> & {
 	read onPlayerRemoving: ((Subject) -> Result) -> () -> (),
 	read paused: (() -> boolean)?,
 }
-```
-
-### `roblox.trade.Mounted`
-
-```luau
 export type Mounted = { read service: Service, read dispose: () -> () }
-```
-
-### `roblox.trade.HubItem`
-
-```luau
 export type HubItem = { itemId: string, label: string, count: number }
-```
-
-### `roblox.trade.HubOffer`
-
-```luau
 export type HubOffer = { coin: number, items: { HubItem } }
-```
-
-### `roblox.trade.HubReply`
-
-```luau
 export type HubReply = { ok: boolean, pending: boolean?, reason: string?, phase: string? }
-```
-
-### `roblox.trade.HubParticipant`
-
-```luau
 export type HubParticipant = { userId: number, displayName: string }
-```
-
-### `roblox.trade.HubState`
-
-```luau
 export type HubState = {
 	tradeId: string,
 	revision: number,
@@ -23414,11 +12412,6 @@ export type HubState = {
 	locks: { [string]: boolean },
 	confirms: { [string]: boolean },
 }
-```
-
-### `roblox.trade.View`
-
-```luau
 export type View = {
 	viewerUserId: number,
 	coin: number,
@@ -23427,48 +12420,26 @@ export type View = {
 	pendingId: string | false,
 	reply: HubReply | false,
 }
-```
-
-### `roblox.trade.HubDependencies`
-
-```luau
 export type HubDependencies<P, Surface> = Dependencies<P, Surface> & {
 	read itemFor: (string) -> { read label: string }?,
 	read nameFor: ((number) -> string?)?,
 	read absentName: string?,
 	read unknownItem: string?,
 }
-```
-
-### `roblox.trade.Hub`
-
-```luau
 export type Hub = {
 	read projection: (number) -> View?,
 	read intent: (Subject, unknown) -> Result,
 	read forget: (number, Subject) -> (),
 }
-```
-
-### `roblox.trade.configure`
-
-```luau
 function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surface>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-create = function TradeService.create(depsValue: Deps): (Service?, string?)
-mount = function TradeService.mount(depsValue: MountDependencies<P, Surface>): (Mounted?, string?)
-hub = function TradeService.hub(deps: HubDependencies<P, Surface>): Hub
+	create = function TradeService.create(depsValue: Deps): (Service?, string?)
+	mount = function TradeService.mount(depsValue: MountDependencies<P, Surface>): (Mounted?, string?)
+	hub = function TradeService.hub(deps: HubDependencies<P, Surface>): Hub
 ```
 
 ## `roblox.travel-placement`
 
 [Source](../src/roblox/travel-placement.luau)
-
-### `roblox.travel-placement.PlacementHost`
 
 ```luau
 export type PlacementHost<Frame, Floor> = {
@@ -23480,11 +12451,6 @@ export type PlacementHost<Frame, Floor> = {
 	safe: (Floor, Floor) -> boolean,
 	commit: (Frame) -> (),
 }
-```
-
-### `roblox.travel-placement.EntranceHost`
-
-```luau
 export type EntranceHost<Frame, Point, Floor> = {
 	count: number,
 	point: (number) -> Point,
@@ -23494,25 +12460,13 @@ export type EntranceHost<Frame, Point, Floor> = {
 	safe: (Floor) -> boolean,
 	frame: (Floor) -> Frame,
 }
-```
-
-### `roblox.travel-placement.entrance`
-
-```luau
 function Travel.entrance<Frame, Point, Floor>(host: EntranceHost<Frame, Point, Floor>): Frame?
-```
-
-### `roblox.travel-placement.place`
-
-```luau
 function Travel.place<Frame, Floor>(host: PlacementHost<Frame, Floor>): Frame?
 ```
 
 ## `roblox.zone-store-host`
 
 [Source](../src/roblox/zone-store-host.luau)
-
-### `roblox.zone-store-host.Envelope`
 
 ```luau
 export type Envelope<S> = {
@@ -23523,11 +12477,6 @@ export type Envelope<S> = {
 	state: S,
 	journal: { string },
 }
-```
-
-### `roblox.zone-store-host.Config`
-
-```luau
 export type Config<S, E> = {
 	read state: Codec.Record<S>,
 	read empty: (zoneId: string, subjectId: string) -> S,
@@ -23541,11 +12490,6 @@ export type Config<S, E> = {
 	read maxAttempts: number,
 	read backoff: (failures: number) -> number,
 }
-```
-
-### `roblox.zone-store-host.Dropped`
-
-```luau
 export type Dropped<E> = {
 	read zoneId: string,
 	read subjectId: string,
@@ -23553,11 +12497,6 @@ export type Dropped<E> = {
 	read event: E,
 	read reason: string,
 }
-```
-
-### `roblox.zone-store-host.Deps`
-
-```luau
 export type Deps<E> = {
 	read store: Atomic.Port,
 	read keyFor: (zoneId: string, subjectId: string) -> string,
@@ -23565,23 +12504,8 @@ export type Deps<E> = {
 	read wait: (number) -> (),
 	read dropped: (Dropped<E>) -> (),
 }
-```
-
-### `roblox.zone-store-host.Submission`
-
-```luau
 export type Submission = { read status: "accepted" | "replayed" | "refused", read reason: string? }
-```
-
-### `roblox.zone-store-host.Status`
-
-```luau
 export type Status = { read pending: number, read failures: number, read reason: string? }
-```
-
-### `roblox.zone-store-host.Handle`
-
-```luau
 export type Handle<S, E> = {
 	read load: (zoneId: string, subjectId: string) -> Result.Result<S>,
 	read read: (zoneId: string, subjectId: string) -> S?,
@@ -23593,30 +12517,10 @@ export type Handle<S, E> = {
 	read unload: (zoneId: string, subjectId: string) -> Result.Result<S>,
 	read drain: (deadline: number) -> StoreHost.DrainOutcome,
 }
-```
-
-### `roblox.zone-store-host.Service`
-
-```luau
 export type Service<S, E> = { read new: (Deps<E>) -> Handle<S, E> }
-```
-
-### `roblox.zone-store-host.API`
-
-```luau
 export type API = { read configure: typeof(configure) }
-```
-
-### `roblox.zone-store-host.configure`
-
-```luau
 function configure<S, E>(config: Config<S, E>): Service<S, E>
-```
-
-Returned operations and values (declarations; unannotated results are inferred):
-
-```luau
-new = function new(deps: Deps<E>): Handle<S, E>
+	new = function new(deps: Deps<E>): Handle<S, E>
 ```
 
 

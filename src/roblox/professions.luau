@@ -250,13 +250,7 @@ export type Deps<P, C, F, X> = {
 local Service = {}
 export type IntentPayload = { action: string, arg: string?, extra: string? }
 function Service.decodeIntent(action: unknown, arg: unknown, extra: unknown): IntentPayload?
-	if type(action) ~= "string" then
-		return nil
-	end
-	if type(arg) ~= "string" and arg ~= nil then
-		return nil
-	end
-	if type(extra) ~= "string" and extra ~= nil then
+	if type(action) ~= "string" or type(arg) ~= "string" and arg ~= nil or type(extra) ~= "string" and extra ~= nil then
 		return nil
 	end
 	return { action = action, arg = arg, extra = extra }

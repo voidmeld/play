@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
 
@@ -41,40 +42,25 @@ function System.guildledger<T>(config: Config<T>)
 			return nil
 		end
 		local fellowshipId = SocialShape.string(raw.fellowshipId)
-		if fellowshipId == nil then
-			return nil
-		end
 		local materialId = SocialShape.string(raw.materialId)
-		if materialId == nil then
-			return nil
-		end
 		local count = SocialShape.number(raw.count)
-		if count == nil then
-			return nil
-		end
 		local startedAtSec = SocialShape.number(raw.startedAtSec)
-		if startedAtSec == nil then
+		if fellowshipId == nil or materialId == nil or count == nil or startedAtSec == nil then
 			return nil
 		end
 		return { fellowshipId = fellowshipId, materialId = materialId, count = count, startedAtSec = startedAtSec }
 	end
 
-	local LEDGER_KEYS: { [string]: boolean } = { schemaVersion = true, pending = true, unacked = true }
+	local LEDGER_KEYS: { [string]: boolean } = Fields.set("schemaVersion", "pending", "unacked")
 	local function readLedger(value: unknown): Ledger?
 		local raw = Value.record(value, LEDGER_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		if schemaVersion == nil then
-			return nil
-		end
 		local pending = SocialShape.map(raw.pending, SocialShape.string, readPending)
-		if pending == nil then
-			return nil
-		end
 		local unacked = SocialShape.map(raw.unacked, SocialShape.string, SocialShape.string)
-		if unacked == nil then
+		if schemaVersion == nil or pending == nil or unacked == nil then
 			return nil
 		end
 		return { schemaVersion = schemaVersion, pending = pending, unacked = unacked }
@@ -105,10 +91,12 @@ function System.guildledger<T>(config: Config<T>)
 			return nil, 0, 0
 		end
 		local raw = readLedger(value)
-		if raw == nil then
-			return nil, 0, 0
-		end
-		if raw.schemaVersion ~= SCHEMA_VERSION or type(raw.pending) ~= "table" or type(raw.unacked) ~= "table" then
+		if
+			raw == nil
+			or raw.schemaVersion ~= SCHEMA_VERSION
+			or type(raw.pending) ~= "table"
+			or type(raw.unacked) ~= "table"
+		then
 			return nil, 0, 0
 		end
 		local pending: { [string]: Pending } = {}
@@ -251,11 +239,9 @@ function System.guildledger<T>(config: Config<T>)
 			return nil, "ledger_invalid"
 		end
 		local row = SocialShape.raw(receipt)
-		if row == nil then
-			return nil, "receipt_invalid"
-		end
 		if
-			type(receipt) ~= "table"
+			row == nil
+			or type(receipt) ~= "table"
 			or row.ownerId ~= ownerId
 			or not opaque(row.receiptId, MAX_ID)
 			or not opaque(row.materialId, MAX_ID)

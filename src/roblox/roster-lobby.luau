@@ -641,10 +641,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 	end
 
 	local function rewelcome(entry: Lobby): boolean
-		if entry.admitted ~= true then
-			return true
-		end
-		if entry.departureState ~= "ready" and entry.departureState ~= "release_failed" then
+		if entry.admitted ~= true or entry.departureState ~= "ready" and entry.departureState ~= "release_failed" then
 			return true
 		end
 		entry.departureState = "releasing"

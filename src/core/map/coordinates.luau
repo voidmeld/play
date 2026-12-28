@@ -1,5 +1,6 @@
 --!strict
 --!native
+local Fields = require("../internal/fields")
 local Value = require("../../kernel/value")
 
 export type Bounds = {
@@ -19,12 +20,7 @@ export type NormalizedPoint = {
 	v: number,
 }
 
-local BOUNDS_FIELDS: { [string]: boolean } = {
-	minX = true,
-	maxX = true,
-	minZ = true,
-	maxZ = true,
-}
+local BOUNDS_FIELDS: { [string]: boolean } = Fields.set("minX", "maxX", "minZ", "maxZ")
 
 local WORLD_POINT_FIELDS: { [string]: boolean } = {
 	x = true,
@@ -36,9 +32,7 @@ local NORMALIZED_POINT_FIELDS: { [string]: boolean } = {
 	v = true,
 }
 
-local function finite(value: unknown): boolean
-	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-end
+local finite = Value.finite
 
 local function spans(value: unknown): (Bounds?, number?, number?)
 	local raw = Value.record(value, BOUNDS_FIELDS, false, false)

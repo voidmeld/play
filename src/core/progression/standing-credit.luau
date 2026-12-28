@@ -156,10 +156,13 @@ function Credit.create(config: Config)
 		return true
 	end
 	delivery.accrue = function(id: string, delta: number): boolean
-		if not authorized() or type(id) ~= "string" or not config.validId(id) or not finite(delta) then
-			return false
-		end
-		if delta > 0 and not capacity(id) then
+		if
+			not authorized()
+			or type(id) ~= "string"
+			or not config.validId(id)
+			or not finite(delta)
+			or delta > 0 and not capacity(id)
+		then
 			return false
 		end
 		local value = (pending[id] or 0) + delta

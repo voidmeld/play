@@ -510,16 +510,8 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 		elseif active.phase == "rolling_back" then
 			if
 				type(pending) == "table"
-				and (
-					not matchesIdentity(pending, active, stored)
-					or pending.preparedRevision >= active.revision
-					or pending.fence > active.fence
-				)
-			then
-				return nil
-			end
-			if
-				characterIds[active.characterId]
+					and (not matchesIdentity(pending, active, stored) or pending.preparedRevision >= active.revision or pending.fence > active.fence)
+				or characterIds[active.characterId]
 				or operationIds[active.operationId]
 				or fingerprints[active.fingerprint]
 			then
@@ -535,13 +527,14 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 		local deletion: DeletionState | false = false
 		if raw.activeDeletion ~= false then
 			local removal = Deletion.validate(raw.activeDeletion)
-			if removal == nil or removal.userId ~= raw.userId then
-				return nil
-			end
-			if type(active) == "table" or type(pending) == "table" then
-				return nil
-			end
-			if operationIds[removal.operationId] or fingerprints[removal.fingerprint] then
+			if
+				removal == nil
+				or removal.userId ~= raw.userId
+				or type(active) == "table"
+				or type(pending) == "table"
+				or operationIds[removal.operationId]
+				or fingerprints[removal.fingerprint]
+			then
 				return nil
 			end
 			deletion = removal

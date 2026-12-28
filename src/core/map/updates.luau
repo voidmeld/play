@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local Value = require("../../kernel/value")
 
 export type NormalizedPoint = {
@@ -47,26 +48,16 @@ function Updates.new(updateHz: number)
 	local UPDATE_HZ = updateHz
 	local UPDATE_INTERVAL_SECONDS = 1 / UPDATE_HZ
 
-	local STATE_FIELDS: { [string]: boolean } = {
-		lastSampleAtSeconds = true,
-		lastPanAtSeconds = true,
-		markerRevision = true,
-	}
+	local STATE_FIELDS: { [string]: boolean } = Fields.set("lastSampleAtSeconds", "lastPanAtSeconds", "markerRevision")
 
-	local SAMPLE_FIELDS: { [string]: boolean } = {
-		atSeconds = true,
-		player = true,
-		markerRevision = true,
-	}
+	local SAMPLE_FIELDS: { [string]: boolean } = Fields.set("atSeconds", "player", "markerRevision")
 
 	local POINT_FIELDS: { [string]: boolean } = {
 		u = true,
 		v = true,
 	}
 
-	local function finite(value: unknown): boolean
-		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-	end
+	local finite = Value.finite
 
 	local function normalized(value: unknown): boolean
 		return (type(value) == "number" and finite(value)) and value >= 0 and value <= 1

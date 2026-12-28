@@ -1,5 +1,6 @@
 --!strict
 --!native
+local Fields = require("../internal/fields")
 local Run = require("../quest/run")
 local Value = require("../../kernel/value")
 type RunState = Run.RunState
@@ -71,31 +72,21 @@ export type Config<P, S, C, Q> = {
 local System = {}
 function System.settlement<P, S, C, Q>(config: Config<P, S, C, Q>)
 	local SCHEMA_VERSION = 1
-	local HISTORY_FIELDS: { [string]: boolean } = {
-		schemaVersion = true,
-		expeditionId = true,
-		characterId = true,
-		revision = true,
-		eligibleClears = true,
-		receipts = true,
-		rewardedRuns = true,
-	}
+	local HISTORY_FIELDS: { [string]: boolean } = Fields.set(
+		"schemaVersion",
+		"expeditionId",
+		"characterId",
+		"revision",
+		"eligibleClears",
+		"receipts",
+		"rewardedRuns"
+	)
 
-	local REWARD_RECEIPT_FIELDS: { [string]: boolean } = {
-		requestFingerprint = true,
-		runId = true,
-		roleId = true,
-		itemId = true,
-		quality = true,
-		clearNumber = true,
-	}
+	local REWARD_RECEIPT_FIELDS: { [string]: boolean } =
+		Fields.set("requestFingerprint", "runId", "roleId", "itemId", "quality", "clearNumber")
 
-	local REWARD_REQUEST_FIELDS: { [string]: boolean } = {
-		transactionId = true,
-		expectedRevision = true,
-		characterId = true,
-		roleId = true,
-	}
+	local REWARD_REQUEST_FIELDS: { [string]: boolean } =
+		Fields.set("transactionId", "expectedRevision", "characterId", "roleId")
 
 	local Reason = table.freeze({
 		invalidPackage = "invalid_package",
@@ -128,17 +119,13 @@ function System.settlement<P, S, C, Q>(config: Config<P, S, C, Q>)
 		personalTransactionRejected = "personal_transaction_rejected",
 	})
 
-	local function finite(value: unknown): boolean
-		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-	end
+	local finite = Value.finite
 
 	local function whole(value: unknown): boolean
 		return (type(value) == "number" and finite(value)) and value >= 0 and value == math.floor(value)
 	end
 
-	local function nonempty(value: unknown): boolean
-		return type(value) == "string" and #value > 0
-	end
+	local nonempty = Value.nonempty
 
 	local function hasOnlyFields(value: unknown, fields: { [string]: boolean }): boolean
 		if type(value) ~= "table" then

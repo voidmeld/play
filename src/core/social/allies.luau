@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
 
@@ -75,36 +76,25 @@ export type Config = {
 local System = {}
 
 function System.allies(config: Config)
-	local ENTRY_KEYS: { [string]: boolean } = {
-		allyUserId = true,
-		qualificationKind = true,
-		qualificationReceiptId = true,
-		lastQualifiedAtSec = true,
-		expiresAtSec = true,
-	}
+	local ENTRY_KEYS: { [string]: boolean } =
+		Fields.set("allyUserId", "qualificationKind", "qualificationReceiptId", "lastQualifiedAtSec", "expiresAtSec")
 	local function readEntry(value: unknown): Entry?
 		local raw = Value.record(value, ENTRY_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local allyUserId = SocialShape.number(raw.allyUserId)
-		if allyUserId == nil then
-			return nil
-		end
 		local qualificationKind = SocialShape.string(raw.qualificationKind)
-		if qualificationKind == nil then
-			return nil
-		end
 		local qualificationReceiptId = SocialShape.string(raw.qualificationReceiptId)
-		if qualificationReceiptId == nil then
-			return nil
-		end
 		local lastQualifiedAtSec = SocialShape.number(raw.lastQualifiedAtSec)
-		if lastQualifiedAtSec == nil then
-			return nil
-		end
 		local expiresAtSec = SocialShape.number(raw.expiresAtSec)
-		if expiresAtSec == nil then
+		if
+			allyUserId == nil
+			or qualificationKind == nil
+			or qualificationReceiptId == nil
+			or lastQualifiedAtSec == nil
+			or expiresAtSec == nil
+		then
 			return nil
 		end
 		return {
@@ -116,46 +106,29 @@ function System.allies(config: Config)
 		}
 	end
 
-	local STATE_KEYS: { [string]: boolean } = {
-		schemaVersion = true,
-		userId = true,
-		revision = true,
-		lastClockSec = true,
-		policyRevision = true,
-		entries = true,
-		receipts = true,
-	}
+	local STATE_KEYS: { [string]: boolean } =
+		Fields.set("schemaVersion", "userId", "revision", "lastClockSec", "policyRevision", "entries", "receipts")
 	local function readState(value: unknown): State?
 		local raw = Value.record(value, STATE_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		if schemaVersion == nil then
-			return nil
-		end
 		local userId = SocialShape.number(raw.userId)
-		if userId == nil then
-			return nil
-		end
 		local revision = SocialShape.number(raw.revision)
-		if revision == nil then
-			return nil
-		end
 		local lastClockSec = SocialShape.number(raw.lastClockSec)
-		if lastClockSec == nil then
-			return nil
-		end
 		local policyRevision = SocialShape.number(raw.policyRevision)
-		if policyRevision == nil then
-			return nil
-		end
 		local entries = SocialShape.array(raw.entries, readEntry)
-		if entries == nil then
-			return nil
-		end
 		local receipts = SocialShape.map(raw.receipts, SocialShape.string, SocialShape.string)
-		if receipts == nil then
+		if
+			schemaVersion == nil
+			or userId == nil
+			or revision == nil
+			or lastClockSec == nil
+			or policyRevision == nil
+			or entries == nil
+			or receipts == nil
+		then
 			return nil
 		end
 		return {
@@ -169,41 +142,33 @@ function System.allies(config: Config)
 		}
 	end
 
-	local POLICY_KEYS: { [string]: boolean } = {
-		revision = true,
-		ownerOptedOut = true,
-		ownerModerationEligible = true,
-		blockedUserIds = true,
-		optedOutUserIds = true,
-		moderationDeniedUserIds = true,
-	}
+	local POLICY_KEYS: { [string]: boolean } = Fields.set(
+		"revision",
+		"ownerOptedOut",
+		"ownerModerationEligible",
+		"blockedUserIds",
+		"optedOutUserIds",
+		"moderationDeniedUserIds"
+	)
 	local function readPolicy(value: unknown): Policy?
 		local raw = Value.record(value, POLICY_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local revision = SocialShape.number(raw.revision)
-		if revision == nil then
-			return nil
-		end
 		local ownerOptedOut = SocialShape.boolean(raw.ownerOptedOut)
-		if ownerOptedOut == nil then
-			return nil
-		end
 		local ownerModerationEligible = SocialShape.boolean(raw.ownerModerationEligible)
-		if ownerModerationEligible == nil then
-			return nil
-		end
 		local blockedUserIds = SocialShape.array(raw.blockedUserIds, SocialShape.number)
-		if blockedUserIds == nil then
-			return nil
-		end
 		local optedOutUserIds = SocialShape.array(raw.optedOutUserIds, SocialShape.number)
-		if optedOutUserIds == nil then
-			return nil
-		end
 		local moderationDeniedUserIds = SocialShape.array(raw.moderationDeniedUserIds, SocialShape.number)
-		if moderationDeniedUserIds == nil then
+		if
+			revision == nil
+			or ownerOptedOut == nil
+			or ownerModerationEligible == nil
+			or blockedUserIds == nil
+			or optedOutUserIds == nil
+			or moderationDeniedUserIds == nil
+		then
 			return nil
 		end
 		return {
@@ -285,11 +250,9 @@ function System.allies(config: Config)
 
 	local function copyEntry(value: unknown): Entry?
 		local raw = readEntry(value)
-		if raw == nil then
-			return nil
-		end
 		if
-			not onlyFields(raw, ENTRY_FIELDS)
+			raw == nil
+			or not onlyFields(raw, ENTRY_FIELDS)
 			or not positiveUserId(raw.allyUserId)
 			or QUALIFICATION_KINDS[raw.qualificationKind] ~= true
 			or not opaqueId(raw.qualificationReceiptId, config.maxId)
@@ -313,11 +276,9 @@ function System.allies(config: Config)
 			return nil
 		end
 		local raw = readState(value)
-		if raw == nil then
-			return nil
-		end
 		if
-			raw.schemaVersion ~= SCHEMA_VERSION
+			raw == nil
+			or raw.schemaVersion ~= SCHEMA_VERSION
 			or not positiveUserId(raw.userId)
 			or not whole(raw.revision, 0, MAX_REVISION)
 			or not whole(raw.lastClockSec, 0, MAX_TIME)
@@ -387,11 +348,9 @@ function System.allies(config: Config)
 			return nil, nil
 		end
 		local raw = readPolicy(value)
-		if raw == nil then
-			return nil, nil
-		end
 		if
-			not whole(raw.revision, 0, MAX_REVISION)
+			raw == nil
+			or not whole(raw.revision, 0, MAX_REVISION)
 			or type(raw.ownerOptedOut) ~= "boolean"
 			or type(raw.ownerModerationEligible) ~= "boolean"
 		then

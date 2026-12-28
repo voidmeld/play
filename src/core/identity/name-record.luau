@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local Policy = require("./policy")
 local Registry = require("./name-claims")
 local Value = require("../../kernel/value")
@@ -19,7 +20,7 @@ local function create(policy: Policy.Policy)
 	Record.MAX_SAFE_INTEGER = 9007199254740991
 	Record.MAX_CHARACTER_ID_BYTES = 64
 
-	local FIELDS: { [string]: boolean } = { schemaVersion = true, revision = true, registryKey = true, claim = true }
+	local FIELDS: { [string]: boolean } = Fields.set("schemaVersion", "revision", "registryKey", "claim")
 	local issued: { [unknown]: NameRecord } = setmetatable({}, { __mode = "kv" })
 
 	local function whole(value: unknown, minimum: number, maximum: number): boolean
@@ -31,11 +32,9 @@ local function create(policy: Policy.Policy)
 			return nil
 		end
 		local ok, claim = pcall(registry.validate, raw)
-		if not ok then
-			return nil
-		end
 		if
-			not whole(claim.userId, 1, Record.MAX_SAFE_INTEGER)
+			not ok
+			or not whole(claim.userId, 1, Record.MAX_SAFE_INTEGER)
 			or not whole(claim.claimedAtUnix, 0, Record.MAX_SAFE_INTEGER)
 		then
 			return nil
@@ -100,11 +99,10 @@ local function create(policy: Policy.Policy)
 	function Record.equal(leftRaw: unknown, rightRaw: unknown): boolean
 		local left = Record.validate(leftRaw)
 		local right = Record.validate(rightRaw)
-		if left == nil or right == nil then
-			return false
-		end
 		if
-			left.schemaVersion ~= right.schemaVersion
+			left == nil
+			or right == nil
+			or left.schemaVersion ~= right.schemaVersion
 			or left.revision ~= right.revision
 			or left.registryKey ~= right.registryKey
 			or type(left.claim) ~= type(right.claim)

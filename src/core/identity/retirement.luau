@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 
@@ -44,15 +45,10 @@ local function create(config: Config): API
 		assert(Value.whole(value, 1, 9007199254740991) ~= nil, "invalid retirement limit")
 	end
 	local Plan = { MAX_FENCE = config.maxFence }
-	local VIEW_FIELDS: { [string]: boolean } = {
-		characterId = true,
-		rosterHolds = true,
-		deletion = true,
-		retirement = true,
-	}
+	local VIEW_FIELDS: { [string]: boolean } = Fields.set("characterId", "rosterHolds", "deletion", "retirement")
 
-	local DELETION_FIELDS: { [string]: boolean } = { characterId = true, phase = true, fence = true }
-	local RETIREMENT_FIELDS: { [string]: boolean } = { operationId = true, fingerprint = true, fence = true }
+	local DELETION_FIELDS: { [string]: boolean } = Fields.set("characterId", "phase", "fence")
+	local RETIREMENT_FIELDS: { [string]: boolean } = Fields.set("operationId", "fingerprint", "fence")
 
 	local RETIRING_PHASES = table.freeze(table.clone(config.retiringPhases))
 	local RESTORING_PHASES = table.freeze(table.clone(config.restoringPhases))

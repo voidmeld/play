@@ -203,23 +203,11 @@ local function readState(value: unknown): State?
 		return nil
 	end
 	local members = SocialShape.array(raw.members, readMember)
-	if members == nil then
-		return nil
-	end
 	local invites = SocialShape.array(raw.invites, readInvite)
-	if invites == nil then
-		return nil
-	end
 	local officers = SocialShape.array(raw.officers, SocialShape.number)
-	if officers == nil then
-		return nil
-	end
 	local stewardSeenAtSec = SocialShape.number(raw.stewardSeenAtSec)
-	if stewardSeenAtSec == nil then
-		return nil
-	end
 	local audit = SocialShape.array(raw.audit, readAudit)
-	if audit == nil then
+	if members == nil or invites == nil or officers == nil or stewardSeenAtSec == nil or audit == nil then
 		return nil
 	end
 	local creed = readCreedDraft(raw.creed)
@@ -232,11 +220,8 @@ local function readState(value: unknown): State?
 		return nil
 	end
 	local receipts = SocialShape.map(raw.receipts, SocialShape.string, SocialShape.string)
-	if receipts == nil then
-		return nil
-	end
 	local receiptOrder = SocialShape.array(raw.receiptOrder, SocialShape.string)
-	if receiptOrder == nil then
+	if receipts == nil or receiptOrder == nil then
 		return nil
 	end
 	return {

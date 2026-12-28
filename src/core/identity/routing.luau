@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local Shape = require("../social/shape")
 local Value = require("../../kernel/value")
 
@@ -184,12 +185,7 @@ local function create(config: Config): API
 
 	local BINDING_INVALID = table.freeze(table.clone(config.invalidBinding))
 
-	local BINDING_FIELDS: { [string]: boolean } = {
-		channel = true,
-		universeId = true,
-		sourcePlaceId = true,
-		places = true,
-	}
+	local BINDING_FIELDS: { [string]: boolean } = Fields.set("channel", "universeId", "sourcePlaceId", "places")
 
 	local PLACE_FIELDS: { [string]: boolean } = {
 		destinationId = true,
@@ -205,57 +201,39 @@ local function create(config: Config): API
 		freshnessSeconds = true,
 	}
 
-	local REFUSAL_FIELDS: { [string]: boolean } = {
-		id = true,
-		recoverable = true,
-		retryable = true,
-		holdsAtDoor = true,
-		line = true,
-	}
+	local REFUSAL_FIELDS: { [string]: boolean } = Fields.set("id", "recoverable", "retryable", "holdsAtDoor", "line")
 
-	local UNROUTED_FIELDS: { [string]: boolean } = {
-		channel = true,
-		routedFromGate = true,
-		reason = true,
-	}
+	local UNROUTED_FIELDS: { [string]: boolean } = Fields.set("channel", "routedFromGate", "reason")
 
-	local SESSION_FIELDS: { [string]: boolean } = {
-		sessionId = true,
-		acquisitionId = true,
-		leaseRevision = true,
-	}
+	local SESSION_FIELDS: { [string]: boolean } = Fields.set("sessionId", "acquisitionId", "leaseRevision")
 
-	local CHARACTER_FIELDS: { [string]: boolean } = {
-		characterId = true,
-		realmId = true,
-		level = true,
-	}
+	local CHARACTER_FIELDS: { [string]: boolean } = Fields.set("characterId", "realmId", "level")
 
-	local REQUEST_FIELDS: { [string]: boolean } = {
-		channel = true,
-		universeId = true,
-		sourcePlaceId = true,
-		requestId = true,
-		destinationId = true,
-		character = true,
-		requestSession = true,
-		heldSession = true,
-		selectionAtUnix = true,
-		issuedAtUnix = true,
-		nowUnix = true,
-		attempt = true,
-		resolution = true,
-	}
+	local REQUEST_FIELDS: { [string]: boolean } = Fields.set(
+		"channel",
+		"universeId",
+		"sourcePlaceId",
+		"requestId",
+		"destinationId",
+		"character",
+		"requestSession",
+		"heldSession",
+		"selectionAtUnix",
+		"issuedAtUnix",
+		"nowUnix",
+		"attempt",
+		"resolution"
+	)
 
-	local ARRIVAL_FIELDS: { [string]: boolean } = {
-		channel = true,
-		universeId = true,
-		placeId = true,
-		sourceUniverseId = true,
-		sourcePlaceId = true,
-		destinationId = true,
-		characterId = true,
-	}
+	local ARRIVAL_FIELDS: { [string]: boolean } = Fields.set(
+		"channel",
+		"universeId",
+		"placeId",
+		"sourceUniverseId",
+		"sourcePlaceId",
+		"destinationId",
+		"characterId"
+	)
 
 	local REALMS = table.freeze(table.clone(config.realms))
 

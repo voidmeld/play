@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
 
@@ -73,106 +74,73 @@ function System.formation(config: Config)
 			return nil
 		end
 		local userId = SocialShape.number(raw.userId)
-		if userId == nil then
-			return nil
-		end
 		local name = SocialShape.string(raw.name)
-		if name == nil then
+		if userId == nil or name == nil then
 			return nil
 		end
 		return { userId = userId, name = name }
 	end
 
-	local STATE_KEYS: { [string]: boolean } = {
-		schemaVersion = true,
-		formationId = true,
-		fellowshipId = true,
-		nameId = true,
-		realmId = true,
-		homeSlotId = true,
-		initiatorId = true,
-		expiresAtSec = true,
-		founders = true,
-		invited = true,
-		feeCopper = true,
-		feeState = true,
-		phase = true,
-		revision = true,
-		lastClockSec = true,
-		receipts = true,
-		receiptOrder = true,
-	}
+	local STATE_KEYS: { [string]: boolean } = Fields.set(
+		"schemaVersion",
+		"formationId",
+		"fellowshipId",
+		"nameId",
+		"realmId",
+		"homeSlotId",
+		"initiatorId",
+		"expiresAtSec",
+		"founders",
+		"invited",
+		"feeCopper",
+		"feeState",
+		"phase",
+		"revision",
+		"lastClockSec",
+		"receipts",
+		"receiptOrder"
+	)
 	local function readState(value: unknown): State?
 		local raw = Value.record(value, STATE_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		if schemaVersion == nil then
-			return nil
-		end
 		local formationId = SocialShape.string(raw.formationId)
-		if formationId == nil then
-			return nil
-		end
 		local fellowshipId = SocialShape.string(raw.fellowshipId)
-		if fellowshipId == nil then
-			return nil
-		end
 		local nameId = SocialShape.string(raw.nameId)
-		if nameId == nil then
-			return nil
-		end
 		local realmId = SocialShape.string(raw.realmId)
-		if realmId == nil then
-			return nil
-		end
 		local homeSlotId = SocialShape.string(raw.homeSlotId)
-		if homeSlotId == nil then
-			return nil
-		end
 		local initiatorId = SocialShape.number(raw.initiatorId)
-		if initiatorId == nil then
-			return nil
-		end
 		local expiresAtSec = SocialShape.number(raw.expiresAtSec)
-		if expiresAtSec == nil then
-			return nil
-		end
 		local founders = SocialShape.array(raw.founders, readFounder)
-		if founders == nil then
-			return nil
-		end
 		local invited = SocialShape.array(raw.invited, SocialShape.number)
-		if invited == nil then
-			return nil
-		end
 		local feeCopper = SocialShape.number(raw.feeCopper)
-		if feeCopper == nil then
-			return nil
-		end
 		local feeState = SocialShape.string(raw.feeState)
-		if feeState == nil then
-			return nil
-		end
 		local phase = SocialShape.string(raw.phase)
-		if phase == nil then
-			return nil
-		end
 		local revision = SocialShape.number(raw.revision)
-		if revision == nil then
-			return nil
-		end
 		local lastClockSec = SocialShape.number(raw.lastClockSec)
-		if lastClockSec == nil then
-			return nil
-		end
 		local receipts = SocialShape.map(raw.receipts, SocialShape.string, SocialShape.string)
-		if receipts == nil then
-			return nil
-		end
 		local receiptOrder = SocialShape.array(raw.receiptOrder, SocialShape.string)
-		if receiptOrder == nil then
+		if
+			schemaVersion == nil
+			or formationId == nil
+			or fellowshipId == nil
+			or nameId == nil
+			or realmId == nil
+			or homeSlotId == nil
+			or initiatorId == nil
+			or expiresAtSec == nil
+			or founders == nil
+			or invited == nil
+			or feeCopper == nil
+			or feeState == nil
+			or phase == nil
+			or revision == nil
+			or lastClockSec == nil
+			or receipts == nil
+			or receiptOrder == nil
+		then
 			return nil
 		end
 		return {
@@ -196,41 +164,27 @@ function System.formation(config: Config)
 		}
 	end
 
-	local START_REQUEST_KEYS: { [string]: boolean } = {
-		formationId = true,
-		nameId = true,
-		realmId = true,
-		homeSlotId = true,
-		initiatorId = true,
-		initiatorName = true,
-	}
+	local START_REQUEST_KEYS: { [string]: boolean } =
+		Fields.set("formationId", "nameId", "realmId", "homeSlotId", "initiatorId", "initiatorName")
 	local function readStartRequest(value: unknown): StartRequest?
 		local raw = Value.record(value, START_REQUEST_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local formationId = SocialShape.string(raw.formationId)
-		if formationId == nil then
-			return nil
-		end
 		local nameId = SocialShape.string(raw.nameId)
-		if nameId == nil then
-			return nil
-		end
 		local realmId = SocialShape.string(raw.realmId)
-		if realmId == nil then
-			return nil
-		end
 		local homeSlotId = SocialShape.string(raw.homeSlotId)
-		if homeSlotId == nil then
-			return nil
-		end
 		local initiatorId = SocialShape.number(raw.initiatorId)
-		if initiatorId == nil then
-			return nil
-		end
 		local initiatorName = SocialShape.string(raw.initiatorName)
-		if initiatorName == nil then
+		if
+			formationId == nil
+			or nameId == nil
+			or realmId == nil
+			or homeSlotId == nil
+			or initiatorId == nil
+			or initiatorName == nil
+		then
 			return nil
 		end
 		return {
@@ -321,11 +275,9 @@ function System.formation(config: Config)
 			return nil
 		end
 		local raw = readState(value)
-		if raw == nil then
-			return nil
-		end
 		if
-			raw.schemaVersion ~= SCHEMA_VERSION
+			raw == nil
+			or raw.schemaVersion ~= SCHEMA_VERSION
 			or not opaque(raw.formationId, config.maxId)
 			or not opaque(raw.fellowshipId, config.maxId)
 			or NAME_IDS[raw.nameId] ~= true
@@ -446,11 +398,9 @@ function System.formation(config: Config)
 			return rejected(nil, "invalid_request")
 		end
 		local value = readStartRequest(request)
-		if value == nil then
-			return rejected(nil, "invalid_request")
-		end
 		if
-			not opaque(value.formationId, config.maxFormationId)
+			value == nil
+			or not opaque(value.formationId, config.maxFormationId)
 			or NAME_IDS[value.nameId] ~= true
 			or REALMS[value.realmId] ~= true
 			or not opaque(value.homeSlotId, config.maxId)

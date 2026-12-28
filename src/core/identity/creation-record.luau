@@ -2,6 +2,7 @@
 --!native
 
 local Creation = require("./creation")
+local Fields = require("../internal/fields")
 local HasMetatable = require("../../kernel/value")
 local Policy = require("./policy")
 local Roster = require("./roster")
@@ -48,33 +49,33 @@ local function create(policy: Policy.Policy)
 	Record.MAX_ID_BYTES = 128
 	Record.MAX_FINGERPRINT_BYTES = 2048
 
-	local SEED_FIELDS: { [string]: boolean } = {
-		schemaVersion = true,
-		userId = true,
-		operationId = true,
-		fingerprint = true,
-		characterId = true,
-		displayName = true,
-		realmId = true,
-		peopleId = true,
-		classId = true,
-		appearancePresetId = true,
-		createdAtUnix = true,
-		preparedRevision = true,
-		fence = true,
-		leaseRevision = true,
-	}
+	local SEED_FIELDS: { [string]: boolean } = Fields.set(
+		"schemaVersion",
+		"userId",
+		"operationId",
+		"fingerprint",
+		"characterId",
+		"displayName",
+		"realmId",
+		"peopleId",
+		"classId",
+		"appearancePresetId",
+		"createdAtUnix",
+		"preparedRevision",
+		"fence",
+		"leaseRevision"
+	)
 
-	local RECEIPT_FIELDS: { [string]: boolean } = {
-		schemaVersion = true,
-		userId = true,
-		operationId = true,
-		fingerprint = true,
-		characterId = true,
-		committedRevision = true,
-		fence = true,
-		leaseRevision = true,
-	}
+	local RECEIPT_FIELDS: { [string]: boolean } = Fields.set(
+		"schemaVersion",
+		"userId",
+		"operationId",
+		"fingerprint",
+		"characterId",
+		"committedRevision",
+		"fence",
+		"leaseRevision"
+	)
 
 	local function character(seed: Seed): RosterCharacter
 		return {

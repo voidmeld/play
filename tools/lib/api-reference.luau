@@ -88,12 +88,14 @@ local function unwrapped(expr: Syntax.CstExpr): Syntax.CstExpr
 	return expr
 end
 
-local function returns(source: string, func: Syntax.CstExprFunction, outer: Functions): { string }
+type Operation = { read name: string, read declaration: string }
+
+local function returns(source: string, func: Syntax.CstExprFunction, outer: Functions): { Operation }
 	local scope = table.clone(outer)
 	for name, value in functions(source, func.body) do
 		scope[name] = value
 	end
-	local out: { string } = {}
+	local out: { Operation } = {}
 	for _, stat in func.body.statements do
 		if stat.tag ~= "return" then
 			continue
@@ -108,7 +110,10 @@ local function returns(source: string, func: Syntax.CstExprFunction, outer: Func
 						and member.name.tag == "indexname"
 						and slice(source, member.name.expression.location) == name
 					then
-						table.insert(out, member.name.index.text .. " = " .. signature(source, member.func))
+						table.insert(
+							out,
+							{ name = member.name.index.text, declaration = signature(source, member.func) }
+						)
 					end
 				end
 				continue
@@ -125,11 +130,32 @@ local function returns(source: string, func: Syntax.CstExprFunction, outer: Func
 				local declaration = if resolved ~= nil
 					then signature(source, resolved)
 					else slice(source, value.location)
-				table.insert(out, item.key.text .. " = " .. declaration)
+				table.insert(out, { name = item.key.text, declaration = declaration })
 			end
 		end
 	end
 	return out
+end
+
+local function declaredFields(module: Module, func: Syntax.CstExprFunction): { [string]: boolean }
+	local fields: { [string]: boolean } = {}
+	local annotation = func.returnAnnotation
+	if annotation == nil then
+		return fields
+	end
+	local result = string.match(slice(module.source, annotation.location), "([%w_]+)%s*$")
+	for _, stat in module.block.statements do
+		if stat.tag == "typealias" and stat.isExported and stat.name.text == result and stat.type.tag == "table" then
+			for name in string.gmatch("\n" .. slice(module.source, stat.type.location), "\n\t([%w_ ]+)%??:") do
+				fields[string.match(name, "[%w_]+$") or name] = true
+			end
+		end
+	end
+	return fields
+end
+
+local function indented(text: string): string
+	return "\t" .. string.gsub(text, "\n", "\n\t")
 end
 
 local function required(source: string, expr: Syntax.CstExpr): string?
@@ -291,29 +317,30 @@ local function renderSource(input: string, prefix: string, entry: string, export
 					.. "`"
 			)
 		else
-			table.insert(declarations, "### `" .. prefix .. "." .. stat.name.text .. "`\n")
-			table.insert(declarations, "```luau\n" .. slice(source, stat.location) .. "\n```\n")
+			table.insert(declarations, slice(source, stat.location))
 		end
 	end
 	if #aliases > 0 then
 		table.insert(out, "Types declared in another module, as `alias` = `declaration`:\n")
 		table.insert(out, table.concat(aliases, "\n") .. "\n")
 	end
-	table.move(declarations, 1, #declarations, #out + 1, out)
 	local names = table.clone(exported)
 	table.sort(names)
 	local function absent(_path: string): string?
 		return nil
 	end
 	for _, name in names do
-		table.insert(out, "### `" .. prefix .. "." .. name .. "`\n")
 		local home, func, text = find(module, name, load or absent)
 		if func ~= nil then
-			table.insert(out, "```luau\n" .. signature(home.source, func) .. "\n```\n")
-			local fields = returns(home.source, func, home.functions)
-			if #fields > 0 then
-				table.insert(out, "Returned operations and values (declarations; unannotated results are inferred):\n")
-				table.insert(out, "```luau\n" .. table.concat(fields, "\n") .. "\n```\n")
+			local declaration = signature(home.source, func)
+			local spelled = string.match(declaration, "^function%s+([%w_.]+)")
+			local named = spelled ~= nil and string.match(spelled, "[%w_]+$") == name
+			table.insert(declarations, if named then declaration else name .. " = " .. declaration)
+			local typed = declaredFields(home, func)
+			for _, operation in returns(home.source, func, home.functions) do
+				if not typed[operation.name] then
+					table.insert(declarations, indented(operation.name .. " = " .. operation.declaration))
+				end
 			end
 		else
 			assert(
@@ -323,10 +350,31 @@ local function renderSource(input: string, prefix: string, entry: string, export
 					.. name
 					.. " in a form the signature generator cannot read; return a table constructor, a local bound to one, or a required module"
 			)
-			table.insert(out, "```luau\n" .. text .. "\n```\n")
+			table.insert(declarations, text)
 		end
 	end
+	if #declarations > 0 then
+		table.insert(out, "```luau\n" .. table.concat(declarations, "\n") .. "\n```\n")
+	end
 	return table.concat(out, "\n")
+end
+
+local function entries(reference: string): { string }
+	local out: { string } = {}
+	local prefix: string? = nil
+	for line in string.gmatch(reference, "[^\n]+") do
+		prefix = string.match(line, "^## `([%w_.%-]+)`") or prefix
+		local name = string.match(line, "^export type ([%w_]+)")
+			or string.match(line, "^function [%w_.]-([%w_]+)[<(]")
+			or string.match(line, "^([%w_]+) = ")
+		local alias = string.match(line, "^%- `([%w_.%-]+)` = ")
+		if alias ~= nil then
+			table.insert(out, alias)
+		elseif prefix ~= nil and name ~= nil then
+			table.insert(out, prefix .. "." .. name)
+		end
+	end
+	return out
 end
 
 local function render(packages: { Surface.Package }): string
@@ -336,6 +384,9 @@ local function render(packages: { Surface.Package }): string
 		"Declarations below are generated. Edit the contracts in the [API reference](api.md) by hand.",
 		"Refresh this page with `lute run tools/generate-api.luau --write`.",
 		"The gate checks exact declarations and factory return operations against source.",
+		"",
+		"Each module lists its exported types, then its functions and values. The indented lines after a factory are the",
+		"operations it returns; a factory whose result type is declared in the same module lists them in that type.",
 		"",
 		"<details>",
 		"<summary>Exact declarations and factory returns</summary>",
@@ -358,4 +409,4 @@ local function render(packages: { Surface.Package }): string
 	return table.concat(out, "\n")
 end
 
-return table.freeze({ render = render, renderSource = renderSource })
+return table.freeze({ render = render, renderSource = renderSource, entries = entries })

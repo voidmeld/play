@@ -232,10 +232,7 @@ function Module.create(profiles: { [string]: Profile }, phases: { mounted: strin
 		end
 
 		local function move(vector: unknown, device: Device): boolean
-			if stopped or byId.move == nil or table.find(DEVICES, device) == nil then
-				return false
-			end
-			if type(vector) ~= "table" then
+			if stopped or byId.move == nil or table.find(DEVICES, device) == nil or type(vector) ~= "table" then
 				return false
 			end
 			local fields = assert(Value.raw(vector))

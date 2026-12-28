@@ -216,10 +216,14 @@ function Skills.create(config: Config)
 			return state, false, nil
 		end
 		local color: Color? = colorFor(skill, thresholds)
-		if color == nil or skill >= SKILL_CAP then
-			return state, false, color
-		end
-		if type(roll) ~= "number" or roll ~= roll or roll < 0 or roll >= Core.skillUpChance(color) then
+		if
+			color == nil
+			or skill >= SKILL_CAP
+			or type(roll) ~= "number"
+			or roll ~= roll
+			or roll < 0
+			or roll >= Core.skillUpChance(color)
+		then
 			return state, false, color
 		end
 		local out = Core.copy(state)

@@ -37,13 +37,12 @@ function System.transactions<T>(config: Config<T>)
 	}
 
 	local function ledgerKey(transactionId: unknown): string?
-		if type(transactionId) ~= "string" then
-			return nil
-		end
-		if #transactionId == 0 or #transactionId > MAX_TRANSACTION_ID then
-			return nil
-		end
-		if string.match(transactionId, "^[%w%.%-_:]+$") == nil then
+		if
+			type(transactionId) ~= "string"
+			or #transactionId == 0
+			or #transactionId > MAX_TRANSACTION_ID
+			or string.match(transactionId, "^[%w%.%-_:]+$") == nil
+		then
 			return nil
 		end
 		return LEDGER_PREFIX .. transactionId

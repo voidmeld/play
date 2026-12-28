@@ -1,5 +1,8 @@
 --!strict
 --!native
+
+local Value = require("../../kernel/value")
+
 export type FlightKind = "save" | "close" | "renewal"
 export type State = {
 	leaseExpiresAt: number,
@@ -49,9 +52,7 @@ function Session.create(config: Config)
 		}
 	end
 
-	local function finite(value: unknown): boolean
-		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-	end
+	local finite = Value.finite
 
 	function M.open(now: number)
 		return initial(now + M.LEASE_SECONDS)
