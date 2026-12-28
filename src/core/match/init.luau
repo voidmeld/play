@@ -5,6 +5,7 @@ local Invitations = require("./match/invitations")
 local Leaderboard = require("./match/leaderboard")
 local Pairing = require("./match/pairing")
 local Rating = require("./match/rating")
+local RegionalAdmission = require("./match/regional-admission")
 local Search = require("./match/search")
 local Turns = require("./match/turns")
 
@@ -42,6 +43,22 @@ export type InvitationStore<T> = Invitations.Store<T>
 export type InvitationReply<M, L, G> = Invitations.Reply<M, L, G>
 export type InvitationConfig<M, L, G> = Invitations.Config<M, L, G>
 
+export type RegionalConfig = RegionalAdmission.Config
+export type RegionalTicket = RegionalAdmission.Ticket
+export type RegionalRequest = RegionalAdmission.Request
+export type RegionalAuthority = RegionalAdmission.Authority
+export type RegionalServer = RegionalAdmission.Server
+export type RegionalSlotState = RegionalAdmission.SlotState
+export type RegionalSlot = RegionalAdmission.Slot
+export type RegionalRoute = RegionalAdmission.Route
+export type RegionalState = RegionalAdmission.State
+export type RegionalChange = RegionalAdmission.Change
+export type RegionalRules = RegionalAdmission.Rules
+export type RegionalRecords<R> = RegionalAdmission.Records<R>
+export type RegionalDeps<R> = RegionalAdmission.Deps<R>
+export type RegionalGrant<R> = RegionalAdmission.Grant<R>
+export type RegionalHandle<R> = RegionalAdmission.Handle<R>
+
 export type LeaderboardLedger = Leaderboard.Ledger
 export type LeaderboardEntry = Leaderboard.Entry
 export type LeaderboardRow = Leaderboard.Row
@@ -55,6 +72,7 @@ export type API = {
 	read leaderboard: typeof(Leaderboard),
 	read pairing: typeof(Pairing),
 	read rating: typeof(Rating),
+	read regional_admission: typeof(RegionalAdmission),
 	read search: typeof(Search),
 	read turns: typeof(Turns),
 }
@@ -65,6 +83,7 @@ local api: API = {
 	leaderboard = Leaderboard,
 	pairing = Pairing,
 	rating = Rating,
+	regional_admission = RegionalAdmission,
 	search = Search,
 	turns = Turns,
 }

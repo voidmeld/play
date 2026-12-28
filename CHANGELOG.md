@@ -3,6 +3,16 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.46.0
+
+- `roblox.zone-store-host` (new): saves one record for each zone and subject. Events apply in memory at once and are written in batches after `flushDelay`. A journal of event ids inside the record makes a repeated event count once, also after a lost reply or on another server. A write that meets a newer record applies the pending events to it and tries again; `dropped` reports an event that no longer fits.
+- `kernel.schema-validator` (new): declares the shape of authored content and reports every problem with its path. `validateCatalogs` also checks ids and references between catalogs.
+- `combat.targeting` (new): one set of rules for who may be targeted, with ranking, target cycling, tap selection and a grace time before a selection is dropped.
+- `match.regional_admission` (new): places on one shared server for a region, with whole-party reservations, single claims, a reconnect window and replacement of a lost server.
+- `motion.pose` and `motion.blend` (new): sample and mix clips, overlay an action on chosen joints, add procedural layers, resolve part frames and reach a two-bone limb to a point.
+- `persistence.store_host`: `drain` can now be called without `create`. The `drain` that `create` returns is unchanged.
+- `roblox.target-selection`: `nextInCycle`, `Cycle` and `Pick` now come from `combat.targeting`. Their behavior and import path are unchanged.
+
 ## 0.45.0
 
 - `market.book`: a busy book no longer refuses every listing, purchase and cancel. Set `settledRetentionSec` to let the book drop an operation once its own wallet has settled it: after the actor window, or after `settledRetentionSec` when the book is full. An operation whose wallet has not reported keeps the full `operationRetentionSec`. Set `fenceReserve` to keep room for `void` and `cancel` past `maxOperations`. Without these two fields the book behaves as before.

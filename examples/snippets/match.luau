@@ -1,6 +1,7 @@
 --!strict
 
 local Match = require("@play/src/core/match")
+local Result = require("@play/src/kernel/result")
 
 type Board = { marks: { [number]: number }, turn: number? }
 
@@ -43,3 +44,37 @@ local changes = ratings.pair(ratings.empty(), ratings.empty(), 1)
 assert(changes[1].delta == 16 and changes[2].delta == -16)
 assert(changes[1].after.wins == 1 and changes[2].after.losses == 1)
 assert(ratings.read(changes[1].after) ~= nil and ratings.read({ rating = 5000, games = 1 }) == nil)
+
+local place = 1
+local region = Match.regional_admission.rules({
+	placeId = place,
+	capacity = 80,
+	partyLimit = 6,
+	idLimit = 128,
+	reservationSeconds = 180,
+	partySeconds = 60,
+	reconnectSeconds = 120,
+	allocationSeconds = 60,
+	bootSeconds = 300,
+})
+local owner: Match.RegionalAuthority = { sessionId = "job-a", fence = 1, expiresAt = 1000 }
+local server: Match.RegionalServer =
+	{ privateServerId = "server-a", jobId = "job-a", matchmakingType = "default", fence = 1 }
+local arrival: Match.RegionalRequest = {
+	userId = 11,
+	characterId = "body-a",
+	routeId = "route-a",
+	fence = 1,
+	matchmakingType = "default",
+	partyId = "party-a",
+	members = { 11, 22 },
+}
+
+local allocated = Result.unwrap(region.allocate(region.empty(), owner, "default", "allocation-a", 100))
+local routed = Result.unwrap(region.open(allocated, "allocation-a", "code-a", "server-a", 101))
+local held = Result.unwrap(region.reserve(routed, owner, arrival, 110))
+assert(held.slots["11"].state == "reserved" and held.slots["22"].state == "reserved")
+local inside = Result.unwrap(region.claim(held, owner, server, arrival, 120))
+local dropped = Result.unwrap(region.depart(inside, owner, server, arrival, false, 130))
+assert(region.reconnect(dropped, owner, server, 11, 200).ok)
+assert(Result.reason(region.reconnect(dropped, owner, server, 11, 250)) == "reconnect_missing")

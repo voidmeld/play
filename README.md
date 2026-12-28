@@ -34,10 +34,10 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | Quests | Journal, objectives, counters, claims, markers, lifecycle and runs | [`quest`](docs/api.md#quest) |
 | Items | Stacks, equipment slots, carried cargo | [`inventory`](docs/api.md#inventory) |
 | Loot | Roll tables and loot decisions | [`loot`](docs/api.md#loot) |
-| Matches | Saved turn-based matches: request receipts, revision and seat checks, clock skew and per-kind turn deadlines | [`match`](docs/api.md#match) |
+| Matches | Saved turn-based matches: request receipts, revision and seat checks, clock skew and per-kind turn deadlines; party reservations, claims and reconnects for one shared regional server | [`match`](docs/api.md#match) |
 | Economy | Player trade with receipts, mail with attachments, order book market with wallets and conservation, vendors, work orders, bank vaults with a banker panel | [`trade`](docs/api.md#trade), [`mail`](docs/api.md#mail), [`market`](docs/api.md#market), [`vendors`](docs/api.md#vendors), [`orders`](docs/api.md#orders), [`bank`](docs/api.md#bank) |
 | Professions | Skills, gathering, harvest, fishing, crafting sessions, recipes | [`professions`](docs/api.md#professions), [`craft`](docs/api.md#craft) |
-| Combat | Threat tables and contribution, cast queues, contact resolution, hit resolution (miss curve, crits, dodge, parry, block, weapon skill) with keyed rolls, timed effects, crowd control with diminishing returns | [`threat`](docs/api.md#threat), [`cast`](docs/api.md#cast), [`combat`](docs/api.md#combat), [`effects`](docs/api.md#effects), [`control`](docs/api.md#control) |
+| Combat | Threat tables and contribution, legal targets with target cycling, cast queues, contact resolution, hit resolution (miss curve, crits, dodge, parry, block, weapon skill) with keyed rolls, timed effects, crowd control with diminishing returns | [`threat`](docs/api.md#threat), [`cast`](docs/api.md#cast), [`combat`](docs/api.md#combat), [`effects`](docs/api.md#effects), [`control`](docs/api.md#control) |
 | Actors | Hostile leash and pursuit timeouts, evade home, level-scaled aggro radius, alert windows, pack support, respawn timers and returning-player grace | [`actors`](docs/api.md#actors) |
 | Instances | Party runs through group instances with admission, wipes, rejoin windows, leader succession, seat replacement, restore and retirement, over the run core and reserved-server claims | [`party-run`](docs/api.md#roblox-party-run), [`quest`](docs/api.md#quest) |
 | Social | Groups, parties, proximity-based XP and contribution sharing, fellowships, warbands, formations, membership, guild bank, guild home, guild ledger, allies, notes, chronicle | [`social`](docs/api.md#social) |
@@ -46,9 +46,9 @@ For one small pure-rules fixture, follow the [quickstart](docs/quickstart.md).
 | Stats | Configured stat keys, gear contribution with slot rules, base and effect layers, level-tier soft and hard caps, maximum health, armor mitigation, derived values and gated defensive chances | [`stats`](docs/api.md#stats) |
 | Dialogue | NPC conversations with pages and rewards, per-actor sessions with speaker reach, host offers for services and quests, one-send client choices | [`dialogue`](docs/api.md#dialogue) |
 | World | Map geometry, coordinates, exploration, viewports and map updates | [`map`](docs/api.md#map) |
-| Motion | Gait choice without flicker and action timing | [`motion`](docs/api.md#motion) |
+| Motion | Gait choice without flicker, action timing, clip blending with procedural layers and two-bone reach | [`motion`](docs/api.md#motion) |
 | Networking | Rate limits, bounded payload graphs, aggregate remote admission with handler lanes and deduplicated refusal notices | [`net`](docs/api.md#net), [`remote-admission`](docs/api.md#roblox-remote-admission) |
-| Persistence | Profile sessions with renewal and drain, session locks, record stores, store hosts, generic typed event logs, durable profile transactions with conditional rollback | [`persistence`](docs/api.md#persistence), [`profile-sessions`](docs/api.md#roblox-profile-sessions), [`event-log`](docs/api.md#kernel-event-log), [`profile-transaction`](docs/api.md#roblox-profile-transaction) |
+| Persistence | Profile sessions with renewal and drain, session locks, record stores, store hosts, generic typed event logs, durable profile transactions with conditional rollback, zone records with batched writes and an event-id journal | [`persistence`](docs/api.md#persistence), [`profile-sessions`](docs/api.md#roblox-profile-sessions), [`event-log`](docs/api.md#kernel-event-log), [`profile-transaction`](docs/api.md#roblox-profile-transaction), [`zone-store-host`](docs/api.md#roblox-zone-store-host) |
 
 Every family lives at `src/core/<family>` and exports an `API` type with its components.
 
@@ -56,7 +56,7 @@ The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine over 
 
 | Area | Adapters |
 | --- | --- |
-| Storage | `data-store`, `persistence/store`, `profile-sessions`, `profile-transaction`, `profile-transfer`, `leased-record-session`, `quest-durability` |
+| Storage | `data-store`, `persistence/store`, `profile-sessions`, `profile-transaction`, `profile-transfer`, `leased-record-session`, `quest-durability`, `zone-store-host` |
 | Network | `remote-events`, `remote-admission`, `messaging`, `movement-intake`, `movement-sender` |
 | Characters | `character-admission`, `character-profile-admission`, `character-creation`, `character-deletion`, `roster-lobby`, `roster-lobby-assembly`, `travel-placement` |
 | Input and camera | `input-profile`, `input-bindings`, `input-contexts`, `thumbstick`, `target-selection`, [`camera`](src/roblox/camera.luau), `conversation-camera` |
@@ -67,7 +67,7 @@ The Roblox layer at `src/roblox/<adapter>` binds those rules to the engine over 
 Each adapter has a section named `roblox-<adapter>` in the [API reference](docs/api.md). See [host operations](docs/api.md#host-operations).
 
 The kernel at `src/kernel` holds the primitives everything else shares: value admission,
-codecs, result envelopes, leases and atomic stores.
+codecs, content schemas, result envelopes, leases and atomic stores.
 
 ## Example
 

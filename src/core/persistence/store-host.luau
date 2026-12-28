@@ -111,47 +111,48 @@ local function inFlightFor(state: unknown): { [string]: boolean }
 	return inFlight
 end
 
+local function drainQueuedWrites(
+	flush: () -> number,
+	remaining: () -> number,
+	deadline: number,
+	clock: () -> number,
+	sleep: (number) -> ()
+): DrainOutcome
+	if deadline ~= deadline or deadline <= -math.huge or deadline >= math.huge then
+		return { ok = false, flushed = 0, remaining = remaining(), reason = "deadline_invalid" }
+	end
+	local flushed = 0
+	local passes = 0
+	while true do
+		local pending = remaining()
+		if pending == 0 then
+			return { ok = true, flushed = flushed, remaining = 0, reason = nil }
+		end
+		local current = clock()
+		if current >= deadline then
+			return { ok = false, flushed = flushed, remaining = pending, reason = "deadline_exceeded" }
+		end
+		passes += 1
+		if passes > 1000 then
+			return { ok = false, flushed = flushed, remaining = pending, reason = "drain_stalled" }
+		end
+		local ok, count = pcall(flush)
+		if not ok then
+			return { ok = false, flushed = flushed, remaining = remaining(), reason = "flush_failed" }
+		end
+		flushed += count
+		if remaining() > 0 then
+			sleep(math.min(0.05, math.max(0, deadline - current)))
+		end
+	end
+end
+StoreHost.drain = drainQueuedWrites
+
 function StoreHost.create(config: Config)
 	local MAX_ATTEMPTS = config.maxAttempts
 	local computeBackoffDelay = config.backoff
 	local retry = config.retry
 	local emitWarning = config.warning
-	local function drainQueuedWrites(
-		flush: () -> number,
-		remaining: () -> number,
-		deadline: number,
-		clock: () -> number,
-		sleep: (number) -> ()
-	): DrainOutcome
-		if deadline ~= deadline or deadline <= -math.huge or deadline >= math.huge then
-			return { ok = false, flushed = 0, remaining = remaining(), reason = "deadline_invalid" }
-		end
-		local flushed = 0
-		local passes = 0
-		while true do
-			local pending = remaining()
-			if pending == 0 then
-				return { ok = true, flushed = flushed, remaining = 0, reason = nil }
-			end
-			local current = clock()
-			if current >= deadline then
-				return { ok = false, flushed = flushed, remaining = pending, reason = "deadline_exceeded" }
-			end
-			passes += 1
-			if passes > 1000 then
-				return { ok = false, flushed = flushed, remaining = pending, reason = "drain_stalled" }
-			end
-			local ok, count = pcall(flush)
-			if not ok then
-				return { ok = false, flushed = flushed, remaining = remaining(), reason = "flush_failed" }
-			end
-			flushed += count
-			if remaining() > 0 then
-				sleep(math.min(0.05, math.max(0, deadline - current)))
-			end
-		end
-	end
-
 	local function success(value: unknown): Outcome
 		return { ok = true, value = value, reason = nil }
 	end

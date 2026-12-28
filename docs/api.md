@@ -15,7 +15,10 @@ The sections here explain how to use those declarations.
 | [Admit](#terms) values and stored records | [Kernel value](#kernel-value), [codec](#kernel-codec) and [result](#kernel-result) |
 | Coordinate atomic writes and leases | [Kernel store](#kernel-store), [lease](#kernel-lease) and [persistence](#persistence) |
 | Bind clocks, storage and native effects | [Host operations](#host-operations) |
+| Check authored content against a declared shape and find every broken reference | [Schema validator](#kernel-schema-validator) |
+| Save world progress in batches, once per event id | [Zone store host](#roblox-zone-store-host) |
 | Select and update a target | [Threat](#threat) |
+| Decide who a player may target, cycle targets and keep one through a lapse | [Combat targeting](#targeting) |
 | Resolve misses, crits, dodges, parries, blocks and weapon skill | [Combat hit resolution](#hit-resolution) |
 | Leash, notice, reset and respawn hostile actors | [Actors](#actors) |
 | Admit and recover transactions | [Trade](#trade), [mail](#mail) and [market](#market) |
@@ -24,6 +27,8 @@ The sections here explain how to use those declarations.
 | Talk to NPCs and route their choices | [Dialogue](#dialogue) |
 | Find an opponent and take turns in a saved match with retries and deadlines | [Match](#match) |
 | Choose a character's gait and time an action clip | [Motion](#motion) |
+| Blend clips, an action and procedural layers into one pose, and reach a limb to a point | [Pose and blend](#pose-and-blend) |
+| Admit parties to one shared regional server with reservations and reconnects | [Regional admission](#regional-admission) |
 | Derive stats, health, mitigation and combat chances from level and gear | [Stats](#stats) |
 | Divide rewards among nearby party members | [Party reward sharing](#party-reward-sharing) |
 | Train professions, gather, fish and craft | [Professions](#professions) and its [adapter](#roblox-professions) |
@@ -38,9 +43,9 @@ The sections here explain how to use those declarations.
 
 | Layer | Areas |
 | --- | --- |
-| Kernel | [`kernel-event-log`](#kernel-event-log), [`kernel-codec`](#kernel-codec), [`kernel-lease`](#kernel-lease), [`kernel-result`](#kernel-result), [`kernel-store`](#kernel-store), [`kernel-value`](#kernel-value) |
+| Kernel | [`kernel-event-log`](#kernel-event-log), [`kernel-codec`](#kernel-codec), [`kernel-lease`](#kernel-lease), [`kernel-result`](#kernel-result), [`kernel-schema-validator`](#kernel-schema-validator), [`kernel-store`](#kernel-store), [`kernel-value`](#kernel-value) |
 | Families | [`actors`](#actors), [`bank`](#bank), [`cast`](#cast), [`character-leases`](#character-leases), [`character`](#character), [`chat`](#chat), [`combat`](#combat), [`control`](#control), [`craft`](#craft), [`death`](#death), [`dialogue`](#dialogue), [`effects`](#effects), [`events`](#events), [`identity`](#identity), [`inventory`](#inventory), [`loot`](#loot), [`mail`](#mail), [`match`](#match), [`map`](#map), [`motion`](#motion), [`market`](#market), [`net`](#net), [`orders`](#orders), [`persistence`](#persistence), [`professions`](#professions), [`progression`](#progression), [`quest`](#quest), [`route-admission`](#route-admission), [`social`](#social), [`stats`](#stats), [`threat`](#threat), [`trade`](#trade), [`vendors`](#vendors) |
-| Roblox adapters | [`roblox-bank`](#roblox-bank), [`roblox-camera`](#roblox-camera), [`roblox-character-admission`](#roblox-character-admission), [`roblox-character-creation`](#roblox-character-creation), [`roblox-character-profile-admission`](#roblox-character-profile-admission), [`roblox-character-deletion`](#roblox-character-deletion), [`roblox-roster-lobby`](#roblox-roster-lobby), [`roblox-roster-lobby-assembly`](#roblox-roster-lobby-assembly), [`roblox-party-run`](#roblox-party-run), [`roblox-chat`](#roblox-chat), [`roblox-consumables`](#roblox-consumables), [`roblox-contact-markers`](#roblox-contact-markers), [`roblox-conversation-camera`](#roblox-conversation-camera), [`roblox-cue-mixer`](#roblox-cue-mixer), [`roblox-cue-playback`](#roblox-cue-playback), [`roblox-data-store`](#roblox-data-store), [`roblox-equipment-queue`](#roblox-equipment-queue), [`roblox-equipment-rig`](#roblox-equipment-rig), [`roblox-guild-bank`](#roblox-guild-bank), [`roblox-hit-pause`](#roblox-hit-pause), [`roblox-input-bindings`](#roblox-input-bindings), [`roblox-input-contexts`](#roblox-input-contexts), [`roblox-input-profile`](#roblox-input-profile), [`roblox-inventory`](#roblox-inventory), [`roblox-leased-record-session`](#roblox-leased-record-session), [`roblox-mail`](#roblox-mail), [`roblox-market-profile-wallet`](#roblox-market-profile-wallet), [`roblox-market-settlement`](#roblox-market-settlement), [`roblox-market`](#roblox-market), [`roblox-messaging`](#roblox-messaging), [`roblox-movement-intake`](#roblox-movement-intake), [`roblox-movement-sender`](#roblox-movement-sender), [`roblox-nameplates`](#roblox-nameplates), [`roblox-npc-motion`](#roblox-npc-motion), [`roblox-party`](#roblox-party), [`roblox-professions`](#roblox-professions), [`roblox-persistence-store`](#roblox-persistence-store), [`roblox-profile-sessions`](#roblox-profile-sessions), [`roblox-profile-transaction`](#roblox-profile-transaction), [`roblox-profile-transfer`](#roblox-profile-transfer), [`roblox-quest-durability`](#roblox-quest-durability), [`roblox-remote-admission`](#roblox-remote-admission), [`roblox-remote-events`](#roblox-remote-events), [`roblox-screen-labels`](#roblox-screen-labels), [`roblox-social-fellowship`](#roblox-social-fellowship), [`roblox-social-formation`](#roblox-social-formation), [`roblox-social-host`](#roblox-social-host), [`roblox-social-notes`](#roblox-social-notes), [`roblox-social-panel`](#roblox-social-panel), [`roblox-social-party`](#roblox-social-party), [`roblox-social-records`](#roblox-social-records), [`roblox-social-warband`](#roblox-social-warband), [`roblox-social-whispers`](#roblox-social-whispers), [`roblox-target-selection`](#roblox-target-selection), [`roblox-thumbstick`](#roblox-thumbstick), [`roblox-trade`](#roblox-trade), [`roblox-travel-placement`](#roblox-travel-placement) |
+| Roblox adapters | [`roblox-bank`](#roblox-bank), [`roblox-camera`](#roblox-camera), [`roblox-character-admission`](#roblox-character-admission), [`roblox-character-creation`](#roblox-character-creation), [`roblox-character-profile-admission`](#roblox-character-profile-admission), [`roblox-character-deletion`](#roblox-character-deletion), [`roblox-roster-lobby`](#roblox-roster-lobby), [`roblox-roster-lobby-assembly`](#roblox-roster-lobby-assembly), [`roblox-party-run`](#roblox-party-run), [`roblox-chat`](#roblox-chat), [`roblox-consumables`](#roblox-consumables), [`roblox-contact-markers`](#roblox-contact-markers), [`roblox-conversation-camera`](#roblox-conversation-camera), [`roblox-cue-mixer`](#roblox-cue-mixer), [`roblox-cue-playback`](#roblox-cue-playback), [`roblox-data-store`](#roblox-data-store), [`roblox-equipment-queue`](#roblox-equipment-queue), [`roblox-equipment-rig`](#roblox-equipment-rig), [`roblox-guild-bank`](#roblox-guild-bank), [`roblox-hit-pause`](#roblox-hit-pause), [`roblox-input-bindings`](#roblox-input-bindings), [`roblox-input-contexts`](#roblox-input-contexts), [`roblox-input-profile`](#roblox-input-profile), [`roblox-inventory`](#roblox-inventory), [`roblox-leased-record-session`](#roblox-leased-record-session), [`roblox-mail`](#roblox-mail), [`roblox-market-profile-wallet`](#roblox-market-profile-wallet), [`roblox-market-settlement`](#roblox-market-settlement), [`roblox-market`](#roblox-market), [`roblox-messaging`](#roblox-messaging), [`roblox-movement-intake`](#roblox-movement-intake), [`roblox-movement-sender`](#roblox-movement-sender), [`roblox-nameplates`](#roblox-nameplates), [`roblox-npc-motion`](#roblox-npc-motion), [`roblox-party`](#roblox-party), [`roblox-professions`](#roblox-professions), [`roblox-persistence-store`](#roblox-persistence-store), [`roblox-profile-sessions`](#roblox-profile-sessions), [`roblox-profile-transaction`](#roblox-profile-transaction), [`roblox-profile-transfer`](#roblox-profile-transfer), [`roblox-quest-durability`](#roblox-quest-durability), [`roblox-remote-admission`](#roblox-remote-admission), [`roblox-remote-events`](#roblox-remote-events), [`roblox-screen-labels`](#roblox-screen-labels), [`roblox-social-fellowship`](#roblox-social-fellowship), [`roblox-social-formation`](#roblox-social-formation), [`roblox-social-host`](#roblox-social-host), [`roblox-social-notes`](#roblox-social-notes), [`roblox-social-panel`](#roblox-social-panel), [`roblox-social-party`](#roblox-social-party), [`roblox-social-records`](#roblox-social-records), [`roblox-social-warband`](#roblox-social-warband), [`roblox-social-whispers`](#roblox-social-whispers), [`roblox-target-selection`](#roblox-target-selection), [`roblox-thumbstick`](#roblox-thumbstick), [`roblox-trade`](#roblox-trade), [`roblox-travel-placement`](#roblox-travel-placement), [`roblox-zone-store-host`](#roblox-zone-store-host) |
 
 ## Shared setup
 
@@ -397,6 +402,68 @@ assert(Result.reason(odd) == "amount_odd")
 assert(Result.unwrap(even) == 4)
 local raised, message = pcall(Result.unwrap, odd)
 assert(not raised and string.find(tostring(message), "amount_odd", 1, true) ~= nil)
+```
+
+## kernel-schema-validator
+
+`src/kernel/schema-validator` checks authored content, such as item, recipe and spawn catalogs, against a shape you declare.
+It reports every problem with its path instead of stopping at the first one. It has no persistent state or host operations.
+Exact declarations are in the [signature appendix](api-signatures.md#kernelschema-validator).
+
+Declare the shape of each catalog, then check all rows and the references between them, as in [kernel-schema-validator.luau](../examples/snippets/kernel-schema-validator.luau):
+
+```luau
+local item = Schema.record({
+	id = Schema.text({ max = 32 }),
+	rarity = Schema.choice({ "common", "rare" }),
+	price = Schema.optional(Schema.number({ min = 0, whole = true })),
+})
+local recipe = Schema.record({
+	id = Schema.text(),
+	makes = Schema.reference("items"),
+	needs = Schema.list(
+		Schema.record({ item = Schema.reference("items"), count = Schema.number({ min = 1, whole = true }) }),
+		{ min = 1, uniqueBy = { "item" } }
+	),
+})
+local catalogs: { [string]: Schema.Catalog } = { items = { row = item }, recipes = { row = recipe } }
+local report = Schema.validateCatalogs(catalogs, {
+	items = { { id = "ore", rarity = "common" }, { id = "bar", rarity = "common", price = 5 } },
+	recipes = { { id = "smelt", makes = "bar", needs = { { item = "coal", count = 1 } } } },
+})
+assert(not report.ok)
+assert(Schema.describe(report) == 'recipes[1].needs[1].item: reference: "coal" is not in items')
+```
+
+| Schema | Accepts |
+| --- | --- |
+| `text(options?)` | A nonempty string. Options: `max` bytes, a Luau `pattern`, `allowEmpty`. |
+| `number(options?)` | A finite number. Options: `min`, `above` (exclusive), `max`, `whole`. |
+| `flag()` | A boolean. |
+| `choice(values)` | One of the listed strings. |
+| `reference(catalog)` | A string that is an id of the named catalog. |
+| `list(schema, options?)` | A list without gaps. Options: `min` and `max` entries, `unique` for scalar entries, `uniqueBy` for the fields that identify a row. |
+| `map(schema, options?)` | A table with string keys. Options: a `key` schema, `min` and `max` entries. |
+| `record(fields, options?)` | A table with the declared fields and no others. `open = true` allows others. `rule(row, report)` checks fields against each other. |
+| `optional(schema)` | The same value, or nil. |
+
+`validate(schema, value, known?)` returns a frozen `Report` with `ok` and `problems`. `known` maps a catalog name to its set of ids.
+`validateCatalogs(catalogs, content, external?)` collects the ids of every catalog first, so catalogs may refer to each other in any order.
+Each `Catalog` has a `row` schema and an optional `key`, the id field, which is `id` by default. Ids must be unique.
+`external` supplies ids that live outside this content. Naming a catalog in both raises an error.
+`describe(report)` returns one line for each problem.
+
+A `Problem` has a `kind`, a `path` such as `recipes[2].needs[1].item` and a `detail` for people. Branch on `kind` and `path`, not on `detail`.
+The kinds are `missing`, `unknown`, `type`, `empty`, `bounds`, `choice`, `pattern`, `duplicate`, `reference` and `rule`.
+Problems keep one order for the same input: declared fields by name, then unknown fields, then the rule.
+A rule runs only when its record has no other problem, so it can read the declared fields.
+
+The validator never changes, copies or freezes the value, and it does not give an untrusted value a type.
+Use a [codec](#kernel-codec) to decode saved records and remote payloads. Tables with a metatable are refused.
+A schema is trusted configuration: an empty choice or a bound that is not finite raises when you declare it.
+
+```sh
+lute run tools/gate.luau --file src/kernel/schema-validator.lute.verify.luau
 ```
 
 ## kernel-store
@@ -1028,7 +1095,7 @@ and sender/recipient session changes during filtering at the consumer's transpor
 
 ## combat
 
-The combat family has two components. `contact` decides whether an attack connects at all: admit an
+The combat family has three components. `targeting` decides who may be selected and attacked; see [Targeting](#targeting). `contact` decides whether an attack connects at all: admit an
 immutable attack snapshot, reserve one contact after anticipation, recheck current custody and spatial
 evidence, and retain recovery until its deadline. `hits` decides what a connecting attack does: whether it
 misses, crits, is dodged, parried or blocked, and whether the attacker's weapon skill improves. Import
@@ -1131,6 +1198,48 @@ The [specification](../src/core/combat/hits.verify.luau) covers golden values of
 It also covers skill caps and favored floors, training odds, the miss curve and ceiling, hit bonus, roll order, crit multipliers and rounding,
 periodic opt-out, avoidance ordering, block fractions, flat misses and construction refusals. A miss consumes
 no crit roll, a dodge or parry consumes no block roll, and rules are pure and keep no state.
+
+### Targeting
+
+`targeting.rules(config)` gives the server and the client one definition of a legal target. It also ranks, cycles and keeps a player's selection.
+[Threat](#threat) still chooses the target of a hostile actor.
+
+Collect the legal candidates, step through them and check an action's own range, as in [combat.luau](../examples/snippets/combat.luau):
+
+```luau
+local enemies = targeting.candidates(seeker, { distant, ally, near })
+local firstPick = assert(targeting.press(nil, enemies, nil, 0))
+local nextPick = assert(targeting.press(firstPick.cycle, enemies, firstPick.id, 1))
+assert(firstPick.id == "actor-b" and nextPick.id == "actor-c")
+assert(targeting.admit(seeker, distant, 20) == "target_out_of_range")
+assert(targeting.admit(seeker, ally, 20) == "target_friendly")
+local keptTarget, lapse = targeting.keep({}, { alive = true, valid = false, distance = 12 }, 10)
+assert(keptTarget and not targeting.keep(lapse, { alive = true, valid = false, distance = 12 }, 11.5))
+```
+
+A `Subject` is what the game knows about one actor now: its offset from the source on the ground plane, whether it is alive, ready to be fought,
+sheltered, in sight and attacking the source, and an optional `faction`. Compare factions in one spelling; two actors without a faction are not friends.
+
+| Operation | Purpose |
+| --- | --- |
+| `refusal(source, subject)` | Why the relation is not legal: `target_dead`, `target_not_ready`, `target_self`, `target_friendly` or `target_sheltered`, in that order. Nil means legal. |
+| `admit(source, subject, rangeStuds)` | The same check, then `target_out_of_range` and `target_out_of_sight`. Run it on the server with fresh observations. |
+| `measure(source, subject)` | A `Candidate` with its distance, aim, cone and hostility, for a legal or a friendly actor. |
+| `candidates(source, subjects)` | The legal candidates within `rangeStuds` that are in sight. An attacker within `closeStuds` counts without sight. |
+| `choices(visible)` | The hostile candidates in range, or the friendly ones when no hostile is visible, and whether one was. |
+| `order(candidates)` | Ids: attackers, then those in the cone or close, then the rest. Within a group, nearer and better aimed first. |
+| `press(cycle, candidates, selectedId, now)` | The next `Pick`, or nil without candidates. A new attacker interrupts the cycle. |
+| `tap(choices, radius)` | The id nearest to a tap. `tapIdleShare` and `tapFriendlyShare` add that share of the radius to other actors, so an attacker wins a close call. |
+| `keep(track, standing, now)` | Whether to keep the selection, and the next `Track`. |
+
+`keep` drops a dead target at once, an invalid one after `graceSec`, and one beyond `releaseStuds` after `releaseSec`. An unknown distance restarts the release time.
+Start with an empty track, and again after each new selection. Times are seconds from one steady clock.
+
+`targeting.nextInCycle` is the cycle that [target selection](#roblox-target-selection) also exports. A client selection grants nothing: admit the action again on the server.
+
+```sh
+lute run tools/gate.luau --file src/core/combat/targeting.lute.verify.luau
+```
 
 ### Contact
 
@@ -1940,7 +2049,58 @@ A store returns success and the actual committed row, or nil for absence. An upd
 | [leaderboard](../src/core/match/leaderboard.luau) | `rules`, `empty`, `index`, `pinned`, `batch`. The rules supply period arithmetic, posting, projection, incremental ranking and paging. | `Config`, `Ledger`, `Contribution`, `Entry`, `Row`, `Page`, `Index`, `Store`, `Projection<S>`, `Turn`, `Batch` |
 | [pairing](../src/core/match/pairing.luau) | `new` returns `enqueue`, `get`, `cancel`, `claim` and `repair` | `Config<E>`, `API<E>`, `Ticket<E>`, `Pair<E>`, `Store<T>`, `Guard<E>`, `Effect`, `Reply<E>` |
 | [search](../src/core/match/search.luau) | `rules` returns `active`, `window`, `compatible` and `choose` | `Config<Entry>`, `Ticket` |
+| [regional-admission](../src/core/match/regional-admission.luau) | `rules`, `host`; see [Regional admission](#regional-admission) | `Config`, `Ticket`, `Request`, `Authority`, `Server`, `Slot`, `Route`, `State`, `Rules`, `Records<R>`, `Deps<R>`, `Grant<R>`, `Handle<R>` |
 | [rating](../src/core/match/rating.luau) | `rules`, `expected`; the rules return `empty`, `read`, `pair`, `expected` | `Config`, `Standing`, `Change` |
+
+### Regional admission
+
+Use `regional_admission` when many parties share one long-lived server for a region, such as an open battle.
+It holds places for a whole party while its members travel, admits each player once, and keeps the place of a player who drops.
+
+Reserve a party's places, claim one on arrival and keep it through a disconnect, as in [match.luau](../examples/snippets/match.luau):
+
+```luau
+local allocated = Result.unwrap(region.allocate(region.empty(), owner, "default", "allocation-a", 100))
+local routed = Result.unwrap(region.open(allocated, "allocation-a", "code-a", "server-a", 101))
+local held = Result.unwrap(region.reserve(routed, owner, arrival, 110))
+assert(held.slots["11"].state == "reserved" and held.slots["22"].state == "reserved")
+local inside = Result.unwrap(region.claim(held, owner, server, arrival, 120))
+local dropped = Result.unwrap(region.depart(inside, owner, server, arrival, false, 130))
+assert(region.reconnect(dropped, owner, server, 11, 200).ok)
+assert(Result.reason(region.reconnect(dropped, owner, server, 11, 250)) == "reconnect_missing")
+```
+
+`rules(config)` returns pure operations on a `State`. Each returns a [result](#kernel-result) with new state, or a refusal; the state you pass is unchanged.
+
+| Operation | Purpose |
+| --- | --- |
+| `allocate`, `open` | Claim the right to reserve the region's server, then record its access code. Other callers get `allocation_pending` until `allocationSeconds` pass. |
+| `reserve` | Hold a place for every member of the party and bind the requester's ticket. It refuses with `capacity_unavailable` unless the whole party fits. |
+| `assign` | Check that a booting server is the one the route names, before it takes its lease. |
+| `claim` | Turn a reservation into a place on the server that owns the region. Repeating it changes nothing. |
+| `renew` | Record the owner's longer lease on every active place. Call it after each lease renewal. |
+| `depart` | Free the place after a deliberate departure, or keep it for `reconnectSeconds`. |
+| `reconnect`, `ticketOf` | Confirm a kept place and read the ticket to resume. |
+| `restore` | Put a player back whose departure to another place failed. |
+| `cancel` | Withdraw a reservation that was not used. The place stays held until it expires, and the same player can reserve it again. |
+| `copy`, `empty` | Decode saved state, or start without any. |
+
+A `Ticket` names the user, character, route and the fence of the character's lease. A reservation with an older fence is refused.
+`Authority` is the lease of the server that runs the region. `claim`, `renew`, `depart`, `reconnect` and `restore` refuse any other server and an expired lease.
+When a server is lost, its players keep their places for `reconnectSeconds` after the last lease that `renew` recorded.
+When the lease and the boot time have both passed, the next reservation allocates a new server and drops all old places.
+
+`host(rules, deps)` runs these operations against one stored record of your own type `R`, so your authority lease and match checkpoint can live in the same atomic record.
+Supply `records`: `copy` decodes the record and must keep every field you own, `create` starts one, `view` returns its admission state and authority, and `install` returns a record with new state.
+A record whose admission state is damaged must be refused by `copy`; `view` returns nil only when the record has none.
+Also supply the store, its key, [shared time](#shared-time) in whole seconds, a fresh id, `reserveServer`, `sleep` and the retry limits.
+`host.reserve` allocates the server when needed. It waits and retries on `write_pending` and `allocation_pending`; other store failures are returned.
+After an uncertain failure, repeat the call with the same ticket.
+Check on the server that the private server has no owner before you call `assign`; the rules do not see that fact.
+
+```sh
+lute run tools/gate.luau --file src/core/match/regional-admission.lute.verify.luau
+```
 
 ### Required host operations
 
@@ -2086,11 +2246,58 @@ assert(position == 0.2 and speed == 2)
 | --- | --- | --- |
 | [action](../src/core/motion/action.luau) | `phase`, `position` | `Timing`, `Phase`, `Marks` |
 | [locomotion](../src/core/motion/locomotion.luau) | `classify`, `new`, `settle`, `step` | `Gait`, `Config`, `Settle` |
+| [pose](../src/core/motion/pose.luau) | `duration`, `forward`, `identity`, `interpolate`, `inverse`, `joint`, `multiply`, `point`, `reach`, `sample`, `transform` | `Vector`, `Matrix`, `Pose`, `Transforms`, `Motor`, `Rig`, `Frame`, `Clip`, `Chain`, `Reach` |
+| [blend](../src/core/motion/blend.luau) | `accumulate`, `approach`, `envelope`, `fade`, `new`, `ramp`, `smooth`, `solve` | `Fade`, `Track`, `Layer`, `Request` |
 
 `phase(timing, elapsed, confirmed?, refused?)` names the part of the action.
 `position(timing, elapsed, marks)` returns the clip position in seconds and the playback speed. It treats the outcome as known from the start.
 
 `settle` and `step` update the caller-owned `Settle` in place and return the gait shown.
+
+### Pose and blend
+
+`pose` holds the rig arithmetic and `blend` combines clips into one pose. Both work on plain tables, so a pose can be solved and checked without the engine.
+
+Cross-fade two gait clips, lay an action over one arm, add a procedural layer and resolve the part frames, as in [motion.luau](../examples/snippets/motion.luau):
+
+```luau
+local fade = Motion.blend.new("idle")
+local weights = Motion.blend.fade(fade, "walk", 0.1, 0.2)
+local breath = { waist = { 2, 0, 0 } }
+local transforms = Motion.blend.solve({
+	base = {
+		{ clip = idle, position = 0, weight = weights.idle },
+		{ clip = stride, position = 0.25, weight = weights.walk },
+	},
+	overlays = { { clip = cut, position = position, weight = 1, joints = { elbow = true } } },
+	layers = { { pose = breath, weight = Motion.blend.envelope(0.1, 0.1, 0.3) } },
+})
+local parts = Motion.pose.forward(rig, transforms)
+assert(weights.idle == 0.5 and weights.walk == 0.5 and parts.arm ~= nil)
+```
+
+A `Pose` maps a joint name to `{ rx, ry, rz, x, y, z }`: degrees applied in X, Y, Z order, then an optional offset.
+A `Matrix` is twelve numbers: the position, then the rotation by rows, in the order of the engine's `CFrame:GetComponents()`.
+A `Clip` has frames in rising time from zero. Its easing is `"Cubic"` between frames unless it says `"Linear"`. A joint that a frame leaves out is at rest there.
+`sample(clip, at)` holds the ends of a clip or wraps a `looped` one. `duration(clip)` returns its length and raises when its times do not rise, so call it once when you load a clip.
+
+`solve(request)` returns one transform for each joint, in three steps:
+
+1. It mixes the `base` tracks by weight. The weights need not total one.
+2. It lays each of the `overlays` over the result by its weight, on the joints of its mask or on all of its joints.
+3. It adds the `layers`, whose joint values are summed first.
+
+Take the position of an action overlay from `action.position` and the target of `fade` from `locomotion.step`.
+`fade(state, target, dt, seconds)` updates its caller-owned `Fade` in place and returns the weights, which always total one.
+`approach` eases by a time constant and gives the same result at any frame rate. `ramp` moves at a constant rate, and `envelope` rises and falls once.
+
+`forward(rig, transforms)` returns the frame of every part relative to the rig's root. A rig with a cycle, or a part without a motor, raises.
+`reach(rig, frames, chain, target, pole)` solves a two-bone limb, such as a leg or an arm, so that its last part meets the `target` frame and bends toward `pole`.
+It returns the three joint transforms and the new part frames, or nil with `target_unreachable` or `pole_invalid`. Keep the clip's own pose after a refusal.
+
+```sh
+lute run tools/gate.luau --file src/core/motion/pose.lute.verify.luau --file src/core/motion/blend.lute.verify.luau
+```
 
 ### Required host operations
 
@@ -2327,7 +2534,7 @@ A damaged lock lets the next session take over instead of holding the profile fo
 | [profile-session](../src/core/persistence/profile-session.luau) | `begin`, `close`, `create`, `dirty`, `due`, `finish`, `open`, `openAcquired` | `FlightKind`, `State`, `Outcome`, `Config` |
 | [session-lock](../src/core/persistence/session-lock.luau) | `copy`, `isLocked`, `release`, `tryAcquire` | `LockState`, `AcquireResult` |
 | [record-store](../src/core/persistence/record-store.luau) | `configure`, `read`, `update` | `Accepted<R>`, `Refused`, `Outcome<R>`, `View`, `Config<R>`, `API<R>`, `Store`, `StoreOutcome` |
-| [store-host](../src/core/persistence/store-host.luau) | `create`, `drain`, `memory`, `real` | `Outcome`, `DrainOutcome`, `Operation`, `Observation`, `Observer`, `BudgetKind`, `QueuedWrite`, `Circuit`, `RawKeyInfo`, `RawTransform`, `RawStore`, `RealDependencies`, `MemoryStore`, `TestOptions`, `Store`, `Config` |
+| [store-host](../src/core/persistence/store-host.luau) | `create`, `drain`; `create` returns `drain`, `memory`, `real` | `Outcome`, `DrainOutcome`, `Operation`, `Observation`, `Observer`, `BudgetKind`, `QueuedWrite`, `Circuit`, `RawKeyInfo`, `RawTransform`, `RawStore`, `RealDependencies`, `MemoryStore`, `TestOptions`, `Store`, `Config` |
 
 ### Required host operations
 
@@ -6921,6 +7128,7 @@ local dropped = release.observe(nil, 12)
 `Candidate<P>` carries stable identity/point; `Release` retains out-of-range timing.
 
 `nextInCycle` returns a `Pick` with the selected ID and a `Cycle` to pass to the next press.
+The cycle itself lives in [combat targeting](#targeting), which this adapter exports again.
 Supply the current selection, a clock in seconds, an idle timeout, a signature for the eligible
 targets and a function returning their ranked IDs. Change the signature when membership or an
 interrupting priority changes. Keep it stable when movement alone should preserve the cycle.
@@ -7148,6 +7356,108 @@ Placement commits only a clear supported candidate. Search is bounded. An unsafe
 The host supplies a practical nonnegative whole `count`; `2 * count + 1` must fit the safe integer
 range. Both searches capture that count before observations. Invalid counts return nil without
 calling geometry or commit ports; exhausted searches return nil without committing a destination.
+
+## roblox-zone-store-host
+
+Keep one saved record for each zone and subject, apply events to it at once and write them later in batches.
+Use it for shared progress that several servers may write, such as objective counts or contribution. It needs no lease: a write that finds a newer record starts again from that record.
+For a profile that one session must own, use [profile sessions](#roblox-profile-sessions).
+
+Configure the service once with your state codec and reducer, bind it to a store, then submit events and call `step`, as in [roblox-zone-store-host.luau](../examples/snippets/roblox-zone-store-host.luau):
+
+```luau
+local service = ZoneStore.configure<<Tally, Add>>({
+	state = {
+		copy = copyTally,
+		equal = function(left: Tally, right: Tally): boolean
+			return left.total == right.total
+		end,
+	},
+	empty = function(): Tally
+		return { total = 0 }
+	end,
+	apply = function(state: Tally, event: Add): (Tally?, string?)
+		local total = state.total + event.amount
+		if total > 100 then
+			return nil, "tally_full"
+		end
+		return { total = total }, nil
+	end,
+	idLimit = 128,
+	pendingLimit = 32,
+	journalLimit = 256,
+	flushDelay = 5,
+	flushesPerStep = 4,
+	maxAttempts = 3,
+	backoff = function(failures: number): number
+		return math.min(60, 2 ^ failures)
+	end,
+})
+local zones = service.new({
+	store = port,
+	keyFor = function(zoneId: string, subjectId: string): string
+		return zoneId .. ":" .. subjectId
+	end,
+	clock = function(): number
+		return clock.now
+	end,
+	wait = function(seconds: number)
+		clock.now += seconds
+	end,
+	dropped = function(event: ZoneStore.Dropped<Add>)
+		print(event.eventId, event.reason)
+	end,
+})
+assert(zones.load("zone-a", "actor-a").ok)
+assert(zones.submit("zone-a", "actor-a", "defeat:17", { amount = 3 }).status == "accepted")
+assert(zones.submit("zone-a", "actor-a", "defeat:17", { amount = 3 }).status == "replayed")
+clock.now += 5
+assert(zones.step() == 1 and zones.committed("zone-a", "actor-a", "defeat:17"))
+assert(zones.drain(clock.now + 20).ok)
+```
+
+### State shape
+
+The stored `Envelope<S>` has `schemaVersion` 1, the zone and subject ids, a revision, your `state` and a `journal` of event ids, oldest first.
+In memory the host keeps the last committed envelope, the events that are not saved yet and the state with those events applied.
+
+### Operations
+
+| Operation | Result |
+| --- | --- |
+| `load(zoneId, subjectId)` | Reads the record, or starts from `empty`. Call it before `submit`. |
+| `submit(zoneId, subjectId, eventId, event)` | `accepted`, `replayed` for an id already pending or in the journal, or `refused` with a reason. An accepted event is not saved yet. |
+| `read(zoneId, subjectId)` | The state with every accepted event, or nil when not loaded. |
+| `committed(zoneId, subjectId, eventId)` | Whether the last confirmed record holds this id. Grant anything of value only after this is true. |
+| `status(zoneId, subjectId)` | The number of pending events, consecutive failures and the last failure's reason. |
+| `step()` | Writes up to `flushesPerStep` records that are due, oldest first, and returns how many were saved. |
+| `flush(zoneId, subjectId)` | Writes one record now. |
+| `unload(zoneId, subjectId)` | Writes what is pending, then forgets the record. After a failure the record stays loaded. |
+| `drain(deadline)` | Refuses new work and writes everything until the deadline. Returns the [store host](#persistence) `DrainOutcome`. |
+
+`submit` refuses with `not_loaded`, `unloading`, `draining`, `event_id_invalid`, `pending_full`, `apply_failed` when the reducer raises, or the reducer's own reason.
+`flush` returns `flush_in_progress` while another write of the record runs, or the store's reason.
+
+### Required host operations
+
+Supply an atomic [store port](#kernel-store), such as [`persistence/store`](#roblox-persistence-store), whose `read` is uncached. Also supply `keyFor`, a steady `clock` in seconds, `wait` and `dropped`.
+Call `step` from one repeating task, about once a second; it yields while the store does. Call `drain` when the server closes.
+`state` copies and compares your state, and `apply(state, event)` returns new state, or nil and a reason. It must be pure, because a rebase runs it again.
+Do not change an event after you submit it. `migrate` may turn an older stored format into an envelope.
+`flushDelay` is how long a record collects events before it is due. `backoff(failures)` gives the wait after a failed write.
+
+### Runnable example
+
+```sh
+lute run tools/gate.luau --file src/roblox/zone-store-host.lute.verify.luau --name "applies an event once when the write lands and its reply is lost"
+```
+
+### Invariants
+
+State and journal change in one atomic write. After any failed write the host reads the record again before it writes, and an id found in the journal is not applied twice.
+A rebase applies pending events again in order. An accepted event that the newer state refuses goes to `dropped` with its reason, so tell the player or compensate there.
+Only the newest `journalLimit` ids are kept. An id older than that would be applied again, so make the limit larger than the number of events that can arrive before the last retry of one event.
+One id always names one event: the host does not compare the content of a repeated id. Writes to one record never overlap.
 
 ## route-admission
 

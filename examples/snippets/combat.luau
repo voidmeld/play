@@ -107,3 +107,40 @@ local exact = table.clone(tuning)
 exact.roll = Combat.hits.exactRoll
 assert(Combat.hits.rules(exact).roll("crit", "swing-1") == Combat.hits.exactHash("crit:swing-1"))
 assert(Combat.hits.rules(exact).roll("crit", "swing-1") ~= Combat.hits.rules(keyed).roll("crit", "swing-1"))
+
+local targeting = Combat.targeting.rules({
+	rangeStuds = 60,
+	closeStuds = 10,
+	coneHalfAngleDeg = 60,
+	aimWeight = 0.6,
+	idleResetSec = 3,
+	graceSec = 1.5,
+	releaseStuds = 80,
+	releaseSec = 6,
+	tapIdleShare = 0.15,
+	tapFriendlyShare = 0.35,
+})
+local function seen(id: string, faction: string, offsetZ: number): Combat.TargetingSubject
+	return {
+		id = id,
+		faction = faction,
+		alive = true,
+		ready = true,
+		sheltered = false,
+		sightClear = true,
+		attacking = false,
+		offsetX = 0,
+		offsetZ = offsetZ,
+	}
+end
+local seeker: Combat.TargetingSource = { id = "actor-a", faction = "red", facingX = 0, facingZ = 1 }
+local near, distant, ally = seen("actor-b", "blue", 12), seen("actor-c", "blue", 30), seen("actor-d", "red", 5)
+
+local enemies = targeting.candidates(seeker, { distant, ally, near })
+local firstPick = assert(targeting.press(nil, enemies, nil, 0))
+local nextPick = assert(targeting.press(firstPick.cycle, enemies, firstPick.id, 1))
+assert(firstPick.id == "actor-b" and nextPick.id == "actor-c")
+assert(targeting.admit(seeker, distant, 20) == "target_out_of_range")
+assert(targeting.admit(seeker, ally, 20) == "target_friendly")
+local keptTarget, lapse = targeting.keep({}, { alive = true, valid = false, distance = 12 }, 10)
+assert(keptTarget and not targeting.keep(lapse, { alive = true, valid = false, distance = 12 }, 11.5))
