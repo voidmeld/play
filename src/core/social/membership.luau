@@ -1,5 +1,7 @@
 --!strict
 --!native
+local Fields = require("../internal/fields")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 
 export type LootMode = "round_robin" | "need_greed"
@@ -62,96 +64,57 @@ function System.membership(config: Config)
 	local MAX_AT = config.maxAt
 	local REALMS = config.realms
 	local DEFAULT_LOOT_MODE = config.defaultLootMode
-	local LEADER_TRANSFER_FIELDS: { [string]: boolean } = { accountId = true, by = true, at = true }
+	local LEADER_TRANSFER_FIELDS: { [string]: boolean } = Fields.set("accountId", "by", "at")
 
-	local STATE_FIELDS: { [string]: boolean } = {
-		partyId = true,
-		realmId = true,
-		leaderId = true,
-		leaderTransfer = true,
-		members = true,
-		invites = true,
-		lootMode = true,
-		lootCursor = true,
-		createdAt = true,
-		lastAt = true,
-		disbandedAt = true,
-	}
+	local STATE_FIELDS: { [string]: boolean } = Fields.set(
+		"partyId",
+		"realmId",
+		"leaderId",
+		"leaderTransfer",
+		"members",
+		"invites",
+		"lootMode",
+		"lootCursor",
+		"createdAt",
+		"lastAt",
+		"disbandedAt"
+	)
 
-	local MEMBER_FIELDS: { [string]: boolean } = {
-		accountId = true,
-		characterId = true,
-		joinedAt = true,
-		absentSince = true,
-	}
+	local MEMBER_FIELDS: { [string]: boolean } = Fields.set("accountId", "characterId", "joinedAt", "absentSince")
 
-	local INVITE_FIELDS: { [string]: boolean } = {
-		accountId = true,
-		invitedBy = true,
-		at = true,
-	}
+	local INVITE_FIELDS: { [string]: boolean } = Fields.set("accountId", "invitedBy", "at")
 
-	local OPEN_REQUEST_FIELDS: { [string]: boolean } = {
-		partyId = true,
-		realmId = true,
-		founderId = true,
-		founderCharacterId = true,
-		lootMode = true,
-		at = true,
-	}
+	local OPEN_REQUEST_FIELDS: { [string]: boolean } =
+		Fields.set("partyId", "realmId", "founderId", "founderCharacterId", "lootMode", "at")
 
-	local INVITE_REQUEST_FIELDS: { [string]: boolean } = {
-		accountId = true,
-		invitedBy = true,
-		targetRealmId = true,
-		targetGrouped = true,
-		at = true,
-	}
+	local INVITE_REQUEST_FIELDS: { [string]: boolean } =
+		Fields.set("accountId", "invitedBy", "targetRealmId", "targetGrouped", "at")
 
-	local ACCEPT_REQUEST_FIELDS: { [string]: boolean } = {
-		accountId = true,
-		characterId = true,
-		accepterGrouped = true,
-		at = true,
-	}
+	local ACCEPT_REQUEST_FIELDS: { [string]: boolean } = Fields.set("accountId", "characterId", "accepterGrouped", "at")
 
-	local PRESENT_REQUEST_FIELDS: { [string]: boolean } = { accountId = true, characterId = true, at = true }
+	local PRESENT_REQUEST_FIELDS: { [string]: boolean } = Fields.set("accountId", "characterId", "at")
 
 	local ACCOUNT_REQUEST_FIELDS: { [string]: boolean } = {
 		accountId = true,
 		at = true,
 	}
 
-	local KICK_REQUEST_FIELDS: { [string]: boolean } = {
-		accountId = true,
-		by = true,
-		at = true,
-	}
+	local KICK_REQUEST_FIELDS: { [string]: boolean } = Fields.set("accountId", "by", "at")
 
-	local TRANSFER_LEADER_REQUEST_FIELDS: { [string]: boolean } = {
-		accountId = true,
-		by = true,
-		at = true,
-	}
+	local TRANSFER_LEADER_REQUEST_FIELDS: { [string]: boolean } = Fields.set("accountId", "by", "at")
 
 	local DISBAND_REQUEST_FIELDS: { [string]: boolean } = {
 		by = true,
 		at = true,
 	}
 
-	local LOOT_MODE_REQUEST_FIELDS: { [string]: boolean } = {
-		by = true,
-		lootMode = true,
-		at = true,
-	}
+	local LOOT_MODE_REQUEST_FIELDS: { [string]: boolean } = Fields.set("by", "lootMode", "at")
 
 	local SWEEP_REQUEST_FIELDS: { [string]: boolean } = {
 		at = true,
 	}
 
-	local function finite(value: unknown): boolean
-		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-	end
+	local finite = Value.finite
 
 	local function text(value: unknown): boolean
 		return type(value) == "string" and #value > 0 and #value <= MAX_TEXT
@@ -161,17 +124,7 @@ function System.membership(config: Config)
 		return (type(value) == "number" and finite(value)) and value >= 0 and value <= MAX_AT
 	end
 
-	local function hasOnlyFields(value: unknown, fields: { [string]: boolean }): boolean
-		if type(value) ~= "table" then
-			return false
-		end
-		for key in value do
-			if type(key) ~= "string" or fields[key] ~= true then
-				return false
-			end
-		end
-		return true
-	end
+	local hasOnlyFields = Shape.onlyFields
 
 	local function denseLength(value: unknown): number?
 		local rows = Value.dense(value, math.huge, false)
@@ -186,17 +139,16 @@ function System.membership(config: Config)
 			return nil, "member_shape_invalid"
 		end
 		local source = assert(Value.raw(value))
-		if not (type(source.accountId) == "string" and text(source.accountId)) then
+		if
+			not (type(source.accountId) == "string" and text(source.accountId))
+			or source.characterId ~= nil and not (type(source.characterId) == "string" and text(source.characterId))
+		then
 			return nil, "account_invalid"
-		end
-		if source.characterId ~= nil and not (type(source.characterId) == "string" and text(source.characterId)) then
-			return nil, "account_invalid"
-		end
-		if not (type(source.joinedAt) == "number" and timestamp(source.joinedAt)) then
-			return nil, "time_invalid"
 		end
 		if
-			source.absentSince ~= nil and not (type(source.absentSince) == "number" and timestamp(source.absentSince))
+			not (type(source.joinedAt) == "number" and timestamp(source.joinedAt))
+			or source.absentSince ~= nil
+				and not (type(source.absentSince) == "number" and timestamp(source.absentSince))
 		then
 			return nil, "time_invalid"
 		end
@@ -532,6 +484,47 @@ function System.membership(config: Config)
 		return settled, nil, changed
 	end
 
+	local function openRequest(
+		stateValue: unknown,
+		requestValue: unknown,
+		fields: { [string]: boolean }
+	): (State?, Value.Raw, number, string?)
+		local request = Value.raw(requestValue)
+		if request == nil or not hasOnlyFields(requestValue, fields) then
+			return nil, {}, 0, "request_shape_invalid"
+		end
+		local at = request.at
+		local state, reason = openState(stateValue, at)
+		if state == nil or type(at) ~= "number" then
+			return nil, request, 0, reason or "time_invalid"
+		end
+		return state, request, at, nil
+	end
+
+	type Change = {
+		read members: { Member }?,
+		read invites: { Invite }?,
+		read leaderId: string?,
+		read lootMode: LootMode?,
+	}
+
+	local function amended(state: State, at: number, change: Change): State
+		return rebuild(
+			state,
+			change.members or copyMembers(state.members),
+			change.invites or copyInvites(state.invites),
+			change.leaderId or state.leaderId,
+			change.lootMode or state.lootMode,
+			state.lootCursor,
+			at,
+			nil
+		)
+	end
+
+	local function disbanded(state: State, at: number): State
+		return rebuild(state, {}, {}, state.leaderId, state.lootMode, state.lootCursor, at, at)
+	end
+
 	local function succeed(members: { Member }, departedLeader: boolean, leaderId: string): string
 		return if departedLeader then successor(members, leaderId) else leaderId
 	end
@@ -555,11 +548,9 @@ function System.membership(config: Config)
 		end
 		if
 			request.founderCharacterId ~= nil
-			and not (type(request.founderCharacterId) == "string" and text(request.founderCharacterId))
+				and not (type(request.founderCharacterId) == "string" and text(request.founderCharacterId))
+			or not (type(request.founderId) == "string" and text(request.founderId))
 		then
-			return nil, "account_invalid"
-		end
-		if not (type(request.founderId) == "string" and text(request.founderId)) then
 			return nil, "account_invalid"
 		end
 		local lootMode = request.lootMode
@@ -593,19 +584,10 @@ function System.membership(config: Config)
 	end
 
 	function PartyCore.invite(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, INVITE_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
+		local live, request, at, reason = openRequest(stateValue, requestValue, INVITE_REQUEST_FIELDS)
+		if live == nil then
+			return nil, reason
 		end
-		local request = assert(Value.raw(requestValue))
-		local state, stateReason = openState(stateValue, request.at)
-		if state == nil then
-			return nil, stateReason
-		end
-		local at = request.at
-		if type(at) ~= "number" then
-			return nil, "time_invalid"
-		end
-		local live = state
 		if
 			not (type(request.accountId) == "string" and text(request.accountId))
 			or not (type(request.invitedBy) == "string" and text(request.invitedBy))
@@ -643,30 +625,18 @@ function System.membership(config: Config)
 		end
 		local invites = copyInvites(live.invites)
 		table.insert(invites, Value.freezeDeep({ accountId = accountId, invitedBy = invitedBy, at = at }))
-		return advanced(
-			rebuild(live, copyMembers(live.members), invites, live.leaderId, live.lootMode, live.lootCursor, at, nil)
-		),
-			nil
+		return advanced(amended(live, at, { invites = invites })), nil
 	end
 
 	function PartyCore.accept(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, ACCEPT_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
+		local live, request, at, reason = openRequest(stateValue, requestValue, ACCEPT_REQUEST_FIELDS)
+		if live == nil then
+			return nil, reason
 		end
-		local request = assert(Value.raw(requestValue))
-		local state, stateReason = openState(stateValue, request.at)
-		if state == nil then
-			return nil, stateReason
-		end
-		local at = request.at
-		if type(at) ~= "number" then
-			return nil, "time_invalid"
-		end
-		local live = state
-		if request.characterId ~= nil and not (type(request.characterId) == "string" and text(request.characterId)) then
-			return nil, "account_invalid"
-		end
-		if not (type(request.accountId) == "string" and text(request.accountId)) then
+		if
+			request.characterId ~= nil and not (type(request.characterId) == "string" and text(request.characterId))
+			or not (type(request.accountId) == "string" and text(request.accountId))
+		then
 			return nil, "account_invalid"
 		end
 		local accountId = request.accountId
@@ -697,23 +667,14 @@ function System.membership(config: Config)
 				joinedAt = at,
 			})
 		)
-		return advanced(rebuild(live, members, invites, live.leaderId, live.lootMode, live.lootCursor, at, nil)), nil
+		return advanced(amended(live, at, { members = members, invites = invites })), nil
 	end
 
 	function PartyCore.decline(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, ACCOUNT_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
+		local live, request, at, reason = openRequest(stateValue, requestValue, ACCOUNT_REQUEST_FIELDS)
+		if live == nil then
+			return nil, reason
 		end
-		local request = assert(Value.raw(requestValue))
-		local state, stateReason = openState(stateValue, request.at)
-		if state == nil then
-			return nil, stateReason
-		end
-		local at = request.at
-		if type(at) ~= "number" then
-			return nil, "time_invalid"
-		end
-		local live = state
 		if not (type(request.accountId) == "string" and text(request.accountId)) then
 			return nil, "account_invalid"
 		end
@@ -724,26 +685,14 @@ function System.membership(config: Config)
 		end
 		local invites = copyInvites(live.invites)
 		table.remove(invites, pending)
-		return advanced(
-			rebuild(live, copyMembers(live.members), invites, live.leaderId, live.lootMode, live.lootCursor, at, nil)
-		),
-			nil
+		return advanced(amended(live, at, { invites = invites })), nil
 	end
 
 	function PartyCore.leave(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, ACCOUNT_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
+		local live, request, at, reason = openRequest(stateValue, requestValue, ACCOUNT_REQUEST_FIELDS)
+		if live == nil then
+			return nil, reason
 		end
-		local request = assert(Value.raw(requestValue))
-		local state, stateReason = openState(stateValue, request.at)
-		if state == nil then
-			return nil, stateReason
-		end
-		local at = request.at
-		if type(at) ~= "number" then
-			return nil, "time_invalid"
-		end
-		local live = state
 		if not (type(request.accountId) == "string" and text(request.accountId)) then
 			return nil, "account_invalid"
 		end
@@ -755,29 +704,17 @@ function System.membership(config: Config)
 		local members = copyMembers(live.members)
 		table.remove(members, index)
 		if #members < MINIMUM_PARTY_MEMBERS then
-			return advanced(rebuild(live, {}, {}, live.leaderId, live.lootMode, live.lootCursor, at, at)), nil
+			return advanced(disbanded(live, at)), nil
 		end
 		local leaderId = succeed(members, accountId == live.leaderId, live.leaderId)
-		return advanced(
-			rebuild(live, members, copyInvites(live.invites), leaderId, live.lootMode, live.lootCursor, at, nil)
-		),
-			nil
+		return advanced(amended(live, at, { members = members, leaderId = leaderId })), nil
 	end
 
 	function PartyCore.kick(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, KICK_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
+		local live, request, at, reason = openRequest(stateValue, requestValue, KICK_REQUEST_FIELDS)
+		if live == nil then
+			return nil, reason
 		end
-		local request = assert(Value.raw(requestValue))
-		local state, stateReason = openState(stateValue, request.at)
-		if state == nil then
-			return nil, stateReason
-		end
-		local at = request.at
-		if type(at) ~= "number" then
-			return nil, "time_invalid"
-		end
-		local live = state
 		if
 			not (type(request.accountId) == "string" and text(request.accountId))
 			or not (type(request.by) == "string" and text(request.by))
@@ -798,26 +735,14 @@ function System.membership(config: Config)
 		end
 		local members = copyMembers(live.members)
 		table.remove(members, index)
-		return advanced(
-			rebuild(live, members, copyInvites(live.invites), live.leaderId, live.lootMode, live.lootCursor, at, nil)
-		),
-			nil
+		return advanced(amended(live, at, { members = members })), nil
 	end
 
 	function PartyCore.transferLeader(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, TRANSFER_LEADER_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
+		local live, request, at, reason = openRequest(stateValue, requestValue, TRANSFER_LEADER_REQUEST_FIELDS)
+		if live == nil then
+			return nil, reason
 		end
-		local request = assert(Value.raw(requestValue))
-		local state, stateReason = openState(stateValue, request.at)
-		if state == nil then
-			return nil, stateReason
-		end
-		local at = request.at
-		if type(at) ~= "number" then
-			return nil, "time_invalid"
-		end
-		local live = state
 		if
 			not (type(request.accountId) == "string" and text(request.accountId))
 			or not (type(request.by) == "string" and text(request.by))
@@ -843,40 +768,20 @@ function System.membership(config: Config)
 		if live.leaderTransfer ~= nil and live.leaderTransfer.accountId == accountId then
 			return unchanged(live), nil
 		end
-		local nextState = table.clone(
-			rebuild(
-				live,
-				copyMembers(live.members),
-				copyInvites(live.invites),
-				live.leaderId,
-				live.lootMode,
-				live.lootCursor,
-				at,
-				nil
-			)
-		)
+		local nextState = table.clone(amended(live, at, {}))
 		nextState.leaderTransfer = Value.freezeDeep({ accountId = accountId, by = by, at = at })
 		return advanced(Value.freezeDeep(nextState)), nil
 	end
 
 	function PartyCore.acceptLeaderTransfer(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, PRESENT_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
-		end
-		local request = assert(Value.raw(requestValue))
-		local state, reason = openState(stateValue, request.at)
-		if state == nil then
+		local live, request, at, reason = openRequest(stateValue, requestValue, PRESENT_REQUEST_FIELDS)
+		if live == nil then
 			return nil, reason
-		end
-		local at = request.at
-		if type(at) ~= "number" then
-			return nil, "time_invalid"
 		end
 		if not (type(request.accountId) == "string" and text(request.accountId)) then
 			return nil, "account_invalid"
 		end
 		local accountId = request.accountId
-		local live = state
 		local transfer = live.leaderTransfer
 		if transfer == nil then
 			return nil, "leader_transfer_unknown"
@@ -891,58 +796,28 @@ function System.membership(config: Config)
 		if request.characterId ~= nil and member.characterId ~= nil and request.characterId ~= member.characterId then
 			return nil, "character_mismatch"
 		end
-		return advanced(
-			rebuild(
-				live,
-				copyMembers(live.members),
-				copyInvites(live.invites),
-				accountId,
-				live.lootMode,
-				live.lootCursor,
-				at,
-				nil
-			)
-		),
-			nil
+		return advanced(amended(live, at, { leaderId = accountId })), nil
 	end
 
 	function PartyCore.disband(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, DISBAND_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
+		local live, request, at, reason = openRequest(stateValue, requestValue, DISBAND_REQUEST_FIELDS)
+		if live == nil then
+			return nil, reason
 		end
-		local request = assert(Value.raw(requestValue))
-		local state, stateReason = openState(stateValue, request.at)
-		if state == nil then
-			return nil, stateReason
-		end
-		local at = request.at
-		if type(at) ~= "number" then
-			return nil, "time_invalid"
-		end
-		local live = state
 		if not (type(request.by) == "string" and text(request.by)) then
 			return nil, "account_invalid"
 		end
 		if request.by ~= live.leaderId then
 			return nil, "not_leader"
 		end
-		return advanced(rebuild(live, {}, {}, live.leaderId, live.lootMode, live.lootCursor, at, at)), nil
+		return advanced(disbanded(live, at)), nil
 	end
 
 	function PartyCore.setLootMode(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, LOOT_MODE_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
+		local live, request, at, reason = openRequest(stateValue, requestValue, LOOT_MODE_REQUEST_FIELDS)
+		if live == nil then
+			return nil, reason
 		end
-		local request = assert(Value.raw(requestValue))
-		local state, stateReason = openState(stateValue, request.at)
-		if state == nil then
-			return nil, stateReason
-		end
-		local at = request.at
-		if type(at) ~= "number" then
-			return nil, "time_invalid"
-		end
-		local live = state
 		if not (type(request.by) == "string" and text(request.by)) then
 			return nil, "account_invalid"
 		end
@@ -955,35 +830,14 @@ function System.membership(config: Config)
 		if request.lootMode == live.lootMode then
 			return unchanged(live), nil
 		end
-		return advanced(
-			rebuild(
-				live,
-				copyMembers(live.members),
-				copyInvites(live.invites),
-				live.leaderId,
-				request.lootMode,
-				live.lootCursor,
-				at,
-				nil
-			)
-		),
-			nil
+		return advanced(amended(live, at, { lootMode = request.lootMode })), nil
 	end
 
 	function PartyCore.markAbsent(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, ACCOUNT_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
+		local live, request, at, reason = openRequest(stateValue, requestValue, ACCOUNT_REQUEST_FIELDS)
+		if live == nil then
+			return nil, reason
 		end
-		local request = assert(Value.raw(requestValue))
-		local state, stateReason = openState(stateValue, request.at)
-		if state == nil then
-			return nil, stateReason
-		end
-		local at = request.at
-		if type(at) ~= "number" then
-			return nil, "time_invalid"
-		end
-		local live = state
 		if not (type(request.accountId) == "string" and text(request.accountId)) then
 			return nil, "account_invalid"
 		end
@@ -1002,26 +856,14 @@ function System.membership(config: Config)
 			joinedAt = live.members[index].joinedAt,
 			absentSince = at,
 		})
-		return advanced(
-			rebuild(live, members, copyInvites(live.invites), live.leaderId, live.lootMode, live.lootCursor, at, nil)
-		),
-			nil
+		return advanced(amended(live, at, { members = members })), nil
 	end
 
 	function PartyCore.markPresent(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, PRESENT_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
+		local live, request, at, reason = openRequest(stateValue, requestValue, PRESENT_REQUEST_FIELDS)
+		if live == nil then
+			return nil, reason
 		end
-		local request = assert(Value.raw(requestValue))
-		local state, stateReason = openState(stateValue, request.at)
-		if state == nil then
-			return nil, stateReason
-		end
-		local at = request.at
-		if type(at) ~= "number" then
-			return nil, "time_invalid"
-		end
-		local live = state
 		if not (type(request.accountId) == "string" and text(request.accountId)) then
 			return nil, "account_invalid"
 		end
@@ -1053,10 +895,7 @@ function System.membership(config: Config)
 			joinedAt = live.members[index].joinedAt,
 			absentSince = nil,
 		})
-		return advanced(
-			rebuild(live, members, copyInvites(live.invites), live.leaderId, live.lootMode, live.lootCursor, at, nil)
-		),
-			nil
+		return advanced(amended(live, at, { members = members })), nil
 	end
 
 	function PartyCore.sweep(stateValue: unknown, requestValue: unknown): (Result?, string?)

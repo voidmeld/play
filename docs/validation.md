@@ -79,6 +79,8 @@ The hand-written [API reference](api.md) owns usage, returns and failures.
 The [signature appendix](api-signatures.md) comes from parsed declarations and public operations.
 It lists a type that another module declares on one line, as the alias and the declaration it names.
 It leaves private imports out and prints the declaration of every exported value.
+Each module has one block: exported types, then functions and values. Indented lines after a factory are the operations it returns.
+A factory whose result type is declared in the same module lists those operations in that type only.
 After changing an exported type, function signature or returned operation, refresh that page:
 
 ```sh

@@ -312,10 +312,7 @@ local function configure(config: Config): Host
 
 		local function candidateProjection(actorUserId: number): { CandidateView }
 			local rawValue = deps.candidateRows(actorUserId)
-			if type(rawValue) ~= "table" then
-				return {}
-			end
-			if HasMetatable.check(rawValue) then
+			if type(rawValue) ~= "table" or HasMetatable.check(rawValue) then
 				return {}
 			end
 			local raw = assert(HasMetatable.fields(rawValue))

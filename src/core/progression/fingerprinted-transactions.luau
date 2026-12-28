@@ -51,13 +51,12 @@ local function fingerprint(payload: unknown, bounds: Bounds): (string?, string?)
 		local raw: Value.Raw = {}
 		for key, child in value do
 			entries += 1
-			if entries > bounds.maxEntries or (type(key) ~= "string" and type(key) ~= "number") then
-				return false
-			end
-			if type(key) == "number" and not Value.finite(key) then
-				return false
-			end
-			if type(key) == "string" and #key > bounds.maxBytes then
+			if
+				entries > bounds.maxEntries
+				or (type(key) ~= "string" and type(key) ~= "number")
+				or type(key) == "number" and not Value.finite(key)
+				or type(key) == "string" and #key > bounds.maxBytes
+			then
 				return false
 			end
 			table.insert(keys, key)

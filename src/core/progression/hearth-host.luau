@@ -224,10 +224,7 @@ function System.new<P, C, R, B, F, S>(deps: Dependencies<P, C, R, B, F, S>): Hos
 		if refusal ~= nil then
 			return false, refusal
 		end
-		if not pcall(deps.place, body, anchor.frame) then
-			return false, "return_pending"
-		end
-		if not setTravel(context, record, rules.arrived(travel)) then
+		if not pcall(deps.place, body, anchor.frame) or not setTravel(context, record, rules.arrived(travel)) then
 			return false, "return_pending"
 		end
 		departures[subject] = nil

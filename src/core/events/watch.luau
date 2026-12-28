@@ -1,5 +1,6 @@
 --!strict
 --!native
+local Fields = require("../internal/fields")
 local SocialShape = require("../social/shape")
 local Value = require("../../kernel/value")
 
@@ -66,39 +67,30 @@ export type Config = {
 local System = {}
 function System.watch(config: Config)
 	type Point = { x: number, y: number, z: number }
-	local POINT_KEYS: { [string]: boolean } = { x = true, y = true, z = true }
+	local POINT_KEYS: { [string]: boolean } = Fields.set("x", "y", "z")
 	local function readPoint(value: unknown): Point?
 		local raw = Value.record(value, POINT_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local x = SocialShape.number(raw.x)
-		if x == nil then
-			return nil
-		end
 		local y = SocialShape.number(raw.y)
-		if y == nil then
-			return nil
-		end
 		local z = SocialShape.number(raw.z)
-		if z == nil then
+		if x == nil or y == nil or z == nil then
 			return nil
 		end
 		return { x = x, y = y, z = z }
 	end
 
-	local WORK_POINT_KEYS: { [string]: boolean } = { id = true, actionText = true, position = true }
+	local WORK_POINT_KEYS: { [string]: boolean } = Fields.set("id", "actionText", "position")
 	local function readWorkPoint(value: unknown): WorkPoint?
 		local raw = Value.record(value, WORK_POINT_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local id = SocialShape.string(raw.id)
-		if id == nil then
-			return nil
-		end
 		local actionText = SocialShape.string(raw.actionText)
-		if actionText == nil then
+		if id == nil or actionText == nil then
 			return nil
 		end
 		local position = readPoint(raw.position)
@@ -108,96 +100,66 @@ function System.watch(config: Config)
 		return { id = id, actionText = actionText, position = position }
 	end
 
-	local EVENT_KEYS: { [string]: boolean } = {
-		workPoints = true,
-		protectionPlacementIds = true,
-		id = true,
-		realmId = true,
-		zoneKey = true,
-		surfacePoiId = true,
-		surfaceName = true,
-		questId = true,
-		mobId = true,
-		arrivalText = true,
-		activeText = true,
-		successText = true,
-		failureText = true,
-		rewardId = true,
-		durationSec = true,
-		recoverySec = true,
-		maxParticipants = true,
-	}
+	local EVENT_KEYS: { [string]: boolean } = Fields.set(
+		"workPoints",
+		"protectionPlacementIds",
+		"id",
+		"realmId",
+		"zoneKey",
+		"surfacePoiId",
+		"surfaceName",
+		"questId",
+		"mobId",
+		"arrivalText",
+		"activeText",
+		"successText",
+		"failureText",
+		"rewardId",
+		"durationSec",
+		"recoverySec",
+		"maxParticipants"
+	)
 	local function readEvent(value: unknown): Event?
 		local raw = Value.record(value, EVENT_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local workPoints = SocialShape.array(raw.workPoints, readWorkPoint)
-		if workPoints == nil then
-			return nil
-		end
 		local protectionPlacementIds = SocialShape.array(raw.protectionPlacementIds, SocialShape.string)
-		if protectionPlacementIds == nil then
-			return nil
-		end
 		local id = SocialShape.string(raw.id)
-		if id == nil then
-			return nil
-		end
 		local realmId = SocialShape.string(raw.realmId)
-		if realmId == nil then
-			return nil
-		end
 		local zoneKey = SocialShape.string(raw.zoneKey)
-		if zoneKey == nil then
-			return nil
-		end
 		local surfacePoiId = SocialShape.string(raw.surfacePoiId)
-		if surfacePoiId == nil then
-			return nil
-		end
 		local surfaceName = SocialShape.string(raw.surfaceName)
-		if surfaceName == nil then
-			return nil
-		end
 		local questId = SocialShape.string(raw.questId)
-		if questId == nil then
-			return nil
-		end
 		local mobId = SocialShape.string(raw.mobId)
-		if mobId == nil then
-			return nil
-		end
 		local arrivalText = SocialShape.string(raw.arrivalText)
-		if arrivalText == nil then
-			return nil
-		end
 		local activeText = SocialShape.string(raw.activeText)
-		if activeText == nil then
-			return nil
-		end
 		local successText = SocialShape.string(raw.successText)
-		if successText == nil then
-			return nil
-		end
 		local failureText = SocialShape.string(raw.failureText)
-		if failureText == nil then
-			return nil
-		end
 		local rewardId = SocialShape.string(raw.rewardId)
-		if rewardId == nil then
-			return nil
-		end
 		local durationSec = SocialShape.number(raw.durationSec)
-		if durationSec == nil then
-			return nil
-		end
 		local recoverySec = SocialShape.number(raw.recoverySec)
-		if recoverySec == nil then
-			return nil
-		end
 		local maxParticipants = SocialShape.number(raw.maxParticipants)
-		if maxParticipants == nil then
+		if
+			workPoints == nil
+			or protectionPlacementIds == nil
+			or id == nil
+			or realmId == nil
+			or zoneKey == nil
+			or surfacePoiId == nil
+			or surfaceName == nil
+			or questId == nil
+			or mobId == nil
+			or arrivalText == nil
+			or activeText == nil
+			or successText == nil
+			or failureText == nil
+			or rewardId == nil
+			or durationSec == nil
+			or recoverySec == nil
+			or maxParticipants == nil
+		then
 			return nil
 		end
 		return {
@@ -221,39 +183,17 @@ function System.watch(config: Config)
 		}
 	end
 
-	local EVENT_FIELDS: { [string]: boolean } = {
-		workPoints = true,
-		protectionPlacementIds = true,
-		id = true,
-		realmId = true,
-		zoneKey = true,
-		surfacePoiId = true,
-		surfaceName = true,
-		questId = true,
-		mobId = true,
-		arrivalText = true,
-		activeText = true,
-		successText = true,
-		failureText = true,
-		rewardId = true,
-		durationSec = true,
-		recoverySec = true,
-		maxParticipants = true,
-	}
+	local EVENT_FIELDS = EVENT_KEYS
 
 	local REALMS = config.realms
 
-	local function finite(value: unknown): boolean
-		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-	end
+	local finite = Value.finite
 
 	local function integral(value: unknown): boolean
 		return finite(value) and value == math.floor(assert(SocialShape.number(value)))
 	end
 
-	local function nonempty(value: unknown): boolean
-		return type(value) == "string" and #value > 0
-	end
+	local nonempty = Value.nonempty
 
 	local function exactFields(value: unknown, fields: { [string]: boolean }): boolean
 		if type(value) ~= "table" then
@@ -352,11 +292,9 @@ function System.watch(config: Config)
 				return nil
 			end
 		end
-		if assert(SocialShape.number(source.maxParticipants)) < 1 then
-			return nil
-		end
 		if
-			type(source.workPoints) ~= "table"
+			assert(SocialShape.number(source.maxParticipants)) < 1
+			or type(source.workPoints) ~= "table"
 			or #source.workPoints ~= config.workPointCount
 			or type(source.protectionPlacementIds) ~= "table"
 			or #source.protectionPlacementIds < config.minProtectionPlacements

@@ -154,29 +154,24 @@ function Conversation.rules(config: Config?): Rules
 		local title, body, npcId = row.title, row.body, row.npcId
 		local audioAssetId, rewardText, trainer = row.audioAssetId, row.rewardText, row.trainer
 		local service, turnIn, rewardsGranted = row.service, row.turnInChoiceIndex, row.rewardsGranted
-		if service ~= nil and (type(service) ~= "string" or services[service] ~= true) then
-			return nil
-		end
-		if rewardsGranted ~= nil and type(rewardsGranted) ~= "boolean" then
-			return nil
-		end
-		if type(title) ~= "string" or type(body) ~= "string" or type(npcId) ~= "string" or npcId == "" then
+		if
+			service ~= nil and (type(service) ~= "string" or services[service] ~= true)
+			or rewardsGranted ~= nil and type(rewardsGranted) ~= "boolean"
+			or type(title) ~= "string"
+			or type(body) ~= "string"
+			or type(npcId) ~= "string"
+			or npcId == ""
+		then
 			return nil
 		end
 		local fields = Value.raw(row.choices)
-		if fields == nil then
-			return nil
-		end
-		if audioAssetId ~= nil and (type(audioAssetId) ~= "number" or audioAssetId <= 0) then
-			return nil
-		end
-		if rewardText ~= nil and type(rewardText) ~= "string" then
-			return nil
-		end
-		if trainer ~= nil and type(trainer) ~= "boolean" then
-			return nil
-		end
-		if turnIn ~= nil and not integer(turnIn) then
+		if
+			fields == nil
+			or audioAssetId ~= nil and (type(audioAssetId) ~= "number" or audioAssetId <= 0)
+			or rewardText ~= nil and type(rewardText) ~= "string"
+			or trainer ~= nil and type(trainer) ~= "boolean"
+			or turnIn ~= nil and not integer(turnIn)
+		then
 			return nil
 		end
 		local choices: { string } = {}

@@ -134,13 +134,11 @@ function Objectives.catalog(config: Config): Catalog
 	end
 
 	local function matches(event: Event, candidate: Binding): boolean
-		if event.kind ~= candidate.event then
-			return false
-		end
-		if event.questId ~= nil and event.questId ~= candidate.questId then
-			return false
-		end
-		if event.objectiveId ~= nil and event.objectiveId ~= candidate.objectiveId then
+		if
+			event.kind ~= candidate.event
+			or event.questId ~= nil and event.questId ~= candidate.questId
+			or event.objectiveId ~= nil and event.objectiveId ~= candidate.objectiveId
+		then
 			return false
 		end
 		for field, expected in candidate.targets do

@@ -103,18 +103,13 @@ function System.season(config: Config)
 	end
 
 	local function copyState(value: unknown): State?
-		if type(value) ~= "table" then
-			return nil
-		end
-		if not exact(value, STATE_FIELDS) then
+		if type(value) ~= "table" or not exact(value, STATE_FIELDS) then
 			return nil
 		end
 		local raw = readState(value)
-		if raw == nil then
-			return nil
-		end
 		if
-			raw.schemaVersion ~= SCHEMA_VERSION
+			raw == nil
+			or raw.schemaVersion ~= SCHEMA_VERSION
 			or not opaque(raw.seasonId, MAX_ID)
 			or not whole(raw.xp, 0, MAX_XP)
 			or not whole(raw.endsAtSec, 0, MAX_TIME)
@@ -182,11 +177,9 @@ function System.season(config: Config)
 			return nil, "track_invalid"
 		end
 		local raw = readAuthoredDefinition(value)
-		if raw == nil then
-			return nil, "track_invalid"
-		end
 		if
-			raw.permanent ~= true
+			raw == nil
+			or raw.permanent ~= true
 			or not opaque(raw.seasonId, MAX_ID)
 			or not whole(raw.startsAtUnix, 0, MAX_TIME)
 			or not whole(raw.weeks, MIN_WEEKS, MAX_WEEKS)
@@ -371,10 +364,10 @@ function System.season(config: Config)
 			return refused("event_invalid")
 		end
 		local kind: string = event.kind
-		if event.scope ~= nil and (not opaque(event.scope, MAX_ID) or kind ~= config.scopedKind) then
-			return refused("event_invalid")
-		end
-		if event.contested ~= nil and (type(event.contested) ~= "boolean" or CONTRIBUTION_KINDS[kind] ~= true) then
+		if
+			event.scope ~= nil and (not opaque(event.scope, MAX_ID) or kind ~= config.scopedKind)
+			or event.contested ~= nil and (type(event.contested) ~= "boolean" or CONTRIBUTION_KINDS[kind] ~= true)
+		then
 			return refused("event_invalid")
 		end
 		local source = track.sources[kind]

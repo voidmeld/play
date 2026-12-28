@@ -322,10 +322,7 @@ local function create(config: Config): API
 				invalid = priorReason or "record_invalid"
 				return nil
 			end
-			if prior.retirement ~= false then
-				return (Record.copy(prior))
-			end
-			if prior.characterId ~= characterId then
+			if prior.retirement ~= false or prior.characterId ~= characterId then
 				return (Record.copy(prior))
 			end
 			local renewed = kernel.renew(prior, {

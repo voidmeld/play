@@ -3,6 +3,7 @@
 
 type Raw = { [unknown]: unknown }
 
+local Shape = require("../internal/shape")
 local Tables = require("../../kernel/value")
 export type QuestProgress = { status: string, step: number, counts: { [string]: number }? }
 
@@ -92,9 +93,7 @@ local function journal(config: Config): API
 			and value == math.floor(value)
 	end
 
-	local function validId(value: unknown, maximum: number): boolean
-		return type(value) == "string" and #value > 0 and #value <= maximum
-	end
+	local validId = Shape.opaque
 
 	local function copyCounts(questId: string, raw: unknown): ({ [string]: number }?, string?)
 		local source = Tables.raw(raw)

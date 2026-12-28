@@ -230,11 +230,9 @@ local function warbandMembership(value: unknown, partyId: string): (boolean, War
 		return true, nil, 0
 	end
 	local raw = Value.raw(value)
-	if raw == nil then
-		return false, nil, 0
-	end
 	if
-		raw.partyId ~= partyId
+		raw == nil
+		or raw.partyId ~= partyId
 		or type(raw.revision) ~= "number"
 		or raw.revision < 1
 		or raw.revision % 1 ~= 0

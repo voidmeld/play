@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local Policy = require("./policy")
 local Value = require("../../kernel/value")
 
@@ -16,13 +17,8 @@ export type ReleaseStatus = "released" | "absent" | "mismatch"
 export type Availability = "available" | "owned" | "taken"
 local function create(policy: Policy.Policy)
 	local SCHEMA_VERSION = 1
-	local KNOWN_FIELDS: { [string]: boolean } = {
-		displayName = true,
-		userId = true,
-		characterId = true,
-		claimedAtUnix = true,
-		schemaVersion = true,
-	}
+	local KNOWN_FIELDS: { [string]: boolean } =
+		Fields.set("displayName", "userId", "characterId", "claimedAtUnix", "schemaVersion")
 
 	local function whole(value: unknown): boolean
 		return type(value) == "number"

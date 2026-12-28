@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
 
@@ -47,27 +48,12 @@ function System.notes(config: Config)
 			return nil
 		end
 		local id = SocialShape.string(raw.id)
-		if id == nil then
-			return nil
-		end
 		local fromUserId = SocialShape.number(raw.fromUserId)
-		if fromUserId == nil then
-			return nil
-		end
 		local fromName = SocialShape.string(raw.fromName)
-		if fromName == nil then
-			return nil
-		end
 		local phraseId = SocialShape.string(raw.phraseId)
-		if phraseId == nil then
-			return nil
-		end
 		local sentAtSec = SocialShape.number(raw.sentAtSec)
-		if sentAtSec == nil then
-			return nil
-		end
 		local read = SocialShape.boolean(raw.read)
-		if read == nil then
+		if id == nil or fromUserId == nil or fromName == nil or phraseId == nil or sentAtSec == nil or read == nil then
 			return nil
 		end
 		return {
@@ -88,19 +74,10 @@ function System.notes(config: Config)
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		if schemaVersion == nil then
-			return nil
-		end
 		local ownerUserId = SocialShape.number(raw.ownerUserId)
-		if ownerUserId == nil then
-			return nil
-		end
 		local notes = SocialShape.array(raw.notes, readNote)
-		if notes == nil then
-			return nil
-		end
 		local receiptOrder = SocialShape.array(raw.receiptOrder, SocialShape.string)
-		if receiptOrder == nil then
+		if schemaVersion == nil or ownerUserId == nil or notes == nil or receiptOrder == nil then
 			return nil
 		end
 		return { schemaVersion = schemaVersion, ownerUserId = ownerUserId, notes = notes, receiptOrder = receiptOrder }
@@ -113,11 +90,8 @@ function System.notes(config: Config)
 			return nil
 		end
 		local id = SocialShape.string(raw.id)
-		if id == nil then
-			return nil
-		end
 		local text = SocialShape.string(raw.text)
-		if text == nil then
+		if id == nil or text == nil then
 			return nil
 		end
 		return { id = id, text = text }
@@ -130,36 +104,24 @@ function System.notes(config: Config)
 			return nil
 		end
 		local label = SocialShape.string(raw.label)
-		if label == nil then
-			return nil
-		end
 		local phrases = SocialShape.array(raw.phrases, readPhrase)
-		if phrases == nil then
+		if label == nil or phrases == nil then
 			return nil
 		end
 		return { label = label, phrases = phrases }
 	end
 
-	local DELIVERY_KEYS: { [string]: boolean } = { noteId = true, fromUserId = true, fromName = true, phraseId = true }
+	local DELIVERY_KEYS: { [string]: boolean } = Fields.set("noteId", "fromUserId", "fromName", "phraseId")
 	local function readDelivery(value: unknown): Delivery?
 		local raw = Value.record(value, DELIVERY_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local noteId = SocialShape.string(raw.noteId)
-		if noteId == nil then
-			return nil
-		end
 		local fromUserId = SocialShape.number(raw.fromUserId)
-		if fromUserId == nil then
-			return nil
-		end
 		local fromName = SocialShape.string(raw.fromName)
-		if fromName == nil then
-			return nil
-		end
 		local phraseId = SocialShape.string(raw.phraseId)
-		if phraseId == nil then
+		if noteId == nil or fromUserId == nil or fromName == nil or phraseId == nil then
 			return nil
 		end
 		return { noteId = noteId, fromUserId = fromUserId, fromName = fromName, phraseId = phraseId }
@@ -205,11 +167,9 @@ function System.notes(config: Config)
 
 	local function copyNote(value: unknown): Note?
 		local raw = readNote(value)
-		if raw == nil then
-			return nil
-		end
 		if
-			not exact(value, NOTE_FIELDS)
+			raw == nil
+			or not exact(value, NOTE_FIELDS)
 			or not opaque(raw.id, MAX_ID_LENGTH)
 			or not whole(raw.fromUserId, 1, MAX_TIME)
 			or not opaque(raw.fromName, MAX_NAME_LENGTH)
@@ -234,11 +194,9 @@ function System.notes(config: Config)
 			return nil
 		end
 		local raw = readState(value)
-		if raw == nil then
-			return nil
-		end
 		if
-			raw.schemaVersion ~= SCHEMA_VERSION
+			raw == nil
+			or raw.schemaVersion ~= SCHEMA_VERSION
 			or not whole(raw.ownerUserId, 1, MAX_TIME)
 			or dense(raw.notes, MAX_NOTES) == nil
 			or dense(raw.receiptOrder, MAX_RECEIPTS) == nil
@@ -303,11 +261,9 @@ function System.notes(config: Config)
 
 	function PhraseNoteCore.phrases(catalog: unknown): { Phrase }?
 		local parsed = readCatalog(catalog)
-		if parsed == nil then
-			return nil
-		end
 		if
-			not exact(catalog, CATALOG_FIELDS)
+			parsed == nil
+			or not exact(catalog, CATALOG_FIELDS)
 			or parsed.label ~= PRESET_LABEL
 			or dense(parsed.phrases, MAX_PHRASES) == nil
 		then
@@ -339,11 +295,9 @@ function System.notes(config: Config)
 			return result(state, false, "invalid_request")
 		end
 		local raw = readDelivery(request)
-		if raw == nil then
-			return result(state, false, "invalid_request")
-		end
 		if
-			not opaque(raw.noteId, MAX_ID_LENGTH)
+			raw == nil
+			or not opaque(raw.noteId, MAX_ID_LENGTH)
 			or not whole(raw.fromUserId, 1, MAX_TIME)
 			or not opaque(raw.fromName, MAX_NAME_LENGTH)
 			or not phraseIdValid(raw.phraseId)

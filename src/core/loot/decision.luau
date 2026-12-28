@@ -1,6 +1,8 @@
 --!strict
 --!native
 
+local Value = require("../../kernel/value")
+
 export type Choice = "need" | "greed" | "pass"
 export type Seat = { userId: string, needLegal: boolean }
 export type Result = {
@@ -36,9 +38,7 @@ local System = {}
 function System.decision(config: Config)
 	assert(config.windowSeconds > 0, "decision window must be positive")
 
-	local function finite(value: unknown): boolean
-		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-	end
+	local finite = Value.finite
 
 	local function seatOf(decision: Decision, userId: string): Seat?
 		for _, seat in decision.seats do

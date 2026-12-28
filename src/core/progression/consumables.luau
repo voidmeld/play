@@ -122,10 +122,8 @@ function Consumables.create(config: Config)
 			or type(fraction) ~= "number"
 			or not finite(fraction)
 			or (combat ~= nil and type(combat) ~= "boolean")
+			or resource ~= "none" and (duration <= 0 or fraction <= 0)
 		then
-			return nil
-		end
-		if resource ~= "none" and (duration <= 0 or fraction <= 0) then
 			return nil
 		end
 		local buff: Buff? = nil
@@ -311,10 +309,8 @@ function Consumables.create(config: Config)
 			or maximum <= 0
 			or type(amount(actor, resource)) ~= "number"
 			or not finite(amount(actor, resource))
+			or (amount(actor, resource) or 0) >= maximum and item.buff == nil
 		then
-			return nil, "resource_full"
-		end
-		if (amount(actor, resource) or 0) >= maximum and item.buff == nil then
 			return nil, "resource_full"
 		end
 		if resource == "mana" and item.buff == nil and not drinksMana(actor) then

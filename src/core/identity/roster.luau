@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local Policy = require("./policy")
 local Value = require("../../kernel/value")
 
@@ -30,19 +31,19 @@ local function create(policy: Policy.Policy)
 	local NEVER_DEPARTED: false = false
 	local REALMS = policy.realms
 	local PLAYABLE_PEOPLE_IDS = policy.peoples
-	local KNOWN_ROSTER_FIELDS: { [string]: boolean } = { schemaVersion = true, userId = true, characters = true }
-	local KNOWN_CHARACTER_FIELDS: { [string]: boolean } = {
-		characterId = true,
-		displayName = true,
-		realmId = true,
-		peopleId = true,
-		classId = true,
-		appearancePresetId = true,
-		createdAtUnix = true,
-		lastPlayedAtUnix = true,
-		level = true,
-		lastDestinationId = true,
-	}
+	local KNOWN_ROSTER_FIELDS: { [string]: boolean } = Fields.set("schemaVersion", "userId", "characters")
+	local KNOWN_CHARACTER_FIELDS: { [string]: boolean } = Fields.set(
+		"characterId",
+		"displayName",
+		"realmId",
+		"peopleId",
+		"classId",
+		"appearancePresetId",
+		"createdAtUnix",
+		"lastPlayedAtUnix",
+		"level",
+		"lastDestinationId"
+	)
 
 	local function whole(value: unknown): boolean
 		return type(value) == "number"

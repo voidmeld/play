@@ -1,5 +1,7 @@
 --!strict
 --!native
+local Fields = require("../internal/fields")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 
 type Raw = { [unknown]: unknown }
@@ -62,58 +64,28 @@ function System.create(config: {
 	local REALMS = table.clone(config.realms)
 	local resolveYield = config.resolveYield
 
-	local NODE_FIELDS: { [string]: boolean } = {
-		id = true,
-		materialId = true,
-		spaceKind = true,
-		gatherDurationSec = true,
-		respawnPeriodSec = true,
-		baseYield = true,
-	}
+	local NODE_FIELDS: { [string]: boolean } =
+		Fields.set("id", "materialId", "spaceKind", "gatherDurationSec", "respawnPeriodSec", "baseYield")
 
-	local STATE_FIELDS: { [string]: boolean } = {
-		lastClockSec = true,
-		phase = true,
-		startedAtSec = true,
-		completesAtSec = true,
-		harvestedSlot = true,
-		claims = true,
-	}
+	local STATE_FIELDS: { [string]: boolean } =
+		Fields.set("lastClockSec", "phase", "startedAtSec", "completesAtSec", "harvestedSlot", "claims")
 
-	local COMMAND_FIELDS: { [string]: boolean } = {
-		kind = true,
-		eventId = true,
-		gatheringRealmId = true,
-		populationMultiplier = true,
-	}
+	local COMMAND_FIELDS: { [string]: boolean } =
+		Fields.set("kind", "eventId", "gatheringRealmId", "populationMultiplier")
 
-	local function finite(value: unknown): boolean
-		return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-	end
+	local finite = Value.finite
 
 	local function integral(value: unknown): boolean
 		return (type(value) == "number" and finite(value)) and value == math.floor(value)
 	end
 
-	local function nonempty(value: unknown): boolean
-		return type(value) == "string" and #value > 0
-	end
+	local nonempty = Value.nonempty
 
 	local function knownRealm(value: unknown): boolean
 		return type(value) == "string" and REALMS[value] == true
 	end
 
-	local function hasOnlyFields(value: unknown, fields: { [string]: boolean }): boolean
-		if type(value) ~= "table" then
-			return false
-		end
-		for key in value do
-			if type(key) ~= "string" or fields[key] ~= true then
-				return false
-			end
-		end
-		return true
-	end
+	local hasOnlyFields = Shape.onlyFields
 
 	local function slotOf(nowSec: number, respawnPeriodSec: number): number
 		return math.floor(nowSec / respawnPeriodSec)
@@ -163,15 +135,8 @@ function System.create(config: {
 			or source.lastClockSec < 0
 			or (source.phase ~= "ready" and source.phase ~= "gathering")
 			or type(source.claims) ~= "table"
-		then
-			return nil
-		end
-		if
-			source.harvestedSlot ~= nil
-			and (
-				not (type(source.harvestedSlot) == "number" and integral(source.harvestedSlot))
-				or source.harvestedSlot < 0
-			)
+			or source.harvestedSlot ~= nil
+				and (not (type(source.harvestedSlot) == "number" and integral(source.harvestedSlot)) or source.harvestedSlot < 0)
 		then
 			return nil
 		end
@@ -201,10 +166,10 @@ function System.create(config: {
 			claims[eventId] = amount
 		end
 
-		if source.startedAtSec ~= nil and type(source.startedAtSec) ~= "number" then
-			return nil
-		end
-		if source.completesAtSec ~= nil and type(source.completesAtSec) ~= "number" then
+		if
+			source.startedAtSec ~= nil and type(source.startedAtSec) ~= "number"
+			or source.completesAtSec ~= nil and type(source.completesAtSec) ~= "number"
+		then
 			return nil
 		end
 		return {
@@ -226,20 +191,15 @@ function System.create(config: {
 			return nil
 		end
 		if source.kind == "complete" then
-			if not (type(source.eventId) == "string" and nonempty(source.eventId)) then
-				return nil
-			end
 			if
-				source.gatheringRealmId ~= nil
-				and not (type(source.gatheringRealmId) == "string" and knownRealm(source.gatheringRealmId))
-			then
-				return nil
-			end
-			if
-				source.populationMultiplier ~= nil
-				and not (
-					type(source.populationMultiplier) == "number" and admissibleMultiplier(source.populationMultiplier)
-				)
+				not (type(source.eventId) == "string" and nonempty(source.eventId))
+				or source.gatheringRealmId ~= nil and not (type(source.gatheringRealmId) == "string" and knownRealm(
+					source.gatheringRealmId
+				))
+				or source.populationMultiplier ~= nil
+					and not (type(source.populationMultiplier) == "number" and admissibleMultiplier(
+						source.populationMultiplier
+					))
 			then
 				return nil
 			end

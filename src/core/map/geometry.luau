@@ -1,6 +1,8 @@
 --!strict
 --!native
 
+local Value = require("../../kernel/value")
+
 local MinimapGeometry = {}
 
 export type PanOffset = {
@@ -17,9 +19,7 @@ export type MarkerProjection = {
 
 local CIRCLE_RADIUS_NORMALIZED = 0.5
 
-local function finite(value: unknown): boolean
-	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-end
+local finite = Value.finite
 
 local function normalized(value: unknown): boolean
 	return (type(value) == "number" and finite(value)) and value >= 0 and value <= 1

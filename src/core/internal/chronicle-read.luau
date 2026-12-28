@@ -206,11 +206,8 @@ local function readActiveVow(value: unknown): ActiveVow?
 		return nil
 	end
 	local expiresAtSec = SocialShape.number(raw.expiresAtSec)
-	if expiresAtSec == nil then
-		return nil
-	end
 	local witnessCharacterId = SocialShape.string(raw.witnessCharacterId)
-	if raw.witnessCharacterId ~= nil and witnessCharacterId == nil then
+	if expiresAtSec == nil or raw.witnessCharacterId ~= nil and witnessCharacterId == nil then
 		return nil
 	end
 	local outcomeId = SocialShape.string(raw.outcomeId)
@@ -319,11 +316,8 @@ local function readState(value: unknown): State?
 		return nil
 	end
 	local chronicle = SocialShape.array(raw.chronicle, readDeed)
-	if chronicle == nil then
-		return nil
-	end
 	local receipts = SocialShape.map(raw.receipts, SocialShape.string, SocialShape.string)
-	if receipts == nil then
+	if chronicle == nil or receipts == nil then
 		return nil
 	end
 	return {

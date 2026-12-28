@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
 
@@ -62,22 +63,16 @@ export type Config = {
 local System = {}
 
 function System.warband(config: Config)
-	local UNIT_KEYS: { [string]: boolean } = { partyId = true, joinedAtSec = true, membershipRevision = true }
+	local UNIT_KEYS: { [string]: boolean } = Fields.set("partyId", "joinedAtSec", "membershipRevision")
 	local function readUnit(value: unknown): Unit?
 		local raw = Value.record(value, UNIT_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local partyId = SocialShape.string(raw.partyId)
-		if partyId == nil then
-			return nil
-		end
 		local joinedAtSec = SocialShape.number(raw.joinedAtSec)
-		if joinedAtSec == nil then
-			return nil
-		end
 		local membershipRevision = SocialShape.number(raw.membershipRevision)
-		if membershipRevision == nil then
+		if partyId == nil or joinedAtSec == nil or membershipRevision == nil then
 			return nil
 		end
 		return { partyId = partyId, joinedAtSec = joinedAtSec, membershipRevision = membershipRevision }
@@ -90,11 +85,8 @@ function System.warband(config: Config)
 			return nil
 		end
 		local byPartyId = SocialShape.string(raw.byPartyId)
-		if byPartyId == nil then
-			return nil
-		end
 		local expiresAtSec = SocialShape.number(raw.expiresAtSec)
-		if expiresAtSec == nil then
+		if byPartyId == nil or expiresAtSec == nil then
 			return nil
 		end
 		return { byPartyId = byPartyId, expiresAtSec = expiresAtSec }
@@ -107,11 +99,8 @@ function System.warband(config: Config)
 			return nil
 		end
 		local partyId = SocialShape.string(raw.partyId)
-		if partyId == nil then
-			return nil
-		end
 		local expiresAtSec = SocialShape.number(raw.expiresAtSec)
-		if expiresAtSec == nil then
+		if partyId == nil or expiresAtSec == nil then
 			return nil
 		end
 		return { partyId = partyId, expiresAtSec = expiresAtSec }
@@ -125,19 +114,10 @@ function System.warband(config: Config)
 			return nil
 		end
 		local kind = SocialShape.string(raw.kind)
-		if kind == nil then
-			return nil
-		end
 		local objectiveId = SocialShape.string(raw.objectiveId)
-		if objectiveId == nil then
-			return nil
-		end
 		local byPartyId = SocialShape.string(raw.byPartyId)
-		if byPartyId == nil then
-			return nil
-		end
 		local byActorId = SocialShape.string(raw.byActorId)
-		if raw.byActorId ~= nil and byActorId == nil then
+		if kind == nil or objectiveId == nil or byPartyId == nil or raw.byActorId ~= nil and byActorId == nil then
 			return nil
 		end
 		local atSec = SocialShape.number(raw.atSec)
@@ -147,55 +127,45 @@ function System.warband(config: Config)
 		return { kind = kind, objectiveId = objectiveId, byPartyId = byPartyId, byActorId = byActorId, atSec = atSec }
 	end
 
-	local STATE_KEYS: { [string]: boolean } = {
-		schemaVersion = true,
-		warbandId = true,
-		realmId = true,
-		revision = true,
-		lastClockSec = true,
-		units = true,
-		commanderPartyId = true,
-		commanderAbsentSinceSec = true,
-		assistants = true,
-		invites = true,
-		transfer = true,
-		order = true,
-		rallyObjectiveId = true,
-		targetObjectiveId = true,
-		rallyByActorId = true,
-		targetByActorId = true,
-	}
+	local STATE_KEYS: { [string]: boolean } = Fields.set(
+		"schemaVersion",
+		"warbandId",
+		"realmId",
+		"revision",
+		"lastClockSec",
+		"units",
+		"commanderPartyId",
+		"commanderAbsentSinceSec",
+		"assistants",
+		"invites",
+		"transfer",
+		"order",
+		"rallyObjectiveId",
+		"targetObjectiveId",
+		"rallyByActorId",
+		"targetByActorId"
+	)
 	local function readState(value: unknown): State?
 		local raw = Value.record(value, STATE_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		if schemaVersion == nil then
-			return nil
-		end
 		local warbandId = SocialShape.string(raw.warbandId)
-		if warbandId == nil then
-			return nil
-		end
 		local realmId = SocialShape.string(raw.realmId)
-		if realmId == nil then
-			return nil
-		end
 		local revision = SocialShape.number(raw.revision)
-		if revision == nil then
-			return nil
-		end
 		local lastClockSec = SocialShape.number(raw.lastClockSec)
-		if lastClockSec == nil then
-			return nil
-		end
 		local units = SocialShape.array(raw.units, readUnit)
-		if units == nil then
-			return nil
-		end
 		local commanderPartyId = SocialShape.string(raw.commanderPartyId)
-		if raw.commanderPartyId ~= nil and commanderPartyId == nil then
+		if
+			schemaVersion == nil
+			or warbandId == nil
+			or realmId == nil
+			or revision == nil
+			or lastClockSec == nil
+			or units == nil
+			or raw.commanderPartyId ~= nil and commanderPartyId == nil
+		then
 			return nil
 		end
 		local commanderAbsentSinceSec = SocialShape.number(raw.commanderAbsentSinceSec)
@@ -203,11 +173,8 @@ function System.warband(config: Config)
 			return nil
 		end
 		local assistants = SocialShape.array(raw.assistants, SocialShape.string)
-		if assistants == nil then
-			return nil
-		end
 		local invites = SocialShape.map(raw.invites, SocialShape.string, readInvite)
-		if invites == nil then
+		if assistants == nil or invites == nil then
 			return nil
 		end
 		local transfer = readTransfer(raw.transfer)
@@ -285,11 +252,9 @@ function System.warband(config: Config)
 			return nil
 		end
 		local state = readState(probe)
-		if state == nil then
-			return nil
-		end
 		if
-			state.schemaVersion ~= 1
+			state == nil
+			or state.schemaVersion ~= 1
 			or not text(state.warbandId)
 			or not integer(state.revision)
 			or not integer(state.lastClockSec)
@@ -315,10 +280,10 @@ function System.warband(config: Config)
 			end
 			seen[unit.partyId] = true
 		end
-		if state.commanderPartyId ~= nil and not seen[state.commanderPartyId] then
-			return nil
-		end
-		if state.commanderAbsentSinceSec ~= nil and not integer(state.commanderAbsentSinceSec) then
+		if
+			state.commanderPartyId ~= nil and not seen[state.commanderPartyId]
+			or state.commanderAbsentSinceSec ~= nil and not integer(state.commanderAbsentSinceSec)
+		then
 			return nil
 		end
 		local assistants: { [string]: boolean } = {}
@@ -340,35 +305,17 @@ function System.warband(config: Config)
 		end
 		if
 			state.transfer ~= nil
-			and (
-				type(state.transfer) ~= "table"
-				or not text(state.transfer.partyId)
-				or not integer(state.transfer.expiresAtSec)
-			)
-		then
-			return nil
-		end
-		if
-			state.order ~= nil
-			and (
-				type(state.order) ~= "table"
-				or not Core.ORDERS[state.order.kind]
-				or not text(state.order.objectiveId)
-				or not text(state.order.byPartyId)
-				or (state.order.byActorId ~= nil and not text(state.order.byActorId))
-				or not integer(state.order.atSec)
-			)
-		then
-			return nil
-		end
-		if state.rallyObjectiveId ~= nil and not text(state.rallyObjectiveId) then
-			return nil
-		end
-		if state.targetObjectiveId ~= nil and not text(state.targetObjectiveId) then
-			return nil
-		end
-		if
-			(state.rallyByActorId ~= nil and not text(state.rallyByActorId))
+				and (type(state.transfer) ~= "table" or not text(state.transfer.partyId) or not integer(
+					state.transfer.expiresAtSec
+				))
+			or state.order ~= nil and (type(state.order) ~= "table" or not Core.ORDERS[state.order.kind] or not text(
+				state.order.objectiveId
+			) or not text(state.order.byPartyId) or (state.order.byActorId ~= nil and not text(state.order.byActorId)) or not integer(
+				state.order.atSec
+			))
+			or state.rallyObjectiveId ~= nil and not text(state.rallyObjectiveId)
+			or state.targetObjectiveId ~= nil and not text(state.targetObjectiveId)
+			or (state.rallyByActorId ~= nil and not text(state.rallyByActorId))
 			or (state.targetByActorId ~= nil and not text(state.targetByActorId))
 		then
 			return nil

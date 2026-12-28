@@ -3,6 +3,12 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.46.1
+
+- No public module path, signature, result or saved schema changes.
+- `docs/api-signatures.md`: each module is now one block of declarations instead of a heading and a fence for each export. Module anchors such as `#kernelstore` are unchanged; anchors of single exports, such as `#coreactorsaggropoint`, are gone. A factory whose result type is declared in the same module no longer lists its operations a second time.
+- `identity.creation` and `identity.deletion` share their fence, readback and takeover checks. `social.membership` opens and rebuilds a party in one place. Record readers in `core` check their fields in one step, and `roblox.trade`, `roblox.mail` and `roblox.bank` share one request limiter.
+
 ## 0.46.0
 
 - `roblox.zone-store-host` (new): saves one record for each zone and subject. Events apply in memory at once and are written in batches after `flushDelay`. A journal of event ids inside the record makes a repeated event count once, also after a lost reply or on another server. A write that meets a newer record applies the pending events to it and tries again; `dropped` reports an event that no longer fits.

@@ -2,10 +2,12 @@
 --!native
 
 local Codec = require("../../kernel/codec")
+local Fields = require("../internal/fields")
 
 local NameRegistry = require("./name-claims")
 local Policy = require("./policy")
 local Roster = require("./roster")
+local Transition = require("../internal/transition")
 local Value = require("../../kernel/value")
 
 export type Phase = "prepared" | "roster_removed" | "name_released" | "lease_released" | "rolling_back" | "aborted"
@@ -43,56 +45,34 @@ export type Plan = {
 	characterId: string?,
 	release: { displayName: string, userId: number, characterId: string }?,
 }
-type RawEvent = {
-	expectedRevision: unknown,
-	expectedFence: unknown,
-	readback: unknown,
-	base: unknown,
-	fence: unknown,
-	leaseRevision: unknown,
-	readbackReceived: unknown,
-}
 
 local function create(policy: Policy.Policy)
 	local rosterRules = Roster.create(policy)
 	local nameregistry = NameRegistry.create(policy)
 
 	local SCHEMA_VERSION = 1
-	local MAX_REVISION = 1000000000
-	local MAX_FENCE = 1000000000
-	local MAX_SAFE_INTEGER = 9007199254740991
-	local MAX_ID_BYTES = 128
-	local MAX_FINGERPRINT_BYTES = 2048
-	local KNOWN_STATE_FIELDS: { [string]: boolean } = {
-		schemaVersion = true,
-		userId = true,
-		operationId = true,
-		fingerprint = true,
-		characterId = true,
-		displayName = true,
-		requestedAtUnix = true,
-		phase = true,
-		revision = true,
-		fence = true,
-		leaseRevision = true,
-		initialFence = true,
-		initialLeaseRevision = true,
-	}
+	local MAX_REVISION, MAX_FENCE = Transition.MAX_REVISION, Transition.MAX_FENCE
+	local MAX_SAFE_INTEGER = Transition.MAX_SAFE_INTEGER
+	local MAX_ID_BYTES, MAX_FINGERPRINT_BYTES = Transition.MAX_ID_BYTES, Transition.MAX_FINGERPRINT_BYTES
+	local KNOWN_STATE_FIELDS: { [string]: boolean } = Fields.set(
+		"schemaVersion",
+		"userId",
+		"operationId",
+		"fingerprint",
+		"characterId",
+		"displayName",
+		"requestedAtUnix",
+		"phase",
+		"revision",
+		"fence",
+		"leaseRevision",
+		"initialFence",
+		"initialLeaseRevision"
+	)
 
 	local tableFields = Value.raw
-
-	local function futureVersion(value: unknown, current: number): boolean
-		local readback = tableFields(value)
-		return readback ~= nil and type(readback.schemaVersion) == "number" and readback.schemaVersion > current
-	end
-
-	local function whole(value: unknown, minimum: number, maximum: number): boolean
-		return type(value) == "number"
-			and value == value
-			and value == math.floor(value)
-			and value >= minimum
-			and value <= maximum
-	end
+	local segment, futureVersion = Transition.segment, Transition.futureVersion
+	local matches, receiptMatches = Transition.matches, Transition.receiptMatches
 
 	local function copy(state: State): State
 		return {
@@ -110,10 +90,6 @@ local function create(policy: Policy.Policy)
 			initialFence = state.initialFence,
 			initialLeaseRevision = state.initialLeaseRevision,
 		}
-	end
-
-	local function segment(value: string): string
-		return #value .. ":" .. value
 	end
 
 	local function readPrepared(value: unknown): Prepared?
@@ -246,48 +222,27 @@ local function create(policy: Policy.Policy)
 		return value
 	end
 
-	local function matches(state: State, candidate: unknown): string?
-		if type(candidate) ~= "table" then
-			return "malformed_event"
+	local function advance(state: State, phase: Phase): Result
+		local value = next(state, phase)
+		if value == nil then
+			return rejected(state, "revision_exhausted")
 		end
-		local event = assert(tableFields(candidate))
-		if event.expectedRevision ~= state.revision then
-			return "stale_revision"
-		end
-		if event.expectedFence ~= state.fence then
-			return "stale_fence"
-		end
-		return nil
+		return accepted(value, false)
 	end
 
-	local function receiptMatches(state: State, candidate: unknown, field: string): string?
-		if type(candidate) ~= "table" then
-			return "malformed_readback"
+	local function step(raw: unknown, candidate: unknown, phase: Phase, apply: (State, Value.Raw) -> Result): Result
+		local state, event = validate(raw), tableFields(candidate)
+		if state == nil then
+			return rejected(nil, "malformed_state")
 		end
-		local raw = assert(tableFields(candidate))
-		if raw.revision ~= state.revision or raw.fence ~= state.fence then
-			if
-				(type(raw.revision) == "number" and whole(raw.revision, 0, MAX_REVISION))
-				and raw.revision > state.revision
-			then
-				return "future_readback"
-			end
-			if (type(raw.fence) == "number" and whole(raw.fence, 1, MAX_FENCE)) and raw.fence > state.fence then
-				return "future_readback"
-			end
-			return "readback_mismatch"
+		if state.phase ~= phase then
+			return rejected(state, "phase_order")
 		end
-		if
-			raw.operationId ~= state.operationId
-			or raw.fingerprint ~= state.fingerprint
-			or raw.characterId ~= state.characterId
-		then
-			return "foreign_collision"
+		local mismatch = matches(state, event)
+		if mismatch ~= nil or event == nil then
+			return rejected(state, mismatch or "malformed_event")
 		end
-		if raw[field] ~= true then
-			return "readback_mismatch"
-		end
-		return nil
+		return apply(state, event)
 	end
 
 	local function prepare(existing: unknown, request: unknown): Result
@@ -364,112 +319,72 @@ local function create(policy: Policy.Policy)
 	local equal = Codec.equalData
 
 	local function observeRoster(raw: unknown, candidate: unknown): Result
-		local event = tableFields(candidate)
-		local state = validate(raw)
-		if state == nil then
-			return rejected(nil, "malformed_state")
-		end
-		if state.phase ~= "prepared" then
-			return rejected(state, "phase_order")
-		end
-		local mismatch = matches(state, event)
-		if mismatch ~= nil or event == nil then
-			return rejected(state, mismatch or "malformed_event")
-		end
-		if event.readback == nil then
-			return rejected(state, "readback_absent")
-		end
-		local baseOk, base = pcall(rosterRules.validateStored, event.base)
-		local readbackOk, readback = pcall(rosterRules.validateStored, event.readback)
-		if not baseOk or not readbackOk then
-			if futureVersion(event.readback, rosterRules.SCHEMA_VERSION) then
-				return rejected(state, "future_readback")
+		return step(raw, candidate, "prepared", function(state: State, event: Value.Raw): Result
+			if event.readback == nil then
+				return rejected(state, "readback_absent")
 			end
-			return rejected(state, "malformed_readback")
-		end
-		if base.userId ~= state.userId or readback.userId ~= state.userId then
-			return rejected(state, "foreign_collision")
-		end
-		local removedOk, desired, removed = pcall(rosterRules.removeStored, base, state.characterId)
-		if not removedOk then
-			return rejected(state, "character_absent")
-		end
-		if removed.displayName ~= state.displayName then
-			return rejected(state, "foreign_collision")
-		end
-		if not equal(desired, readback) then
-			return rejected(state, "readback_mismatch")
-		end
-		local value = next(state, "roster_removed")
-		return if value == nil then rejected(state, "revision_exhausted") else accepted(value, false)
-	end
-
-	local function observeNameRelease(raw: unknown, candidate: unknown): Result
-		local event = tableFields(candidate)
-		local state = validate(raw)
-		if state == nil then
-			return rejected(nil, "malformed_state")
-		end
-		if state.phase ~= "roster_removed" then
-			return rejected(state, "phase_order")
-		end
-		local mismatch = matches(state, event)
-		if mismatch ~= nil or event == nil then
-			return rejected(state, mismatch or "malformed_event")
-		end
-		if event.readbackReceived ~= true then
-			return rejected(state, "readback_absent")
-		end
-		if event.readback ~= nil then
-			local success, _, status = pcall(function()
-				return nameregistry.release(event.readback, state.userId, state.characterId)
-			end)
-			if not success then
-				if futureVersion(event.readback, nameregistry.SCHEMA_VERSION) then
+			local baseOk, base = pcall(rosterRules.validateStored, event.base)
+			local readbackOk, readback = pcall(rosterRules.validateStored, event.readback)
+			if not baseOk or not readbackOk then
+				if futureVersion(event.readback, rosterRules.SCHEMA_VERSION) then
 					return rejected(state, "future_readback")
 				end
 				return rejected(state, "malformed_readback")
 			end
-			if
-				policy.registryKey(assert(tableFields(event.readback)).displayName)
-				~= policy.registryKey(state.displayName)
-			then
+			if base.userId ~= state.userId or readback.userId ~= state.userId then
+				return rejected(state, "foreign_collision")
+			end
+			local removedOk, desired, removed = pcall(rosterRules.removeStored, base, state.characterId)
+			if not removedOk then
+				return rejected(state, "character_absent")
+			end
+			if removed.displayName ~= state.displayName then
+				return rejected(state, "foreign_collision")
+			end
+			if not equal(desired, readback) then
 				return rejected(state, "readback_mismatch")
 			end
-			if status == "released" then
-				return rejected(state, "name_still_owned")
+			return advance(state, "roster_removed")
+		end)
+	end
+
+	local function observeNameRelease(raw: unknown, candidate: unknown): Result
+		return step(raw, candidate, "roster_removed", function(state: State, event: Value.Raw): Result
+			if event.readbackReceived ~= true then
+				return rejected(state, "readback_absent")
 			end
-		end
-		local value = next(state, "name_released")
-		return if value == nil then rejected(state, "revision_exhausted") else accepted(value, false)
+			if event.readback ~= nil then
+				local success, _, status = pcall(function()
+					return nameregistry.release(event.readback, state.userId, state.characterId)
+				end)
+				if not success then
+					if futureVersion(event.readback, nameregistry.SCHEMA_VERSION) then
+						return rejected(state, "future_readback")
+					end
+					return rejected(state, "malformed_readback")
+				end
+				if
+					policy.registryKey(assert(tableFields(event.readback)).displayName)
+					~= policy.registryKey(state.displayName)
+				then
+					return rejected(state, "readback_mismatch")
+				end
+				if status == "released" then
+					return rejected(state, "name_still_owned")
+				end
+			end
+			return advance(state, "name_released")
+		end)
 	end
 
 	local function observeLeaseRelease(raw: unknown, candidate: unknown): Result
-		local event = tableFields(candidate)
-		local state = validate(raw)
-		if state == nil then
-			return rejected(nil, "malformed_state")
-		end
-		if state.phase ~= "name_released" then
-			return rejected(state, "phase_order")
-		end
-		local mismatch = matches(state, event)
-		if mismatch ~= nil or event == nil then
-			return rejected(state, mismatch or "malformed_event")
-		end
-		local released = tableFields(event.readback)
-		if released == nil then
-			return rejected(state, "readback_absent")
-		end
-		local receipt = receiptMatches(state, event.readback, "released")
-		if receipt ~= nil and released.expired == true then
-			receipt = receiptMatches(state, event.readback, "expired")
-		end
-		if receipt ~= nil then
-			return rejected(state, tostring(receipt))
-		end
-		local value = next(state, "lease_released")
-		return if value == nil then rejected(state, "revision_exhausted") else accepted(value, false)
+		return step(raw, candidate, "name_released", function(state: State, event: Value.Raw): Result
+			local receipt = Transition.releaseMatches(state, event.readback)
+			if receipt ~= nil then
+				return rejected(state, receipt)
+			end
+			return advance(state, "lease_released")
+		end)
 	end
 
 	local function requestRollback(raw: unknown, candidate: unknown): Result
@@ -490,31 +405,19 @@ local function create(policy: Policy.Policy)
 		end
 		local receipt = receiptMatches(state, event.readback, "acknowledged")
 		if receipt ~= nil then
-			return rejected(state, tostring(receipt))
+			return rejected(state, receipt)
 		end
-		local value = next(state, "rolling_back")
-		return if value == nil then rejected(state, "revision_exhausted") else accepted(value, false)
+		return advance(state, "rolling_back")
 	end
 
 	local function observeRollback(raw: unknown, candidate: unknown): Result
-		local event = tableFields(candidate)
-		local state = validate(raw)
-		if state == nil then
-			return rejected(nil, "malformed_state")
-		end
-		if state.phase ~= "rolling_back" then
-			return rejected(state, "phase_order")
-		end
-		local mismatch = matches(state, event)
-		if mismatch ~= nil or event == nil then
-			return rejected(state, mismatch or "malformed_event")
-		end
-		local receipt = receiptMatches(state, event.readback, "aborted")
-		if receipt ~= nil then
-			return rejected(state, tostring(receipt))
-		end
-		local value = next(state, "aborted")
-		return if value == nil then rejected(state, "revision_exhausted") else accepted(value, false)
+		return step(raw, candidate, "rolling_back", function(state: State, event: Value.Raw): Result
+			local receipt = receiptMatches(state, event.readback, "aborted")
+			if receipt ~= nil then
+				return rejected(state, receipt)
+			end
+			return advance(state, "aborted")
+		end)
 	end
 
 	local function takeover(raw: unknown, candidate: unknown): Result
@@ -530,37 +433,13 @@ local function create(policy: Policy.Policy)
 		if mismatch ~= nil or event == nil then
 			return rejected(state, mismatch or "malformed_event")
 		end
-		if
-			state.revision >= MAX_REVISION
-			or not (type(event.fence) == "number" and whole(event.fence, state.fence + 1, MAX_FENCE))
-		then
-			return rejected(state, "stale_fence")
-		end
-		local readback = tableFields(event.readback)
-		if
-			readback == nil
-			or readback.operationId ~= state.operationId
-			or readback.fingerprint ~= state.fingerprint
-			or readback.characterId ~= state.characterId
-			or readback.revision ~= state.revision + 1
-			or readback.fence ~= event.fence
-			or readback.leaseRevision ~= event.leaseRevision
-			or readback.acquired ~= true
-		then
-			return rejected(state, "readback_mismatch")
-		end
-		if
-			not (
-				type(event.leaseRevision) == "number"
-				and whole(event.leaseRevision, state.leaseRevision + 1, MAX_REVISION)
-			)
-		then
-			return rejected(state, "stale_lease_revision")
+		local custody, refusal = Transition.takeover(state, event)
+		if custody == nil then
+			return rejected(state, refusal)
 		end
 		local value = copy(state)
 		value.revision += 1
-		value.fence = event.fence
-		value.leaseRevision = event.leaseRevision
+		value.fence, value.leaseRevision = custody.fence, custody.leaseRevision
 		return accepted(value, false)
 	end
 

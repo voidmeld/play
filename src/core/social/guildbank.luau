@@ -91,23 +91,11 @@ function System.guildbank(config: Config)
 			return nil
 		end
 		local receiptId = SocialShape.string(raw.receiptId)
-		if receiptId == nil then
-			return nil
-		end
 		local ownerId = SocialShape.number(raw.ownerId)
-		if ownerId == nil then
-			return nil
-		end
 		local materialId = SocialShape.string(raw.materialId)
-		if materialId == nil then
-			return nil
-		end
 		local count = SocialShape.number(raw.count)
-		if count == nil then
-			return nil
-		end
 		local issuedAtSec = SocialShape.number(raw.issuedAtSec)
-		if issuedAtSec == nil then
+		if receiptId == nil or ownerId == nil or materialId == nil or count == nil or issuedAtSec == nil then
 			return nil
 		end
 		return {
@@ -125,15 +113,9 @@ function System.guildbank(config: Config)
 			return nil
 		end
 		local actorId = SocialShape.number(raw.actorId)
-		if actorId == nil then
-			return nil
-		end
 		local atSec = SocialShape.number(raw.atSec)
-		if atSec == nil then
-			return nil
-		end
 		local count = SocialShape.number(raw.count)
-		if count == nil then
+		if actorId == nil or atSec == nil or count == nil then
 			return nil
 		end
 		return { actorId = actorId, atSec = atSec, count = count }
@@ -145,23 +127,11 @@ function System.guildbank(config: Config)
 			return nil
 		end
 		local atSec = SocialShape.number(raw.atSec)
-		if atSec == nil then
-			return nil
-		end
 		local actorId = SocialShape.number(raw.actorId)
-		if actorId == nil then
-			return nil
-		end
 		local kind = SocialShape.string(raw.kind)
-		if kind == nil then
-			return nil
-		end
 		local materialId = SocialShape.string(raw.materialId)
-		if materialId == nil then
-			return nil
-		end
 		local count = SocialShape.number(raw.count)
-		if count == nil then
+		if atSec == nil or actorId == nil or kind == nil or materialId == nil or count == nil then
 			return nil
 		end
 		return { atSec = atSec, actorId = actorId, kind = kind, materialId = materialId, count = count }
@@ -173,19 +143,10 @@ function System.guildbank(config: Config)
 			return nil
 		end
 		local fingerprint = SocialShape.string(raw.fingerprint)
-		if fingerprint == nil then
-			return nil
-		end
 		local atSec = SocialShape.number(raw.atSec)
-		if atSec == nil then
-			return nil
-		end
 		local actorId = SocialShape.number(raw.actorId)
-		if actorId == nil then
-			return nil
-		end
 		local keepUntilSec = SocialShape.number(raw.keepUntilSec)
-		if keepUntilSec == nil then
+		if fingerprint == nil or atSec == nil or actorId == nil or keepUntilSec == nil then
 			return nil
 		end
 		return { fingerprint = fingerprint, atSec = atSec, actorId = actorId, keepUntilSec = keepUntilSec }
@@ -197,39 +158,25 @@ function System.guildbank(config: Config)
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		if schemaVersion == nil then
-			return nil
-		end
 		local fellowshipId = SocialShape.string(raw.fellowshipId)
-		if fellowshipId == nil then
-			return nil
-		end
 		local stock = SocialShape.map(raw.stock, SocialShape.string, SocialShape.number)
-		if stock == nil then
-			return nil
-		end
 		local receipts = SocialShape.array(raw.receipts, readReceipt)
-		if receipts == nil then
-			return nil
-		end
 		local withdrawals = SocialShape.array(raw.withdrawals, readWithdrawal)
-		if withdrawals == nil then
-			return nil
-		end
 		local log = SocialShape.array(raw.log, readEntry)
-		if log == nil then
-			return nil
-		end
 		local operations = SocialShape.map(raw.operations, SocialShape.string, readOperation)
-		if operations == nil then
-			return nil
-		end
 		local operationOrder = SocialShape.array(raw.operationOrder, SocialShape.string)
-		if operationOrder == nil then
-			return nil
-		end
 		local lastClockSec = SocialShape.number(raw.lastClockSec)
-		if lastClockSec == nil then
+		if
+			schemaVersion == nil
+			or fellowshipId == nil
+			or stock == nil
+			or receipts == nil
+			or withdrawals == nil
+			or log == nil
+			or operations == nil
+			or operationOrder == nil
+			or lastClockSec == nil
+		then
 			return nil
 		end
 		return {
@@ -325,11 +272,9 @@ function System.guildbank(config: Config)
 			return nil
 		end
 		local raw = readState(value)
-		if raw == nil then
-			return nil
-		end
 		if
-			raw.schemaVersion ~= SCHEMA_VERSION
+			raw == nil
+			or raw.schemaVersion ~= SCHEMA_VERSION
 			or not opaque(raw.fellowshipId, MAX_ID)
 			or not whole(raw.lastClockSec, 0, MAX_TIME)
 			or type(raw.stock) ~= "table"

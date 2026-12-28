@@ -121,10 +121,8 @@ local function configure<P>(config: Config<P>): API<P>
 			or recovery == nil
 			or range == nil
 			or (fields.equipmentToken ~= nil and token == nil)
+			or not Value.finite(anticipation + contact + recovery)
 		then
-			return Result.fail("plan_invalid")
-		end
-		if not Value.finite(anticipation + contact + recovery) then
 			return Result.fail("plan_invalid")
 		end
 		local copied = Codec.copyData(fields.payload)
@@ -173,10 +171,9 @@ local function configure<P>(config: Config<P>): API<P>
 			or type(fields.contacted) ~= "boolean"
 			or type(fields.reserved) ~= "boolean"
 			or (fields.contacted and fields.reserved)
+			or (fields.contacted or fields.reserved)
+				and elapsed + config.epsilon < admitted.value.plan.anticipationSec
 		then
-			return nil
-		end
-		if (fields.contacted or fields.reserved) and elapsed + config.epsilon < admitted.value.plan.anticipationSec then
 			return nil
 		end
 		return {

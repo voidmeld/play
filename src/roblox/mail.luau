@@ -1,6 +1,7 @@
 --!strict
 
 local Mail = require("../core/mail/mailbox")
+local RateWindow = require("../core/internal/rate-window")
 local Records = require("./social-records")
 local Transfer = require("./profile-transfer")
 local Value = require("../kernel/value")
@@ -346,10 +347,8 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			envelope.senderId ~= senderId
 			or envelope.recipientId ~= recipientId
 			or envelope.attachments.coin ~= attachments.coin
+			or #envelope.attachments.items ~= #attachments.items
 		then
-			return false
-		end
-		if #envelope.attachments.items ~= #attachments.items then
 			return false
 		end
 		for index, stack in attachments.items do
@@ -383,21 +382,11 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			return nil, "dependencies_invalid"
 		end
 		local inFlight: { [string]: boolean } = {}
-		local rates: { [number]: { since: number, count: number } } = {}
 
-		local function rate(userId: number): boolean
-			local now = deps.clock()
-			local previous = rates[userId]
-			if previous == nil or now - previous.since >= RATE_WINDOW then
-				rates[userId] = { since = now, count = 1 }
-				return true
-			end
-			if previous.count >= RATE_LIMIT then
-				return false
-			end
-			previous.count += 1
-			return true
-		end
+		local rates: RateWindow.Rates = {}
+		local rate = RateWindow.create(rates, function(): number
+			return deps.clock()
+		end, RATE_WINDOW, RATE_LIMIT)
 
 		local function releaseInbox(envelope: Envelope): boolean
 			local ok, released = pcall(deps.releaseInbox, envelope.recipientId, envelope.id, envelope)
@@ -919,7 +908,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		local views: { [number]: HubInbox } = {}
 		local contexts: { [number]: Context } = {}
 		local busy: { [number]: boolean } = {}
-		local rates: { [number]: { since: number, count: number } } = {}
+		local rates: RateWindow.Rates = {}
 		local recipients: { [number]: { HubRecipient } } = {}
 		local memories: { [number]: Memory } = {}
 

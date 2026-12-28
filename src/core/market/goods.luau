@@ -103,23 +103,13 @@ function Goods.catalog<T>(config: Config<T>)
 		if filters == nil then
 			return true
 		end
-		if filters.slot ~= nil and def.slot ~= filters.slot then
-			return false
-		end
 		if
-			filters.minLevel ~= nil and (type(filters.minLevel) ~= "number" or (def.levelReq or 0) < filters.minLevel)
+			filters.slot ~= nil and def.slot ~= filters.slot
+			or filters.minLevel ~= nil and (type(filters.minLevel) ~= "number" or (def.levelReq or 0) < filters.minLevel)
+			or filters.maxLevel ~= nil and (type(filters.maxLevel) ~= "number" or (def.levelReq or 0) > filters.maxLevel)
+			or filters.rarity ~= nil and def.rarity ~= filters.rarity
+			or filters.family ~= nil and def.weaponFamily ~= filters.family and def.armorFamily ~= filters.family
 		then
-			return false
-		end
-		if
-			filters.maxLevel ~= nil and (type(filters.maxLevel) ~= "number" or (def.levelReq or 0) > filters.maxLevel)
-		then
-			return false
-		end
-		if filters.rarity ~= nil and def.rarity ~= filters.rarity then
-			return false
-		end
-		if filters.family ~= nil and def.weaponFamily ~= filters.family and def.armorFamily ~= filters.family then
 			return false
 		end
 		if filters.classId ~= nil then
@@ -127,20 +117,18 @@ function Goods.catalog<T>(config: Config<T>)
 				return false
 			end
 			local class = config.classOf(filters.classId)
-			if class == nil then
-				return false
-			end
-			if def.weaponFamily ~= nil and table.find(class.weaponFamilies, def.weaponFamily) == nil then
+			if
+				class == nil
+				or def.weaponFamily ~= nil and table.find(class.weaponFamilies, def.weaponFamily) == nil
+			then
 				return false
 			end
 			local rank = if def.armorFamily ~= nil then config.armorRanks[def.armorFamily] else nil
-			if rank ~= nil and rank > (config.armorRanks[class.armorCeiling] or 0) then
-				return false
-			end
 			if
-				def.classReq ~= nil
-				and table.find(def.classReq, class.id) == nil
-				and table.find(def.classReq, class.displayName) == nil
+				rank ~= nil and rank > (config.armorRanks[class.armorCeiling] or 0)
+				or def.classReq ~= nil
+					and table.find(def.classReq, class.id) == nil
+					and table.find(def.classReq, class.displayName) == nil
 			then
 				return false
 			end

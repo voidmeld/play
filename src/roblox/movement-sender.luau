@@ -140,14 +140,10 @@ end
 
 local function validDependencies(raw: unknown): boolean
 	local value = Value.raw(raw)
-	if value == nil then
-		return false
-	end
-	if not exact(value, DEPENDENCY_FIELDS) then
-		return false
-	end
 	if
-		not exact(value.remote, REMOTE_FIELDS)
+		value == nil
+		or not exact(value, DEPENDENCY_FIELDS)
+		or not exact(value.remote, REMOTE_FIELDS)
 		or not exact(value.heartbeat, HEARTBEAT_FIELDS)
 		or not exact(value.action, ACTION_FIELDS)
 		or not exact(value.motion, MOTION_FIELDS)
@@ -177,10 +173,7 @@ end
 
 local function normalizedSample(raw: unknown): Planar?
 	local value = Value.raw(raw)
-	if value == nil then
-		return nil
-	end
-	if not exact(value, SAMPLE_FIELDS) or not finite(value.x) or not finite(value.y) then
+	if value == nil or not exact(value, SAMPLE_FIELDS) or not finite(value.x) or not finite(value.y) then
 		return nil
 	end
 	local x, z = numberValue(value.x), -numberValue(value.y)
@@ -330,11 +323,12 @@ function MovementSender.start(dependencies: Dependencies): StartResult
 	local function receive(value: unknown)
 		local raw = Value.raw(value)
 		local entry = active
-		if stopped or entry == nil or raw == nil or not exact(raw, ACK_FIELDS) then
-			return
-		end
 		if
-			not positiveWhole(raw.epoch, MAX_SAFE_INTEGER)
+			stopped
+			or entry == nil
+			or raw == nil
+			or not exact(raw, ACK_FIELDS)
+			or not positiveWhole(raw.epoch, MAX_SAFE_INTEGER)
 			or not whole(raw.sequence, MAX_SEQUENCE)
 			or not positiveWhole(raw.acceptedCount, MAX_SAFE_INTEGER)
 			or not planar(raw.intent)

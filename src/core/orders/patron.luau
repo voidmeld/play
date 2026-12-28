@@ -64,27 +64,12 @@ function System.patron(config: Config)
 			return nil
 		end
 		local orderId = SocialShape.string(raw.orderId)
-		if orderId == nil then
-			return nil
-		end
 		local realmId = SocialShape.string(raw.realmId)
-		if realmId == nil then
-			return nil
-		end
 		local itemId = SocialShape.string(raw.itemId)
-		if itemId == nil then
-			return nil
-		end
 		local count = SocialShape.number(raw.count)
-		if count == nil then
-			return nil
-		end
 		local payout = SocialShape.number(raw.payout)
-		if payout == nil then
-			return nil
-		end
 		local label = SocialShape.string(raw.label)
-		if label == nil then
+		if orderId == nil or realmId == nil or itemId == nil or count == nil or payout == nil or label == nil then
 			return nil
 		end
 		return { orderId = orderId, realmId = realmId, itemId = itemId, count = count, payout = payout, label = label }
@@ -97,11 +82,8 @@ function System.patron(config: Config)
 			return nil
 		end
 		local turnInId = SocialShape.string(raw.turnInId)
-		if turnInId == nil then
-			return nil
-		end
 		local payout = SocialShape.number(raw.payout)
-		if payout == nil then
+		if turnInId == nil or payout == nil then
 			return nil
 		end
 		return { turnInId = turnInId, payout = payout }
@@ -115,23 +97,11 @@ function System.patron(config: Config)
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		if schemaVersion == nil then
-			return nil
-		end
 		local weekIndex = SocialShape.number(raw.weekIndex)
-		if weekIndex == nil then
-			return nil
-		end
 		local paidThisWeek = SocialShape.number(raw.paidThisWeek)
-		if paidThisWeek == nil then
-			return nil
-		end
 		local carry = SocialShape.number(raw.carry)
-		if carry == nil then
-			return nil
-		end
 		local receiptOrder = SocialShape.array(raw.receiptOrder, readReceipt)
-		if receiptOrder == nil then
+		if schemaVersion == nil or weekIndex == nil or paidThisWeek == nil or carry == nil or receiptOrder == nil then
 			return nil
 		end
 		return {
@@ -215,11 +185,9 @@ function System.patron(config: Config)
 		local ordered: { Order } = {}
 		for _, orderValue in assert(SocialShape.raw(raw.orders)) do
 			local order = readOrder(orderValue)
-			if order == nil then
-				return nil, "order_invalid"
-			end
 			if
-				not exact(order, ORDER_FIELDS)
+				order == nil
+				or not exact(order, ORDER_FIELDS)
 				or not opaque(order.orderId, MAX_ID)
 				or REALMS[order.realmId] ~= true
 				or not opaque(order.itemId, MAX_ID)
@@ -247,11 +215,9 @@ function System.patron(config: Config)
 			return nil
 		end
 		local raw = readState(value)
-		if raw == nil then
-			return nil
-		end
 		if
-			raw.schemaVersion ~= SCHEMA_VERSION
+			raw == nil
+			or raw.schemaVersion ~= SCHEMA_VERSION
 			or not whole(raw.weekIndex, 0, MAX_WEEK)
 			or not whole(raw.paidThisWeek, 0, MAX_COIN * 2)
 			or not whole(raw.carry, 0, MAX_COIN)

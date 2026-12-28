@@ -1,6 +1,7 @@
 --!strict
 
 local Bank = require("../core/bank/vault")
+local RateWindow = require("../core/internal/rate-window")
 local Transfer = require("./profile-transfer")
 local Value = require("../kernel/value")
 
@@ -160,21 +161,11 @@ local function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
 		end
 		local deps = raw
 		local busy: { [number]: boolean } = {}
-		local rates: { [number]: { since: number, count: number } } = {}
 
-		local function rate(userId: number): boolean
-			local now = deps.clock()
-			local previous = rates[userId]
-			if previous == nil or now - previous.since >= RATE_WINDOW then
-				rates[userId] = { since = now, count = 1 }
-				return true
-			end
-			if previous.count >= RATE_LIMIT then
-				return false
-			end
-			previous.count += 1
-			return true
-		end
+		local rates: RateWindow.Rates = {}
+		local rate = RateWindow.create(rates, function(): number
+			return deps.clock()
+		end, RATE_WINDOW, RATE_LIMIT)
 
 		local function intent(player: Subject, rawRequest: unknown): Result
 			local rawUserId =

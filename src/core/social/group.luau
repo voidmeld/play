@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
 
@@ -97,41 +98,33 @@ function System.subjectAllows(own: Relations, candidateUserId: number, memberUse
 end
 
 function System.group(config: Config)
-	local RELATIONS_KEYS: { [string]: boolean } = {
-		readAtSec = true,
-		memberUserId = true,
-		moderationEligible = true,
-		blockedUserIds = true,
-		moderationDeniedUserIds = true,
-		optedOutUserIds = true,
-	}
+	local RELATIONS_KEYS: { [string]: boolean } = Fields.set(
+		"readAtSec",
+		"memberUserId",
+		"moderationEligible",
+		"blockedUserIds",
+		"moderationDeniedUserIds",
+		"optedOutUserIds"
+	)
 	local function readRelations(value: unknown): Relations?
 		local raw = Value.record(value, RELATIONS_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local readAtSec = SocialShape.number(raw.readAtSec)
-		if readAtSec == nil then
-			return nil
-		end
 		local memberUserId = SocialShape.number(raw.memberUserId)
-		if memberUserId == nil then
-			return nil
-		end
 		local moderationEligible = SocialShape.boolean(raw.moderationEligible)
-		if moderationEligible == nil then
-			return nil
-		end
 		local blockedUserIds = SocialShape.array(raw.blockedUserIds, SocialShape.number)
-		if blockedUserIds == nil then
-			return nil
-		end
 		local moderationDeniedUserIds = SocialShape.array(raw.moderationDeniedUserIds, SocialShape.number)
-		if moderationDeniedUserIds == nil then
-			return nil
-		end
 		local optedOutUserIds = SocialShape.array(raw.optedOutUserIds, SocialShape.number)
-		if optedOutUserIds == nil then
+		if
+			readAtSec == nil
+			or memberUserId == nil
+			or moderationEligible == nil
+			or blockedUserIds == nil
+			or moderationDeniedUserIds == nil
+			or optedOutUserIds == nil
+		then
 			return nil
 		end
 		return {
@@ -144,67 +137,44 @@ function System.group(config: Config)
 		}
 	end
 
-	local TICKET_KEYS: { [string]: boolean } = { userId = true, departedAtSec = true, expiresAtSec = true }
+	local TICKET_KEYS: { [string]: boolean } = Fields.set("userId", "departedAtSec", "expiresAtSec")
 	local function readTicket(value: unknown): Ticket?
 		local raw = Value.record(value, TICKET_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local userId = SocialShape.number(raw.userId)
-		if userId == nil then
-			return nil
-		end
 		local departedAtSec = SocialShape.number(raw.departedAtSec)
-		if departedAtSec == nil then
-			return nil
-		end
 		local expiresAtSec = SocialShape.number(raw.expiresAtSec)
-		if expiresAtSec == nil then
+		if userId == nil or departedAtSec == nil or expiresAtSec == nil then
 			return nil
 		end
 		return { userId = userId, departedAtSec = departedAtSec, expiresAtSec = expiresAtSec }
 	end
 
-	local STATE_KEYS: { [string]: boolean } = {
-		schemaVersion = true,
-		groupId = true,
-		revision = true,
-		lastClockSec = true,
-		relationsReadAtSec = true,
-		tickets = true,
-		receipts = true,
-	}
+	local STATE_KEYS: { [string]: boolean } =
+		Fields.set("schemaVersion", "groupId", "revision", "lastClockSec", "relationsReadAtSec", "tickets", "receipts")
 	local function readState(value: unknown): State?
 		local raw = Value.record(value, STATE_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		if schemaVersion == nil then
-			return nil
-		end
 		local groupId = SocialShape.string(raw.groupId)
-		if groupId == nil then
-			return nil
-		end
 		local revision = SocialShape.number(raw.revision)
-		if revision == nil then
-			return nil
-		end
 		local lastClockSec = SocialShape.number(raw.lastClockSec)
-		if lastClockSec == nil then
-			return nil
-		end
 		local relationsReadAtSec = SocialShape.number(raw.relationsReadAtSec)
-		if relationsReadAtSec == nil then
-			return nil
-		end
 		local tickets = SocialShape.array(raw.tickets, readTicket)
-		if tickets == nil then
-			return nil
-		end
 		local receipts = SocialShape.map(raw.receipts, SocialShape.string, SocialShape.string)
-		if receipts == nil then
+		if
+			schemaVersion == nil
+			or groupId == nil
+			or revision == nil
+			or lastClockSec == nil
+			or relationsReadAtSec == nil
+			or tickets == nil
+			or receipts == nil
+		then
 			return nil
 		end
 		return {
@@ -218,22 +188,16 @@ function System.group(config: Config)
 		}
 	end
 
-	local REQUEST_KEYS: { [string]: boolean } = { groupId = true, inviterUserId = true, candidateUserId = true }
+	local REQUEST_KEYS: { [string]: boolean } = Fields.set("groupId", "inviterUserId", "candidateUserId")
 	local function readRequest(value: unknown): Request?
 		local raw = Value.record(value, REQUEST_KEYS, false, false)
 		if raw == nil then
 			return nil
 		end
 		local groupId = SocialShape.string(raw.groupId)
-		if groupId == nil then
-			return nil
-		end
 		local inviterUserId = SocialShape.number(raw.inviterUserId)
-		if inviterUserId == nil then
-			return nil
-		end
 		local candidateUserId = SocialShape.number(raw.candidateUserId)
-		if candidateUserId == nil then
+		if groupId == nil or inviterUserId == nil or candidateUserId == nil then
 			return nil
 		end
 		return { groupId = groupId, inviterUserId = inviterUserId, candidateUserId = candidateUserId }
@@ -271,41 +235,18 @@ function System.group(config: Config)
 		"ticket_unknown",
 	}
 
-	local STATE_FIELDS: { [string]: boolean } = {
-		schemaVersion = true,
-		groupId = true,
-		revision = true,
-		lastClockSec = true,
-		relationsReadAtSec = true,
-		tickets = true,
-		receipts = true,
-	}
+	local STATE_FIELDS = STATE_KEYS
 
-	local TICKET_FIELDS: { [string]: boolean } = {
-		userId = true,
-		departedAtSec = true,
-		expiresAtSec = true,
-	}
+	local TICKET_FIELDS = TICKET_KEYS
 
-	local RELATIONS_FIELDS: { [string]: boolean } = {
-		readAtSec = true,
-		memberUserId = true,
-		moderationEligible = true,
-		blockedUserIds = true,
-		moderationDeniedUserIds = true,
-		optedOutUserIds = true,
-	}
+	local RELATIONS_FIELDS = RELATIONS_KEYS
 
 	local ADMISSION_FIELDS: { [string]: boolean } = {
 		members = true,
 		subject = true,
 	}
 
-	local ADMIT_REQUEST_FIELDS: { [string]: boolean } = {
-		groupId = true,
-		inviterUserId = true,
-		candidateUserId = true,
-	}
+	local ADMIT_REQUEST_FIELDS = REQUEST_KEYS
 
 	local EVENT_FIELDS: { [string]: { [string]: boolean } } = {
 		depart = { kind = true, eventId = true, expectedRevision = true, userId = true },
@@ -336,10 +277,7 @@ function System.group(config: Config)
 		local previous = 0
 		for _, candidate in assert(SocialShape.raw(value)) do
 			local userId = SocialShape.number(candidate)
-			if userId == nil then
-				return nil, nil
-			end
-			if not positiveUserId(userId) or userId <= previous then
+			if userId == nil or not positiveUserId(userId) or userId <= previous then
 				return nil, nil
 			end
 			rows[#rows + 1] = userId
@@ -361,11 +299,9 @@ function System.group(config: Config)
 			return nil, "invalid_relations"
 		end
 		local raw = readRelations(value)
-		if raw == nil then
-			return nil, "invalid_relations"
-		end
 		if
-			not positiveUserId(raw.memberUserId)
+			raw == nil
+			or not positiveUserId(raw.memberUserId)
 			or type(raw.moderationEligible) ~= "boolean"
 			or not whole(raw.readAtSec, 0, MAX_TIME)
 		then
@@ -527,11 +463,9 @@ function System.group(config: Config)
 
 	local function copyTicket(value: unknown): Ticket?
 		local raw = readTicket(value)
-		if raw == nil then
-			return nil
-		end
 		if
-			not onlyFields(raw, TICKET_FIELDS)
+			raw == nil
+			or not onlyFields(raw, TICKET_FIELDS)
 			or not positiveUserId(raw.userId)
 			or not whole(raw.departedAtSec, 0, MAX_TIME)
 			or not whole(raw.expiresAtSec, 0, MAX_TIME)
@@ -551,11 +485,9 @@ function System.group(config: Config)
 			return nil
 		end
 		local raw = readState(value)
-		if raw == nil then
-			return nil
-		end
 		if
-			raw.schemaVersion ~= SCHEMA_VERSION
+			raw == nil
+			or raw.schemaVersion ~= SCHEMA_VERSION
 			or not opaqueId(raw.groupId, config.maxId)
 			or not whole(raw.revision, 0, MAX_REVISION)
 			or not whole(raw.lastClockSec, 0, MAX_TIME)
@@ -734,11 +666,9 @@ function System.group(config: Config)
 			return decision({ ok = false, reason = "invalid_request" })
 		end
 		local request = readRequest(requestValue)
-		if request == nil then
-			return decision({ ok = false, reason = "invalid_request" })
-		end
 		if
-			not opaqueId(request.groupId, config.maxId)
+			request == nil
+			or not opaqueId(request.groupId, config.maxId)
 			or not positiveUserId(request.inviterUserId)
 			or not positiveUserId(request.candidateUserId)
 		then
@@ -788,13 +718,7 @@ function System.group(config: Config)
 		local seen: { [number]: boolean } = {}
 		for _, candidate in assert(SocialShape.raw(rosterValue)) do
 			local userId = SocialShape.number(candidate)
-			if userId == nil then
-				return nil
-			end
-			if not positiveUserId(userId) then
-				return nil
-			end
-			if seen[userId] then
+			if userId == nil or not positiveUserId(userId) or seen[userId] then
 				return nil
 			end
 			seen[userId] = true

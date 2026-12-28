@@ -204,10 +204,7 @@ local function chooseDestination(
 	local function resolved(destinationId: string): boolean
 		return config.resolve(selected, unlocksFor(rows, destinationId, saved), destinationId) ~= nil
 	end
-	if saved == false then
-		return requested
-	end
-	if saved == requested and resolved(requested) then
+	if saved == false or saved == requested and resolved(requested) then
 		return requested
 	end
 	local home = config.homeZone(profile)
