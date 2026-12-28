@@ -31,6 +31,12 @@ Each example prints one line that says what passed:
 lute run tools/run-examples.luau
 ```
 
+The `bloat` producer checks file and tree sizes, dumped table literals and dated entries against the [bloat policy](../tools/bloat.policy):
+
+```sh
+lute run tools/check-bloat.luau
+```
+
 Each area in [the API](api.md) links an executable Verify example and its focused command.
 
 ### Documented fragments

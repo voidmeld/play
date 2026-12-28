@@ -3,6 +3,12 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.46.2
+
+- No public module path, signature, result or saved schema changes.
+- The repository gate checks file and tree sizes, dumped table literals and dated entries against `tools/bloat.policy`.
+- Updated development dependencies to Verify `v0.27.1`, Compose `v0.12.3` and Facet `v0.26.1`.
+
 ## 0.46.1
 
 - No public module path, signature, result or saved schema changes.
