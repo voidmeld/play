@@ -2,6 +2,7 @@
 local Bdd = require("@verify/src/bdd")
 local Exploration = require("./exploration")
 local Renderer = require("./renderer")
+local Spec = require("../../../tools/fixtures/spec")
 local Updates = require("./updates")
 local Verify = require("@verify/src/core")
 
@@ -90,12 +91,9 @@ return function(suite: Verify.Harness)
 			local core, probe = harness({ surface = surface(false), update = due(), catalog = true })
 			local prior = { lastSampleAtSeconds = 0.5, lastPanAtSeconds = 0.5, markerRevision = 7 }
 			local result = assert(core.compose(with("previousUpdateState", prior)))
-			expect(result.surface.enabled):toBe(false)
-			expect(result.viewportUpdate):toBeNil()
+			Spec.is(result.surface.enabled, false, result.viewportUpdate, nil)
 			expect(result.updateState):toEqual(prior)
-			expect(result.updateState == prior):toBe(false)
-			expect(probe.normalized):toBe(0)
-			expect(#probe.updated):toBe(0)
+			Spec.is(result.updateState == prior, false, probe.normalized, 0, #probe.updated, 0)
 		end)
 
 		it("never asks a disabled surface for a valid sample, catalog or zone", function()
@@ -115,13 +113,10 @@ return function(suite: Verify.Harness)
 			for _, fields in unused do
 				fields.previousUpdateState = prior
 				local result = assert(disabled.compose(fields))
-				expect(result.surface):toEqual(surface(false))
-				expect(result.updateState):toEqual(prior)
+				Spec.equal(result.surface, (surface(false)), result.updateState, prior)
 				expect(result.viewportUpdate):toBeNil()
 			end
-			expect(#probe.updated):toBe(0)
-			expect(probe.normalized):toBe(0)
-			expect(#probe.resolved):toBe(#unused)
+			Spec.is(#probe.updated, 0, probe.normalized, 0, #probe.resolved, #unused)
 		end)
 
 		it("holds the update state still while disabled, so the first enabled sample is due again", function()

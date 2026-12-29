@@ -2,6 +2,7 @@
 
 local Bdd = require("@verify/src/bdd")
 local Labels = require("./screen-labels")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -15,10 +16,8 @@ return function(suite: Verify.Harness)
 			local second: Labels.ScreenPlate =
 				{ id = "second", distanceStuds = 11, rect = Labels.rect(94, 320, 220, 45) }
 			local together = policy.placementForScreen({ first, second })
-			expect(together.first.collapsed):toBe(false)
-			expect(together.second.collapsed):toBe(true)
-			expect(together.first.rect):toEqual(first.rect)
-			expect(together.second.rect):toEqual(second.rect)
+			Spec.is(together.first.collapsed, false, together.second.collapsed, true)
+			Spec.equal(together.first.rect, first.rect, together.second.rect, second.rect)
 			second.rect = Labels.rect(600, 320, 220, 45)
 			expect(policy.placementForScreen({ first, second }).second.collapsed):toBe(false)
 		end)
@@ -30,9 +29,7 @@ return function(suite: Verify.Harness)
 				{ id = "top", distanceStuds = 5, rect = Labels.rect(400, 40, 160, 69) },
 			}
 			local placed = policy.placementForScreen(plates, reserve, 74)
-			expect(placed.near.collapsed):toBe(false)
-			expect(placed.blocked.collapsed):toBe(true)
-			expect(placed.top.collapsed):toBe(true)
+			Spec.is(placed.near.collapsed, false, placed.blocked.collapsed, true, placed.top.collapsed, true)
 			expect(#reserve):toBe(1)
 		end)
 		it("moves floating text by the shorter horizontal escape and leaves separated rectangles alone", function()

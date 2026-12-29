@@ -2,6 +2,7 @@
 
 local Bdd = require("@verify/src/bdd")
 local Chat = require("./channels")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local function forged<T>(make: () -> T): T
@@ -74,16 +75,14 @@ return function(suite: Verify.Harness)
 			for _, case in cases do
 				local lines = { 1, 2, 3, 4 }
 				local dropped = Chat.trim(lines, case.limit)
-				expect(lines):toEqual(case.kept)
-				expect(dropped):toEqual(case.dropped)
+				Spec.equal(lines, case.kept, dropped, case.dropped)
 				expect(dropped ~= lines):toBe(true)
 				expect(Chat.trim({}, case.limit)):toEqual({})
 			end
 			local module = forged(function(): { [string]: unknown }
 				error(Chat, 0)
 			end)
-			expect(module.keep):toBeNil()
-			expect(module.trim):toBe(Chat.trim)
+			Spec.is(module.keep, nil, module.trim, Chat.trim)
 		end)
 		it("allows nobody on an audience it does not know, even the speaker", function()
 			local speaker = member(1, "realm", "group")
@@ -107,15 +106,13 @@ return function(suite: Verify.Harness)
 		it("empties the list and returns for a negative limit", function()
 			for _, limit in { -1, -0.5, -math.huge } do
 				local lines = { 1, 2, 3 }
-				expect(Chat.trim(lines, limit)):toEqual({ 1, 2, 3 })
-				expect(lines):toEqual({})
+				Spec.equal(Chat.trim(lines, limit), { 1, 2, 3 }, lines, {})
 				expect(Chat.trim(lines, limit)):toEqual({})
 			end
 		end)
 		it("history windows and count bounds preserve ordering", function()
 			local lines = { 1, 2, 3, 4 }
-			expect(Chat.trim(lines, 2)):toEqual({ 1, 2 })
-			expect(lines):toEqual({ 3, 4 })
+			Spec.equal(Chat.trim(lines, 2), { 1, 2 }, lines, { 3, 4 })
 			expect(Chat.window({ 1, 2, 3, 4, 5 }, 4, 2, function(line: number): number
 				return line
 			end)):toEqual({ 2, 3, 4 })
@@ -130,8 +127,7 @@ return function(suite: Verify.Harness)
 			expect(allowed):toBe(false)
 			local before = bucket.tokens
 			allowed, bucket = Chat.consume(bucket, budget, 0)
-			expect(allowed):toBe(false)
-			expect(bucket.tokens):toBe(before)
+			Spec.is(allowed, false, bucket.tokens, before)
 			allowed, bucket = Chat.consume(bucket, budget, 3)
 			expect(allowed):toBe(true)
 			for _, cost in { -1, math.nan } do
@@ -145,12 +141,9 @@ return function(suite: Verify.Harness)
 		end)
 		it("commands and private channel names use supplied vocabulary", function()
 			local scope, text = Chat.parse(" /P hello ", { p = "party" })
-			expect(scope):toBe("party")
-			expect(text):toBe("hello")
+			Spec.is(scope, "party", text, "hello")
 			scope, text = Chat.parse("/unknown hello", { p = "party" })
-			expect(scope):toBeNil()
-			expect(text):toBe("/unknown hello")
-			expect(Chat.pairName("private_", 9, 2)):toBe("private_2_9")
+			Spec.is(scope, nil, text, "/unknown hello", Chat.pairName("private_", 9, 2), "private_2_9")
 		end)
 	end)
 end

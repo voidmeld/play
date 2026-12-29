@@ -2,6 +2,7 @@
 
 local Bdd = require("@verify/src/bdd")
 local Rig = require("./equipment-rig")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 type Owner = { disposed: boolean, resources: number }
@@ -57,15 +58,12 @@ return function(suite: Verify.Harness)
 					owner.resources = 4
 					return nil
 				end)
-				expect(result):toBeNil()
-				expect(owner.resources):toBe(1)
+				Spec.is(result, nil, owner.resources, 1)
 				local ran = pcall(lifetime.attempt, function()
 					owner.resources = 7
 					error("failed")
 				end)
-				expect(ran):toBe(false)
-				expect(owner.resources):toBe(1)
-				expect(owner.disposed):toBe(false)
+				Spec.is(ran, false, owner.resources, 1, owner.disposed, false)
 			end)
 		end)
 		it("disposes loose owners and stale external results and preserves the stale identity", function()
@@ -84,9 +82,7 @@ return function(suite: Verify.Harness)
 			local ok, stale = pcall(lifetime.afterExternal, function()
 				return false
 			end, true, "mesh")
-			expect(ok):toBe(false)
-			expect(stale == lifetime.stale):toBe(true)
-			expect(owners[2].disposed):toBe(true)
+			Spec.is(ok, false, stale == lifetime.stale, true, owners[2].disposed, true)
 			expect(adopted):toEqual({ "mesh" })
 		end)
 	end)
@@ -108,11 +104,9 @@ return function(suite: Verify.Harness)
 			local function clock(): number
 				return now
 			end
-			expect((pcall(joined.resolve, 1, step, clock))):toBe(false)
-			expect(joined.isInFlight(1)):toBe(false)
+			Spec.is(pcall(joined.resolve, 1, step, clock), false, joined.isInFlight(1), false)
 			joined.refuse(1)
-			expect(joined.isRefused(1)):toBe(true)
-			expect(joined.refusedCount()):toBe(1)
+			Spec.is(joined.isRefused(1), true, joined.refusedCount(), 1)
 			expect((pcall(joined.resolve, 1, step, clock))):toBe(false)
 			joined.reset()
 			expect(joined.isRefused(1)):toBe(false)
@@ -128,8 +122,7 @@ return function(suite: Verify.Harness)
 				bounded.resolve(2, step, clock)
 			end)
 			assert(coroutine.resume(builder))
-			expect((pcall(bounded.resolve, 2, step, clock))):toBe(false)
-			expect(now):toBe(2)
+			Spec.is(pcall(bounded.resolve, 2, step, clock), false, now, 2)
 			assert(coroutine.resume(builder, "ready"))
 			expect(bounded.isInFlight(2)):toBe(false)
 		end)
@@ -181,9 +174,7 @@ return function(suite: Verify.Harness)
 				retiredPieces
 			)
 			expect(applied):toEqual({ "A" })
-			expect(failures[1].reason):toBe("refused")
-			expect(retiredOwners[ownerA]):toBe(true)
-			expect(retiredPieces.siblingA):toBe(true)
+			Spec.is(failures[1].reason, "refused", retiredOwners[ownerA], true, retiredPieces.siblingA, true)
 			expect(retiredOwners[ownerB]):toBeNil()
 			local reusedOwners: { [Owner]: boolean } = {}
 			Rig.applyBatch(
@@ -199,9 +190,7 @@ return function(suite: Verify.Harness)
 			expect((next(reusedOwners))):toBeNil()
 			staleDuringMake = true
 			local ok, reason = pcall(Rig.applyBatch, host, state, { "A" }, {}, {}, {}, {}, {})
-			expect(ok):toBe(false)
-			expect(reason):toBe("stale batch")
-			expect(owners[#owners].disposed):toBe(true)
+			Spec.is(ok, false, reason, "stale batch", owners[#owners].disposed, true)
 		end)
 	end)
 end

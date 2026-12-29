@@ -3,6 +3,7 @@
 local Bdd = require("@verify/src/bdd")
 local Chronicle = require("./chronicle")
 local Shape = require("./shape")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local settings: Chronicle.Config = {
@@ -87,8 +88,7 @@ return function(suite: Verify.Harness)
 					2
 				)
 			)
-			expect(assert(witnessed.active).outcomeId):toBe("vow.seen")
-			expect(assert(initial.active).status):toBe("Sworn")
+			Spec.is(assert(witnessed.active).outcomeId, "vow.seen", assert(initial.active).status, "Sworn")
 			local event = {
 				kind = "fulfill",
 				eventId = "finish",
@@ -98,8 +98,7 @@ return function(suite: Verify.Harness)
 			}
 			local completed = core.transition(witnessed, definitions, event, 3, policy, authority)
 			local state = stateOf(completed)
-			expect(state.active):toBeNil()
-			expect(state.chronicle[1].terminalStatus):toBe("Fulfilled")
+			Spec.is(state.active, nil, state.chronicle[1].terminalStatus, "Fulfilled")
 			assert(completed.ok)
 			expect(assert(completed.fulfillment).contributionReceiptId):toBe("proof")
 			local replay = core.transition(state, definitions, event, 3, policy, authority)
@@ -133,8 +132,7 @@ return function(suite: Verify.Harness)
 				actorCharacterId = "peer",
 			}, 4))
 			local expired = stateOf(step(second, { kind = "expire", eventId = "expire" }, 6))
-			expect(#expired.chronicle):toBe(1)
-			expect(expired.chronicle[1].outcomeId):toBe("vow.expired")
+			Spec.is(#expired.chronicle, 1, expired.chronicle[1].outcomeId, "vow.expired")
 		end)
 
 		it("enforces configured lifetimes, bounds, revisions, definitions and authorities", function()
@@ -176,8 +174,7 @@ return function(suite: Verify.Harness)
 				contributionReceiptId = "proof",
 			}, 3, policy, nil)
 			assert(not denied.ok)
-			expect(denied.reason):toBe("contribution_denied")
-			expect(core.projectState(state, {})):toBeNil()
+			Spec.is(denied.reason, "contribution_denied", core.projectState(state, {}), nil)
 			local malformed = table.clone(definitions[1])
 			malformed.id = "Bad..id"
 			expect(core.projectState(state, { malformed })):toBeNil()

@@ -3,6 +3,7 @@
 local Bdd = require("@verify/src/bdd")
 local Module = require("./allies")
 local Shape = require("./shape")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -64,8 +65,7 @@ return function(suite: Verify.Harness)
 			rules.blockedUserIds = { 2, 6 }
 			rules.optedOutUserIds = { 3, 6 }
 			rules.moderationDeniedUserIds = { 4, 6 }
-			expect((#assert(Core.projectPrivate(state, rules, 1, 100)))):toBe(0)
-			expect(#state.entries):toBe(3)
+			Spec.is(#assert(Core.projectPrivate(state, rules, 1, 100)), 0, #state.entries, 3)
 			expect(qualify(state, 6, rules, authority).reason):toBe("privacy_denied")
 		end)
 
@@ -90,8 +90,7 @@ return function(suite: Verify.Harness)
 						eventId = "reconcile",
 						expectedRevision = 0,
 					}, 100, raw, nil)
-					expect(result.reason):toBe("invalid_policy")
-					expect((Core.projectPrivate(state, raw, 1, 100))):toBe(nil)
+					Spec.is(result.reason, "invalid_policy", Core.projectPrivate(state, raw, 1, 100), nil)
 				end
 			end
 		end)
@@ -109,9 +108,7 @@ return function(suite: Verify.Harness)
 			})
 			expect(result.ok):toBe(true)
 			local state = assert(result.state)
-			expect(state.policyRevision):toBe(1)
-			expect(#state.entries):toBe(1)
-			expect(state.entries[1].allyUserId):toBe(2)
+			Spec.is(state.policyRevision, 1, #state.entries, 1, state.entries[1].allyUserId, 2)
 		end)
 
 		it("refreshes an existing ally without duplicating it or changing the prior state", function()
@@ -141,8 +138,7 @@ return function(suite: Verify.Harness)
 				lastQualifiedAtSec = 101,
 				expiresAtSec = 101 + Core.RETENTION_SEC,
 			})
-			expect(state.entries[2].allyUserId):toBe(2)
-			expect(prior.entries[2].allyUserId):toBe(3)
+			Spec.is(state.entries[2].allyUserId, 2, prior.entries[2].allyUserId, 3)
 			expect(prior.entries[2].lastQualifiedAtSec):toBe(100)
 		end)
 		it("uses configured qualification kinds, retention, capacity and projection bounds", function()
@@ -178,8 +174,7 @@ return function(suite: Verify.Harness)
 				qualificationKind = "helped",
 				qualificationReceiptId = "r2",
 			}, 2, policy(), auth).state)
-			expect(#state.entries):toBe(1)
-			expect(state.entries[1].allyUserId):toBe(3)
+			Spec.is(#state.entries, 1, state.entries[1].allyUserId, 3)
 			local changes: { (Module.Config) -> () } = {
 				function(value)
 					value.maxAllies = 0

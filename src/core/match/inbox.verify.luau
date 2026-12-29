@@ -2,6 +2,7 @@
 
 local Bdd = require("@verify/src/bdd")
 local Inbox = require("./inbox")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 type Row = { id: string, open: boolean, at: number, peer: number?, revision: number }
@@ -53,8 +54,7 @@ return function(suite: Verify.Harness)
 			local law = Inbox.rules(config)
 			local value = inbox {}
 			local refusal, evicted = law.reserve(value, "m1", { token = "create", peer = 7 })
-			expect(refusal):toBeNil()
-			expect(evicted):toBeNil()
+			Spec.is(refusal, nil, evicted, nil)
 			expect(value.ids):toEqual { "m1" }
 			expect(value.pending.m1.token):toBe "create"
 		end)
@@ -78,9 +78,7 @@ return function(suite: Verify.Harness)
 			end)
 			expect(refusal):toBeNil()
 			expect(evicted):toBe "c"
-			expect(value.rows.c):toBeNil()
-			expect(table.find(value.ids, "c")):toBeNil()
-			expect(#value.ids):toBe(4)
+			Spec.is(value.rows.c, nil, table.find(value.ids, "c"), nil, #value.ids, 4)
 		end)
 
 		it("refuses when the inbox is full and nothing may be evicted", function()
@@ -108,8 +106,7 @@ return function(suite: Verify.Harness)
 			expect(value.rows.a.revision):toBe(3)
 			expect(value.pending.a.token):toBe "move-4"
 			expect(law.project(value, "a", row("a", true, 4, nil, 4), "move-4")):toBe(true)
-			expect(value.rows.a.revision):toBe(4)
-			expect(value.pending.a):toBeNil()
+			Spec.is(value.rows.a.revision, 4, value.pending.a, nil)
 		end)
 
 		it("orders rows newest first and by id on a tie", function()

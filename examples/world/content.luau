@@ -95,18 +95,11 @@ local journal = Journal.journal({
 		return true
 	end,
 })
+local levelRows = { { level = 1, totalXp = 0 }, { level = 2, totalXp = 100 }, { level = 3, totalXp = 300 } }
 local levels = Levels.levels({
 	curveId = "fixture",
 	maxLevel = 3,
-	curve = {
-		id = "fixture",
-		maxLevel = 3,
-		rows = {
-			{ level = 1, totalXp = 0 },
-			{ level = 2, totalXp = 100 },
-			{ level = 3, totalXp = 300 },
-		},
-	},
+	curve = { id = "fixture", maxLevel = 3, rows = levelRows },
 })
 local exchange = Trade.exchange({
 	maxItems = 8,

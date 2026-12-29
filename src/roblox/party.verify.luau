@@ -2,6 +2,7 @@
 local Bdd = require("@verify/src/bdd")
 local Membership = require("../core/social/membership")
 local Party = require("./party")
+local Spec = require("../../tools/fixtures/spec")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 local Core = Membership.membership({
@@ -110,17 +111,13 @@ return function(suite: Verify.Harness)
 			expect(opened.ok):toBe(true)
 			local invited =
 				service.invite({ partyId = "party", accountId = "b", invitedBy = "a", targetRealmId = "realm", at = 1 })
-			expect(invited.ok):toBe(true)
-			expect(writes):toBe(2)
+			Spec.is(invited.ok, true, writes, 2)
 			local read = service.read("party")
-			expect(read.ok):toBe(true)
-			expect(writes):toBe(2)
+			Spec.is(read.ok, true, writes, 2)
 			local legacy = { schemaVersion = 1, partyId = "party", party = opened.party }
 			values.party = legacy
 			local refused = service.read("party")
-			expect(refused.ok):toBe(false)
-			expect(refused.reason):toBe("schema_unknown")
-			expect(values.party):toBe(legacy)
+			Spec.is(refused.ok, false, refused.reason, "schema_unknown", values.party, legacy)
 			expect(writes):toBe(2)
 		end)
 	end)

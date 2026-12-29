@@ -1,6 +1,7 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 local Whispers = require("./social-whispers")
 
@@ -97,8 +98,7 @@ return function(suite: Verify.Harness)
 			assert(scene.service.open(1, 3).ok)
 			assert(scene.service.open(2, 1).ok)
 			assert(scene.service.open(2, 3).ok)
-			expect(scene.service.close(1)):toEqual({ 2, 3 })
-			expect(scene.closed):toEqual({ "channel-2", "channel-1" })
+			Spec.equal(scene.service.close(1), { 2, 3 }, scene.closed, { "channel-2", "channel-1" })
 			expect(scene.service.projection(1)):toEqual({})
 			expect(scene.service.projection(2)):toEqual({
 				{ userId = 3, displayName = "Member 3", channelName = "channel-3" },
@@ -122,8 +122,7 @@ return function(suite: Verify.Harness)
 				{ userId = 1, displayName = "One", channelName = "pair-1-2" },
 			})
 			expect(scene.closed):toEqual({})
-			expect(scene.service.close(1)):toEqual({ 2 })
-			expect(scene.closed):toEqual({ "pair-1-2" })
+			Spec.equal(scene.service.close(1), { 2 }, scene.closed, { "pair-1-2" })
 		end)
 		it("closes an open pair for both when the host refuses it, and opens it again once allowed", function()
 			for _, order in { { 1, 2 }, { 2, 1 } } do
@@ -132,8 +131,7 @@ return function(suite: Verify.Harness)
 				assert(scene.service.open(1, 3).ok)
 				scene.control.blocked["1:2"] = true
 				expect(scene.service.open(order[1], order[2])):toEqual({ ok = false, reason = "privacy_denied" })
-				expect(scene.opened):toEqual({ { 1, 2 }, { 1, 3 }, order })
-				expect(scene.closed):toEqual({ "channel-1" })
+				Spec.equal(scene.opened, { { 1, 2 }, { 1, 3 }, order }, scene.closed, { "channel-1" })
 				expect(scene.service.projection(1)):toEqual({
 					{ userId = 3, displayName = "Member 3", channelName = "channel-2" },
 				})
@@ -164,8 +162,7 @@ return function(suite: Verify.Harness)
 			scene.control.refuse = true
 			expect(scene.service.open(2, 1)):toEqual({ ok = false, reason = "direct_chat_refused" })
 			expect(scene.service.projection(1)):toEqual({})
-			expect(scene.service.projection(2)):toEqual({})
-			expect(scene.closed):toEqual({})
+			Spec.equal(scene.service.projection(2), {}, scene.closed, {})
 		end)
 		it("forgets a refused pair before a host close that throws, and rethrows", function()
 			local scene = rig()
@@ -177,8 +174,7 @@ return function(suite: Verify.Harness)
 			end):toThrowMatching("close_failed channel%-1")
 			expect(scene.service.projection(1)):toEqual({})
 			expect(scene.service.projection(2)):toEqual({})
-			expect(scene.service.open(1, 2)):toEqual({ ok = false, reason = "privacy_denied" })
-			expect(scene.closed):toEqual({})
+			Spec.equal(scene.service.open(1, 2), { ok = false, reason = "privacy_denied" }, scene.closed, {})
 		end)
 		it("keeps an open pair when the host fails instead of refusing", function()
 			local scene = rig()

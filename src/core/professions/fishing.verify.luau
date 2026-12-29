@@ -3,6 +3,7 @@ local Bdd = require("@verify/src/bdd")
 local Catalog = require("../../../tools/fixtures/profession-catalog")
 local Fishing = require("./fishing")
 local Skills = require("./skills")
+local Spec = require("../../../tools/fixtures/spec")
 local Types = require("./types")
 local Verify = require("@verify/src/core")
 
@@ -66,11 +67,9 @@ return function(suite: Verify.Harness)
 		it("refuses to cast with a clock or wait roll that is not finite", function()
 			for _, value in { math.huge, -math.huge, math.nan } do
 				local timed, clockReason = fishing.cast(fishing.idle(), angler(1), value, 0.5)
-				expect(timed):toBeNil()
-				expect(clockReason):toBe("invalid_sample")
+				Spec.is(timed, nil, clockReason, "invalid_sample")
 				local rolled, rollReason = fishing.cast(fishing.idle(), angler(1), 100, value)
-				expect(rolled):toBeNil()
-				expect(rollReason):toBe("invalid_sample")
+				Spec.is(rolled, nil, rollReason, "invalid_sample")
 			end
 			local waiting = assert(fishing.cast(fishing.idle(), angler(1), 0, 0))
 			local stranger: Skills.State = { skills = { primary = 8 }, recipes = {} }
@@ -80,12 +79,10 @@ return function(suite: Verify.Harness)
 
 		it("refuses a cast whose bite window the clock cannot represent", function()
 			local collapsed, collapsedReason = fishing.cast(fishing.idle(), angler(1), 1e300, 0)
-			expect(collapsed):toBeNil()
-			expect(collapsedReason):toBe("invalid_sample")
+			Spec.is(collapsed, nil, collapsedReason, "invalid_sample")
 			local wide = configured(0, 0, 1e308)
 			local endless, endlessReason = wide.cast(wide.idle(), angler(1), 1e308, 0)
-			expect(endless):toBeNil()
-			expect(endlessReason):toBe("invalid_sample")
+			Spec.is(endless, nil, endlessReason, "invalid_sample")
 			local slow = configured(0, 1e308, 1)
 			expect(select(2, slow.cast(slow.idle(), angler(1), 1e308, 1))):toBe("invalid_sample")
 			expect(assert(wide.cast(wide.idle(), angler(1), 0, 0)).missAt):toBe(1e308)
@@ -146,9 +143,7 @@ return function(suite: Verify.Harness)
 
 		it("tells a hook on a line that was never cast from one that is early", function()
 			local idle, verdict = fishing.hook(fishing.idle(), 100)
-			expect(idle):toBe(false)
-			expect(verdict):toBe("not_cast")
-			expect(select(2, fishing.hook(fishing.idle(), 0))):toBe("not_cast")
+			Spec.is(idle, false, verdict, "not_cast", select(2, fishing.hook(fishing.idle(), 0)), "not_cast")
 			local waiting = assert(fishing.cast(fishing.idle(), angler(1), 0, 0))
 			expect(select(2, fishing.hook(fishing.observe(waiting, 3.5), 3.5))):toBe("not_cast")
 			expect(select(2, fishing.hook(waiting, 0))):toBe("too_early")
@@ -160,8 +155,7 @@ return function(suite: Verify.Harness)
 			for _, value in { math.huge, -math.huge, math.nan } do
 				for _, line in { waiting, bite, fishing.idle() } do
 					local hooked, verdict = fishing.hook(line, value)
-					expect(hooked):toBe(false)
-					expect(verdict):toBe("invalid_sample")
+					Spec.is(hooked, false, verdict, "invalid_sample")
 				end
 			end
 		end)
@@ -187,8 +181,7 @@ return function(suite: Verify.Harness)
 					skillUp = false,
 					skill = 4,
 				})
-				expect(refused.state == before):toBe(true)
-				expect(used()):toBe(1)
+				Spec.is(refused.state == before, true, used(), 1)
 			end
 		end)
 	end)

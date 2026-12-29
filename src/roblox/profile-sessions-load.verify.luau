@@ -5,6 +5,7 @@ local Engine = require("../../tools/fixtures/engine")
 local Lease = require("../kernel/lease")
 local Roblox = require("@verify/src/roblox")
 local Sessions = require("./profile-sessions")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 type Context = { key: string, sessionId: string, acquisitionId: string }
@@ -167,14 +168,11 @@ return function(suite: Verify.Harness)
 			f.clock.advance(0.25)
 			local total = 0
 			for key, record in f.stored do
-				expect(record.profile.revision):toBe(2)
-				expect(record.lease.sessionId):toBe("server-a")
-				expect(f.commits[key]):toBe(1)
+				Spec.is(record.profile.revision, 2, record.lease.sessionId, "server-a", f.commits[key], 1)
 				expect(server.sessions.isAdmitted(server.contexts[key])):toBe(true)
 				total += 1
 			end
-			expect(total):toBe(200)
-			expect(f.released["server-a"]):toBeNil()
+			Spec.is(total, 200, f.released["server-a"], nil)
 			expect(f.environment.scheduler.failures):toEqual({})
 		end)
 		it("holds delayed closes at budget and fences their old payloads after lawful takeover", function(own)
@@ -201,8 +199,7 @@ return function(suite: Verify.Harness)
 					expect(outcome.reason):toBe("drain_held")
 					pending += 1
 				else
-					expect(outcome.ok):toBe(true)
-					expect(f.stored[key].profile.revision):toBe(2)
+					Spec.is(outcome.ok, true, f.stored[key].profile.revision, 2)
 					complete += 1
 				end
 			end
@@ -217,8 +214,7 @@ return function(suite: Verify.Harness)
 			end
 			f.clock.advance(0)
 			for blocked in f.blocked do
-				expect(observed[blocked].reason):toBe("drain_held")
-				expect(f.stored[blocked].profile.revision):toBe(1)
+				Spec.is(observed[blocked].reason, "drain_held", f.stored[blocked].profile.revision, 1)
 				expect(f.commits[blocked]):toBeNil()
 			end
 			expect(f.stored[key].lease.sessionId):toBe("server-b")
@@ -229,10 +225,8 @@ return function(suite: Verify.Harness)
 				saved = second.sessions.save(acquired)
 			end)
 			f.clock.advance(0.25)
-			expect(assert(saved).ok):toBe(true)
-			expect(f.stored[key].profile.revision):toBe(3)
-			expect(f.stored[key].lease.sessionId):toBe("server-b")
-			expect(f.released["server-a"]):toBe(190)
+			Spec.is(assert(saved).ok, true, f.stored[key].profile.revision, 3)
+			Spec.is(f.stored[key].lease.sessionId, "server-b", f.released["server-a"], 190)
 			expect(f.environment.scheduler.failures):toEqual({})
 		end)
 	end)

@@ -2,6 +2,7 @@
 
 local Bdd = require("@verify/src/bdd")
 local Panel = require("./social-panel")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local function content(): Panel.Content
@@ -70,12 +71,22 @@ local function host(sent: { Panel.Intent }, reviews: { Panel.Review | false }): 
 		mailFocus = none,
 		marketDraft = none,
 		chatScope = none,
-		muted = function(_userId: number): boolean
-			return false
-		end,
+		muted = Spec.always(false),
 		toggleMute = none,
 		block = none,
 	}
+end
+
+type Port = { sent: { Panel.Intent }?, reviews: { Panel.Review | false }?, review: Panel.Review? }
+
+local function render(pane: string, projection: Panel.Projection, supplied: Port?): { Panel.Row }
+	local port: Port = supplied or {}
+	return Panel.rows({
+		projection = projection,
+		state = state(pane, port.review),
+		host = host(port.sent or {}, port.reviews or {}),
+		content = content(),
+	})
 end
 
 local function keys(rows: { Panel.Row }): { string }
@@ -127,12 +138,7 @@ return function(suite: Verify.Harness)
 	describe("social panel rows", function()
 		it("puts leaving before the roster and lets a leader leave a continuing group before disbanding", function()
 			local function partyKeys(leaderUserId: number, count: number): { string }
-				return keys(Panel.rows({
-					projection = partyProjection(leaderUserId, count),
-					state = state("party"),
-					host = host({}, {}),
-					content = content(),
-				}))
+				return keys(render("party", partyProjection(leaderUserId, count)))
 			end
 			local member = partyKeys(2, 4)
 			expect((table.find(member, "Leave") or 99) < (table.find(member, "Member_1") or 0)):toBe(true)
@@ -141,24 +147,18 @@ return function(suite: Verify.Harness)
 			expect((table.find(leader, "Leave") or 99) < (table.find(leader, "Disband") or 0)):toBe(true)
 			expect((table.find(leader, "Disband") or 99) < (table.find(leader, "Member_1") or 0)):toBe(true)
 			local pair = partyKeys(1, 2)
-			expect(table.find(pair, "Leave")):toBe(nil)
-			expect(table.find(pair, "Disband") ~= nil):toBe(true)
+			Spec.is(table.find(pair, "Leave"), nil, table.find(pair, "Disband") ~= nil, true)
 		end)
 
 		it("builds the wire intent for each choice and shows the consumer's refusal text", function()
 			local sent: { Panel.Intent } = {}
 			local projection = partyProjection(1, 3)
-			local rows = Panel.rows({
-				projection = {
-					party = projection.party,
-					candidates = { { userId = 9, displayName = "Wren", source = "nearby" } },
-					rallies = {},
-					refusalId = "coin_insufficient",
-				},
-				state = state("party"),
-				host = host(sent, {}),
-				content = content(),
-			})
+			local rows = render("party", {
+				party = projection.party,
+				candidates = { { userId = 9, displayName = "Wren", source = "nearby" } },
+				rallies = {},
+				refusalId = "coin_insufficient",
+			}, { sent = sent })
 			expect(find(rows, "Refusal").text):toBe("Not enough coin.")
 			assert(find(rows, "Remove_2").activated)()
 			assert(find(rows, "Invite_9").activated)()
@@ -181,24 +181,14 @@ return function(suite: Verify.Harness)
 					log = {},
 				},
 			}
-			local rows = Panel.rows({
-				projection = projection,
-				state = state("guild"),
-				host = host(sent, reviews),
-				content = content(),
-			})
+			local rows = render("guild", projection, { sent = sent, reviews = reviews })
 			assert(find(rows, "GuildBankDeposit_ore").activated)()
 			expect(#sent):toBe(0)
 			local review = reviews[1]
 			assert(review)
 			expect(review.confirm):toBe("Deposit")
 			expect(review.lines):toEqual({ "Depositing · 1 Iron Ore", "To · the guild bank" })
-			local pending = Panel.rows({
-				projection = projection,
-				state = state("guild", review),
-				host = host(sent, reviews),
-				content = content(),
-			})
+			local pending = render("guild", projection, { sent = sent, reviews = reviews, review = review })
 			expect(table.concat(keys(pending), ",")):toBe(
 				"ReviewHeading,ReviewPurse,ReviewLine_1,ReviewLine_2,ReviewConfirm,ReviewBack"
 			)
@@ -209,25 +199,20 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("shows occupied bank stacks and their capacity without reserving unused slots", function()
-			local rows = Panel.rows({
-				projection = {
-					personalBank = {
-						bankerId = "keeper",
-						bankerLabel = "Bank keeper",
-						available = true,
-						items = {
-							{ itemId = "ore", label = "Iron ore", category = "materials", stored = 12, carried = 0 },
-						},
-						slotsUsed = 1,
-						slotCap = 24,
-						requestId = "r",
-						pending = false,
-						reply = false,
+			local rows = render("bank", {
+				personalBank = {
+					bankerId = "keeper",
+					bankerLabel = "Bank keeper",
+					available = true,
+					items = {
+						{ itemId = "ore", label = "Iron ore", category = "materials", stored = 12, carried = 0 },
 					},
+					slotsUsed = 1,
+					slotCap = 24,
+					requestId = "r",
+					pending = false,
+					reply = false,
 				},
-				state = state("bank"),
-				host = host({}, {}),
-				content = content(),
 			})
 			expect(find(rows, "PersonalBankHeading").text):toBe("Bank keeper · 1/24 slots")
 			local stacks = 0
@@ -241,21 +226,14 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("lets a consumer append its own sections before panes are chosen", function()
-			local chosen = Panel.rows({
-				projection = {},
-				state = state("chapter"),
-				host = host({}, {}),
-				content = (function()
-					local custom = content()
-					custom.extend = function(build: Panel.Builder)
-						build.section("chapter")
-						build.label("Season", build.say("Season", "Tier %d", 3))
-					end
-					return custom
-				end)(),
-			})
-			expect(table.concat(keys(chosen), ",")):toBe("Season")
-			expect(chosen[1].text):toBe("Tier 3")
+			local custom = content()
+			custom.extend = function(build: Panel.Builder)
+				build.section("chapter")
+				build.label("Season", build.say("Season", "Tier %d", 3))
+			end
+			local chosen =
+				Panel.rows({ projection = {}, state = state("chapter"), host = host({}, {}), content = custom })
+			Spec.is(table.concat(keys(chosen), ","), "Season", chosen[1].text, "Tier 3")
 		end)
 	end)
 
@@ -332,10 +310,8 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("dates a founding in UTC", function()
-			expect(Panel.founded(0)):toBe("Jan 1, 1970")
-			expect(Panel.founded(1790467200)):toBe("Sep 27, 2026")
-			expect(Panel.founded(951782400)):toBe("Feb 29, 2000")
-			expect(Panel.founded(-1)):toBeNil()
+			Spec.is(Panel.founded(0), "Jan 1, 1970", Panel.founded(1790467200), "Sep 27, 2026")
+			Spec.is(Panel.founded(951782400), "Feb 29, 2000", Panel.founded(-1), nil)
 		end)
 
 		it("prices market bundles, drafts and searches within visible supply and market bounds", function()

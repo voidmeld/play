@@ -2,7 +2,8 @@
 
 local Bdd = require("@verify/src/bdd")
 local Diminishing = require("./diminishing")
-local Scene = require("../../../tools/fixtures/diminishing")
+local Engine = require("../../../tools/fixtures/engine")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local function config(): Diminishing.Config
@@ -35,13 +36,30 @@ local function config(): Diminishing.Config
 	}
 end
 
+local function newScene(config: Diminishing.Config)
+	local clock = Engine.clock()
+	local law = Diminishing.rules(config)
+	local state = Diminishing.empty()
+	return {
+		clock = clock,
+		apply = function(category: string, durationSec: number): Diminishing.Result
+			local result = law.apply(state, category, durationSec, clock.clock())
+			state = result.dr
+			return result
+		end,
+		snapshot = function(): Diminishing.State
+			return Diminishing.clone(state)
+		end,
+	}
+end
+
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
 
 	describe("diminishing", function()
 		it("duration steps retain a fixed reset deadline and saturate until exact expiry", function()
-			local scene = Scene.new(config())
+			local scene = newScene(config())
 			local first = scene.apply("alpha", 30)
 			expect({ first.grantedSec, first.multiplier, first.step, first.immune }):toEqual({ 3, 1, "full", false })
 			scene.clock.advance(15)
@@ -65,21 +83,19 @@ return function(suite: Verify.Harness)
 			expect(first.dr.alpha):toEqual({ count = 1, windowExpiry = 40 })
 		end)
 		it("family immunity blocks sibling categories without counting or extending and expires exactly", function(own)
-			local scene = Scene.new(config())
+			local scene = newScene(config())
 			scene.apply("alpha", 3)
 			local original = scene.snapshot()
 			scene.clock.advance(14.999)
 			local blocked = scene.apply("beta", 6)
 			expect(blocked.immune):toBe(true)
 			expect(blocked.dr):toEqual(original)
-			expect(blocked.dr.beta):toBeNil()
-			expect(scene.apply("gamma", 5).grantedSec):toBe(5)
+			Spec.is(blocked.dr.beta, nil, scene.apply("gamma", 5).grantedSec, 5)
 			local law = Diminishing.rules(config())
 			local boundary = law.apply(original, "beta", 6, 15)
 			expect(boundary.grantedSec):toBe(6)
 			expect(boundary.dr.shared):toEqual({ count = 2, windowExpiry = 40 })
-			expect(boundary.dr.alpha):toEqual(original.alpha)
-			expect(boundary.dr.beta):toEqual({ count = 1, windowExpiry = 55 })
+			Spec.equal(boundary.dr.alpha, original.alpha, boundary.dr.beta, { count = 1, windowExpiry = 55 })
 		end)
 		it("immunity pricing clamps granted duration and starts at application rather than effect expiry", function(own)
 			local law = Diminishing.rules(config())
@@ -91,13 +107,12 @@ return function(suite: Verify.Harness)
 			expect(Diminishing.rules(zeroPrice).apply({}, "alpha", 1, 100).dr.shared.windowExpiry):toBe(110)
 		end)
 		it("categories without immunity advance independently and owners keep isolated histories", function()
-			local scene = Scene.new(config())
-			local other = Scene.new(config())
+			local scene = newScene(config())
+			local other = newScene(config())
 			for _, expected in { 5, 3.75, 2.5, 0, 0 } do
 				expect(scene.apply("gamma", 5).grantedSec):toBe(expected)
 			end
-			expect(scene.snapshot().separate):toBeNil()
-			expect(other.apply("gamma", 5).grantedSec):toBe(5)
+			Spec.is(scene.snapshot().separate, nil, other.apply("gamma", 5).grantedSec, 5)
 			local snapshot = scene.snapshot()
 			snapshot.gamma.count = 0
 			expect(scene.snapshot().gamma.count):toBe(5)
@@ -111,8 +126,7 @@ return function(suite: Verify.Harness)
 				local result = law.apply(original, "gamma", 5, now)
 				expect(result.immune):toBe(true)
 				expect(result.dr):toEqual(original)
-				expect(result.dr == original):toBe(false)
-				expect(result.dr.alpha == original.alpha):toBe(false)
+				Spec.is(result.dr == original, false, result.dr.alpha == original.alpha, false)
 			end
 			expect(law.apply(original, "unknown", 5, 100).dr):toEqual(original)
 			expect(Diminishing.empty()):toEqual({})

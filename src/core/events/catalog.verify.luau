@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Catalog = require("./catalog")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
@@ -22,8 +23,7 @@ return function(suite: Verify.Harness)
 		it("validates supplied schema and content hooks", function()
 			expect((law.validateCatalog({ schemaVersion = 7, events = { event() } }))):toBe(true)
 			expect((law.validateCatalog({ schemaVersion = 1, events = { event() } }))):toBe(false)
-			expect((law.validateCatalog(false))):toBe(false)
-			expect((law.validateCatalog({ schemaVersion = 7 }))):toBe(false)
+			Spec.is(law.validateCatalog(false), false, law.validateCatalog({ schemaVersion = 7 }), false)
 			expect((law.validateCatalog({ schemaVersion = 7, events = { event(), event() } }))):toBe(false)
 			local other = Catalog.catalog({ schemaVersion = 7, contentKeys = { "other" } })
 			expect((other.projectEvent(event()))):toBeNil()
@@ -72,8 +72,7 @@ return function(suite: Verify.Harness)
 			local e = event()
 			local projected = assert(law.projectEvent(e))
 			projected.contentScale.maps[1] = "changed"
-			expect(projected.contentScale.maps[1]):toBe("changed")
-			expect(e.contentScale.maps[1]):toBe("map")
+			Spec.is(projected.contentScale.maps[1], "changed", e.contentScale.maps[1], "map")
 			local p = assert(law.projectEvent({
 				id = "id",
 				title = "Event",
@@ -83,9 +82,7 @@ return function(suite: Verify.Harness)
 				rewards = { good = 2, bad = math.huge },
 				flags = { good = true, bad = {} },
 			}))
-			expect(assert(p.rewards).good):toBe(2)
-			expect(assert(p.rewards).bad):toBeNil()
-			expect(assert(p.flags).good):toBe(true)
+			Spec.is(assert(p.rewards).good, 2, assert(p.rewards).bad, nil, assert(p.flags).good, true)
 			expect(assert(p.flags).bad):toBeNil()
 		end)
 	end)

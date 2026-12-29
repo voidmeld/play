@@ -1,6 +1,7 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
+local Spec = require("../../../tools/fixtures/spec")
 local Targeting = require("./targeting")
 local Verify = require("@verify/src/core")
 
@@ -95,11 +96,9 @@ return function(suite: Verify.Harness)
 			local ally = rules.measure(SOURCE, subject("ally", 0, 5, { faction = "red" }))
 			local foe = rules.measure(SOURCE, subject("foe", 0, 70))
 			local none, hostile = rules.choices({ ally, foe })
-			expect(#none):toBe(0)
-			expect(hostile):toBe(true)
+			Spec.is(#none, 0, hostile, true)
 			local allies, seen = rules.choices({ ally })
-			expect(allies[1].id):toBe("ally")
-			expect(seen):toBe(false)
+			Spec.is(allies[1].id, "ally", seen, false)
 		end)
 
 		it("cycles in order and lets a new attacker interrupt", function()
@@ -128,17 +127,13 @@ return function(suite: Verify.Harness)
 			local lapsed: Targeting.Standing = { alive = true, valid = false, distance = 10 }
 			local away: Targeting.Standing = { alive = true, valid = true, distance = 81 }
 			local kept, track = rules.keep({}, lapsed, 10)
-			expect(kept):toBe(true)
-			expect((rules.keep(track, lapsed, 11.4))):toBe(true)
-			expect((rules.keep(track, lapsed, 11.5))):toBe(false)
+			Spec.is(kept, true, rules.keep(track, lapsed, 11.4), true, rules.keep(track, lapsed, 11.5), false)
 			local _, recovered = rules.keep(track, fine, 11.4)
 			expect(recovered.invalidSince):toBeNil()
 			local _, leaving = rules.keep({}, away, 20)
-			expect((rules.keep(leaving, away, 25.9))):toBe(true)
-			expect((rules.keep(leaving, away, 26))):toBe(false)
+			Spec.is(rules.keep(leaving, away, 25.9), true, rules.keep(leaving, away, 26), false)
 			local _, unknown = rules.keep(leaving, { alive = true, valid = true }, 26)
-			expect(unknown.outsideSince):toBeNil()
-			expect((rules.keep({}, { alive = false, valid = true }, 0))):toBe(false)
+			Spec.is(unknown.outsideSince, nil, rules.keep({}, { alive = false, valid = true }, 0), false)
 		end)
 
 		it("refuses a configuration that cannot select", function()

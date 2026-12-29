@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Contribution = require("./contribution")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -56,9 +57,7 @@ return function(suite: Verify.Harness)
 				far = { hp = 1, pos = { x = 101, z = 0 } },
 			}
 			local observed = assert(core.observe(before, actors, core.asParticipant, { x = 0, z = 0 }, 1, 0.5))
-			expect(observed.actors.a.activeSec):toBe(0.5)
-			expect(before.actors.a.activeSec):toBe(0)
-			expect(observed.actors.dead):toBeNil()
+			Spec.is(observed.actors.a.activeSec, 0.5, before.actors.a.activeSec, 0, observed.actors.dead, nil)
 			expect(observed.actors.far):toBeNil()
 			expect(assert(core.observe(observed, {}, core.asParticipant, { x = 0, z = 0 }, 32, 1)).actors.a):toBeNil()
 		end)
@@ -76,8 +75,7 @@ return function(suite: Verify.Harness)
 			expect(core.eligibleAtEnd(ended, "a", "hero")):toBe(true)
 			expect(core.eligibleAtEnd(ended, "a", "replacement")):toBe(false)
 			local endActor = assert(ended.endActors).a
-			expect(endActor.distance):toBe(100)
-			expect(assert(endActor.dungeonAdmission).cycleId):toBe("c")
+			Spec.is(endActor.distance, 100, assert(endActor.dungeonAdmission).cycleId, "c")
 			expect(core.finish(ended, 999, {}, core.asParticipant, { x = 0, z = 0 })):toBe(ended)
 		end)
 		it("admits recent defeat only within the configured inclusive window", function()
@@ -128,8 +126,7 @@ return function(suite: Verify.Harness)
 				interruptKind = "interrupt",
 			})
 			categories.heal, categories.damage = "healing", "threat"
-			expect(table.isfrozen(categories)):toBe(false)
-			expect(table.isfrozen(copied.CATEGORY_BY_KIND)):toBe(true)
+			Spec.is(table.isfrozen(categories), false, table.isfrozen(copied.CATEGORY_BY_KIND), true)
 			expect(copied.CATEGORY_BY_KIND):toEqual({ damage = "damage" })
 			local observation: Contribution.Observation = {
 				kind = "damage",

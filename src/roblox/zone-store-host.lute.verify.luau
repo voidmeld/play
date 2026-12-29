@@ -4,403 +4,294 @@ local Bdd = require("@verify/src/bdd")
 local Codec = require("../kernel/codec")
 local Host = require("./zone-store-host")
 local Result = require("../kernel/result")
+local Spec = require("../../tools/fixtures/spec")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 
 type Tally = { total: number }
 type Add = { read amount: number }
 type Fault = "none" | "refuse" | "lose_reply" | "raise"
-type Scene = {
-	data: { [string]: unknown },
-	now: number,
-	fault: Fault,
-	reads: number,
-	writes: number,
-	dropped: { Host.Dropped<Add> },
-	during: (() -> ())?,
-	store: Host.Handle<Tally, Add>,
-}
+type Handle = Host.Handle<Tally, Add>
 
+local Z, A = "zone-a", "actor-a"
 local function copyTally(raw: unknown): (Tally?, string?)
-	local row = Value.record(raw, { total = true }, true)
-	local total = if row ~= nil then Value.whole(row.total, 0, 1000) else nil
-	if total == nil then
-		return nil, "tally_invalid"
-	end
-	return { total = total }, nil
+	local r = Value.record(raw, { total = true }, true)
+	local total = if r then Value.whole(r.total, 0, 1000) else nil
+	return if total then { total = total } else nil, if total then nil else "tally_invalid"
 end
-
-local CONFIG: Host.Config<Tally, Add> = {
-	state = {
-		copy = copyTally,
-		equal = function(left: Tally, right: Tally): boolean
-			return left.total == right.total
-		end,
-	},
-	empty = function(): Tally
-		return { total = 0 }
-	end,
-	apply = function(state: Tally, event: Add): (Tally?, string?)
-		assert(event.amount ~= 666, "broken reducer")
-		local total = state.total + event.amount
-		if total > 100 then
-			return nil, "tally_full"
-		end
-		return { total = total }, nil
-	end,
-	idLimit = 32,
-	pendingLimit = 3,
-	journalLimit = 4,
-	flushDelay = 5,
-	flushesPerStep = 2,
-	maxAttempts = 3,
-	backoff = function(failures: number): number
-		return 10 * failures
-	end,
-}
-
-local SERVICE = Host.configure<<Tally, Add>>(CONFIG)
-
-local function keyFor(zoneId: string, subjectId: string): string
-	return zoneId .. "/" .. subjectId
-end
-
-local function scene(shared: { [string]: unknown }?, service: Host.Service<Tally, Add>?): Scene
-	local data: { [string]: unknown } = shared or {}
-	local dropped: { Host.Dropped<Add> } = {}
-	local self: Scene
-	local store = (service or SERVICE).new({
-		store = {
-			read = function(key: string): Result.Result<unknown>
-				self.reads += 1
-				if self.fault == "refuse" then
-					return Result.fail("offline")
-				end
-				return Codec.copyData(data[key])
-			end,
-			update = function(key: string, transform: (unknown) -> unknown): Result.Result<unknown>
-				self.writes += 1
-				local during = self.during
-				if during ~= nil then
-					self.during = nil
-					during()
-				end
-				assert(self.fault ~= "raise", "backend raised")
-				if self.fault == "refuse" then
-					return Result.fail("offline")
-				end
-				local nextValue = transform(Result.unwrap(Codec.copyData(data[key])))
-				if nextValue == nil then
-					return Result.fail("callback_cancelled")
-				end
-				data[key] = Result.unwrap(Codec.copyData(nextValue))
-				if self.fault == "lose_reply" then
-					self.fault = "none"
-					return Result.fail("reply_lost")
-				end
-				return Codec.copyData(nextValue)
+local function config(mig: ((unknown) -> unknown)?, pend: number?, step: number?, att: number?): Host.Config<Tally, Add>
+	return {
+		state = {
+			copy = copyTally,
+			equal = function(l: Tally, r: Tally)
+				return l.total == r.total
 			end,
 		},
-		keyFor = keyFor,
-		clock = function(): number
-			return self.now
+		empty = function(): Tally
+			return { total = 0 }
 		end,
-		wait = function(seconds: number)
-			self.now += seconds
+		apply = function(s: Tally, e: Add): (Tally?, string?)
+			assert(e.amount ~= 666, "broken reducer")
+			local n = s.total + e.amount
+			return if n > 100 then nil else { total = n }, if n > 100 then "tally_full" else nil
 		end,
-		dropped = function(event: Host.Dropped<Add>)
-			table.insert(dropped, event)
+		idLimit = 32,
+		pendingLimit = pend or 3,
+		journalLimit = 4,
+		flushDelay = 5,
+		flushesPerStep = step or 2,
+		maxAttempts = att or 3,
+		backoff = function(n: number)
+			return 10 * n
+		end,
+		migrate = mig,
+	}
+end
+local SERVICE = Host.configure<<Tally, Add>>(config())
+local function scene(shared: { [string]: unknown }?, service: Host.Service<Tally, Add>?)
+	local data: { [string]: unknown }, dropped: { Host.Dropped<Add> } = shared or {}, {}
+	local state: { now: number, fault: Fault, reads: number, writes: number, during: (() -> ())? } =
+		{ now = 0, fault = "none", reads = 0, writes = 0 }
+	local store = (service or SERVICE).new({
+		store = {
+			read = function(k: string): Result.Result<unknown>
+				state.reads += 1
+				return if state.fault == "refuse" then Result.fail("offline") else Codec.copyData(data[k])
+			end,
+			update = function(k: string, tr: (unknown) -> unknown): Result.Result<unknown>
+				state.writes += 1
+				if state.during then
+					local fn = state.during
+					state.during = nil
+					fn()
+				end
+				assert(state.fault ~= "raise", "backend raised")
+				if state.fault == "refuse" then
+					return Result.fail("offline")
+				end
+				local following = tr(Result.unwrap(Codec.copyData(data[k])))
+				if following == nil then
+					return Result.fail("callback_cancelled")
+				end
+				data[k] = Result.unwrap(Codec.copyData(following))
+				if state.fault == "lose_reply" then
+					state.fault = "none"
+					return Result.fail("reply_lost")
+				end
+				return Codec.copyData(following)
+			end,
+		},
+		keyFor = function(z: string, s: string)
+			return z .. "/" .. s
+		end,
+		clock = function()
+			return state.now
+		end,
+		wait = function(sec: number)
+			state.now += sec
+		end,
+		dropped = function(e: Host.Dropped<Add>)
+			table.insert(dropped, e)
 		end,
 	})
-	local opened: Scene = {
-		data = data,
-		now = 0,
-		fault = "none",
-		reads = 0,
-		writes = 0,
-		dropped = dropped,
-		during = nil,
-		store = store,
-	}
-	self = opened
-	return self
+	return store, state, data, dropped
 end
-
-local function stored(s: Scene, key: string): Value.Raw
-	return assert(Value.raw(s.data[key]))
+local function open(shared: { [string]: unknown }?)
+	local s, state, data, dr = scene(shared)
+	s.load(Z, A)
+	return s, state, data, dr
+end
+local function row(data: { [string]: unknown }, k: string?): Value.Raw
+	return assert(Value.raw(data[k or "zone-a/actor-a"]))
+end
+local function subject(s: Handle, id: string, n: number, z: string?, a: string?)
+	return s.submit(z or Z, a or A, id, { amount = n })
+end
+local function fl(s: Handle): number
+	return Result.unwrap(s.flush(Z, A)).total
+end
+local function fr(s: Handle): string?
+	return Result.reason(s.flush(Z, A))
 end
 
 return function(suite: Verify.Harness)
-	local test = Bdd.create(suite)
-	local describe, it, expect = test.describe, test.it, test.expect
-
+	local t = Bdd.create(suite)
+	local describe, it, expect = t.describe, t.it, t.expect
+	local equal = Spec.equal
 	describe("zone store host", function()
 		it("coalesces events into one write once the flush delay passes", function()
-			local s = scene()
-			expect(Result.unwrap(s.store.load("zone-a", "actor-a")).total):toBe(0)
-			expect(s.store.submit("zone-a", "actor-a", "e1", { amount = 2 }).status):toBe("accepted")
-			s.now = 4
-			expect(s.store.submit("zone-a", "actor-a", "e2", { amount = 3 }).status):toBe("accepted")
-			expect(assert(s.store.read("zone-a", "actor-a")).total):toBe(5)
-			expect(s.store.step()):toBe(0)
-			expect(s.store.committed("zone-a", "actor-a", "e1")):toBe(false)
-			s.now = 5
-			expect(s.store.step()):toBe(1)
-			expect(s.writes):toBe(1)
-			expect(s.store.step()):toBe(0)
-			expect(s.store.committed("zone-a", "actor-a", "e1")):toBe(true)
-			local row = stored(s, "zone-a/actor-a")
-			expect(row.revision):toBe(1)
-			expect(row.journal):toEqual({ "e1", "e2" })
+			local s, state, data = scene()
+			equal({ Result.unwrap(s.load(Z, A)).total, subject(s, "e1", 2).status }, { 0, "accepted" })
+			state.now = 4
+			equal(
+				{ subject(s, "e2", 3).status, assert(s.read(Z, A)).total, s.step(), s.committed(Z, A, "e1") },
+				{ "accepted", 5, 0, false }
+			)
+			state.now = 5
+			equal({ s.step(), state.writes, s.step(), s.committed(Z, A, "e1") }, { 1, 1, 0, true })
+			local r = row(data)
+			equal({ r.revision, r.journal }, { 1, { "e1", "e2" } })
 		end)
-
 		it("replays an event id while pending, once committed and after a reload", function()
-			local s = scene()
-			s.store.load("zone-a", "actor-a")
-			s.store.submit("zone-a", "actor-a", "e1", { amount = 2 })
-			expect(s.store.submit("zone-a", "actor-a", "e1", { amount = 2 }).status):toBe("replayed")
-			assert(s.store.flush("zone-a", "actor-a").ok)
-			expect(s.store.submit("zone-a", "actor-a", "e1", { amount = 2 }).status):toBe("replayed")
-			local other = scene(s.data)
-			other.store.load("zone-a", "actor-a")
-			expect(other.store.submit("zone-a", "actor-a", "e1", { amount = 2 }).status):toBe("replayed")
-			expect(assert(other.store.read("zone-a", "actor-a")).total):toBe(2)
+			local s, _, data = open()
+			subject(s, "e1", 2)
+			expect(subject(s, "e1", 2).status):toBe("replayed")
+			fl(s)
+			expect(subject(s, "e1", 2).status):toBe("replayed")
+			local other = open(data)
+			equal({ subject(other, "e1", 2).status, assert(other.read(Z, A)).total }, { "replayed", 2 })
 		end)
-
 		it("rebases pending events when another server wrote first", function()
-			local first = scene()
-			local second = scene(first.data)
-			first.store.load("zone-a", "actor-a")
-			second.store.load("zone-a", "actor-a")
-			second.store.submit("zone-a", "actor-a", "other", { amount = 10 })
-			assert(second.store.flush("zone-a", "actor-a").ok)
-			first.store.submit("zone-a", "actor-a", "mine", { amount = 1 })
-			expect(Result.unwrap(first.store.flush("zone-a", "actor-a")).total):toBe(11)
-			expect(first.writes):toBe(2)
-			expect(stored(first, "zone-a/actor-a").journal):toEqual({ "other", "mine" })
-			expect(#first.dropped):toBe(0)
+			local s1, st1, data, dr1 = open()
+			local s2 = open(data)
+			subject(s2, "other", 10)
+			fl(s2)
+			subject(s1, "mine", 1)
+			equal({ fl(s1), st1.writes, #dr1, row(data).journal }, { 11, 2, 0, { "other", "mine" } })
 		end)
-
 		it("reports an accepted event that no longer applies after a rebase", function()
-			local first = scene()
-			local second = scene(first.data)
-			first.store.load("zone-a", "actor-a")
-			second.store.load("zone-a", "actor-a")
-			second.store.submit("zone-a", "actor-a", "other", { amount = 95 })
-			assert(second.store.flush("zone-a", "actor-a").ok)
-			first.store.submit("zone-a", "actor-a", "large", { amount = 50 })
-			first.store.submit("zone-a", "actor-a", "small", { amount = 5 })
-			expect(Result.unwrap(first.store.flush("zone-a", "actor-a")).total):toBe(100)
-			expect(#first.dropped):toBe(1)
-			expect(first.dropped[1].eventId):toBe("large")
-			expect(first.dropped[1].reason):toBe("tally_full")
-			expect(first.store.committed("zone-a", "actor-a", "large")):toBe(false)
+			local s1, _, data, dr1 = open()
+			local s2 = open(data)
+			subject(s2, "other", 95)
+			fl(s2)
+			subject(s1, "large", 50)
+			subject(s1, "small", 5)
+			local g = { fl(s1), #dr1, dr1[1].eventId, dr1[1].reason, s1.committed(Z, A, "large") }
+			equal(g, { 100, 1, "large", "tally_full", false })
 		end)
-
 		it("applies an event once when the write lands and its reply is lost", function()
-			local s = scene()
-			s.store.load("zone-a", "actor-a")
-			s.store.submit("zone-a", "actor-a", "e1", { amount = 7 })
-			s.fault = "lose_reply"
-			expect(Result.reason(s.store.flush("zone-a", "actor-a"))):toBe("reply_lost")
-			expect(assert(s.store.status("zone-a", "actor-a")).pending):toBe(1)
-			expect(Result.unwrap(s.store.flush("zone-a", "actor-a")).total):toBe(7)
-			expect(s.writes):toBe(1)
-			expect(stored(s, "zone-a/actor-a").revision):toBe(1)
-			expect(s.store.committed("zone-a", "actor-a", "e1")):toBe(true)
+			local s, state, data = open()
+			subject(s, "e1", 7)
+			state.fault = "lose_reply"
+			equal({ fr(s), assert(s.status(Z, A)).pending }, { "reply_lost", 1 })
+			equal({ fl(s), state.writes, row(data).revision, s.committed(Z, A, "e1") }, { 7, 1, 1, true })
 		end)
-
 		it("backs off after a refused or raised write and keeps the events", function()
 			local faults: { Fault } = { "refuse", "raise" }
 			for _, fault in faults do
-				local s = scene()
-				s.store.load("zone-a", "actor-a")
-				s.store.submit("zone-a", "actor-a", "e1", { amount = 1 })
-				s.fault = fault
-				s.now = 5
-				expect(s.store.step()):toBe(0)
-				local status = assert(s.store.status("zone-a", "actor-a"))
-				expect(status.failures):toBe(1)
-				expect(status.reason):toBe(if fault == "refuse" then "offline" else "store_failed")
-				s.fault = "none"
-				s.now = 14
-				expect(s.store.step()):toBe(0)
-				s.now = 15
-				expect(s.store.step()):toBe(1)
-				expect(assert(s.store.status("zone-a", "actor-a")).failures):toBe(0)
-				expect(stored(s, "zone-a/actor-a").revision):toBe(1)
+				local s, state, data = open()
+				subject(s, "e1", 1)
+				state.fault, state.now = fault, 5
+				expect(s.step()):toBe(0)
+				local cur = assert(s.status(Z, A))
+				equal({ cur.failures, cur.reason }, { 1, if fault == "refuse" then "offline" else "store_failed" })
+				state.fault, state.now = "none", 14
+				expect(s.step()):toBe(0)
+				state.now = 15
+				equal({ s.step(), assert(s.status(Z, A)).failures, row(data).revision }, { 1, 0, 1 })
 			end
 		end)
-
 		it("stops after its attempts when every write conflicts", function()
-			local s = scene()
-			s.store.load("zone-a", "actor-a")
-			s.store.submit("zone-a", "actor-a", "mine", { amount = 1 })
+			local s, state, data = open()
 			local rounds = 0
+			subject(s, "mine", 1)
 			local function interfere()
 				rounds += 1
-				local other = scene(s.data)
-				other.store.load("zone-a", "actor-a")
-				other.store.submit("zone-a", "actor-a", "other" .. rounds, { amount = 1 })
-				assert(other.store.flush("zone-a", "actor-a").ok)
-				s.during = interfere
+				local o = open(data)
+				subject(o, "other" .. rounds, 1)
+				fl(o)
+				state.during = interfere
 			end
-			s.during = interfere
-			expect(Result.reason(s.store.flush("zone-a", "actor-a"))):toBe("readback_conflict")
-			expect(s.writes):toBe(3)
-			s.during = nil
-			expect(Result.unwrap(s.store.flush("zone-a", "actor-a")).total):toBe(4)
+			state.during = interfere
+			equal({ fr(s), state.writes }, { "readback_conflict", 3 })
+			state.during = nil
+			expect(fl(s)):toBe(4)
 		end)
-
 		it("keeps an event submitted while a write is in flight for the next flush", function()
-			local s = scene()
-			s.store.load("zone-a", "actor-a")
-			s.store.submit("zone-a", "actor-a", "e1", { amount = 1 })
-			s.during = function()
-				expect(s.store.submit("zone-a", "actor-a", "e2", { amount = 2 }).status):toBe("accepted")
-				expect(Result.reason(s.store.flush("zone-a", "actor-a"))):toBe("flush_in_progress")
+			local s, state, data = open()
+			subject(s, "e1", 1)
+			state.during = function()
+				equal({ subject(s, "e2", 2).status, fr(s) }, { "accepted", "flush_in_progress" })
 			end
-			expect(Result.unwrap(s.store.flush("zone-a", "actor-a")).total):toBe(3)
-			expect(stored(s, "zone-a/actor-a").state):toEqual({ total = 1 })
-			expect(assert(s.store.status("zone-a", "actor-a")).pending):toBe(1)
-			s.now = 5
-			expect(s.store.step()):toBe(1)
-			expect(stored(s, "zone-a/actor-a").state):toEqual({ total = 3 })
+			equal({ fl(s), row(data).state, assert(s.status(Z, A)).pending }, { 3, { total = 1 }, 1 })
+			state.now = 5
+			equal({ s.step(), row(data).state }, { 1, { total = 3 } })
 		end)
-
 		it("refuses invalid, unknown, rejected and excess events without changing state", function()
 			local s = scene()
-			expect(s.store.submit("zone-a", "actor-a", "e1", { amount = 1 }).reason):toBe("not_loaded")
-			expect(Result.reason(s.store.load("", "actor-a"))):toBe("identity_invalid")
-			s.store.load("zone-a", "actor-a")
-			expect(s.store.submit("zone-a", "actor-a", "", { amount = 1 }).reason):toBe("event_id_invalid")
-			expect(s.store.submit("zone-a", "actor-a", "big", { amount = 101 }).reason):toBe("tally_full")
-			expect(s.store.submit("zone-a", "actor-a", "bad", { amount = 666 }).reason):toBe("apply_failed")
-			for index = 1, 3 do
-				s.store.submit("zone-a", "actor-a", "e" .. index, { amount = 1 })
+			equal({ subject(s, "e1", 1).reason, Result.reason(s.load("", A)) }, { "not_loaded", "identity_invalid" })
+			s.load(Z, A)
+			local g = { subject(s, "", 1).reason, subject(s, "big", 101).reason, subject(s, "bad", 666).reason }
+			equal(g, { "event_id_invalid", "tally_full", "apply_failed" })
+			for i = 1, 3 do
+				subject(s, "e" .. i, 1)
 			end
-			expect(s.store.submit("zone-a", "actor-a", "e4", { amount = 1 }).reason):toBe("pending_full")
-			expect(assert(s.store.read("zone-a", "actor-a")).total):toBe(3)
+			equal({ subject(s, "e4", 1).reason, assert(s.read(Z, A)).total }, { "pending_full", 3 })
 		end)
-
 		it("keeps only the newest ids once the journal is full", function()
-			local s = scene()
-			s.store.load("zone-a", "actor-a")
-			for index = 1, 6 do
-				s.store.submit("zone-a", "actor-a", "e" .. index, { amount = 1 })
-				assert(s.store.flush("zone-a", "actor-a").ok)
+			local s, _, data = open()
+			for i = 1, 6 do
+				subject(s, "e" .. i, 1)
+				fl(s)
 			end
-			expect(stored(s, "zone-a/actor-a").journal):toEqual({ "e3", "e4", "e5", "e6" })
-			expect(s.store.committed("zone-a", "actor-a", "e2")):toBe(false)
+			equal({ row(data).journal, s.committed(Z, A, "e2") }, { { "e3", "e4", "e5", "e6" }, false })
 		end)
-
 		it("flushes the oldest work first within the step budget and keeps identities apart", function()
-			local s = scene()
-			for index, pair in { { "a", "bc" }, { "ab", "c" }, { "a", "d" } } do
-				s.now = index
-				s.store.load(pair[1], pair[2])
-				s.store.submit(pair[1], pair[2], "e1", { amount = index })
+			local s, state, data = scene()
+			for i, p in { { "a", "bc" }, { "ab", "c" }, { "a", "d" } } do
+				state.now = i
+				s.load(p[1], p[2])
+				subject(s, "e1", i, p[1], p[2])
 			end
-			s.now = 20
-			expect(s.store.step()):toBe(2)
-			expect(stored(s, "a/bc").state):toEqual({ total = 1 })
-			expect(stored(s, "ab/c").state):toEqual({ total = 2 })
-			expect(s.data["a/d"]):toBeNil()
-			expect(s.store.step()):toBe(1)
+			state.now = 20
+			local g = { s.step(), row(data, "a/bc").state, row(data, "ab/c").state, data["a/d"] == nil, s.step() }
+			equal(g, { 2, { total = 1 }, { total = 2 }, true, 1 })
 		end)
-
 		it("unloads only once every event is saved", function()
-			local s = scene()
-			s.store.load("zone-a", "actor-a")
-			s.store.submit("zone-a", "actor-a", "e1", { amount = 1 })
-			s.fault = "refuse"
-			expect(Result.reason(s.store.unload("zone-a", "actor-a"))):toBe("offline")
-			expect(s.store.submit("zone-a", "actor-a", "e2", { amount = 1 }).status):toBe("accepted")
-			s.fault = "none"
-			s.during = function()
-				expect(s.store.submit("zone-a", "actor-a", "e3", { amount = 1 }).reason):toBe("unloading")
-				expect(Result.reason(s.store.unload("zone-a", "actor-a"))):toBe("unloading")
-				expect(Result.reason(s.store.load("zone-a", "actor-a"))):toBe("unloading")
+			local s, state = open()
+			subject(s, "e1", 1)
+			state.fault = "refuse"
+			equal({ Result.reason(s.unload(Z, A)), subject(s, "e2", 1).status }, { "offline", "accepted" })
+			state.fault = "none"
+			state.during = function()
+				local g = { subject(s, "e3", 1).reason, Result.reason(s.unload(Z, A)), Result.reason(s.load(Z, A)) }
+				equal(g, { "unloading", "unloading", "unloading" })
 			end
-			expect(Result.unwrap(s.store.unload("zone-a", "actor-a")).total):toBe(2)
-			expect(s.store.read("zone-a", "actor-a")):toBeNil()
-			expect(Result.reason(s.store.unload("zone-a", "actor-a"))):toBe("not_loaded")
+			local g = { Result.unwrap(s.unload(Z, A)).total, s.read(Z, A) == nil, Result.reason(s.unload(Z, A)) }
+			equal(g, { 2, true, "not_loaded" })
 		end)
-
 		it("drains fresh work at once and reports what the deadline left behind", function()
 			local s = scene()
-			s.store.load("zone-a", "actor-a")
-			s.store.load("zone-a", "actor-b")
-			s.store.submit("zone-a", "actor-a", "e1", { amount = 1 })
-			s.store.submit("zone-a", "actor-b", "e1", { amount = 1 })
-			local drained = s.store.drain(10)
-			expect(drained.ok):toBe(true)
-			expect(drained.flushed):toBe(2)
-			expect(s.store.submit("zone-a", "actor-a", "e2", { amount = 1 }).reason):toBe("draining")
-			expect(Result.reason(s.store.load("zone-b", "actor-a"))):toBe("draining")
-
-			local down = scene()
-			down.store.load("zone-a", "actor-a")
-			down.store.submit("zone-a", "actor-a", "e1", { amount = 1 })
-			down.fault = "refuse"
-			local expired = down.store.drain(3)
-			expect(expired.reason):toBe("deadline_exceeded")
-			expect(expired.remaining):toBe(1)
-			expect(down.writes):toBe(1)
+			for _, a in { A, "actor-b" } do
+				s.load(Z, a)
+				subject(s, "e1", 1, Z, a)
+			end
+			local dr = s.drain(10)
+			local g = { dr.ok, dr.flushed, subject(s, "e2", 1).reason, Result.reason(s.load("zone-b", A)) }
+			equal(g, { true, 2, "draining", "draining" })
+			local d, dst = open()
+			subject(d, "e1", 1)
+			dst.fault = "refuse"
+			local exp = d.drain(3)
+			equal({ exp.reason, exp.remaining, dst.writes }, { "deadline_exceeded", 1, 1 })
 		end)
-
 		it("refuses damaged records and reads migrated ones", function()
-			local s = scene({ ["zone-a/actor-a"] = { total = 9 } })
-			expect(Result.reason(s.store.load("zone-a", "actor-a"))):toBe("record_invalid")
-			local migrated = Host.configure<<Tally, Add>>({
-				state = CONFIG.state,
-				empty = CONFIG.empty,
-				apply = CONFIG.apply,
-				idLimit = CONFIG.idLimit,
-				pendingLimit = CONFIG.pendingLimit,
-				journalLimit = CONFIG.journalLimit,
-				flushDelay = CONFIG.flushDelay,
-				flushesPerStep = CONFIG.flushesPerStep,
-				maxAttempts = CONFIG.maxAttempts,
-				backoff = CONFIG.backoff,
-				migrate = function(raw: unknown): unknown
-					local row = Value.record(raw, { total = true }, true)
-					if row == nil then
-						return raw
-					end
-					return {
-						schemaVersion = 1,
-						zoneId = "zone-a",
-						subjectId = "actor-a",
-						revision = 0,
-						state = { total = row.total },
-						journal = {},
-					}
-				end,
-			})
-			local upgraded = scene(s.data, migrated)
-			expect(Result.unwrap(upgraded.store.load("zone-a", "actor-a")).total):toBe(9)
-			upgraded.store.submit("zone-a", "actor-a", "e1", { amount = 1 })
-			expect(Result.unwrap(upgraded.store.flush("zone-a", "actor-a")).total):toBe(10)
-			expect(stored(upgraded, "zone-a/actor-a").schemaVersion):toBe(1)
-			local moved = scene({ ["zone-b/actor-a"] = s.data["zone-a/actor-a"] })
-			expect(Result.reason(moved.store.load("zone-b", "actor-a"))):toBe("identity_mismatch")
+			local s, _, data = scene({ ["zone-a/actor-a"] = { total = 9 } })
+			expect(Result.reason(s.load(Z, A))):toBe("record_invalid")
+			local service = Host.configure<<Tally, Add>>(config(function(raw: unknown): unknown
+				local r = Value.record(raw, { total = true }, true)
+				if not r then
+					return raw
+				end
+				return {
+					schemaVersion = 1,
+					zoneId = Z,
+					subjectId = A,
+					revision = 0,
+					state = { total = r.total },
+					journal = {},
+				}
+			end))
+			local up = scene(data, service)
+			expect(Result.unwrap(up.load(Z, A)).total):toBe(9)
+			subject(up, "e1", 1)
+			equal({ fl(up), row(data).schemaVersion }, { 10, 1 })
+			local moved = scene({ ["zone-b/actor-a"] = data["zone-a/actor-a"] })
+			expect(Result.reason(moved.load("zone-b", A))):toBe("identity_mismatch")
 		end)
-
 		it("refuses a journal too short to prove an uncertain write", function()
 			expect(function()
-				Host.configure<<Tally, Add>>({
-					state = CONFIG.state,
-					empty = CONFIG.empty,
-					apply = CONFIG.apply,
-					idLimit = 32,
-					pendingLimit = 5,
-					journalLimit = 4,
-					flushDelay = 5,
-					flushesPerStep = 1,
-					maxAttempts = 1,
-					backoff = CONFIG.backoff,
-				})
+				Host.configure<<Tally, Add>>(config(nil, 5, 1, 1))
 			end):toThrow("the zone journal must hold every pending event")
 		end)
 	end)

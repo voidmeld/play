@@ -2,371 +2,290 @@
 
 local Bdd = require("@verify/src/bdd")
 local Sender = require("./movement-sender")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
-local EPS = 1e-6
-
-local function resendDecision(
-	held: Sender.Planar,
-	last: Sender.Planar?,
-	now: number,
-	previous: number,
-	minimum: number
-): (Sender.Planar, boolean)
-	local world = { x = held.x, z = held.z }
-	if math.sqrt(world.x * world.x + world.z * world.z) < EPS then
-		return world, false
-	end
-	if last == nil or math.sqrt(last.x * last.x + last.z * last.z) < EPS then
-		return world, true
-	end
-	if now - previous < minimum then
-		return world, false
-	end
-	local dot = (world.x * last.x + world.z * last.z)
-		/ (math.sqrt(world.x ^ 2 + world.z ^ 2) * math.sqrt(last.x ^ 2 + last.z ^ 2))
-	return world, dot < math.cos(math.rad(2))
-end
-
-type Fault = { reason: string, configure: (Configuration) -> (), sample: unknown }
-type Configuration = {
+type Config = {
 	disconnectThrows: string?,
 	clockThrows: boolean?,
 	sendThrows: boolean?,
 	sendFalse: boolean?,
-	ackThrows: boolean?,
-	badAckConnection: boolean?,
-	heartbeatThrows: boolean?,
-	badHeartbeatConnection: boolean?,
 	actionThrows: boolean?,
-	badActionConnection: boolean?,
-	enableThrows: boolean?,
-	enableFalse: boolean?,
 	resendThrows: boolean?,
 	resendInvalid: boolean?,
 	cameraThrows: boolean?,
 	camera: unknown,
 	markThrows: boolean?,
 }
-type Callbacks = {
-	ack: ((unknown) -> ())?,
-	heartbeat: (() -> ())?,
-	action: ((unknown) -> boolean)?,
-}
-type Event = { kind: string, payload: Sender.Payload?, value: boolean? }
+type Callbacks = { ack: ((unknown) -> ())?, heartbeat: (() -> ())?, action: ((unknown) -> boolean)? }
 
-local function harness(option: Configuration?)
-	local settings: Configuration = option or {}
-	local callbacks: Callbacks = { ack = nil, heartbeat = nil, action = nil }
-	local sent: { Sender.Payload } = {}
-	local attempts: { Sender.Payload } = {}
-	local events: { Event } = {}
-	local connections: { string } = {}
-	local enabled: { boolean } = {}
-	local marks: { string } = {}
-	local now = 10
+local function resendDecision(
+	held: Sender.Planar,
+	last: Sender.Planar?,
+	now: number,
+	prev: number,
+	min: number
+): (Sender.Planar, boolean)
+	local w = { x = held.x, z = held.z }
+	local wl = math.sqrt(w.x * w.x + w.z * w.z)
+	if wl < 1e-6 then
+		return w, false
+	end
+	local ll = if last then math.sqrt(last.x * last.x + last.z * last.z) else 0
+	if not last or ll < 1e-6 then
+		return w, true
+	end
+	if now - prev < min then
+		return w, false
+	end
+	return w, (w.x * last.x + w.z * last.z) / (wl * ll) < math.cos(math.rad(2))
+end
+
+local function harness(option: Config?)
+	local config: Config = option or {}
+	local callbacks: Callbacks = {}
+	local sent: { Sender.Payload }, attempts: { Sender.Payload } = {}, {}
+	local events: { { kind: string, payload: Sender.Payload?, value: boolean? } } = {}
+	local connections: { string }, enabled: { boolean }, marks: { string }, now = {}, {}, {}, 10
 	local function connection(name: string): Sender.Connection
 		return {
 			Disconnect = function(_: Sender.Connection)
 				table.insert(connections, name)
-				if settings.disconnectThrows == name then
-					error(name)
-				end
+				assert(config.disconnectThrows ~= name, name)
 			end,
 		}
 	end
-	local dependencies: Sender.Dependencies = {
-		clock = function(): number
-			if settings.clockThrows then
-				error("clock")
-			end
+	local deps: Sender.Dependencies = {
+		clock = function()
+			assert(not config.clockThrows, "clock")
 			return now
 		end,
 		remote = {
-			send = function(payload: Sender.Payload)
-				table.insert(attempts, payload)
-				table.insert(events, { kind = "send", payload = payload })
-				if settings.sendThrows then
-					error("send")
-				end
-				table.insert(sent, payload)
-				return settings.sendFalse ~= true
+			send = function(p: Sender.Payload)
+				table.insert(attempts, p)
+				table.insert(events, { kind = "send", payload = p })
+				assert(not config.sendThrows, "send")
+				table.insert(sent, p)
+				return config.sendFalse ~= true
 			end,
-			connect = function(callback: (unknown) -> ()): Sender.Connection
-				if settings.ackThrows then
-					error("ack")
-				end
-				callbacks.ack = callback
-				return if settings.badAckConnection then {} else connection("ack")
+			connect = function(cb: (unknown) -> ())
+				callbacks.ack = cb
+				return connection("ack")
 			end,
 		},
 		heartbeat = {
-			connect = function(callback: () -> ()): Sender.Connection
-				if settings.heartbeatThrows then
-					error("heartbeat")
-				end
-				callbacks.heartbeat = callback
-				return if settings.badHeartbeatConnection then {} else connection("heartbeat")
+			connect = function(cb: () -> ())
+				callbacks.heartbeat = cb
+				return connection("heartbeat")
 			end,
 		},
 		action = {
-			connect = function(callback: (unknown) -> boolean): Sender.Connection
-				if settings.actionThrows then
-					error("action")
-				end
-				callbacks.action = callback
-				return if settings.badActionConnection then {} else connection("action")
+			connect = function(cb: (unknown) -> boolean)
+				assert(not config.actionThrows, "action")
+				callbacks.action = cb
+				return connection("action")
 			end,
-			setEnabled = function(value: boolean): boolean
-				if settings.enableThrows then
-					error("enabled")
-				end
-				table.insert(enabled, value)
-				table.insert(events, { kind = "enabled", value = value })
-				return settings.enableFalse ~= true
+			setEnabled = function(v: boolean)
+				table.insert(enabled, v)
+				table.insert(events, { kind = "enabled", value = v })
+				return true
 			end,
 		},
 		motion = {
-			resendDecision = function(
-				held: Sender.Planar,
-				_look: Sender.Planar,
-				_up: Sender.Planar,
-				last: Sender.Planar?,
-				_cos: number,
-				current: number,
-				previous: number,
-				minimum: number
-			): (Sender.Planar, boolean)
-				if settings.resendThrows then
-					error("resend")
-				end
-				if settings.resendInvalid then
-					return { x = math.huge, z = 0 }, true
-				end
-				return resendDecision(held, last, current, previous, minimum)
+			resendDecision = function(held, _l, _u, last, _c, cur, prev, min)
+				assert(not config.resendThrows, "resend")
+				return if config.resendInvalid
+					then { x = math.huge, z = 0 }
+					else resendDecision(held, last, cur, prev, min),
+					if config.resendInvalid then true else select(2, resendDecision(held, last, cur, prev, min))
 			end,
 		},
 		camera = {
 			read = function(): unknown
-				if settings.cameraThrows then
-					error("camera")
-				end
-				return settings.camera or { look = { x = 0, z = -1 }, up = { x = 0, z = 0 } }
+				assert(not config.cameraThrows, "camera")
+				return config.camera or { look = { x = 0, z = -1 }, up = { x = 0, z = 0 } }
 			end,
 		},
 		mark = function(phase: string)
-			if settings.markThrows then
-				error("mark")
-			end
+			assert(not config.markThrows, "mark")
 			table.insert(marks, phase)
 		end,
 	}
-	return dependencies,
-		{
-			activate = function(result: Sender.Started, body: unknown)
-				return result.activate(body)
-			end,
-			action = function(raw: unknown)
-				return assert(callbacks.action, "action is not connected")(raw)
-			end,
-			ack = function(raw: unknown)
-				assert(callbacks.ack, "ack is not connected")(raw)
-			end,
-			step = function()
-				assert(callbacks.heartbeat, "heartbeat is not connected")()
-			end,
-			now = function(value: number)
-				now = value
-			end,
-			sent = sent,
-			attempts = attempts,
-			events = events,
-			settings = settings,
-			enabled = enabled,
-			marks = marks,
-			connections = connections,
-			callbacks = callbacks,
-		}
+	local observed = {
+		act = function(x: number, y: number)
+			return assert(callbacks.action)({ x = x, y = y })
+		end,
+		rawAct = function(raw: unknown)
+			return assert(callbacks.action)(raw)
+		end,
+		ack = function(e: number, seq: number, x: number, z: number, n: number, extra: boolean?)
+			local r: { [string]: unknown } = { epoch = e, sequence = seq, intent = { x = x, z = z }, acceptedCount = n }
+			r.extra = extra
+			assert(callbacks.ack)(r)
+		end,
+		step = function()
+			assert(callbacks.heartbeat)()
+		end,
+		now = function(v: number)
+			now = v
+		end,
+		has = function(m: string)
+			return table.find(marks, m) ~= nil
+		end,
+		sent = sent,
+		attempts = attempts,
+		events = events,
+		cfg = config,
+		enabled = enabled,
+		marks = marks,
+		conns = connections,
+		cbs = callbacks,
+	}
+	return deps, observed
+end
+
+local function boot(options: Config?, body: unknown?)
+	local d, o = harness(options)
+	local r = Sender.start(d)
+	assert(r.phase == "movement_sender_started")
+	if body ~= false then
+		assert(r.activate(body or {}))
+	end
+	return r, o
 end
 
 return function(suite: Verify.Harness)
-	local test = Bdd.create(suite)
-	local describe, it, expect = test.describe, test.it, test.expect
+	local t = Bdd.create(suite)
+	local describe, it, expect = t.describe, t.it, t.expect
+	local equal = Spec.equal
 	describe("movement sender", function()
 		it("echoes the acknowledged body epoch and clears held movement when placement invalidates it", function()
-			local dependencies, observed = harness()
-			local result = Sender.start(dependencies)
-			assert(result.phase == "movement_sender_started")
 			local body = {}
-			expect(result.activate(body)):toBe(true)
-			local initial = observed.sent[1]
-			expect(initial.epoch):toBeNil()
-			observed.ack({ epoch = 7, sequence = initial.sequence, intent = initial.intent, acceptedCount = 1 })
-			observed.action({ x = 1, y = 0 })
-			local held = observed.sent[#observed.sent]
-			expect(held.epoch):toBe(7)
-			expect(held.intent):toEqual({ x = 1, z = 0 })
-			observed.ack({ epoch = 8, sequence = held.sequence, intent = { x = 0, z = 0 }, acceptedCount = 1 })
-			observed.now(11)
-			observed.step()
-			expect(observed.sent[#observed.sent]):toBe(held)
-			observed.ack({ epoch = 7, sequence = held.sequence, intent = held.intent, acceptedCount = 99 })
-			expect(result.activate(body)):toBe(true)
-			local handshake = observed.sent[#observed.sent]
-			for index, receipt in
-				{
-					{ epoch = 7, sequence = handshake.sequence, intent = handshake.intent, acceptedCount = 99 },
-					{ epoch = 8, sequence = held.sequence, intent = { x = 0, z = 0 }, acceptedCount = 99 },
-					{ epoch = 8, sequence = handshake.sequence, intent = handshake.intent, acceptedCount = 1 },
-					{ epoch = 8, sequence = handshake.sequence, intent = { x = 1, z = 0 }, acceptedCount = 2 },
-				}
-			do
-				observed.ack(receipt)
-				observed.now(11 + index * 0.1)
-				observed.action({ x = 1, y = 0 })
-				local nonzero = observed.sent[#observed.sent]
+			local r, o = boot(nil, body)
+			local init = o.sent[1]
+			expect(init.epoch):toBeNil()
+			o.ack(7, init.sequence, init.intent.x, init.intent.z, 1)
+			o.act(1, 0)
+			local held = o.sent[#o.sent]
+			equal({ held.epoch, held.intent }, { 7, { x = 1, z = 0 } })
+			o.ack(8, held.sequence, 0, 0, 1)
+			o.now(11)
+			o.step()
+			expect(o.sent[#o.sent]):toBe(held)
+			o.ack(7, held.sequence, held.intent.x, held.intent.z, 99)
+			expect(r.activate(body)):toBe(true)
+			local handshake = o.sent[#o.sent]
+			local rows = {
+				{ 7, handshake.sequence, handshake.intent.x, handshake.intent.z, 99 },
+				{ 8, held.sequence, 0, 0, 99 },
+				{ 8, handshake.sequence, handshake.intent.x, handshake.intent.z, 1 },
+				{ 8, handshake.sequence, 1, 0, 2 },
+			}
+			for i, row in rows do
+				o.ack(row[1], row[2], row[3], row[4], row[5])
+				o.now(11 + i * 0.1)
+				o.act(1, 0)
+				local nonzero = o.sent[#o.sent]
 				expect(nonzero.epoch):toBeNil()
-				observed.ack({ epoch = 8, sequence = nonzero.sequence, intent = nonzero.intent, acceptedCount = 99 })
-				observed.action({ x = 0, y = 0 })
-				expect(observed.sent[#observed.sent].epoch):toBeNil()
+				o.ack(8, nonzero.sequence, nonzero.intent.x, nonzero.intent.z, 99)
+				o.act(0, 0)
+				expect(o.sent[#o.sent].epoch):toBeNil()
 			end
-			observed.ack({ epoch = 8, sequence = handshake.sequence, intent = handshake.intent, acceptedCount = 2 })
-			observed.now(11.5)
-			observed.action({ x = 0, y = 1 })
-			local resumed = observed.sent[#observed.sent]
-			expect(resumed.epoch):toBe(8)
-			expect(resumed.intent):toEqual({ x = 0, z = -1 })
-			result.stop()
+			o.ack(8, handshake.sequence, handshake.intent.x, handshake.intent.z, 2)
+			o.now(11.5)
+			o.act(0, 1)
+			local result = o.sent[#o.sent]
+			equal({ result.epoch, result.intent }, { 8, { x = 0, z = -1 } })
+			r.stop()
 		end)
-
 		it(
 			"keeps diagonal travel admitted beyond the pending bound when Vector3 acknowledgements round to float32",
 			function()
-				local dependencies, observed = harness()
-				local result = Sender.start(dependencies)
-				assert(result.phase == "movement_sender_started")
-				expect(result.activate({})):toBe(true)
+				local _, o = boot()
 				local wire = buffer.create(4)
-				local function float32(value: number): number
-					buffer.writef32(wire, 0, value)
+				local function f32(v: number)
+					buffer.writef32(wire, 0, v)
 					return buffer.readf32(wire, 0)
 				end
 				for _ = 1, 128 do
-					expect(observed.action({ x = 1, y = 1 })):toBe(true)
-					local payload = observed.sent[#observed.sent]
-					observed.ack({
-						epoch = 1,
-						sequence = payload.sequence,
-						intent = { x = float32(payload.intent.x), z = float32(payload.intent.z) },
-						acceptedCount = payload.sequence,
-					})
+					expect(o.act(1, 1)):toBe(true)
+					local p = o.sent[#o.sent]
+					o.ack(1, p.sequence, f32(p.intent.x), f32(p.intent.z), p.sequence)
 				end
-				expect(observed.enabled[#observed.enabled]):toBe(true)
-				expect(table.find(observed.marks, "movement_acknowledged") ~= nil):toBe(true)
+				equal({ o.enabled[#o.enabled], o.has("movement_acknowledged") }, { true, true })
 			end
 		)
-
 		it("rejects an adjacent float32 intent rather than allowing a numeric tolerance", function()
-			local dependencies, observed = harness()
-			local result = Sender.start(dependencies)
-			assert(result.phase == "movement_sender_started")
-			result.activate({})
-			observed.action({ x = 1, y = 1 })
-			observed.ack({
-				epoch = 1,
-				sequence = 2,
-				intent = { x = 0.7071067690849304 - 2 ^ -24, z = -0.7071067690849304 },
-				acceptedCount = 2,
-			})
-			expect(table.find(observed.marks, "movement_acknowledged")):toBeNil()
-			observed.ack({
-				epoch = 1,
-				sequence = 2,
-				intent = { x = 0.7071067690849304, z = -0.7071067690849304 },
-				acceptedCount = 2,
-			})
-			expect(table.find(observed.marks, "movement_acknowledged") ~= nil):toBe(true)
+			local _, o = boot()
+			o.act(1, 1)
+			local d = 0.7071067690849304
+			o.ack(1, 2, d - 2 ^ -24, -d, 2)
+			expect(o.has("movement_acknowledged")):toBe(false)
+			o.ack(1, 2, d, -d, 2)
+			expect(o.has("movement_acknowledged")):toBe(true)
 		end)
-
 		it("releases function and method-backed subscriptions once", function()
-			local deps, observed = harness()
-			deps.heartbeat.connect = function()
+			local d, o = harness()
+			d.heartbeat.connect = function()
 				return function()
-					table.insert(observed.connections, "heartbeat")
+					table.insert(o.conns, "heartbeat")
 				end
 			end
-			local function releaseAck()
-				table.insert(observed.connections, "ack")
+			d.remote.connect = function()
+				return setmetatable({}, {
+					__index = {
+						Disconnect = function()
+							table.insert(o.conns, "ack")
+						end,
+					},
+				})
 			end
-			deps.remote.connect = function()
-				return setmetatable({}, { __index = { Disconnect = releaseAck } })
-			end
-			local sender = Sender.start(deps)
-			assert(sender.phase == "movement_sender_started")
-			expect(sender.stop().phase):toBe("movement_sender_stopped")
-			sender.stop()
-			expect(observed.connections):toEqual({ "action", "heartbeat", "ack" })
+			local s = Sender.start(d)
+			assert(s.phase == "movement_sender_started")
+			expect(s.stop().phase):toBe("movement_sender_stopped")
+			s.stop()
+			equal(o.conns, { "action", "heartbeat", "ack" })
 		end)
-
 		it("compensates partial connection acquisition", function()
-			local dependencies, observed = harness({ actionThrows = true })
-			expect(Sender.start(dependencies)):toEqual({
-				phase = "movement_sender_refused",
-				reason = "action_connection_invalid",
-			})
-			expect(observed.connections):toEqual({ "heartbeat", "ack" })
+			local d, o = harness({ actionThrows = true })
+			equal(Sender.start(d), { phase = "movement_sender_refused", reason = "action_connection_invalid" })
+			equal(o.conns, { "heartbeat", "ack" })
 		end)
-
 		it("contains cleanup throws and returns one stable stop receipt", function()
-			local dependencies, observed = harness({ disconnectThrows = "heartbeat" })
-			local result = Sender.start(dependencies)
-			assert(result.phase == "movement_sender_started")
-			result.activate({})
-			local first = result.stop()
-			local second = result.stop()
-			expect(first):toEqual(second)
-			expect(first.phase):toBe("movement_sender_stop_failed")
-			expect(observed.connections):toEqual({ "action", "heartbeat", "ack" })
+			local r, o = boot({ disconnectThrows = "heartbeat" })
+			local first, second = r.stop(), r.stop()
+			equal(
+				{ first, first.phase, o.conns },
+				{ second, "movement_sender_stop_failed", { "action", "heartbeat", "ack" } }
+			)
 		end)
-
 		it("sends an initial zero handshake, normalizes action vectors, and resends only held movement", function()
-			local dependencies, observed = harness()
-			local result = Sender.start(dependencies)
-			assert(result.phase == "movement_sender_started")
-			expect(result.phase):toBe("movement_sender_started")
-			expect(result.activate({ body = 1 })):toBe(true)
-			expect(observed.enabled):toEqual({ false, true })
-			expect(observed.sent[1]):toEqual({ intent = { x = 0, z = 0 }, sequence = 1, sentAt = 10 })
-			expect(observed.action({ x = 3, y = -4 })):toBe(true)
-			expect(observed.sent[2].intent):toEqual({ x = 0.6, z = 0.8 })
-			observed.now(10.02)
-			observed.step()
-			expect(#observed.sent):toBe(2)
-			observed.now(10.1)
-			observed.step()
-			expect(#observed.sent):toBe(3)
-			expect(observed.action({ x = 0, y = 0 })):toBe(true)
-			expect(observed.action({ x = -1, y = 0 })):toBe(true)
-			expect(#observed.sent):toBe(4)
-			observed.now(10.2)
-			observed.step()
-			expect(#observed.sent):toBe(5)
-			expect(observed.sent[5].intent):toEqual({ x = -1, z = 0 })
+			local r, o = boot(nil, { body = 1 })
+			equal(
+				{ r.phase, o.enabled, o.sent[1] },
+				{ "movement_sender_started", { false, true }, { intent = { x = 0, z = 0 }, sequence = 1, sentAt = 10 } }
+			)
+			equal({ o.act(3, -4), o.sent[2].intent }, { true, { x = 0.6, z = 0.8 } })
+			o.now(10.02)
+			o.step()
+			expect(#o.sent):toBe(2)
+			o.now(10.1)
+			o.step()
+			equal({ #o.sent, o.act(0, 0), o.act(-1, 0), #o.sent }, { 3, true, true, 4 })
+			o.now(10.2)
+			o.step()
+			equal({ #o.sent, o.sent[5].intent }, { 5, { x = -1, z = 0 } })
 		end)
-
 		it(
 			"marks readiness, one nonzero send, its exact acknowledgement, and only a post-nonzero zero acknowledgement",
 			function()
-				local dependencies, observed = harness()
-				local result = Sender.start(dependencies)
-				assert(result.phase == "movement_sender_started")
-				expect(result.activate({})):toBe(true)
-				observed.ack({ epoch = 1, sequence = 1, intent = { x = 0, z = 0 }, acceptedCount = 1 })
-				expect(observed.action({ x = 1, y = 0 })):toBe(true)
-				observed.ack({ epoch = 1, sequence = 2, intent = { x = 1, z = 0 }, acceptedCount = 2 })
-				expect(observed.action({ x = 0, y = 0 })):toBe(true)
-				observed.ack({ epoch = 1, sequence = 3, intent = { x = 0, z = 0 }, acceptedCount = 3 })
-				expect(observed.marks):toEqual({
+				local _, o = boot()
+				o.ack(1, 1, 0, 0, 1)
+				expect(o.act(1, 0)):toBe(true)
+				o.ack(1, 2, 1, 0, 2)
+				expect(o.act(0, 0)):toBe(true)
+				o.ack(1, 3, 0, 0, 3)
+				equal(o.marks, {
 					"movement_input_ready",
 					"movement_intent_sent",
 					"movement_acknowledged",
@@ -374,243 +293,168 @@ return function(suite: Verify.Harness)
 				})
 			end
 		)
-
 		it("marks covered nonzero intent before a cumulative release acknowledgement", function()
-			local dependencies, observed = harness()
-			local result = Sender.start(dependencies)
-			assert(result.phase == "movement_sender_started")
-			expect(result.activate({})):toBe(true)
-			expect(observed.action({ x = 1, y = 0 })):toBe(true)
-			expect(observed.action({ x = 0, y = 0 })):toBe(true)
-			observed.ack({ epoch = 1, sequence = 3, intent = { x = 0, z = 0 }, acceptedCount = 1 })
-			observed.ack({ epoch = 1, sequence = 3, intent = { x = 0, z = 0 }, acceptedCount = 2 })
-			expect(observed.marks):toEqual({
+			local _, o = boot()
+			equal({ o.act(1, 0), o.act(0, 0) }, { true, true })
+			o.ack(1, 3, 0, 0, 1)
+			o.ack(1, 3, 0, 0, 2)
+			equal(o.marks, {
 				"movement_input_ready",
 				"movement_intent_sent",
 				"movement_acknowledged",
 				"movement_release_acknowledged",
 			})
 		end)
-
 		it("does not acknowledge movement for zero-only, malformed, stale, or duplicate acknowledgements", function()
-			local dependencies, observed = harness()
-			local result = Sender.start(dependencies)
-			assert(result.phase == "movement_sender_started")
-			expect(result.activate({})):toBe(true)
-			observed.ack({ epoch = 1, sequence = 1, intent = { x = 0, z = 0 }, acceptedCount = 1, extra = true })
-			observed.ack({ epoch = 1, sequence = 1, intent = { x = 0, z = 0 }, acceptedCount = 1 })
-			expect(observed.action({ x = 0, y = 0 })):toBe(true)
-			observed.ack({ epoch = 1, sequence = 2, intent = { x = 0, z = 0 }, acceptedCount = 2 })
-			observed.ack({ epoch = 1, sequence = 1, intent = { x = 0, z = 0 }, acceptedCount = 3 })
-			observed.ack({ epoch = 1, sequence = 2, intent = { x = 0, z = 0 }, acceptedCount = 3 })
-			expect(observed.marks):toEqual({ "movement_input_ready" })
+			local _, o = boot()
+			o.ack(1, 1, 0, 0, 1, true)
+			o.ack(1, 1, 0, 0, 1)
+			expect(o.act(0, 0)):toBe(true)
+			o.ack(1, 2, 0, 0, 2)
+			o.ack(1, 1, 0, 0, 3)
+			o.ack(1, 2, 0, 0, 3)
+			equal(o.marks, { "movement_input_ready" })
 		end)
-
 		it("contains observability failures without changing movement authority", function()
-			local dependencies, observed = harness({ markThrows = true })
-			local result = Sender.start(dependencies)
-			assert(result.phase == "movement_sender_started")
-			expect(result.activate({})):toBe(true)
-			expect(observed.action({ x = 1, y = 0 })):toBe(true)
-			observed.ack({ epoch = 1, sequence = 2, intent = { x = 1, z = 0 }, acceptedCount = 1 })
-			expect(observed.sent[2].intent):toEqual({ x = 1, z = 0 })
+			local _, o = boot({ markThrows = true })
+			expect(o.act(1, 0)):toBe(true)
+			o.ack(1, 2, 1, 0, 1)
+			equal(o.sent[2].intent, { x = 1, z = 0 })
 		end)
-
 		it(
 			"binds acknowledgements to a known sent intent and monotonically advancing server epoch, sequence, and count",
 			function()
-				local dependencies, observed = harness()
-				local result = Sender.start(dependencies)
-				assert(result.phase == "movement_sender_started")
 				local first, second = {}, {}
-				result.activate(first)
-				observed.ack({ epoch = 1, sequence = 1, intent = { x = 0, z = 0 }, acceptedCount = 1 })
-				observed.action({ x = 1, y = 0 })
-				observed.ack({ epoch = 1, sequence = 2, intent = { x = 1, z = 0 }, acceptedCount = 2 })
-				observed.ack({ epoch = 1, sequence = 2, intent = { x = 1, z = 0 }, acceptedCount = 3 })
-				result.revoke(first)
-				result.activate(second)
-				local handshake = observed.sent[#observed.sent]
+				local r, o = boot(nil, first)
+				o.ack(1, 1, 0, 0, 1)
+				o.act(1, 0)
+				o.ack(1, 2, 1, 0, 2)
+				o.ack(1, 2, 1, 0, 3)
+				r.revoke(first)
+				r.activate(second)
+				local handshake = o.sent[#o.sent]
 				expect(handshake.sequence):toBe(4)
-				observed.ack({ epoch = 1, sequence = handshake.sequence, intent = { x = 0, z = 0 }, acceptedCount = 4 })
-				observed.ack({ epoch = 2, sequence = handshake.sequence, intent = { x = 0, z = 0 }, acceptedCount = 1 })
-				observed.ack({ epoch = 2, sequence = 999, intent = { x = 0, z = 0 }, acceptedCount = 2 })
-				result.stop()
-				expect(observed.connections):toEqual({ "action", "heartbeat", "ack" })
+				o.ack(1, handshake.sequence, 0, 0, 4)
+				o.ack(2, handshake.sequence, 0, 0, 1)
+				o.ack(2, 999, 0, 0, 2)
+				r.stop()
+				equal(o.conns, { "action", "heartbeat", "ack" })
 			end
 		)
-
 		it("contains malformed acknowledgements without changing the active sender", function()
-			local dependencies, observed = harness()
-			local result = Sender.start(dependencies)
-			assert(result.phase == "movement_sender_started")
-			result.activate({})
-			observed.ack({ epoch = 1, sequence = 1, intent = { x = 0, z = 0 }, acceptedCount = 1, extra = true })
-			observed.ack({ epoch = 1, sequence = 1, intent = { x = math.huge, z = 0 }, acceptedCount = 1 })
-			expect(#observed.sent):toBe(1)
-			expect(observed.action({ x = 0, y = 1 })):toBe(true)
-			expect(#observed.sent):toBe(2)
+			local _, o = boot()
+			o.ack(1, 1, 0, 0, 1, true)
+			o.ack(1, 1, math.huge, 0, 1)
+			equal({ #o.sent, o.act(0, 1), #o.sent }, { 1, true, 2 })
 		end)
-
 		it(
 			"fails closed after a nonzero send when ordinary input, clock, camera, or world mapping is invalid",
 			function()
-				local faults: { Fault } = {
-					{
-						reason = "sample_invalid",
-						configure = function(_: Configuration) end,
-						sample = { x = math.huge, y = 0 },
-					},
-					{
-						reason = "clock_invalid",
-						configure = function(settings: Configuration)
-							settings.clockThrows = true
-						end,
-						sample = { x = 1, y = 0 },
-					},
-					{
-						reason = "camera_invalid",
-						configure = function(settings: Configuration)
-							settings.cameraThrows = true
-						end,
-						sample = { x = 1, y = 0 },
-					},
-					{
-						reason = "camera_invalid",
-						configure = function(settings: Configuration)
-							settings.camera = { look = { x = 0, z = 0 }, up = { x = 0, z = 0 }, extra = true }
-						end,
-						sample = { x = 1, y = 0 },
-					},
-					{
-						reason = "resend_invalid",
-						configure = function(settings: Configuration)
-							settings.resendThrows = true
-						end,
-						sample = { x = 1, y = 0 },
-					},
-					{
-						reason = "resend_invalid",
-						configure = function(settings: Configuration)
-							settings.resendInvalid = true
-						end,
-						sample = { x = 1, y = 0 },
-					},
+				local cases: { { why: string, key: string?, cam: boolean?, sample: unknown? } } = {
+					{ why = "sample_invalid", sample = { x = math.huge, y = 0 } },
+					{ why = "clock_invalid", key = "clock" },
+					{ why = "camera_invalid", key = "camera" },
+					{ why = "camera_invalid", cam = true },
+					{ why = "resend_invalid", key = "resend" },
+					{ why = "resend_invalid", key = "badResend" },
 				}
-				for _, fault in faults do
-					for _, heartbeat in { false, true } do
-						if heartbeat and fault.reason == "sample_invalid" then
+				for _, f in cases do
+					for _, hb in { false, true } do
+						if hb and f.why == "sample_invalid" then
 							continue
 						end
-						local dependencies, observed = harness()
-						local result = Sender.start(dependencies)
-						assert(result.phase == "movement_sender_started")
-						result.activate({})
-						observed.action({ x = 1, y = 0 })
-						fault.configure(observed.settings)
-						if heartbeat then
-							observed.step()
+						local _, o = boot()
+						o.act(1, 0)
+						if f.key == "clock" then
+							o.cfg.clockThrows = true
+						elseif f.key == "camera" then
+							o.cfg.cameraThrows = true
+						elseif f.cam then
+							o.cfg.camera = { look = { x = 0, z = 0 }, up = { x = 0, z = 0 }, extra = true }
+						elseif f.key == "resend" then
+							o.cfg.resendThrows = true
+						elseif f.key == "badResend" then
+							o.cfg.resendInvalid = true
+						end
+						if hb then
+							o.step()
 						else
-							expect(observed.action(fault.sample)):toBe(false)
+							expect(o.rawAct(f.sample or { x = 1, y = 0 })):toBe(false)
 						end
-						expect(table.find(observed.marks, "movement_refused_" .. fault.reason) ~= nil):toBe(true)
-						expect(observed.enabled[#observed.enabled]):toBe(false)
-						expect(observed.attempts[#observed.attempts].intent):toEqual({ x = 0, z = 0 })
-						if fault.reason == "clock_invalid" then
-							expect(observed.attempts[#observed.attempts].sentAt):toBe(10)
+						local last, prev = o.attempts[#o.attempts], o.events[#o.events - 1]
+						local g = {
+							o.has("movement_refused_" .. f.why),
+							o.enabled[#o.enabled],
+							last.intent,
+							prev.kind,
+							prev.value,
+						}
+						equal(g, { true, false, { x = 0, z = 0 }, "enabled", false })
+						if f.why == "clock_invalid" then
+							expect(last.sentAt):toBe(10)
 						end
-						expect(observed.events[#observed.events - 1].kind):toBe("enabled")
-						expect(observed.events[#observed.events - 1].value):toBe(false)
-						local sends = #observed.attempts
-						assert(observed.callbacks.action, "action is not connected")({ x = 1, y = 0 })
-						assert(observed.callbacks.heartbeat, "heartbeat is not connected")()
-						expect(#observed.attempts):toBe(sends)
+						local n = #o.attempts
+						o.act(1, 0)
+						o.step()
+						expect(#o.attempts):toBe(n)
 					end
 				end
 			end
 		)
-
 		it("attempts terminal zero when an ordinary remote send returns false or throws", function()
-			local faults: { (Configuration) -> () } = {
-				function(settings: Configuration)
-					settings.sendFalse = true
-				end,
-				function(settings: Configuration)
-					settings.sendThrows = true
-				end,
-			}
-			for _, configure in faults do
-				local dependencies, observed = harness()
-				local result = Sender.start(dependencies)
-				assert(result.phase == "movement_sender_started")
-				result.activate({})
-				configure(observed.settings)
-				expect(observed.action({ x = 1, y = 0 })):toBe(false)
-				expect(table.find(observed.marks, "movement_refused_send_refused") ~= nil):toBe(true)
-				expect(observed.enabled[#observed.enabled]):toBe(false)
-				expect(observed.attempts[#observed.attempts].intent):toEqual({ x = 0, z = 0 })
+			for _, th in { false, true } do
+				local _, o = boot()
+				o.cfg.sendFalse, o.cfg.sendThrows = not th, th
+				local ok = o.act(1, 0)
+				local g = {
+					ok,
+					o.has("movement_refused_send_refused"),
+					o.enabled[#o.enabled],
+					o.attempts[#o.attempts].intent,
+				}
+				equal(g, { false, true, false, { x = 0, z = 0 } })
 			end
 		end)
-
 		it("disables before best-effort zero on revocation and leaves late callbacks inert", function()
-			local dependencies, observed = harness()
-			local result = Sender.start(dependencies)
-			assert(result.phase == "movement_sender_started")
 			local body = {}
-			result.activate(body)
-			expect(result.revoke(body)):toBe(true)
-			expect(observed.enabled):toEqual({ false, true, false })
-			expect(observed.sent[#observed.sent].intent):toEqual({ x = 0, z = 0 })
-			expect(observed.action({ x = 1, y = 0 })):toBe(false)
-			local count = #observed.sent
-			result.stop()
-			assert(observed.callbacks.action, "action is not connected")({ x = 1, y = 0 })
-			assert(observed.callbacks.heartbeat, "heartbeat is not connected")()
-			assert(observed.callbacks.ack, "ack is not connected")({
-				epoch = 1,
-				sequence = 1,
-				intent = { x = 0, z = 0 },
-				acceptedCount = 1,
-			})
-			expect(#observed.sent):toBe(count)
+			local r, o = boot(nil, body)
+			equal(
+				{ r.revoke(body), o.enabled, o.sent[#o.sent].intent, o.act(1, 0) },
+				{ true, { false, true, false }, { x = 0, z = 0 }, false }
+			)
+			local n = #o.sent
+			r.stop()
+			o.act(1, 0)
+			o.step()
+			o.ack(1, 1, 0, 0, 1)
+			expect(#o.sent):toBe(n)
 		end)
-
 		it(
 			"coalesces unacknowledged bursts and retains the latest heading after a stale ledger acknowledgement",
 			function()
-				local dependencies, observed = harness()
-				local result = Sender.start(dependencies)
-				assert(result.phase == "movement_sender_started")
-				result.activate({})
+				local _, o = boot()
 				for _ = 1, 63 do
-					expect(observed.action({ x = 1, y = 0 })):toBe(true)
+					expect(o.act(1, 0)):toBe(true)
 				end
-				expect(#observed.sent):toBe(2)
-				observed.ack({ epoch = 1, sequence = 2, intent = { x = 1, z = 0 }, acceptedCount = 1 })
+				expect(#o.sent):toBe(2)
+				o.ack(1, 2, 1, 0, 1)
 				for _ = 1, 63 do
-					expect(observed.action({ x = 0, y = 1 })):toBe(true)
+					expect(o.act(0, 1)):toBe(true)
 				end
-				observed.ack({ epoch = 1, sequence = 1, intent = { x = 0, z = 0 }, acceptedCount = 2 })
-				observed.now(10.1)
-				observed.step()
-				expect(#observed.sent):toBe(3)
-				expect(observed.sent[3].intent):toEqual({ x = 0, z = -1 })
-				expect(table.find(observed.marks, "movement_refused_pending_limit")):toBeNil()
-				expect(observed.enabled[#observed.enabled]):toBe(true)
+				o.ack(1, 1, 0, 0, 2)
+				o.now(10.1)
+				o.step()
+				local g = { #o.sent, o.sent[3].intent, o.has("movement_refused_pending_limit"), o.enabled[#o.enabled] }
+				equal(g, { 3, { x = 0, z = -1 }, false, true })
 			end
 		)
-
 		it("reclaims sends the server never answers so an unanswered walk cannot wedge the sender forever", function()
-			local dependencies, observed = harness()
-			local result = Sender.start(dependencies)
-			assert(result.phase == "movement_sender_started")
-			result.activate({})
-			for index = 1, 200 do
-				observed.now(10 + index * 0.05)
-				expect(observed.action({ x = 1, y = 0 })):toBe(true)
+			local _, o = boot()
+			for i = 1, 200 do
+				o.now(10 + i * 0.05)
+				expect(o.act(1, 0)):toBe(true)
 			end
-			expect(table.find(observed.marks, "movement_refused_pending_limit") ~= nil):toBe(false)
-			expect(observed.enabled[#observed.enabled]):toBe(true)
+			equal({ o.has("movement_refused_pending_limit"), o.enabled[#o.enabled] }, { false, true })
 		end)
 	end)
 end

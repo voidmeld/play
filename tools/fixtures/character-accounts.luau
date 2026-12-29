@@ -7,12 +7,14 @@ local CreationRecord = require("../../src/core/identity/creation-record")
 local Deletion = require("../../src/roblox/character-deletion")
 local Lease = require("../../src/core/identity/character-lease")
 local LeaseStore = require("../../src/core/identity/character-lease-store")
+local Lobby = require("./lobby")
 local Policy = require("./identity")
 local ProfileAdmission = require("../../src/roblox/character-profile-admission")
 local Result = require("../../src/kernel/result")
 local Retirement = require("../../src/core/identity/retirement")
 local Roster = require("../../src/core/identity/roster")
 local Scene = require("./persistence/store")
+local Spec = require("./spec")
 local Value = require("../../src/kernel/value")
 
 export type Extra = { note: string }
@@ -82,27 +84,15 @@ local config: CreationHost.Config<Extra, Selection> = { policy = Policy, account
 local family = CreationHost.create(config)
 
 local PROFILE_VERSION = 2
-local PROFILE_FIELDS = {
-	userId = true,
-	characterId = true,
-	name = true,
-	realmId = true,
-	classId = true,
-	level = true,
-	version = true,
-	lock = true,
-	admission = true,
-}
+local PROFILE_FIELDS =
+	{ "userId", "characterId", "name", "realmId", "classId", "level", "version", "lock", "admission" }
 
 local function profileKey(characterId: string): string?
 	return if #characterId > 0 and #characterId <= 64 then "profile/" .. characterId else nil
 end
 
 local function profileContext(raw: Context?): Context?
-	if raw == nil or profileKey(raw.characterId) ~= raw.key then
-		return nil
-	end
-	return raw
+	return if raw == nil or profileKey(raw.characterId) ~= raw.key then nil else raw
 end
 
 local function normalizeProfile(
@@ -115,10 +105,9 @@ local function normalizeProfile(
 		return nil, "profile_invalid", { reason = "shape" }
 	end
 	for key in fields do
-		if type(key) ~= "string" or PROFILE_FIELDS[key] == nil then
-			return nil,
-				"profile_invalid",
-				{ reason = "unknown_field", field = if type(key) == "string" then key else nil }
+		local field = if type(key) == "string" then key else nil
+		if field == nil or table.find(PROFILE_FIELDS, field) == nil then
+			return nil, "profile_invalid", { reason = "unknown_field", field = field }
 		end
 	end
 	local userId, characterId, name, realmId, classId, level, version =
@@ -190,13 +179,7 @@ end
 
 local seeding: ProfileAdmission.Seeding<Profile> = {
 	offered = function(seed: CreationRecord.Seed): boolean
-		return catalog.offered({
-			displayName = seed.displayName,
-			realmId = seed.realmId,
-			peopleId = seed.peopleId,
-			classId = seed.classId,
-			appearancePresetId = seed.appearancePresetId,
-		})
+		return catalog.offered(seed)
 	end,
 	project = function(blank: Profile, seed: CreationRecord.Seed): Profile?
 		if blank.userId ~= seed.userId or blank.characterId ~= seed.characterId then
@@ -235,9 +218,7 @@ local leaseRecord = Lease.create({
 	acquisitionIdLimit = 64,
 	operationIdLimit = 64,
 	fingerprintLimit = 128,
-	migrate = function(value: unknown): unknown
-		return value
-	end,
+	migrate = Lobby.lease.migrate,
 })
 local leases = LeaseStore.create({ record = leaseRecord, identityLimit = 64, zoneIdLimit = 32 })
 local SEALED = "sealed:"
@@ -259,12 +240,7 @@ local deletion = Deletion.create({
 		return string.sub(operationId, 1, #SEALED) == SEALED
 	end,
 })
-local admission = ProfileAdmission.create({
-	account = accounts,
-	seed = seeding,
-	leases = leases,
-	leaseSeconds = 180,
-})
+local admission = ProfileAdmission.create({ account = accounts, seed = seeding, leases = leases, leaseSeconds = 180 })
 
 local function selectedLeaseKey(characterId: string): string
 	return "selected/" .. characterId
@@ -283,9 +259,10 @@ end
 local accountKey, nameKey, leaseKey = keyOf("account/"), keyOf("name/"), keyOf("lease/")
 
 local function new(options: Scene.Options?, clock: (() -> number)?)
-	local scene = Scene.new(clock or function(): number
+	local readClock = clock or function(): number
 		return 10
-	end, options)
+	end
+	local scene = Scene.new(readClock, options)
 	local repository = assert(family.repository({
 		accounts = scene.backend,
 		names = scene.backend,
@@ -294,17 +271,13 @@ local function new(options: Scene.Options?, clock: (() -> number)?)
 		nameKeyFor = nameKey,
 		leaseKeyFor = leaseKey,
 	}))
-	local function loadAccount(userId: number): State
-		return Result.unwrap(repository.loadAccount(userId))
-	end
 	local function store(userId: number, value: State)
 		scene.values[assert(accountKey(userId))] = value
 	end
-
 	local commits = 0
 	local function begin(userId: number, characterId: string, displayName: string, realmId: string?)
 		commits += 1
-		local current = loadAccount(userId)
+		local current = Result.unwrap(repository.loadAccount(userId))
 		local state = stepped(creation.prepare(nil, {
 			userId = userId,
 			operationId = "create." .. tostring(commits),
@@ -322,54 +295,31 @@ local function new(options: Scene.Options?, clock: (() -> number)?)
 		store(userId, value)
 		return value, state
 	end
-
 	local function commit(userId: number, characterId: string, displayName: string, realmId: string?)
 		local value, state = begin(userId, characterId, displayName, realmId)
-		local claim = assert(creation.plan(state)).claim
-		assert(repository.claimName(claim).ok, "name claim refused")
-		state = stepped(creation.observeName(state, {
-			expectedRevision = state.revision,
-			expectedFence = state.fence,
-			readback = claim,
-		}))
-		value = assert(accounts.transition(value, state))
-		state = stepped(creation.observeProfile(state, {
-			expectedRevision = state.revision,
-			expectedFence = state.fence,
-			readback = {
+		local plan = assert(creation.plan(state))
+		assert(repository.claimName(plan.claim).ok, "name claim refused")
+		local function observe(fn: (Creation.State, unknown) -> Creation.Result, readback: unknown, base: unknown?)
+			local fence = { expectedRevision = state.revision, expectedFence = state.fence }
+			state = stepped(fn(state, Spec.rawPatch(fence, { base = base, readback = readback })))
+			value = assert(accounts.transition(value, state))
+		end
+		local function receipt(flag: string)
+			return {
 				operationId = state.operationId,
 				fingerprint = state.fingerprint,
 				characterId = state.characterId,
 				revision = state.revision,
 				fence = state.fence,
-				prepared = true,
-			},
-		}))
-		value = assert(accounts.transition(value, state))
-		local base = value.roster
-		state = stepped(creation.observeRoster(state, {
-			expectedRevision = state.revision,
-			expectedFence = state.fence,
-			base = base,
-			readback = roster.add(base, assert(creation.plan(state)).character),
-		}))
-		value = assert(accounts.transition(value, state))
-		state = stepped(creation.observeLeaseRelease(state, {
-			expectedRevision = state.revision,
-			expectedFence = state.fence,
-			readback = {
-				operationId = state.operationId,
-				fingerprint = state.fingerprint,
-				characterId = state.characterId,
-				revision = state.revision,
-				fence = state.fence,
-				released = true,
-			},
-		}))
-		value = assert(accounts.transition(value, state))
+				[flag] = true,
+			}
+		end
+		observe(creation.observeName, plan.claim)
+		observe(creation.observeProfile, receipt("prepared"))
+		observe(creation.observeRoster, roster.add(value.roster, assert(creation.plan(state)).character), value.roster)
+		observe(creation.observeLeaseRelease, receipt("released"))
 		store(userId, assert(accounts.clearTerminal(value)))
 	end
-
 	local function admissionBinding(loadAccount: ((number) -> unknown)?)
 		return admission.binding({
 			loadAccount = loadAccount or function(userId: number): unknown
@@ -379,12 +329,9 @@ local function new(options: Scene.Options?, clock: (() -> number)?)
 			leaseKey = selectedLeaseKey,
 			profiles = profiles,
 			liveHolder = liveHolder,
-			clock = clock or function(): number
-				return 10
-			end,
+			clock = readClock,
 		})
 	end
-
 	return {
 		repository = repository,
 		admission = admissionBinding,
@@ -401,7 +348,6 @@ return table.freeze({
 	accounts = accounts,
 	policy = Policy,
 	catalog = catalog,
-	config = config,
 	family = family,
 	admission = admission,
 	profiles = profiles,

@@ -1,35 +1,101 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Module = require("./grants")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local function curve(abilities: { number }, levels: { number }): { Module.Grant }
-	local grants: { Module.Grant } = {}
-	for index, ability in abilities do
-		grants[index] = { abilityId = "ability" .. ability, level = levels[index] }
+	local out: { Module.Grant } = {}
+	for i, a in abilities do
+		out[i] = { abilityId = "ability" .. a, level = levels[i] }
 	end
-	return grants
+	return out
 end
-
 local function legacyKits(): Module.ProductionRegistry
-	local release = { 1, 3, 5, 7, 10 }
+	local rel = { 1, 3, 5, 7, 10 }
 	return {
 		class02 = curve({ 1, 2, 3, 4, 5 }, { 1, 2, 3, 4, 5 }),
-		class06 = curve({ 1, 2, 4, 3, 5 }, release),
-		class05 = curve({ 6, 7, 8, 9, 10 }, release),
-		class08 = curve({ 11, 12, 13, 14, 15 }, release),
-		class04 = curve({ 11, 12, 13, 14, 15 }, release),
-		class03 = curve({ 11, 12, 13, 14, 15 }, release),
+		class06 = curve({ 1, 2, 4, 3, 5 }, rel),
+		class05 = curve({ 6, 7, 8, 9, 10 }, rel),
+		class08 = curve({ 11, 12, 13, 14, 15 }, rel),
+		class04 = curve({ 11, 12, 13, 14, 15 }, rel),
+		class03 = curve({ 11, 12, 13, 14, 15 }, rel),
 	}
 end
-
 local KITS = legacyKits()
-
-local AbilityGrants = Module.grants({ slotCount = 5, maxLevel = 10, kits = KITS })
+local G = Module.grants({ slotCount = 5, maxLevel = 10, kits = KITS })
+local REL = curve({ 11, 12, 13, 14, 15 }, { 1, 3, 5, 7, 10 })
+local IDS = {
+	"class01",
+	"class02",
+	"class03",
+	"class04",
+	"class05",
+	"class06",
+	"class07",
+	"class08",
+	"extra1",
+	"extra2",
+	"extra3",
+	"extra4",
+}
+type Authority = { grantsByClass: Module.ProductionRegistry }
+local function cloneAuth(v: { Authority }): { Authority }
+	local out: { Authority } = {}
+	for i, a in v do
+		local reg: Module.ProductionRegistry = {}
+		for id, rows in a.grantsByClass do
+			local c: { Module.Grant } = {}
+			for j, r in rows do
+				c[j] = table.clone(r)
+			end
+			reg[id] = c
+		end
+		out[i] = { grantsByClass = reg }
+	end
+	return out
+end
+local function canonical(): { Authority }
+	local out: { Authority } = { { grantsByClass = {} }, { grantsByClass = {} }, { grantsByClass = {} } }
+	for i, id in IDS do
+		local gs: { Module.Grant } = {}
+		for lv = 1, 5 do
+			gs[lv] = { abilityId = id .. "_" .. lv, level = lv }
+		end
+		if id == "class02" then
+			for j, r in KITS.class02 do
+				gs[j] = table.clone(r)
+			end
+		end
+		local b = if id == "class02" or id == "class01" then 1 elseif id == "class07" then 3 else (i % 3) + 1
+		out[b].grantsByClass[id] = gs
+	end
+	return out
+end
+local function rev<T>(vs: { T }): { T }
+	local out: { T } = {}
+	for i = #vs, 1, -1 do
+		out[#out + 1] = vs[i]
+	end
+	return out
+end
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
+	local eqs = Spec.is
+	local function failC(auth: { Authority }, expected: { string }, frag: string)
+		local r, hit = G.compileProductionRegistry(auth, expected), false
+		for _, p in r.problems do
+			hit = hit or string.find(p, frag, 1, true) ~= nil
+		end
+		eqs(r.ok, false, r.registry, nil, hit, true)
+	end
+	local function badRel(slot: number, id: string, level: number, msg: string)
+		local c = table.clone(REL)
+		c[slot] = { abilityId = id, level = level }
+		expect(G.problemsFor(c, "release")[1]):toBe(msg)
+	end
 	it("builds a trained kit in unlock order without reordering its source", function()
 		local lessons = {
 			{ abilityId = "ability4", requiredLevel = 4 },
@@ -38,404 +104,181 @@ return function(suite: Verify.Harness)
 			{ abilityId = "ability1", requiredLevel = 2 },
 		}
 		local ids, ranks = Module.trainedKit(lessons, 3)
+		local empty, un = Module.trainedKit(lessons, 1)
 		expect(ids):toEqual({ "ability1", "ability2", "ability3" })
 		expect(ranks):toEqual({ ability1 = 1, ability2 = 1, ability3 = 1 })
-		expect(lessons[1].abilityId):toBe("ability4")
-		local empty, untrained = Module.trainedKit(lessons, 1)
-		expect(empty):toEqual({})
-		expect(untrained):toEqual({})
+		eqs(lessons[1].abilityId, "ability4", #empty, 0, next(un), nil)
 	end)
-
-	local RELEASE_CURVE: { Module.Grant } = curve({ 11, 12, 13, 14, 15 }, { 1, 3, 5, 7, 10 })
-
-	local function copyGrants(value: { Module.Grant }): { Module.Grant }
-		local out: { Module.Grant } = {}
-		for i, row in value do
-			out[i] = table.clone(row)
-		end
-		return out
-	end
-	local function copyRegistry(value: Module.ProductionRegistry): Module.ProductionRegistry
-		local out: Module.ProductionRegistry = {}
-		for id, rows in value do
-			out[id] = copyGrants(rows)
-		end
-		return out
-	end
-	type Authority = { grantsByClass: Module.ProductionRegistry }
-	local ids: { string } = {
-		"class01",
-		"class02",
-		"class03",
-		"class04",
-		"class05",
-		"class06",
-		"class07",
-		"class08",
-		"extra1",
-		"extra2",
-		"extra3",
-		"extra4",
-	}
-	local function expectedClassIds(): { string }
-		return table.clone(ids)
-	end
-	local function canonicalAuthorities(): { Authority }
-		local out: { Authority } = { { grantsByClass = {} }, { grantsByClass = {} }, { grantsByClass = {} } }
-		for i, id in ids do
-			local grants: { Module.Grant } = {}
-			for level = 1, 5 do
-				grants[level] = { abilityId = id .. "_" .. level, level = level }
-			end
-			if id == "class02" then
-				grants = copyGrants(KITS.class02)
-			end
-			local bucket = if id == "class02" or id == "class01" then 1 elseif id == "class07" then 3 else (i % 3) + 1
-			out[bucket].grantsByClass[id] = grants
-		end
-		return out
-	end
-	local function mutableAuthorities(): { Authority }
-		return canonicalAuthorities()
-	end
-	local function copyAuthorities(value: { Authority }): { Authority }
-		local out: { Authority } = {}
-		for i, row in value do
-			out[i] = { grantsByClass = copyRegistry(row.grantsByClass) }
-		end
-		return out
-	end
-	local function sourceGrants(classId: string): { Module.Grant }?
-		for _, authority in canonicalAuthorities() do
-			if authority.grantsByClass[classId] ~= nil then
-				return authority.grantsByClass[classId]
-			end
-		end
-		return nil
-	end
-
-	local function hasProblem(problems: { string }, fragment: string): boolean
-		for _, problem in problems do
-			if string.find(problem, fragment, 1, true) ~= nil then
-				return true
-			end
-		end
-		return false
-	end
-
-	local function isSorted(values: { string }): boolean
-		for index = 2, #values do
-			if values[index - 1] > values[index] then
-				return false
-			end
-		end
-		return true
-	end
-
-	local function reversed<T>(values: { T }): { T }
-		local result: { T } = {}
-		for index = #values, 1, -1 do
-			result[#result + 1] = values[index]
-		end
-		return result
-	end
-
-	local function reorderedMap<T>(source: { [string]: T }): { [string]: T }
-		local ids: { string } = {}
-		for classId in source do
-			ids[#ids + 1] = classId
-		end
-		table.sort(ids, function(left: string, right: string)
-			return left > right
-		end)
-		local result: { [string]: T } = {}
-		for _, classId in ids do
-			result[classId] = source[classId]
-		end
-		return result
-	end
-
 	describe("AbilityGrants", function()
 		it("holds the live slice kit and every authored release kit", function()
-			expect(AbilityGrants.forClass("class02")):toEqual(KITS.class02)
-			expect(AbilityGrants.SLOT_COUNT):toBe(5)
-			expect(AbilityGrants.MAX_LEVEL):toBe(10)
-			local ids: { string } = {}
-			for classId in AbilityGrants.CLASS_KITS do
-				ids[#ids + 1] = classId
-			end
-			table.sort(ids)
-			expect(ids):toEqual({ "class02", "class03", "class04", "class05", "class06", "class08" })
-			expect(AbilityGrants.forClass("unknown")):toBeNil()
+			expect(G.forClass("class02")):toEqual(KITS.class02)
+			expect(Spec.keys(G.CLASS_KITS)):toEqual({ "class02", "class03", "class04", "class05", "class06", "class08" })
+			eqs(G.SLOT_COUNT, 5, G.MAX_LEVEL, 10, G.forClass("unknown"), nil)
 		end)
-
-		it("preserves every legacy class kit exactly", function()
-			expect(AbilityGrants.CLASS_KITS):toEqual(legacyKits())
-		end)
-
 		it("compiles all twelve canonical production curves without copying them into shared source", function()
-			local result = AbilityGrants.compileProductionRegistry(canonicalAuthorities(), expectedClassIds())
-			expect(result.ok):toBe(true)
-			expect(result.problems):toEqual({})
-			expect(result.registry ~= nil):toBe(true)
-			local registry = assert(result.registry)
-			local count = 0
-			for _, classId in expectedClassIds() do
-				count += 1
-				expect(registry[classId]):toEqual(sourceGrants(classId))
-				expect(AbilityGrants.problemsForClassSchema(registry[classId])):toEqual({})
+			local source = canonical()
+			local r = G.compileProductionRegistry(source, IDS)
+			local reg, n = assert(r.registry), 0
+			eqs(r.ok, true, #r.problems, 0)
+			for _, id in IDS do
+				n += 1
+				expect(reg[id]):toEqual(
+					source[1].grantsByClass[id] or source[2].grantsByClass[id] or source[3].grantsByClass[id]
+				)
+				expect(G.problemsForClassSchema(reg[id])):toEqual({})
 			end
-			expect(count):toBe(12)
+			expect(n):toBe(12)
 		end)
-
 		it("fails closed on malformed grants, a missing class, and a duplicate provider", function()
-			local malformed = mutableAuthorities()
-			malformed[1].grantsByClass.class02[3].abilityId = ""
-			local malformedBefore = copyAuthorities(malformed)
-			local malformedResult = AbilityGrants.compileProductionRegistry(malformed, expectedClassIds())
-			expect(malformedResult.ok):toBe(false)
-			expect(malformedResult.registry):toBeNil()
-			expect(hasProblem(malformedResult.problems, "abilityId must be a nonempty string")):toBe(true)
-			expect(malformed):toEqual(malformedBefore)
-
-			local repeated = mutableAuthorities()
-			repeated[1].grantsByClass.class02[3].abilityId = repeated[1].grantsByClass.class02[2].abilityId
-			local repeatedResult = AbilityGrants.compileProductionRegistry(repeated, expectedClassIds())
-			expect(repeatedResult.ok):toBe(false)
-			expect(repeatedResult.registry):toBeNil()
-			expect(hasProblem(repeatedResult.problems, 'class "class02" repeats abilityId "ability2"')):toBe(true)
-
-			local missing = mutableAuthorities()
-			missing[1].grantsByClass.class02 = nil
-			local missingResult = AbilityGrants.compileProductionRegistry(missing, expectedClassIds())
-			expect(missingResult.ok):toBe(false)
-			expect(missingResult.registry):toBeNil()
-			expect(hasProblem(missingResult.problems, 'class "class02" is missing a provider')):toBe(true)
-
-			local duplicate = mutableAuthorities()
-			duplicate[2].grantsByClass.class02 = copyGrants(duplicate[1].grantsByClass.class02)
-			local duplicateResult = AbilityGrants.compileProductionRegistry(duplicate, expectedClassIds())
-			expect(duplicateResult.ok):toBe(false)
-			expect(duplicateResult.registry):toBeNil()
-			expect(hasProblem(duplicateResult.problems, 'class "class02" has 2 providers')):toBe(true)
+			local m, replay, miss, dup = canonical(), canonical(), canonical(), canonical()
+			m[1].grantsByClass.class02[3].abilityId = ""
+			local before = cloneAuth(m)
+			failC(m, IDS, "abilityId must be a nonempty string")
+			expect(m):toEqual(before)
+			replay[1].grantsByClass.class02[3].abilityId = replay[1].grantsByClass.class02[2].abilityId
+			miss[1].grantsByClass.class02, dup[2].grantsByClass.class02 = nil, cloneAuth(dup)[1].grantsByClass.class02
+			failC(replay, IDS, 'class "class02" repeats abilityId "ability2"')
+			failC(miss, IDS, 'class "class02" is missing a provider')
+			failC(dup, IDS, 'class "class02" has 2 providers')
 		end)
-
 		it("fails closed on unexpected classes, duplicate expectations, and cross-class ability collisions", function()
-			local unexpected = mutableAuthorities()
-			unexpected[1].grantsByClass.intruder = copyGrants(unexpected[1].grantsByClass.class02)
-			local unexpectedResult = AbilityGrants.compileProductionRegistry(unexpected, expectedClassIds())
-			expect(unexpectedResult.ok):toBe(false)
-			expect(unexpectedResult.registry):toBeNil()
-			expect(hasProblem(unexpectedResult.problems, 'unexpected class "intruder"')):toBe(true)
-
-			local duplicateIds = expectedClassIds()
-			duplicateIds[#duplicateIds + 1] = duplicateIds[1]
-			local duplicateIdsResult = AbilityGrants.compileProductionRegistry(canonicalAuthorities(), duplicateIds)
-			expect(duplicateIdsResult.ok):toBe(false)
-			expect(duplicateIdsResult.registry):toBeNil()
-			expect(hasProblem(duplicateIdsResult.problems, "is repeated")):toBe(true)
-
-			local blankId = expectedClassIds()
-			blankId[1] = ""
-			local blankIdResult = AbilityGrants.compileProductionRegistry(canonicalAuthorities(), blankId)
-			expect(blankIdResult.ok):toBe(false)
-			expect(blankIdResult.registry):toBeNil()
-			expect(hasProblem(blankIdResult.problems, "expected class id must be a nonempty string")):toBe(true)
-
-			local collision = mutableAuthorities()
-			collision[1].grantsByClass.class01[1].abilityId = collision[1].grantsByClass.class02[1].abilityId
-			local collisionResult = AbilityGrants.compileProductionRegistry(collision, expectedClassIds())
-			expect(collisionResult.ok):toBe(false)
-			expect(collisionResult.registry):toBeNil()
-			expect(hasProblem(collisionResult.problems, 'abilityId "ability1" collides across classes class01,class02')):toBe(
-				true
-			)
+			local u, dupIds, blank, col = canonical(), table.clone(IDS), table.clone(IDS), canonical()
+			u[1].grantsByClass.intruder = cloneAuth(u)[1].grantsByClass.class02
+			dupIds[#dupIds + 1], blank[1] = dupIds[1], ""
+			col[1].grantsByClass.class01[1].abilityId = col[1].grantsByClass.class02[1].abilityId
+			failC(u, IDS, 'unexpected class "intruder"')
+			failC(canonical(), dupIds, "is repeated")
+			failC(canonical(), blank, "expected class id must be a nonempty string")
+			failC(col, IDS, 'abilityId "ability1" collides across classes class01,class02')
 		end)
-
 		it("rejects empty expectations, reordered curves, and every nonfinite level", function()
-			local empty = AbilityGrants.compileProductionRegistry(canonicalAuthorities(), {})
-			expect(empty.ok):toBe(false)
-			expect(empty.registry):toBeNil()
-			expect(hasProblem(empty.problems, "expected class ids must not be empty")):toBe(true)
-
-			local reordered = mutableAuthorities()
-			reordered[1].grantsByClass.class02[2], reordered[1].grantsByClass.class02[3] =
-				reordered[1].grantsByClass.class02[3], reordered[1].grantsByClass.class02[2]
-			local reorderedResult = AbilityGrants.compileProductionRegistry(reordered, expectedClassIds())
-			expect(reorderedResult.ok):toBe(false)
-			expect(reorderedResult.registry):toBeNil()
-			expect(hasProblem(reorderedResult.problems, "must unlock at level")):toBe(true)
-
-			for _, level in { math.nan, math.huge, -math.huge } do
-				local authorities = mutableAuthorities()
-				authorities[1].grantsByClass.class02[2].level = level
-				local result = AbilityGrants.compileProductionRegistry(authorities, expectedClassIds())
-				expect(result.ok):toBe(false)
-				expect(result.registry):toBeNil()
-				expect(hasProblem(result.problems, "level must be a finite whole number")):toBe(true)
+			failC(canonical(), {}, "expected class ids must not be empty")
+			local r = canonical()
+			local c2 = r[1].grantsByClass.class02
+			c2[2], c2[3] = c2[3], c2[2]
+			failC(r, IDS, "must unlock at level")
+			for _, lv in { math.nan, math.huge, -math.huge } do
+				local a = canonical()
+				a[1].grantsByClass.class02[2].level = lv
+				failC(a, IDS, "level must be a finite whole number")
 			end
 		end)
-
 		it("keeps success and canonically sorted problems independent of authority and map order", function()
-			local forward = AbilityGrants.compileProductionRegistry(canonicalAuthorities(), expectedClassIds())
-			local reverseAuthorities = reversed(canonicalAuthorities())
-			local reverse = AbilityGrants.compileProductionRegistry(reverseAuthorities, reversed(expectedClassIds()))
-			expect(reverse):toEqual(forward)
-
-			local malformed = mutableAuthorities()
-			for _, authority in malformed do
-				authority.grantsByClass = reorderedMap(authority.grantsByClass)
+			expect(G.compileProductionRegistry(rev(canonical()), rev(IDS))):toEqual(
+				G.compileProductionRegistry(canonical(), IDS)
+			)
+			local m = canonical()
+			for _, a in m do
+				local out: Module.ProductionRegistry = {}
+				for _, k in rev(Spec.keys(a.grantsByClass)) do
+					out[k] = a.grantsByClass[k]
+				end
+				a.grantsByClass = out
 			end
-			malformed[1].grantsByClass.class02[2].level = math.huge
-			malformed[3].grantsByClass.class07[5].abilityId = ""
-			local first = AbilityGrants.compileProductionRegistry(malformed, expectedClassIds())
-			local second = AbilityGrants.compileProductionRegistry(reversed(malformed), reversed(expectedClassIds()))
-			expect(first):toEqual(second)
-			expect(isSorted(first.problems)):toBe(true)
+			m[1].grantsByClass.class02[2].level, m[3].grantsByClass.class07[5].abilityId = math.huge, ""
+			local f1 = G.compileProductionRegistry(m, IDS)
+			local sorted = table.clone(f1.problems)
+			table.sort(sorted)
+			expect(f1):toEqual(G.compileProductionRegistry(rev(m), rev(IDS)))
+			expect(f1.problems):toEqual(sorted)
 		end)
-
 		it("leaves inputs unchanged and returns deeply detached registries across calls", function()
-			local authorities = mutableAuthorities()
-			local ids = expectedClassIds()
-			local authorityBefore = copyAuthorities(authorities)
-			local idsBefore = table.clone(ids)
-			local first = AbilityGrants.compileProductionRegistry(authorities, ids)
-			local second = AbilityGrants.compileProductionRegistry(authorities, ids)
-			expect(authorities):toEqual(authorityBefore)
-			expect(ids):toEqual(idsBefore)
-			local firstRegistry = assert(first.registry)
-			local secondRegistry = assert(second.registry)
-			firstRegistry.class02[1].abilityId = "changed"
-			firstRegistry.class02[2].level = 5
-			expect(firstRegistry.class02[1].abilityId):toBe("changed")
-			expect(authorities):toEqual(authorityBefore)
-			expect(secondRegistry.class02):toEqual(authorityBefore[1].grantsByClass.class02)
+			local a, ids = canonical(), table.clone(IDS)
+			local a0, ids0 = cloneAuth(a), table.clone(ids)
+			local r1 = assert(G.compileProductionRegistry(a, ids).registry)
+			local r2 = assert(G.compileProductionRegistry(a, ids).registry)
+			expect(a):toEqual(a0)
+			expect(ids):toEqual(ids0)
+			r1.class02[1].abilityId, r1.class02[2].level = "changed", 5
+			expect(r1.class02[1].abilityId):toBe("changed")
+			expect(a):toEqual(a0)
+			expect(r2.class02):toEqual(a0[1].grantsByClass.class02)
 		end)
-
-		it("reads a level-one grant as an ungated slot", function()
-			local index = AbilityGrants.indexOf(RELEASE_CURVE)
-			expect(AbilityGrants.gateFor(index, "ability11")):toBeNil()
-			expect(AbilityGrants.gateFor(index, "ability12")):toBe(3)
-			expect(AbilityGrants.gateFor(index, "ability15")):toBe(10)
-		end)
-
-		it("leaves an ability the class does not govern ungated", function()
-			local index = AbilityGrants.indexOf(RELEASE_CURVE)
-			expect(AbilityGrants.gateFor(index, "unlisted_action")):toBeNil()
-			expect(AbilityGrants.isGranted(index, "unlisted_action", 1)):toBe(true)
-		end)
-
 		it("grants a kit progressively across ten levels", function()
-			expect(AbilityGrants.grantedIds(RELEASE_CURVE, 1)):toEqual({ "ability11" })
-			expect(AbilityGrants.grantedIds(RELEASE_CURVE, 4)):toEqual({ "ability11", "ability12" })
-			expect(AbilityGrants.grantedIds(RELEASE_CURVE, 9)):toEqual({
-				"ability11",
-				"ability12",
-				"ability13",
-				"ability14",
-			})
-			expect(AbilityGrants.grantedIds(RELEASE_CURVE, 10)):toEqual({
-				"ability11",
-				"ability12",
-				"ability13",
-				"ability14",
-				"ability15",
-			})
+			expect(G.grantedIds(REL, 1)):toEqual({ "ability11" })
+			expect(G.grantedIds(REL, 4)):toEqual({ "ability11", "ability12" })
+			expect(G.grantedIds(REL, 9)):toEqual({ "ability11", "ability12", "ability13", "ability14" })
+			expect(G.grantedIds(REL, 10)):toEqual({ "ability11", "ability12", "ability13", "ability14", "ability15" })
 		end)
-
 		it("accepts the release curve and the shipped slice curve", function()
-			expect(AbilityGrants.problemsFor(RELEASE_CURVE, "release")):toEqual({})
-			expect(AbilityGrants.problemsFor(AbilityGrants.CLASS_KITS.class02, "slice")):toEqual({})
-			for classId, grants in AbilityGrants.CLASS_KITS do
-				if classId ~= "class02" then
-					expect(AbilityGrants.problemsFor(grants, "release")):toEqual({})
+			expect(G.problemsFor(REL, "release")):toEqual({})
+			expect(G.problemsFor(G.CLASS_KITS.class02, "slice")):toEqual({})
+			for id, gs in G.CLASS_KITS do
+				if id ~= "class02" then
+					expect(G.problemsFor(gs, "release")):toEqual({})
 				end
 			end
 		end)
-
 		it("requires one grant at each of levels one through five in the class schema curve", function()
-			local curve = {
-				{ abilityId = "one", level = 1 },
-				{ abilityId = "two", level = 2 },
-				{ abilityId = "three", level = 3 },
-				{ abilityId = "four", level = 4 },
-				{ abilityId = "five", level = 5 },
-			}
-			expect(AbilityGrants.problemsForClassSchema(curve)):toEqual({})
-			curve[2] = { abilityId = "two", level = 1 }
-			expect(AbilityGrants.problemsForClassSchema(curve)[1]):toBe("class schema grant 2 must unlock at level 2")
-			curve[2] = { abilityId = "two", level = 2 }
-			curve[5] = { abilityId = "five", level = 4 }
-			expect(AbilityGrants.problemsForClassSchema(curve)[1]):toBe("class schema grant 5 must unlock at level 5")
+			local c = curve({ 1, 2, 3, 4, 5 }, { 1, 2, 3, 4, 5 })
+			expect(G.problemsForClassSchema(c)):toEqual({})
+			c[2] = { abilityId = "ability2", level = 1 }
+			expect(G.problemsForClassSchema(c)[1]):toBe("class schema grant 2 must unlock at level 2")
+			c[2], c[5] = { abilityId = "ability2", level = 2 }, { abilityId = "ability5", level = 4 }
+			expect(G.problemsForClassSchema(c)[1]):toBe("class schema grant 5 must unlock at level 5")
 		end)
-
-		it("preserves the supplied fifth class vocabulary", function()
-			expect(AbilityGrants.CLASS_KITS.class05):toEqual({
-				{ abilityId = "ability6", level = 1 },
-				{ abilityId = "ability7", level = 3 },
-				{ abilityId = "ability8", level = 5 },
-				{ abilityId = "ability9", level = 7 },
-				{ abilityId = "ability10", level = 10 },
-			})
-		end)
-
-		it("refuses a slice curve dressed up as a release curve", function()
-			local problems = AbilityGrants.problemsFor(AbilityGrants.CLASS_KITS.class02, "release")
-			expect(#problems):toBe(1)
-			expect(problems[1]):toBe("a release curve must grant its final slot at level 10")
-		end)
-
 		it("refuses a sixth slot, a repeat, a regression, and an out-of-range level", function()
-			local sixth = table.clone(RELEASE_CURVE)
-			sixth[6] = { abilityId = "extra", level = 10 }
-			expect(AbilityGrants.problemsFor(sixth, "release")[1]):toBe("kit must grant exactly 5 abilities; found 6")
-
-			local repeated = table.clone(RELEASE_CURVE)
-			repeated[3] = { abilityId = "ability12", level = 5 }
-			expect(AbilityGrants.problemsFor(repeated, "release")[1]):toBe('grant 3 repeats abilityId "ability12"')
-
-			local regressed = table.clone(RELEASE_CURVE)
-			regressed[4] = { abilityId = "ability14", level = 2 }
-			expect(AbilityGrants.problemsFor(regressed, "release")[1]):toBe(
-				"grant 4 lowers the unlock level below its predecessor"
-			)
-
-			local beyond = table.clone(RELEASE_CURVE)
-			beyond[5] = { abilityId = "ability15", level = 11 }
-			expect(AbilityGrants.problemsFor(beyond, "release")[1]):toBe(
-				"grant 5 level must be a whole number within 1..10"
-			)
-		end)
-
-		it("refuses a kit that cannot be played at level one", function()
-			local late = table.clone(RELEASE_CURVE)
-			late[1] = { abilityId = "ability11", level = 2 }
-			expect(AbilityGrants.problemsFor(late, "release")[1]):toBe("the first kit slot must be granted at level 1")
-		end)
-
-		it("refuses an unknown curve", function()
-			expect(AbilityGrants.problemsFor(RELEASE_CURVE, "talents")):toEqual({ "unknown grant curve: talents" })
+			badRel(6, "extra", 10, "kit must grant exactly 5 abilities; found 6")
+			badRel(3, "ability12", 5, 'grant 3 repeats abilityId "ability12"')
+			badRel(4, "ability14", 2, "grant 4 lowers the unlock level below its predecessor")
+			badRel(5, "ability15", 11, "grant 5 level must be a whole number within 1..10")
 		end)
 	end)
 	it("uses supplied kits, slot count and level cap", function()
 		local kit = { { abilityId = "first", level = 1 }, { abilityId = "last", level = 4 } }
 		local law = Module.grants({ slotCount = 2, maxLevel = 4, kits = { custom = kit } })
-		expect(law.forClass("custom")):toBe(kit)
-		expect(law.forClass("class02")):toBeNil()
-		expect(law.problemsFor(kit, "release")):toEqual({})
-		expect(law.problemsFor({ { abilityId = "first", level = 1 } }, "slice")[1]):toBe(
+		local reg = {
+			{ grantsByClass = { custom = { { abilityId = "first", level = 1 }, { abilityId = "last", level = 2 } } } },
+		}
+		eqs(law.forClass("custom"), kit, law.forClass("class02"), nil, #law.problemsFor(kit, "release"), 0)
+		eqs(
+			law.problemsFor({ { abilityId = "first", level = 1 } }, "slice")[1],
 			"kit must grant exactly 2 abilities; found 1"
 		)
-		expect(law.compileProductionRegistry({
-			{
-				grantsByClass = {
-					custom = { { abilityId = "first", level = 1 }, { abilityId = "last", level = 2 } },
-				},
-			},
-		}, { "custom" }).ok):toBe(true)
+		expect(law.compileProductionRegistry(reg, { "custom" }).ok):toBe(true)
 	end)
-
 	it("returns a frozen grant rule set", function()
-		expect(table.isfrozen(AbilityGrants)):toBe(true)
+		expect(table.isfrozen(G)):toBe(true)
+	end)
+	local idx = G.indexOf(REL)
+	describe("AbilityGrants", function()
+		local simple: { { n: string, a: unknown, b: unknown } } = {
+			{ n = "preserves every legacy class kit exactly", a = G.CLASS_KITS, b = legacyKits() },
+			{
+				n = "reads a level-one grant as an ungated slot",
+				a = { G.gateFor(idx, "ability11") == nil, G.gateFor(idx, "ability12"), G.gateFor(idx, "ability15") },
+				b = { true, 3, 10 },
+			},
+			{
+				n = "leaves an ability the class does not govern ungated",
+				a = { G.gateFor(idx, "unlisted_action") == nil, G.isGranted(idx, "unlisted_action", 1) },
+				b = { true, true },
+			},
+			{
+				n = "preserves the supplied fifth class vocabulary",
+				a = G.CLASS_KITS.class05,
+				b = curve({ 6, 7, 8, 9, 10 }, { 1, 3, 5, 7, 10 }),
+			},
+			{
+				n = "refuses a slice curve dressed up as a release curve",
+				a = G.problemsFor(G.CLASS_KITS.class02, "release"),
+				b = { "a release curve must grant its final slot at level 10" },
+			},
+			{
+				n = "refuses a kit that cannot be played at level one",
+				a = G.problemsFor(curve({ 11, 12, 13, 14, 15 }, { 2, 3, 5, 7, 10 }), "release")[1],
+				b = "the first kit slot must be granted at level 1",
+			},
+			{
+				n = "refuses an unknown curve",
+				a = G.problemsFor(REL, "talents"),
+				b = { "unknown grant curve: talents" },
+			},
+		}
+		for _, s in simple do
+			it(s.n, function()
+				expect(s.a):toEqual(s.b)
+			end)
+		end
 	end)
 end

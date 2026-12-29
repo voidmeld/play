@@ -3,6 +3,7 @@
 local Bdd = require("@verify/src/bdd")
 local Log = require("./event-log")
 local Result = require("./result")
+local Spec = require("../../tools/fixtures/spec")
 local Value = require("./value")
 local Verify = require("@verify/src/core")
 
@@ -98,12 +99,10 @@ return function(suite: Verify.Harness)
 			local stored = setmetatable({ events = events, metadata = "extra" }, {})
 			expect(log.project(stored).ok):toBe(false)
 			local result = Result.unwrap(projected.project(stored))
-			expect(result.value.a):toBe(1)
-			expect(table.isfrozen(result.state.events[1])):toBe(true)
+			Spec.is(result.value.a, 1, table.isfrozen(result.state.events[1]), true)
 			expect(getmetatable(result.state.events[1])):toBeNil()
 			event.delta = 5
-			expect(result.state.events[1].delta):toBe(1)
-			expect(projected.replay({ [2] = event }).ok):toBe(false)
+			Spec.is(result.state.events[1].delta, 1, projected.replay({ [2] = event }).ok, false)
 			options.projectRecord = function(_raw: unknown): unknown
 				error("projection failed")
 			end
@@ -117,8 +116,7 @@ return function(suite: Verify.Harness)
 			for index = 1, 4 do
 				table.insert(events, { id = tostring(index), actor = "a", delta = 1, at = index })
 			end
-			expect(log.replay(events).ok):toBe(false)
-			expect(#Result.unwrap(unbounded.replay(events)).state.events):toBe(4)
+			Spec.is(log.replay(events).ok, false, #Result.unwrap(unbounded.replay(events)).state.events, 4)
 			local before = Result.unwrap(unbounded.replay({ events[1], events[2], events[3] })).state
 			expect(#Result.unwrap(unbounded.append(before, events[4])).state.events):toBe(4)
 			options.maxEvents = 1000001
@@ -130,13 +128,10 @@ return function(suite: Verify.Harness)
 			local first = Result.unwrap(log.append(initial, event))
 			local nextEvent: Event = { id = "second", actor = "a", delta = -1, at = 2 }
 			local second = Result.unwrap(log.append(first.state, nextEvent))
-			expect(#initial.events):toBe(0)
-			expect(first.value.a):toBe(3)
-			expect(second.value.a):toBe(2)
+			Spec.is(#initial.events, 0, first.value.a, 3, second.value.a, 2)
 			local saved = Result.unwrap(log.snapshot(second.state))
 			saved.events[1].delta = 4
-			expect(second.state.events[1].delta):toBe(3)
-			expect(event.delta):toBe(3)
+			Spec.is(second.state.events[1].delta, 3, event.delta, 3)
 			expect(Result.unwrap(log.project(saved)).value.a):toBe(3)
 			expect(Result.unwrap(log.replay(second.state.events)).value.a):toBe(2)
 			expect(Result.unwrap(log.append(second.state, event)).replayed):toBe(true)
@@ -146,8 +141,7 @@ return function(suite: Verify.Harness)
 			expect(log.append(first.state, { id = "first", actor = "a", delta = 3, at = 3 }).ok):toBe(false)
 			expect(log.append(first.state, { id = "second", actor = "a", delta = -3, at = 4 }).ok):toBe(false)
 			expect(log.append(first.state, { id = "second", actor = "a", delta = 1, at = 2 }).ok):toBe(false)
-			expect(log.project({ events = {}, extra = true }).ok):toBe(false)
-			expect(log.replay({ [2] = {} }).ok):toBe(false)
+			Spec.is(log.project({ events = {}, extra = true }).ok, false, log.replay({ [2] = {} }).ok, false)
 			expect(log.replay({ { id = "bad" } }).ok):toBe(false)
 			expect(Result.unwrap(log.append(first.state, { id = "second", actor = "a", delta = 1, at = 4 })).value.a):toBe(
 				3

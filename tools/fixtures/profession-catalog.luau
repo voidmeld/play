@@ -3,6 +3,7 @@
 local Crafting = require("../../src/core/professions/crafting")
 local Fishing = require("../../src/core/professions/fishing")
 local Harvest = require("../../src/core/professions/harvest")
+local Ports = require("./ports")
 local Session = require("../../src/core/professions/session")
 local Skills = require("../../src/core/professions/skills")
 local Types = require("../../src/core/professions/types")
@@ -31,9 +32,7 @@ local recipes = {
 	forProfession = function(id: string): { Types.Recipe }
 		return if id == "primary" then { recipe } else {}
 	end,
-	forRecipeItem = function(_id: unknown): Types.Recipe?
-		return nil
-	end,
+	forRecipeItem = Ports.none,
 	isGear = function(_recipe: Types.Recipe): boolean
 		return false
 	end,
@@ -55,9 +54,7 @@ local core = Skills.create({
 	startSkill = 1,
 	skillUpChance = { orange = 1, yellow = 0.5, green = 0.1, grey = 0 },
 	recipes = recipes,
-	questInputs = function(_raw: unknown): { [string]: boolean }?
-		return nil
-	end,
+	questInputs = Ports.none,
 })
 local craft = Crafting.create({ core = core, recipes = recipes, maxStack = 10 })
 local harvest = Harvest.create({ core = core, skinningId = "other" })

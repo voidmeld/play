@@ -1,560 +1,298 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local DataStore = require("../../roblox/data-store")
+local Spec = require("../../../tools/fixtures/spec")
 local StoreHost = require("./store-host")
 local Value = require("../../kernel/value")
 local Verify = require("@verify/src/core")
-local retry = DataStore.retryPolicy({ attempts = 2, baseDelay = 0, maxDelay = 0 })
-local host = StoreHost.create({
-	clock = function()
-		return 0
-	end,
-	maxKeyBytes = 50,
-	maxAttempts = 2,
-	backoff = retry.delay,
-	retry = retry.run,
-	warning = function() end,
-})
-local function fixture()
-	local state = {
-		now = 0,
-		sequence = 0,
-		queue = {},
-		values = {},
-		fail = true,
-		writes = {},
-	}
-	local raw: StoreHost.RawStore = {
-		GetAsync = function(_self, key)
-			return state.values[key]
-		end,
-		SetAsync = function(_self, key, value)
-			if state.fail and key == "a" then
-				error("unavailable")
-			end
-			state.values[key] = value
-			table.insert(state.writes, key .. ":" .. tostring(value))
-		end,
-		UpdateAsync = function(_self, key, transform)
-			if state.fail then
-				error("unavailable")
-			end
-			local value = transform(state.values[key])
-			if value ~= nil then
-				state.values[key] = value
-			end
-			return value
-		end,
-	}
-	local function remove(id: string)
-		for index, row in state.queue do
-			if row.id == id then
-				table.remove(state.queue, index)
-				return
-			end
-		end
-	end
-	local circuit: StoreHost.Circuit = {
-		success = function() end,
-		failure = function() end,
-		canAttempt = function()
-			return true
-		end,
-		begin = function() end,
-		enqueue = function(request, now)
-			state.sequence += 1
-			local row =
-				{ id = tostring(state.sequence), storeName = request.storeName, key = request.key, nextAttemptAt = now }
-			table.insert(state.queue, row)
-			return true, nil, row
-		end,
-		markFailure = function(id, now)
-			for _, row in state.queue do
-				if row.id == id then
-					row.nextAttemptAt = now + 1
-				end
-			end
-		end,
-		markSuccess = remove,
-		hasQueued = function(name, key)
-			for _, row in state.queue do
-				if row.storeName == name and row.key == key then
-					return true
-				end
-			end
-			return false
-		end,
-		isReadOnly = function()
-			return false
-		end,
-		list = function()
-			return state.queue
-		end,
-	}
-	local function make()
-		return host.real("records", state, circuit, {
-			raw = raw,
-			sleep = function() end,
-			jitter = function()
-				return 0
-			end,
-			now = function()
-				return state.now
-			end,
-			clock = function()
-				return state.now
-			end,
-			requestBudget = function(kind)
-				return if kind == "get" then 7 else 1
-			end,
-			uncachedOptions = function()
-				return { UseCache = false }
-			end,
-			validUncachedOptions = function(value)
-				local fields = Value.raw(value)
-				return fields ~= nil and fields.UseCache == false
-			end,
-		})
-	end
-	return state, make
-end
-type Returned = { count: number, value: unknown, userIds: unknown, metadata: unknown }
+
+type Ret = { count: number, value: unknown, userIds: unknown, metadata: unknown }
 type Stored = { key: string, extra: number, userIds: unknown }
-type Tagging = {
-	userIdsOf: ((key: string, value: unknown) -> { number }?)?,
-	attempts: number?,
-}
-local function keyInfo(userIds: { number }, metadata: { [string]: unknown }): StoreHost.RawKeyInfo
+type Opts = { userIdsOf: ((string, unknown) -> { number }?)?, attempts: number?, fail: boolean? }
+
+local noop = function() end
+local function makeHost(n: number)
+	local p = DataStore.retryPolicy({ attempts = n, baseDelay = 0, maxDelay = 0 })
+	local config: StoreHost.Config =
+		{ clock = Spec.always(0), maxKeyBytes = 50, maxAttempts = n, backoff = p.delay, retry = p.run, warning = noop }
+	return StoreHost.create(config)
+end
+local host = makeHost(2)
+local function keyInfo(ids: { number }, meta: { [string]: unknown }): StoreHost.RawKeyInfo
+	return { GetUserIds = Spec.always(ids), GetMetadata = Spec.always(meta) }
+end
+local function memStore(vals: { [string]: unknown }, name: string?): StoreHost.MemoryStore
 	return {
-		GetUserIds = function(_self: StoreHost.RawKeyInfo): { number }
-			return userIds
+		name = name or "records",
+		get = function(k)
+			return vals[k]
 		end,
-		GetMetadata = function(_self: StoreHost.RawKeyInfo): { [string]: unknown }
-			return metadata
+		set = function(k, v)
+			vals[k] = v
+		end,
+		update = function(k, fn)
+			local v = fn(vals[k])
+			vals[k] = if v ~= nil then v else vals[k]
+			return v
 		end,
 	}
 end
-local function tagging(options: Tagging?)
-	local attempts = if options ~= nil and options.attempts ~= nil then options.attempts else 1
-	local policy = DataStore.retryPolicy({ attempts = attempts, baseDelay = 0, maxDelay = 0 })
-	local stores = StoreHost.create({
-		clock = function()
-			return 0
-		end,
-		maxKeyBytes = 50,
-		maxAttempts = attempts,
-		backoff = policy.delay,
-		retry = policy.run,
-		warning = function() end,
-	})
-	local values: { [string]: unknown } = {}
-	local infos: { [string]: StoreHost.RawKeyInfo } = {}
-	local returned: { Returned } = {}
-	local stored: { Stored } = {}
-	local queue: { StoreHost.QueuedWrite } = {}
-	local control = { now = 0, sequence = 0, loseReply = false, updates = 0 }
+local function scene(opts: Opts?)
+	local o: Opts = opts or {}
+	local stores = if o.attempts then makeHost(o.attempts) elseif o.fail then host else makeHost(1)
+	local vals: { [string]: unknown }, infos: { [string]: StoreHost.RawKeyInfo } = {}, {}
+	local ret: { Ret }, stored: { Stored }, writes: { string }, q: { StoreHost.QueuedWrite } = {}, {}, {}, {}
+	local state = { now = 0, seq = 0, fail = o.fail == true, values = vals, writes = writes }
 	local raw: StoreHost.RawStore = {
-		GetAsync = function(_self, key)
-			return values[key]
+		GetAsync = function(_s, k)
+			return vals[k]
 		end,
-		SetAsync = function(_self, key, value, ...)
-			table.insert(stored, { key = key, extra = select("#", ...), userIds = (...) })
-			values[key] = value
+		SetAsync = function(_s, k, v, ...)
+			assert(not (state.fail and k == "a"), "unavailable")
+			table.insert(stored, { key = k, extra = select("#", ...), userIds = (...) })
+			vals[k] = v
+			table.insert(writes, k .. ":" .. tostring(v))
 		end,
-		UpdateAsync = function(_self, key, transform)
-			control.updates += 1
-			local results = table.pack(transform(values[key], infos[key]))
-			table.insert(
-				returned,
-				{ count = results.n, value = results[1], userIds = results[2], metadata = results[3] }
-			)
-			if results[1] ~= nil then
-				values[key] = results[1]
-			end
-			if control.loseReply then
-				error("reply lost")
-			end
-			return results[1]
+		UpdateAsync = function(_s, k, fn)
+			assert(not state.fail, "unavailable")
+			local result = table.pack(fn(vals[k], infos[k]))
+			table.insert(ret, { count = result.n, value = result[1], userIds = result[2], metadata = result[3] })
+			vals[k] = if result[1] ~= nil then result[1] else vals[k]
+			return result[1]
 		end,
 	}
 	local circuit: StoreHost.Circuit = {
-		success = function() end,
-		failure = function() end,
-		canAttempt = function()
-			return true
-		end,
-		begin = function() end,
+		success = noop,
+		failure = noop,
+		canAttempt = Spec.always(true),
+		begin = noop,
+		isReadOnly = Spec.always(false),
+		list = Spec.always(q),
 		enqueue = function(request, now)
-			control.sequence += 1
-			local row: StoreHost.QueuedWrite = {
-				id = tostring(control.sequence),
-				storeName = request.storeName,
-				key = request.key,
-				nextAttemptAt = now,
-			}
-			table.insert(queue, row)
-			return true, nil, row
+			state.seq += 1
+			local r =
+				{ id = tostring(state.seq), storeName = request.storeName, key = request.key, nextAttemptAt = now }
+			table.insert(q, r)
+			return true, nil, r
 		end,
 		markFailure = function(id, now)
-			for _, row in queue do
-				if row.id == id then
-					row.nextAttemptAt = now + 1
-				end
+			for _, r in q do
+				r.nextAttemptAt = if r.id == id then now + 1 else r.nextAttemptAt
 			end
 		end,
 		markSuccess = function(id)
-			for index, row in queue do
-				if row.id == id then
-					table.remove(queue, index)
+			for i, r in q do
+				if r.id == id then
+					table.remove(q, i)
 					return
 				end
 			end
 		end,
-		hasQueued = function(name, key)
-			for _, row in queue do
-				if row.storeName == name and row.key == key then
+		hasQueued = function(name, k)
+			for _, r in q do
+				if r.storeName == name and r.key == k then
 					return true
 				end
 			end
 			return false
 		end,
-		isReadOnly = function()
-			return false
-		end,
-		list = function()
-			return queue
-		end,
 	}
-	local store = stores.real("records", {}, circuit, {
-		raw = raw,
-		sleep = function() end,
-		jitter = function()
-			return 0
-		end,
-		now = function()
-			return control.now
-		end,
-		clock = function()
-			return control.now
-		end,
-		requestBudget = function()
-			return 1
-		end,
-		uncachedOptions = function()
-			return { UseCache = false }
-		end,
-		validUncachedOptions = function(value)
-			local fields = Value.raw(value)
-			return fields ~= nil and fields.UseCache == false
-		end,
-		userIdsOf = if options ~= nil then options.userIdsOf else nil,
-	})
-	return {
-		store = store,
-		values = values,
-		infos = infos,
-		returned = returned,
-		stored = stored,
-		control = control,
-	}
+	local function clock()
+		return state.now
+	end
+	local function make()
+		local cfg: StoreHost.RealDependencies = {
+			raw = raw,
+			sleep = noop,
+			jitter = Spec.always(0),
+			now = clock,
+			clock = clock,
+			requestBudget = function(k)
+				return if k == "get" then 7 else 1
+			end,
+			uncachedOptions = function()
+				return { UseCache = false }
+			end,
+			validUncachedOptions = function(v)
+				local f = Value.raw(v)
+				return f ~= nil and f.UseCache == false
+			end,
+			userIdsOf = o.userIdsOf,
+		}
+		return stores.real("records", state, circuit, cfg)
+	end
+	return { state = state, store = make(), make = make, values = vals, infos = infos, returned = ret, stored = stored }
 end
+
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
-	local describe, it, expect = test.describe, test.it, test.expect
+	local describe, it = test.describe, test.it
+	local is = Spec.is
+	local equal = Spec.equal
+
 	describe("Persistence host operations", function()
 		it("preserves per-key ordering across handles while independent keys can progress", function()
-			local state, make = fixture()
-			local first, second = make(), make()
-			expect(first.set("a", 1).ok):toBe(false)
-			expect(second.set("a", 2).ok):toBe(false)
-			expect(first.set("b", 3).ok):toBe(true)
-			expect(state.values.a):toBeNil()
-			expect(state.values.b):toBe(3)
-			state.fail, state.now = false, 1
-			expect(second.flushQueuedWrites()):toBe(2)
-			expect(state.values.a):toBe(2)
-			expect(state.writes):toEqual({ "b:3", "a:1", "a:2" })
-			expect(first.hasPendingWrite("a")):toBe(false)
+			local s = scene({ fail = true })
+			local a, b = s.make(), s.make()
+			is(a.set("a", 1).ok, false, b.set("a", 2).ok, false, a.set("b", 3).ok, true, s.values.a, nil, s.values.b, 3)
+			s.state.fail, s.state.now = false, 1
+			is(b.flushQueuedWrites(), 2, s.values.a, 2, a.hasPendingWrite("a"), false)
+			equal(s.state.writes, { "b:3", "a:1", "a:2" })
 		end)
 		it("reports the engine's read budget apart from its write budget", function()
-			local _, make = fixture()
-			local store = make()
-			expect(assert(store.readBudget)()):toBe(7)
-			expect(assert(store.writeBudget)()):toBe(1)
+			local state = scene({ fail = true }).store
+			is(assert(state.readBudget)(), 7, assert(state.writeBudget)(), 1)
 		end)
 		it("does not retain failed atomic transforms for later accidental replay", function()
-			local state, make = fixture()
-			local store = make()
-			local invoked = 0
-			local outcome = store.updateOutcome("a", function()
-				invoked += 1
+			local s, n = scene({ fail = true }), 0
+			local out = s.store.updateOutcome("a", function()
+				n += 1
 				return 4
 			end)
-			expect(outcome.reason):toBe("retry_exhausted")
-			expect(store.hasPendingWrite("a")):toBe(false)
-			state.fail, state.now = false, 10
-			store.flushQueuedWrites()
-			expect(invoked):toBe(0)
-			expect(store.updateOutcome("a", function()
-				return nil
-			end).reason):toBe("callback_cancelled")
-			expect(store.updateOutcome("a", function()
-				return 4
-			end).value):toBe(4)
+			s.state.fail, s.state.now = false, 10
+			s.store.flushQueuedWrites()
+			is(out.reason, "retry_exhausted", s.store.hasPendingWrite("a"), false, n, 0)
+			is(s.store.updateOutcome("a", Spec.none).reason, "callback_cancelled")
+			is(s.store.updateOutcome("a", Spec.always(4)).value, 4)
 		end)
 		it("returns a key's existing UserIds and metadata from both update callbacks", function()
-			local scene = tagging()
-			local userIds, metadata = { 11, 12 }, { region = "eu" }
-			scene.values.a, scene.infos.a = 1, keyInfo(userIds, metadata)
-			scene.values.b, scene.infos.b = 1, keyInfo(userIds, metadata)
-			expect(scene.store.updateOutcome("a", function(current)
-				return if type(current) == "number" then current + 1 else nil
-			end).value):toBe(2)
-			expect(scene.store.update("b", function(current)
-				return if type(current) == "number" then current + 2 else nil
-			end)):toBe(3)
-			expect(#scene.returned):toBe(2)
-			for index, value in { 2, 3 } do
-				expect(scene.returned[index].count):toBe(3)
-				expect(scene.returned[index].value):toBe(value)
-				expect(scene.returned[index].userIds):toBe(userIds)
-				expect(scene.returned[index].metadata):toBe(metadata)
+			local s, ids, meta = scene(), { 11, 12 }, { region = "eu" }
+			s.values.a, s.infos.a, s.values.b, s.infos.b = 1, keyInfo(ids, meta), 1, keyInfo(ids, meta)
+			local function add(d: number)
+				return function(c: unknown): unknown
+					return if type(c) == "number" then c + d else nil
+				end
 			end
-			expect(userIds):toEqual({ 11, 12 })
-			expect(metadata):toEqual({ region = "eu" })
+			is(s.store.updateOutcome("a", add(1)).value, 2, s.store.update("b", add(2)), 3, #s.returned, 2)
+			for i, v in { 2, 3 } do
+				is(s.returned[i].count, 3, s.returned[i].value, v, s.returned[i].userIds, ids)
+				is(s.returned[i].metadata, meta)
+			end
+			equal(ids, { 11, 12 })
+			equal(meta, { region = "eu" })
 		end)
 		it("writes the adopter's UserIds over the existing ones and keeps the metadata", function()
-			local seen: { string } = {}
-			local scene = tagging({
-				userIdsOf = function(key, value)
-					table.insert(seen, key .. "=" .. tostring(value))
-					return if key == "kept" then nil else { 99 }
+			local seen: { string }, meta = {}, { region = "eu" }
+			local s = scene({
+				userIdsOf = function(k, v)
+					table.insert(seen, k .. "=" .. tostring(v))
+					return if k == "kept" then nil else { 99 }
 				end,
 			})
-			local metadata = { region = "eu" }
-			scene.values.a, scene.infos.a = 1, keyInfo({ 11 }, metadata)
-			scene.values.kept, scene.infos.kept = 1, keyInfo({ 11 }, metadata)
-			expect(scene.store.updateOutcome("a", function()
-				return 5
-			end).value):toBe(5)
-			expect(scene.store.update("a", function()
-				return 6
-			end)):toBe(6)
-			expect(scene.store.updateOutcome("kept", function()
-				return 7
-			end).value):toBe(7)
-			expect(scene.store.updateOutcome("new", function()
-				return 8
-			end).value):toBe(8)
-			expect(seen):toEqual({ "a=5", "a=6", "kept=7", "new=8" })
-			expect(scene.returned[1]):toEqual({ count = 3, value = 5, userIds = { 99 }, metadata = { region = "eu" } })
-			expect(scene.returned[1].metadata):toBe(metadata)
-			expect(scene.returned[2]):toEqual({ count = 3, value = 6, userIds = { 99 }, metadata = { region = "eu" } })
-			expect(scene.returned[3]):toEqual({ count = 3, value = 7, userIds = { 11 }, metadata = { region = "eu" } })
-			expect(scene.returned[4]):toEqual({ count = 3, value = 8, userIds = { 99 } })
+			s.values.a, s.infos.a, s.values.kept, s.infos.kept = 1, keyInfo({ 11 }, meta), 1, keyInfo({ 11 }, meta)
+			is(s.store.updateOutcome("a", Spec.always(5)).value, 5, s.store.update("a", Spec.always(6)), 6)
+			is(s.store.updateOutcome("kept", Spec.always(7)).value, 7)
+			is(s.store.updateOutcome("new", Spec.always(8)).value, 8, s.returned[1].metadata, meta)
+			equal(seen, { "a=5", "a=6", "kept=7", "new=8" })
+			equal(s.returned, {
+				{ count = 3, value = 5, userIds = { 99 }, metadata = meta },
+				{ count = 3, value = 6, userIds = { 99 }, metadata = meta },
+				{ count = 3, value = 7, userIds = { 11 }, metadata = meta },
+				{ count = 3, value = 8, userIds = { 99 } },
+			})
 		end)
 		it("returns only the value when no key info is passed and no UserIds are supplied", function()
-			local scene = tagging()
-			expect(scene.store.updateOutcome("a", function()
-				return 4
-			end).value):toBe(4)
-			expect(scene.store.update("a", function()
-				return 5
-			end)):toBe(5)
-			expect(scene.returned):toEqual({ { count = 1, value = 4 }, { count = 1, value = 5 } })
-			local state, make = fixture()
-			state.fail = false
-			expect(make().updateOutcome("a", function()
-				return 6
-			end).value):toBe(6)
-			expect(state.values.a):toBe(6)
+			local s, f = scene(), scene({ fail = true })
+			f.state.fail = false
+			is(s.store.updateOutcome("a", Spec.always(4)).value, 4, s.store.update("a", Spec.always(5)), 5)
+			is(f.store.updateOutcome("a", Spec.always(6)).value, 6, f.values.a, 6)
+			equal(s.returned, { { count = 1, value = 4 }, { count = 1, value = 5 } })
 		end)
 		it("keeps writing when a key info lacks or fails its readers", function()
-			local scene = tagging()
-			local bare = keyInfo({ 11 }, { region = "eu" })
+			local s, bare = scene(), keyInfo({ 11 }, { region = "eu" })
 			table.clear(bare)
-			scene.infos.bare = bare
-			scene.infos.failing = {
-				GetUserIds = function(_self: StoreHost.RawKeyInfo): { number }
-					error("unreadable")
-				end,
-				GetMetadata = function(_self: StoreHost.RawKeyInfo): { [string]: unknown }
-					return { region = "eu" }
-				end,
-			}
-			scene.infos.untagged = {
-				GetUserIds = function(_self: StoreHost.RawKeyInfo): { number }
-					return { 11 }
-				end,
-				GetMetadata = function(_self: StoreHost.RawKeyInfo): { [string]: unknown }
-					error("unreadable")
-				end,
-			}
-			for _, key in { "bare", "failing", "untagged" } do
-				expect(scene.store.updateOutcome(key, function()
-					return key
-				end).value):toBe(key)
+			local function bad(): never
+				error("unreadable")
 			end
-			expect(scene.returned[1]):toEqual({ count = 1, value = "bare" })
-			expect(scene.returned[2]):toEqual({ count = 3, value = "failing", metadata = { region = "eu" } })
-			expect(scene.returned[3]):toEqual({ count = 3, value = "untagged", userIds = { 11 } })
+			s.infos.bare, s.infos.failing = bare, { GetUserIds = bad, GetMetadata = Spec.always({ region = "eu" }) }
+			s.infos.untagged = { GetUserIds = Spec.always({ 11 }), GetMetadata = bad }
+			for _, k in { "bare", "failing", "untagged" } do
+				is(s.store.updateOutcome(k, Spec.always(k)).value, k)
+			end
+			equal(s.returned, {
+				{ count = 1, value = "bare" },
+				{ count = 3, value = "failing", metadata = { region = "eu" } },
+				{ count = 3, value = "untagged", userIds = { 11 } },
+			})
 		end)
 		it("cancels with one nil when the transform returns nil and never asks for UserIds", function()
 			local asked = 0
-			local scene = tagging({
+			local s = scene({
 				userIdsOf = function()
 					asked += 1
 					return { 99 }
 				end,
 			})
-			scene.values.a, scene.infos.a = 1, keyInfo({ 11 }, { region = "eu" })
-			expect(scene.store.updateOutcome("a", function()
-				return nil
-			end).reason):toBe("callback_cancelled")
-			expect(scene.store.update("a", function()
-				return nil
-			end)):toBeNil()
-			expect(scene.returned):toEqual({ { count = 1 }, { count = 1 } })
-			expect(asked):toBe(0)
-			expect(scene.values.a):toBe(1)
+			s.values.a, s.infos.a = 1, keyInfo({ 11 }, { region = "eu" })
+			is(s.store.updateOutcome("a", Spec.none).reason, "callback_cancelled")
+			is(s.store.update("a", Spec.none), nil, asked, 0, s.values.a, 1)
+			equal(s.returned, { { count = 1 }, { count = 1 } })
 		end)
 		it("passes the adopter's UserIds to a plain set and otherwise leaves the call unchanged", function()
-			local scene = tagging({
-				userIdsOf = function(key, value)
-					return if key == "tagged" and value == 1 then { 99 } else nil
-				end,
-			})
-			expect(scene.store.set("tagged", 1).ok):toBe(true)
-			expect(scene.store.set("plain", 2).ok):toBe(true)
-			local untagged = tagging()
-			expect(untagged.store.set("plain", 3).ok):toBe(true)
-			expect(scene.stored):toEqual({
-				{ key = "tagged", extra = 1, userIds = { 99 } },
-				{ key = "plain", extra = 0 },
-			})
-			expect(untagged.stored):toEqual({ { key = "plain", extra = 0 } })
-			expect(scene.values):toEqual({ tagged = 1, plain = 2 })
+			local s, plain =
+				scene({
+					userIdsOf = function(k, v)
+						return if k == "tagged" and v == 1 then { 99 } else nil
+					end,
+				}), scene()
+			is(s.store.set("tagged", 1).ok, true, s.store.set("plain", 2).ok, true)
+			is(plain.store.set("plain", 3).ok, true)
+			equal(s.stored, { { key = "tagged", extra = 1, userIds = { 99 } }, { key = "plain", extra = 0 } })
+			equal(plain.stored, { { key = "plain", extra = 0 } })
+			equal(s.values, { tagged = 1, plain = 2 })
 		end)
 		it("fails the write when the adopter's UserIds cannot be computed", function()
 			local asked = 0
-			local scene = tagging({
+			local s = scene({
 				attempts = 2,
 				userIdsOf = function()
 					asked += 1
 					error("owner unknown")
 				end,
 			})
-			expect(scene.store.updateOutcome("a", function()
-				return 1
-			end).reason):toBe("retry_exhausted")
-			expect(scene.store.set("b", 2).reason):toBe("retry_exhausted")
-			expect(asked):toBe(4)
-			expect(scene.values):toEqual({})
-			expect(scene.stored):toEqual({})
-			expect(scene.store.hasPendingWrite("a")):toBe(false)
-			expect(scene.store.hasPendingWrite("b")):toBe(true)
+			is(s.store.updateOutcome("a", Spec.always(1)).reason, "retry_exhausted")
+			is(s.store.set("b", 2).reason, "retry_exhausted", asked, 4)
+			is(s.store.hasPendingWrite("a"), false, s.store.hasPendingWrite("b"), true)
+			equal(s.values, {})
+			equal(s.stored, {})
 		end)
 		it("copies memory transaction inputs and readback and rejects cyclic values", function()
-			local values: { [string]: unknown } = { a = { count = 3 } }
-			local memory: StoreHost.MemoryStore = {
-				name = "records",
-				get = function(key)
-					return values[key]
-				end,
-				set = function(key, value)
-					values[key] = value
-				end,
-				update = function(key, transform)
-					local value = transform(values[key])
-					if value ~= nil then
-						values[key] = value
-					end
-					return value
-				end,
-			}
-			local store = host.memory(memory, nil, function()
+			local vals: { [string]: unknown }, cyc: { [string]: unknown } = { a = { count = 3 } }, {}
+			cyc.self = cyc
+			local state = host.memory(memStore(vals), nil, Spec.none)
+			local result = state.updateOutcome("a", function(v)
+				assert(type(v) == "table")
+				table.clear(v)
 				return nil
 			end)
-			local result = store.updateOutcome("a", function(value)
-				assert(type(value) == "table")
-				table.clear(value)
-				return nil
-			end)
-			expect(result.reason):toBe("callback_cancelled")
-			expect(assert(Value.raw(values.a)).count):toBe(3)
-			local got = store.getOutcome("a").value
+			local got = state.getOutcome("a").value
 			assert(type(got) == "table")
 			table.clear(got)
-			expect(assert(Value.raw(values.a)).count):toBe(3)
-			local cyclic: { [string]: unknown } = {}
-			cyclic.self = cyclic
-			expect(store.updateOutcome("a", function()
-				return cyclic
-			end).reason):toBe("value_invalid")
+			is(result.reason, "callback_cancelled", assert(Value.raw(vals.a)).count, 3)
+			is(state.updateOutcome("a", Spec.always(cyc)).reason, "value_invalid")
 		end)
 		it("drains until completion or the supplied deadline without declaring pending writes durable", function()
 			local now, pending = 0, 2
-			local result = host.drain(
-				function()
-					pending -= 1
-					return 1
-				end,
-				function()
-					return pending
-				end,
-				1,
-				function()
-					return now
-				end,
-				function(dt)
-					now += dt
-				end
-			)
-			expect(result.ok):toBe(true)
-			expect(result.flushed):toBe(2)
+			local rem, clock = function()
+				return pending
+			end, function()
+				return now
+			end
+			local function step(dt: number)
+				now += dt
+			end
+			local ok = host.drain(function()
+				pending -= 1
+				return 1
+			end, rem, 1, clock, step)
 			pending = 1
-			local expired = host.drain(
-				function()
-					return 0
-				end,
-				function()
-					return pending
-				end,
-				0.1,
-				function()
-					return now
-				end,
-				function(dt)
-					now += dt
-				end
-			)
-			expect(expired.ok):toBe(false)
-			expect(expired.remaining):toBe(1)
-			expect(expired.reason):toBe("deadline_exceeded")
+			local exp = host.drain(Spec.always(0), rem, 0.1, clock, step)
+			is(ok.ok, true, ok.flushed, 2, exp.ok, false, exp.remaining, 1, exp.reason, "deadline_exceeded")
 		end)
 	end)
-
 	it("returns frozen real and memory stores", function()
-		local _, make = fixture()
-		expect(table.isfrozen(make())):toBe(true)
-		local values: { [string]: unknown } = {}
-		local memory: StoreHost.MemoryStore = {
-			name = "memory",
-			get = function(key: string): unknown
-				return values[key]
-			end,
-			set = function(key: string, value: unknown)
-				values[key] = value
-			end,
-			update = function(key: string, transform: (unknown) -> unknown): unknown
-				values[key] = transform(values[key])
-				return values[key]
-			end,
-		}
-		local store = host.memory(memory, nil, function()
-			return nil
-		end)
-		expect(table.isfrozen(store)):toBe(true)
-		expect(table.isfrozen(memory)):toBe(false)
+		local member = memStore({}, "memory")
+		is(table.isfrozen(scene({ fail = true }).store), true)
+		is(table.isfrozen(host.memory(member, nil, Spec.none)), true, table.isfrozen(member), false)
 	end)
 end

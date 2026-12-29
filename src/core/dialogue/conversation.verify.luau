@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Conversation = require("./conversation")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local rules = Conversation.rules({ services = { "bank", "mail" } })
@@ -47,15 +48,11 @@ return function(suite: Verify.Harness)
 			expect(#admitted):toBe(3)
 			expect(admitted[1].objectives):toEqual({ "One", "Two", "Three" })
 			local rewards = assert(clean.rewards)
-			expect(rewards.xp):toBe(19)
-			expect(rewards.gold):toBe(0)
-			expect(#rewards.items):toBe(1)
-			expect(rewards.items[1].count):toBe(2)
-			expect(rewards.items[1].iconAssetId):toBeNil()
+			Spec.is(rewards.xp, 19, rewards.gold, 0, #rewards.items, 1)
+			Spec.is(rewards.items[1].count, 2, rewards.items[1].iconAssetId, nil)
 			local empty =
 				assert(rules.admit({ title = "", body = "", npcId = "keeper", choices = {}, rewards = { gold = 0 } }))
-			expect(empty.rewards):toBeNil()
-			expect(empty.pages):toBeNil()
+			Spec.is(empty.rewards, nil, empty.pages, nil)
 		end)
 
 		it("honors configured page and reward item caps", function()
@@ -68,8 +65,7 @@ return function(suite: Verify.Harness)
 				pages = { { body = "A", kind = "story" }, { body = "B", kind = "story" } },
 				rewards = { items = { { id = "a", name = "A", count = 1 }, { id = "b", name = "B", count = 1 } } },
 			}))
-			expect(#assert(clean.pages)):toBe(1)
-			expect(#assert(clean.rewards).items):toBe(1)
+			Spec.is(#assert(clean.pages), 1, #assert(clean.rewards).items, 1)
 		end)
 
 		it("refuses mistyped required and optional fields", function()
@@ -119,8 +115,7 @@ return function(suite: Verify.Harness)
 
 		it("accepts only whole choice indices within the offered choices", function()
 			local clean = assert(rules.admit({ title = "Offer", body = "", npcId = "k", choices = { "A", "B" } }))
-			expect(rules.choosable(clean, 1)):toBe(true)
-			expect(rules.choosable(clean, 2)):toBe(true)
+			Spec.is(rules.choosable(clean, 1), true, rules.choosable(clean, 2), true)
 			local refused: { unknown } = { "1", 1.5, 0, 3, math.nan, math.huge }
 			for _, index in refused do
 				expect(rules.choosable(clean, index)):toBe(false)
@@ -142,8 +137,7 @@ return function(suite: Verify.Harness)
 			local invalidNpcs: { unknown } = { false, 1, {}, "", string.rep("a", 65), nil }
 			for _, npc in invalidNpcs do
 				local request = rules.request(npc, 1)
-				expect(request.kind):toBe("refused")
-				expect(request.npcId):toBe(npc)
+				Spec.is(request.kind, "refused", request.npcId, npc)
 			end
 			local invalidIndices: { unknown } = { false, "1", {}, 0, -1, 21, 1.5, math.nan, math.huge, -math.huge, nil }
 			for _, index in invalidIndices do
@@ -155,8 +149,7 @@ return function(suite: Verify.Harness)
 				end
 			end
 			local wide = Conversation.rules({ maxChoiceIndex = 30, maxNpcIdLength = 8 })
-			expect(wide.request("keeper", 30).kind):toBe("choice")
-			expect(wide.request("innkeeper", 1).kind):toBe("refused")
+			Spec.is(wide.request("keeper", 30).kind, "choice", wide.request("innkeeper", 1).kind, "refused")
 		end)
 	end)
 end

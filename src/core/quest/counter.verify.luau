@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Module = require("./counter")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 local QuestCompletionCounter =
 	Module.counter({ markerPrefix = "Quest_", completedStatus = "TurnedIn", labelFormat = "%d of %d at your level" })
@@ -19,16 +20,14 @@ return function(suite: Verify.Harness)
 		it("counts level-eligible quests and turned-in completions", function()
 			local counts = QuestCompletionCounter.count(bands, { a = "TurnedIn", b = "InProgress" }, 2)
 			assert(counts ~= nil, "counts")
-			expect(counts.eligible):toBe(3)
-			expect(counts.completed):toBe(1)
+			Spec.is(counts.eligible, 3, counts.completed, 1)
 		end)
 
 		it("grows the eligible pool at the level-up boundary — the reveal moment", function()
 			local before = QuestCompletionCounter.count(bands, {}, 1)
 			local after = QuestCompletionCounter.count(bands, {}, 5)
 			assert(before ~= nil and after ~= nil, "counts")
-			expect(before.eligible):toBe(1)
-			expect(after.eligible):toBe(4)
+			Spec.is(before.eligible, 1, after.eligible, 4)
 		end)
 
 		it("counts only TurnedIn as complete, and unknown quests as incomplete", function()
@@ -57,14 +56,12 @@ return function(suite: Verify.Harness)
 		it("covers every supplied chain band at the level cap", function()
 			local counts = QuestCompletionCounter.count(bands, {}, 10)
 			assert(counts ~= nil, "counts")
-			expect(counts.eligible):toBe(#bands)
-			expect(counts.completed):toBe(0)
+			Spec.is(counts.eligible, #bands, counts.completed, 0)
 		end)
 	end)
 	it("configures marker names, completion status and label copy", function()
 		local law = Module.counter({ markerPrefix = "Q:", completedStatus = "done", labelFormat = "%d / %d" })
-		expect(law.questIdFromMarkerName("Q:first")):toBe("first")
-		expect(law.questIdFromMarkerName("Quest_first")):toBeNil()
+		Spec.is(law.questIdFromMarkerName("Q:first"), "first", law.questIdFromMarkerName("Quest_first"), nil)
 		local counts = law.count(
 			{ { questId = "a", minLevel = 1 }, { questId = "b", minLevel = 2 } },
 			{ a = "done", b = "TurnedIn" },

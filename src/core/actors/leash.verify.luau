@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Module = require("./leash")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local function config(): Module.Config
@@ -31,12 +32,8 @@ return function(suite: Verify.Harness)
 
 	describe("leash radius", function()
 		it("treats a missing, zero or nonsense authored radius as an unleashed spawn", function()
-			expect(Leash.radius(nil)):toBeNil()
-			expect(Leash.radius(0)):toBeNil()
-			expect(Leash.radius(-3)):toBeNil()
-			expect(Leash.radius(math.nan)):toBeNil()
-			expect(Leash.radius("far")):toBeNil()
-			expect(Leash.radius(25)):toBe(25)
+			Spec.is(Leash.radius(nil), nil, Leash.radius(0), nil, Leash.radius(-3), nil)
+			Spec.is(Leash.radius(math.nan), nil, Leash.radius("far"), nil, Leash.radius(25), 25)
 		end)
 
 		it("keeps a point on the rim inside so a target at the edge is not dropped", function()
@@ -54,8 +51,7 @@ return function(suite: Verify.Harness)
 			for _ = 1, 30 do
 				state, verdict = Leash.pursue(state, watch(), 1)
 			end
-			expect(verdict):toBe("hold")
-			expect(state.idleSec):toBe(30)
+			Spec.is(verdict, "hold", state.idleSec, 30)
 		end)
 
 		it("breaks off when the enemy is dragged past its leash", function()
@@ -81,8 +77,7 @@ return function(suite: Verify.Harness)
 					1
 				)
 			end
-			expect(verdict):toBe("hold")
-			expect(state.unreachableSec):toBe(3)
+			Spec.is(verdict, "hold", state.unreachableSec, 3)
 			state, verdict = Leash.pursue(
 				state,
 				watch(function(w)
@@ -127,8 +122,7 @@ return function(suite: Verify.Harness)
 				end),
 				20
 			)
-			expect(verdict):toBe("hold")
-			expect(state.idleSec):toBe(0)
+			Spec.is(verdict, "hold", state.idleSec, 0)
 		end)
 	end)
 
