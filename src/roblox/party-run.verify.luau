@@ -2,6 +2,7 @@
 local Bdd = require("@verify/src/bdd")
 local PartyRun = require("./party-run")
 local Run = require("../core/quest/run")
+local Spec = require("../../tools/fixtures/spec")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 
@@ -48,7 +49,7 @@ local package: Run.Package = {
 		{ id = "guardian", kind = "boss", contentId = "warden" },
 	},
 }
-local Core = Run.run({
+local core = Run.run({
 	describe = function(value: Run.Package): Run.Package
 		return value
 	end,
@@ -74,6 +75,14 @@ local function fingerprint(runId: string, leaderId: string, members: { Member })
 	end
 	table.sort(rows)
 	return runId .. "/" .. leaderId .. "/" .. table.concat(rows, ",")
+end
+
+local function memberIds(members: { Member }): { string }
+	local ids: { string } = {}
+	for _, member in members do
+		ids[#ids + 1] = member.id
+	end
+	return ids
 end
 
 local function admitRequest(value: unknown): (Acceptance?, string?)
@@ -117,28 +126,29 @@ local function admitRequest(value: unknown): (Acceptance?, string?)
 		nil
 end
 
+local function reason(result: { read ok: boolean, read reason: string? }): string?
+	assert(not result.ok, "expected refusal")
+	return result.reason
+end
+
 local function character(userId: number): string
 	return "character." .. userId
 end
 
 local function world(count: number): World
 	local ledgerConfig: PartyRun.LedgerConfig<Acceptance, Member> = {
-		core = Core,
+		core = core,
 		package = package,
 		recoveryWindowSec = package.recoveryWindowSec,
 		instanced = true,
 		admit = admitRequest,
 		identity = function(acceptance: Acceptance): PartyRun.Identity
-			local ids: { string } = {}
-			for _, member in acceptance.members do
-				ids[#ids + 1] = member.id
-			end
 			return {
 				requestId = acceptance.requestId,
 				runId = acceptance.runId,
 				leaderId = acceptance.leaderId,
 				fingerprint = acceptance.fingerprint,
-				memberIds = ids,
+				memberIds = memberIds(acceptance.members),
 			}
 		end,
 		memberId = function(member: Member): string
@@ -345,6 +355,16 @@ return function(suite: Verify.Harness)
 		return { requestId = "request." .. runId, runId = runId, leaderId = members[1], members = rows }
 	end
 
+	local function entered(): (PartyRun.Ledger<Acceptance, Member>, Run.RunState)
+		local ledger = world(2).ledger
+		assert(ledger.accept(request("run", { "a", "b" })).ok)
+		return ledger, assert(ledger.enter("run", "enter", 1).state)
+	end
+
+	local function completePhase(eventId: string, phaseId: string, revision: number): { [string]: unknown }
+		return { kind = "complete_phase", eventId = eventId, expectedRevision = revision, phaseId = phaseId }
+	end
+
 	describe("party run ledger", function()
 		it("accepts one roster per request, replays it exactly and refuses a changed roster", function()
 			local ledger = world(2).ledger
@@ -354,11 +374,8 @@ return function(suite: Verify.Harness)
 			local replay = ledger.accept(request("run", { "a", "b" }))
 			assert(replay.ok)
 			expect(replay.replayed):toBe(true)
-			local changed = ledger.accept(request("run", { "a", "c" }))
-			expect(changed.ok):toBe(false)
-			expect(if changed.ok then nil else changed.reason):toBe("acceptance_conflict")
-			local invalid = ledger.accept({ requestId = "x" })
-			expect(if invalid.ok then nil else invalid.reason):toBe("invalid_request")
+			expect(reason(ledger.accept(request("run", { "a", "c" })))):toBe("acceptance_conflict")
+			expect(reason(ledger.accept({ requestId = "x" }))):toBe("invalid_request")
 		end)
 
 		it("enters only accepted runs and refuses transitions for runs it never entered", function()
@@ -366,43 +383,29 @@ return function(suite: Verify.Harness)
 			expect(ledger.enter("missing", "enter", 1).ok):toBe(false)
 			expect(ledger.transition("missing", { kind = "wipe" }, 1).ok):toBe(false)
 			assert(ledger.accept(request("run", { "a", "b" })).ok)
-			local entered = ledger.enter("run", "enter", 1)
-			assert(entered.ok)
-			expect(entered.state.leaderId):toBe("a")
-			expect(ledger.runState("run")):toBe(entered.state)
+			local state = assert(ledger.enter("run", "enter", 1).state)
+			Spec.is(state.leaderId, "a", ledger.runState("run"), state)
 		end)
 
 		it("restores a saved run, keeps a newer revision it already holds and refuses a mismatched state", function()
-			local source = world(2).ledger
-			assert(source.accept(request("run", { "a", "b" })).ok)
-			local entered = source.enter("run", "enter", 1)
-			assert(entered.ok)
-			local advanced = source.transition("run", {
-				kind = "complete_phase",
-				eventId = "p1",
-				expectedRevision = entered.state.revision,
-				phaseId = "approach",
-			}, 2)
+			local source, initial = entered()
+			local advanced = source.transition("run", completePhase("p1", "approach", initial.revision), 2)
 			assert(advanced.ok)
 			local target = world(2).ledger
 			local restored = target.restore(request("run", { "a", "b" }), advanced.state)
 			assert(restored.ok)
 			expect(restored.replayed):toBe(false)
 			expect(target.runState("run")):toEqual(advanced.state)
-			local older = target.restore(request("run", { "a", "b" }), entered.state)
+			local older = target.restore(request("run", { "a", "b" }), initial)
 			assert(older.ok)
 			expect(older.replayed):toBe(true)
 			expect(target.runState("run")):toEqual(advanced.state)
-			local mismatched = target.restore(request("other", { "a", "b" }), advanced.state)
-			expect(if mismatched.ok then nil else mismatched.reason):toBe("invalid_request")
+			expect(reason(target.restore(request("other", { "a", "b" }), advanced.state))):toBe("invalid_request")
 		end)
 
 		it("retires only completed runs once every disconnected seat's recovery window has passed", function()
-			local ledger = world(2).ledger
-			assert(ledger.accept(request("run", { "a", "b" })).ok)
-			local state = assert(ledger.enter("run", "enter", 1).state)
-			local retired = ledger.retire("run", 2)
-			expect(if retired.ok then nil else retired.reason):toBe("run_not_settled")
+			local ledger, state = entered()
+			expect(reason(ledger.retire("run", 2))):toBe("run_not_settled")
 			local disconnected = ledger.transition(
 				"run",
 				{ kind = "disconnect", eventId = "d", expectedRevision = state.revision, memberId = "b" },
@@ -411,22 +414,14 @@ return function(suite: Verify.Harness)
 			assert(disconnected.ok)
 			state = disconnected.state
 			for index, phase in package.phases do
-				local result = ledger.transition("run", {
-					kind = "complete_phase",
-					eventId = "p" .. index,
-					expectedRevision = state.revision,
-					phaseId = phase.id,
-				}, 3)
+				local result = ledger.transition("run", completePhase("p" .. index, phase.id, state.revision), 3)
 				assert(result.ok)
 				state = result.state
 			end
-			local reserved = ledger.retire("run", 2 + package.recoveryWindowSec)
-			expect(if reserved.ok then nil else reserved.reason):toBe("reconnect_reserved")
-			local backwards = ledger.retire("run", 1)
-			expect(if backwards.ok then nil else backwards.reason):toBe("clock_invalid")
+			expect(reason(ledger.retire("run", 2 + package.recoveryWindowSec))):toBe("reconnect_reserved")
+			expect(reason(ledger.retire("run", 1))):toBe("clock_invalid")
 			expect(ledger.retire("run", 3 + package.recoveryWindowSec)):toEqual({ ok = true, replayed = false })
-			expect(ledger.runState("run")):toBeNil()
-			expect(ledger.acceptance("run")):toBeNil()
+			Spec.is(ledger.runState("run"), nil, ledger.acceptance("run"), nil)
 			expect(ledger.retire("run", 100)):toEqual({ ok = true, replayed = true })
 		end)
 	end)
@@ -443,6 +438,10 @@ return function(suite: Verify.Harness)
 		assert(result.ok)
 	end
 
+	local function expectRecovered(w: World, characters: { string }, anchor: string, feedback: string)
+		expect(w.recovered[#w.recovered]):toEqual({ characters = characters, anchor = anchor, feedback = feedback })
+	end
+
 	describe("party run journey admission", function()
 		it("starts one run for the admitted party and refuses a second start from any member", function()
 			local w, runId = begin(3)
@@ -452,19 +451,15 @@ return function(suite: Verify.Harness)
 			for userId = 1, 3 do
 				expect(assert(w.published[userId]).feedbackId):toBe("journey_started")
 			end
-			local again = w.journey.start(2)
-			expect(if again.ok then nil else again.reason):toBe("run_already_active")
+			expect(reason(w.journey.start(2))):toBe("run_already_active")
 		end)
 
 		it("publishes the admission refusal to the requester and opens no run", function()
 			local w = world(3)
-			local refused = w.journey.start(2)
-			expect(if refused.ok then nil else refused.reason):toBe("leader_required")
-			expect(assert(w.published[2]).kind):toBe("refused")
+			Spec.is(reason(w.journey.start(2)), "leader_required", assert(w.published[2]).kind, "refused")
 			expect(w.journey.openRunIds()):toEqual({})
 			local preview = w.journey.readiness(2)
-			expect(preview.kind):toBe("ready")
-			expect(preview.reason):toBeNil()
+			Spec.is(preview.kind, "ready", preview.reason, nil)
 			expect(world(1).journey.readiness(1).reason):toBe("group_too_small")
 		end)
 	end)
@@ -477,22 +472,15 @@ return function(suite: Verify.Harness)
 			local before = assert(w.ledger.runState(runId))
 			expect(w.journey.wipe(2).ok):toBe(true)
 			local after = assert(w.ledger.runState(runId))
-			expect(after.phaseIndex):toBe(before.phaseIndex)
-			expect(after.checkpointId):toBe("campfire")
-			expect(w.recovered[#w.recovered].feedback):toBe("party_wiped")
-			expect(#w.recovered[#w.recovered].characters):toBe(3)
+			Spec.is(after.phaseIndex, before.phaseIndex, after.checkpointId, "campfire")
+			expectRecovered(w, { "character.1", "character.2", "character.3" }, "exit", "party_wiped")
 			expect(assert(w.published[3]).feedbackId):toBe("party_wiped")
 		end)
 
 		it("lets one member depart while the rest continue, and stops projecting to them", function()
 			local w, runId = begin(3)
-			expect(w.journey.depart(3).ok):toBe(true)
-			expect(w.journey.runForUser(3)):toBeNil()
-			expect(w.recovered[#w.recovered]):toEqual({
-				characters = { "character.3" },
-				anchor = "exit",
-				feedback = "member_departed",
-			})
+			Spec.is(w.journey.depart(3).ok, true, w.journey.runForUser(3), nil)
+			expectRecovered(w, { "character.3" }, "exit", "member_departed")
 			advance(w, runId, 1)
 			expect(assert(w.published[3]).feedbackId):toBe("member_departed")
 			expect(assert(w.published[2]).feedbackId):toBe("phase_completed")
@@ -502,12 +490,10 @@ return function(suite: Verify.Harness)
 		it("passes leadership to the next connected member when the leader disconnects or departs", function()
 			local w, runId = begin(3)
 			expect(w.journey.disconnect(1).ok):toBe(true)
-			expect(assert(w.ledger.runState(runId)).leaderId):toBe("character.2")
-			expect(w.journey.runForUser(1)):toBeNil()
+			Spec.is(assert(w.ledger.runState(runId)).leaderId, "character.2", w.journey.runForUser(1), nil)
 			expect(assert(w.published[2]).feedbackId):toBe("leader_departed")
 			expect(assert(w.published[1]).feedbackId):toBe("member_departed")
-			local rejoin = w.journey.reconnect(1)
-			expect(if rejoin.ok then nil else rejoin.reason):toBe("run_not_active")
+			expect(reason(w.journey.reconnect(1))):toBe("run_not_active")
 			expect(w.journey.openRunIds()):toEqual({ runId })
 		end)
 
@@ -516,8 +502,7 @@ return function(suite: Verify.Harness)
 			expect(w.journey.depart(2).ok):toBe(true)
 			expect(w.journey.depart(1)):toEqual({ ok = true, closed = true })
 			expect(w.journey.openRunIds()):toEqual({})
-			expect(w.recovered[#w.recovered].feedback):toBe("journey_left")
-			expect(w.recovered[#w.recovered].characters):toEqual({ "character.1" })
+			expectRecovered(w, { "character.1" }, "exit", "journey_left")
 		end)
 
 		it("keeps a disconnected seat through the recovery window and departs it once the window lapses", function()
@@ -526,26 +511,20 @@ return function(suite: Verify.Harness)
 			expect(w.journey.activeUserIds(runId)):toEqual({ 1, 2 })
 			w.now += package.recoveryWindowSec
 			w.journey.expireLapsed(runId)
-			expect(w.journey.runForUser(3) ~= nil):toBe(true)
-			expect(w.journey.reconnect(3).ok):toBe(true)
-			expect(w.recovered[#w.recovered].feedback):toBe("member_rejoined")
-			expect(w.journey.disconnect(3).ok):toBe(true)
+			Spec.is(w.journey.runForUser(3) ~= nil, true, w.journey.reconnect(3).ok, true)
+			Spec.is(w.recovered[#w.recovered].feedback, "member_rejoined", w.journey.disconnect(3).ok, true)
 			w.now += package.recoveryWindowSec + 1
 			advance(w, runId, 1)
-			expect(w.journey.runForUser(3)):toBeNil()
-			expect(w.recovered[#w.recovered - 0].feedback):toBe("member_departed")
-			local late = w.journey.reconnect(3)
-			expect(if late.ok then nil else late.reason):toBe("run_not_active")
+			Spec.is(w.journey.runForUser(3), nil, w.recovered[#w.recovered].feedback, "member_departed")
+			expect(reason(w.journey.reconnect(3))):toBe("run_not_active")
 		end)
 
 		it("keeps a disconnected member who left the party and departs a connected one who left", function()
 			local w, runId = begin(4)
 			expect(w.journey.disconnect(3).ok):toBe(true)
 			w.party = { 1, 2 }
-			expect(w.journey.verifyParty(3)):toBe(true)
-			expect(w.journey.verifyParty(4)):toBe(false)
-			expect(w.journey.runForUser(4)):toBeNil()
-			expect(w.journey.verifyParty(1)):toBe(true)
+			Spec.is(w.journey.verifyParty(3), true, w.journey.verifyParty(4), false)
+			Spec.is(w.journey.runForUser(4), nil, w.journey.verifyParty(1), true)
 			expect(w.journey.openRunIds()):toEqual({ runId })
 			expect(w.journey.reconnect(3).ok):toBe(true)
 		end)
@@ -557,25 +536,20 @@ return function(suite: Verify.Harness)
 			advance(w, runId, 1)
 			advance(w, runId, 2)
 			w.hold = "settlement_pending"
-			local held = w.journey.observeWorldOutcome(runId, "guardian", runId .. ":3")
-			expect(if held.ok then nil else held.reason):toBe("settlement_pending")
+			expect(reason(w.journey.observeWorldOutcome(runId, "guardian", runId .. ":3"))):toBe("settlement_pending")
 			expect(assert(w.ledger.runState(runId)).status):toBe("active")
 			expect(assert(w.published[1]).feedbackId):toBe("settlement_pending")
 			w.hold = nil
 			advance(w, runId, 3)
 			local run = assert(w.journey.runs()[1])
-			expect(run.closed):toBe(true)
-			expect(run.extension.completions):toBe(1)
-			expect(w.journey.runForUser(1)):toBeNil()
+			Spec.is(run.closed, true, run.extension.completions, 1, w.journey.runForUser(1), nil)
 			expect(assert(w.published[2]).feedbackId):toBe("journey_completed")
-			local after = w.journey.observeWorldOutcome(runId, "guardian", "again")
-			expect(if after.ok then nil else after.reason):toBe("run_not_active")
+			expect(reason(w.journey.observeWorldOutcome(runId, "guardian", "again"))):toBe("run_not_active")
 		end)
 
 		it("refuses an outcome for a phase other than the current one", function()
 			local w, runId = begin(2)
-			local wrong = w.journey.observeWorldOutcome(runId, "camp", "early")
-			expect(if wrong.ok then nil else wrong.reason):toBe("phase_conflict")
+			expect(reason(w.journey.observeWorldOutcome(runId, "camp", "early"))):toBe("phase_conflict")
 		end)
 
 		it("retires finished runs only after the host reports nothing pending", function()
@@ -585,11 +559,9 @@ return function(suite: Verify.Harness)
 				advance(w, runId, index)
 			end
 			w.pending = true
-			expect(w.journey.retireSettled()):toBe(0)
-			expect(w.ledger.runState(runId) ~= nil):toBe(true)
+			Spec.is(w.journey.retireSettled(), 0, w.ledger.runState(runId) ~= nil, true)
 			w.pending = false
-			expect(w.journey.retireSettled()):toBe(1)
-			expect(w.ledger.runState(runId)):toBeNil()
+			Spec.is(w.journey.retireSettled(), 1, w.ledger.runState(runId), nil)
 			expect(w.journey.runs()):toEqual({})
 		end)
 
@@ -614,9 +586,6 @@ return function(suite: Verify.Harness)
 
 		it("replaces a lapsed seat only for the leader at a safe checkpoint with a grouped newcomer", function()
 			local w, runId = lapsed()
-			local function reason(result: PartyRun.ReplacementResult): string?
-				return if result.ok then nil else result.reason
-			end
 			w.safe = true
 			expect(reason(w.journey.replace(1, 4, "character.3"))):toBe("replacement_seat_reserved")
 			w.now += package.recoveryWindowSec + 1
@@ -628,17 +597,9 @@ return function(suite: Verify.Harness)
 			expect(assert(w.journey.project(assert(w.journey.runForUser(1)), 1)).seats):toBe(1)
 			local replaced = w.journey.replace(1, 4, "character.3")
 			assert(replaced.ok)
-			expect(w.journey.runForUser(3)):toBeNil()
-			expect(w.journey.runForUser(4) ~= nil):toBe(true)
-			expect(w.recovered[#w.recovered]):toEqual({
-				characters = { "character.4" },
-				anchor = "campfire",
-				feedback = "member_replaced",
-			})
-			local ids: { string } = {}
-			for _, member in assert(w.ledger.acceptance(runId)).members do
-				ids[#ids + 1] = member.id
-			end
+			Spec.is(w.journey.runForUser(3), nil, w.journey.runForUser(4) ~= nil, true)
+			expectRecovered(w, { "character.4" }, "campfire", "member_replaced")
+			local ids = memberIds(assert(w.ledger.acceptance(runId)).members)
 			expect(ids):toEqual({ "character.1", "character.2", "character.4" })
 		end)
 
@@ -648,12 +609,10 @@ return function(suite: Verify.Harness)
 			w.now += package.recoveryWindowSec + 1
 			w.refuseReplacement = true
 			w.duringReplacement = function()
-				local blocked = w.journey.observeWorldOutcome(runId, "guardian", "during")
-				expect(if blocked.ok then nil else blocked.reason):toBe("replacement_pending")
+				expect(reason(w.journey.observeWorldOutcome(runId, "guardian", "during"))):toBe("replacement_pending")
 				expect(w.journey.disconnect(2)):toEqual({ ok = true, pending = true })
 			end
-			local refused = w.journey.replace(1, 4, "character.3")
-			expect(if refused.ok then nil else refused.reason):toBe("replacement_lease_refused")
+			expect(reason(w.journey.replace(1, 4, "character.3"))):toBe("replacement_lease_refused")
 			expect(w.journey.runForUser(4)):toBeNil()
 			for _, member in assert(w.ledger.runState(runId)).members do
 				if member.id == "character.2" then
@@ -666,27 +625,21 @@ return function(suite: Verify.Harness)
 		it("restores a released run from saved rows without readmitting departed members", function()
 			local w, runId = begin(4)
 			local original = assert(w.journey.runForUser(1))
-			expect(w.journey.disconnect(3).ok):toBe(true)
-			expect(w.journey.depart(4).ok):toBe(true)
-			expect(w.journey.release(runId)):toBe(true)
-			expect(w.journey.runForUser(1)):toBeNil()
+			Spec.is(w.journey.disconnect(3).ok, true, w.journey.depart(4).ok, true)
+			Spec.is(w.journey.release(runId), true, w.journey.runForUser(1), nil)
 			local rows = table.clone(original.readiness.members)
 			rows[2] = { userId = 2, characterId = false, role = "scout" }
 			local snapshot = { runId = runId, partyId = original.partyId, leaderUserId = 1, rows = rows }
 			expect(w.journey.restore(snapshot)):toEqual({ ok = true, replayed = false })
 			local run = assert(w.journey.runForUser(1))
-			expect(run.rejoinable[3]):toBe(true)
-			expect(run.rejoinable[2]):toBeNil()
-			expect(w.journey.runForUser(4)):toBeNil()
+			Spec.is(run.rejoinable[3], true, run.rejoinable[2], nil, w.journey.runForUser(4), nil)
 			expect(w.journey.restore(snapshot)):toEqual({ ok = true, replayed = true })
 			expect(w.journey.release(runId)):toBe(true)
 			local malformed = { runId = runId, partyId = original.partyId, leaderUserId = 1, rows = { 17 } }
 			expect(w.journey.restore(malformed)):toEqual({ ok = false, reason = "restore_invalid" })
 			expect(w.journey.runForUser(1)):toBeNil()
-			expect(w.journey.restore({ runId = "missing", partyId = "p", leaderUserId = 1, rows = {} })):toEqual({
-				ok = false,
-				reason = "run_not_active",
-			})
+			local missing = { runId = "missing", partyId = "p", leaderUserId = 1, rows = {} }
+			expect(w.journey.restore(missing)):toEqual({ ok = false, reason = "run_not_active" })
 		end)
 	end)
 end

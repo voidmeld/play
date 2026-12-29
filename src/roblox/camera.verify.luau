@@ -3,6 +3,7 @@
 local Bdd = require("@verify/src/bdd")
 local Camera = require("./camera")
 local Conversation = require("./conversation-camera")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local dynamics = Camera.create({
@@ -92,15 +93,13 @@ return function(suite: Verify.Harness)
 		it("clamps shoulder and field of view while yielding to camera ownership", function()
 			for _, blend in { -1, 0, 0.5, 1, 3 } do
 				local x, y = dynamics.shoulderOffset(blend)
-				expect(x):toBe(2 * math.clamp(blend, 0, 1))
-				expect(y):toBe(math.clamp(blend, 0, 1))
+				Spec.is(x, (2 * math.clamp(blend, 0, 1)), y, (math.clamp(blend, 0, 1)))
 			end
 			for _, width in { -3, 0, 6, 40 } do
 				expect(dynamics.fovTarget(width)):toBe(70 + math.clamp(width, 0, 6))
 			end
 			expect(dynamics.sprintWiden(19, 16, false) > 0 and dynamics.sprintWiden(19, 16, false) < 6):toBe(true)
-			expect(dynamics.sprintWiden(10, 0, false)):toBe(0)
-			expect(dynamics.sprintWiden(0, 16, true)):toBe(6)
+			Spec.is(dynamics.sprintWiden(10, 0, false), 0, dynamics.sprintWiden(0, 16, true), 6)
 			for _, state in
 				{
 					{ true, false, false, false },
@@ -114,8 +113,7 @@ return function(suite: Verify.Harness)
 		end)
 		it("pulls inward immediately and eases outward without crossing a roof", function()
 			local eased = dynamics.smoothObstruction(2, 8, 1 / 60)
-			expect(eased > 2 and eased < 8):toBe(true)
-			expect(dynamics.smoothObstruction(8, 2, 1 / 60)):toBe(2)
+			Spec.is(eased > 2 and eased < 8, true, dynamics.smoothObstruction(8, 2, 1 / 60), 2)
 			for _, sample in { { 2.5, 2.35 }, { 0.1, 0 }, { 20, 8 } } do
 				expect(dynamics.obstructedDistance(8, sample[1])):toBe(sample[2])
 			end
@@ -133,8 +131,7 @@ return function(suite: Verify.Harness)
 	describe("conversation camera ownership", function()
 		it("waits for streaming, survives temporary obstruction and releases until the next conversation", function()
 			local state = core.step(core.new(), "speaker", false, false, 1)
-			expect(state.blend.position):toBe(0)
-			expect(state.released):toBe(false)
+			Spec.is(state.blend.position, 0, state.released, false)
 			state = core.step(state, "speaker", true, false, 1)
 			expect(state.blend.position > 0.99):toBe(true)
 			state = core.step(state, "speaker", false, false, 1 / 60)

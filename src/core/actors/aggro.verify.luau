@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Module = require("./aggro")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local function config(): Module.Config
@@ -21,25 +22,19 @@ return function(suite: Verify.Harness)
 
 	describe("level-scaled aggro radius", function()
 		it("reaches further for stronger enemies and shrinks for weaker ones", function()
-			expect(Aggro.radius(20, 10, 10)):toBe(20)
-			expect(Aggro.radius(20, 15, 10)):toBe(25)
-			expect(Aggro.radius(20, 5, 10)):toBe(15)
+			Spec.is(Aggro.radius(20, 10, 10), 20, Aggro.radius(20, 15, 10), 25, Aggro.radius(20, 5, 10), 15)
 		end)
 
 		it("clamps the curve so huge level gaps neither vanish nor cover the map", function()
-			expect(Aggro.radius(20, 1, 60)):toBe(5)
-			expect(Aggro.radius(20, 90, 1)):toBe(45)
+			Spec.is(Aggro.radius(20, 1, 60), 5, Aggro.radius(20, 90, 1), 45)
 		end)
 
 		it("rounds a fractional level down and reads a nonsense level as the first level", function()
-			expect(Aggro.radius(20, 10, 10.9)):toBe(20)
-			expect(Aggro.radius(20, 1, math.nan)):toBe(20)
+			Spec.is(Aggro.radius(20, 10, 10.9), 20, Aggro.radius(20, 1, math.nan), 20)
 		end)
 
 		it("keeps a passive spawn passive", function()
-			expect(Aggro.radius(0, 50, 1)):toBe(0)
-			expect(Aggro.radius(math.nan, 50, 1)):toBe(0)
-			expect(Aggro.reach(0)):toBe(0)
+			Spec.is(Aggro.radius(0, 50, 1), 0, Aggro.radius(math.nan, 50, 1), 0, Aggro.reach(0), 0)
 			expect(Aggro.reach(-3)):toBe(0)
 		end)
 
@@ -56,9 +51,7 @@ return function(suite: Verify.Harness)
 
 	describe("alert windows", function()
 		it("aggroes at once when no alert window is authored", function()
-			expect(Aggro.alertSec(nil)):toBe(0)
-			expect(Aggro.alertSec(-1)):toBe(0)
-			expect(Aggro.alertSec(math.huge)):toBe(0)
+			Spec.is(Aggro.alertSec(nil), 0, Aggro.alertSec(-1), 0, Aggro.alertSec(math.huge), 0)
 			expect(Aggro.alert("hero", nil)):toBeNil()
 		end)
 
@@ -69,8 +62,7 @@ return function(suite: Verify.Harness)
 			expect(fired):toBe(false)
 			expect(waiting):toEqual({ actorId = "hero", remainingSec = 0.5, totalSec = 2 })
 			local done, firedNow = Aggro.advance(assert(waiting), 0.5)
-			expect(done):toBeNil()
-			expect(firedNow):toBe(true)
+			Spec.is(done, nil, firedNow, true)
 		end)
 	end)
 

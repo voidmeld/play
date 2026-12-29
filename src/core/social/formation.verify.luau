@@ -3,6 +3,7 @@
 local Bdd = require("@verify/src/bdd")
 local Module = require("./formation")
 local Shape = require("./shape")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -72,8 +73,7 @@ return function(suite: Verify.Harness)
 	describe("FellowshipFormationCore consent flow", function()
 		it("needs five distinct consenting founders and a held fee before completion", function()
 			local state = started()
-			expect(Core.REQUIRED_FOUNDERS):toBe(5)
-			expect(Core.FEE_COPPER):toBe(1000)
+			Spec.is(Core.REQUIRED_FOUNDERS, 5, Core.FEE_COPPER, 1000)
 			expect(step(state, { kind = "complete", actorUserId = 1 }, 110).reason):toBe("founders_missing")
 			state = consented(invited(state, { 2, 3, 4, 5 }), { 2, 3, 4, 5 })
 			expect(#state.founders):toBe(5)
@@ -85,8 +85,7 @@ return function(suite: Verify.Harness)
 			expect(step(state, { kind = "fee_held", actorUserId = 1 }, 131).reason):toBe("fee_already_held")
 			expect(step(state, { kind = "complete", actorUserId = 2 }, 140).reason):toBe("forged_membership")
 			local done = assert(step(state, { kind = "complete", actorUserId = 1 }, 140).state)
-			expect(done.phase):toBe("completed")
-			expect(done.feeState):toBe("consumed")
+			Spec.is(done.phase, "completed", done.feeState, "consumed")
 			expect(step(done, { kind = "fee_refunded" }, 150).reason):toBe("nothing_to_refund")
 		end)
 
@@ -116,8 +115,7 @@ return function(suite: Verify.Harness)
 			local first = Core.transition(state, replayEvent, 126)
 			expect(first.ok):toBe(true)
 			local replay = Core.transition(first.state, replayEvent, 127)
-			expect(replay.replayed):toBe(true)
-			expect(#assert(replay.state).founders):toBe(3)
+			Spec.is(replay.replayed, true, #assert(replay.state).founders, 3)
 		end)
 
 		it("cancels when a founder leaves or declines and refunds the held fee once", function()
@@ -159,8 +157,7 @@ return function(suite: Verify.Harness)
 				{ kind = "complete", eventId = "c2", expectedRevision = state.revision, actorUserId = 1 },
 				200
 			)
-			expect(first.ok):toBe(true)
-			expect(second.ok):toBe(true)
+			Spec.is(first.ok, true, second.ok, true)
 			local stale = Core.transition(
 				first.state,
 				{ kind = "complete", eventId = "c2", expectedRevision = state.revision, actorUserId = 1 },
@@ -215,8 +212,7 @@ return function(suite: Verify.Harness)
 				homeSlotId = done.homeSlotId,
 				founders = done.founders,
 			}, 210)
-			expect(founded.ok):toBe(true)
-			expect(#assert(founded.state).members):toBe(5)
+			Spec.is(founded.ok, true, #assert(founded.state).members, 5)
 			expect(assert(founded.state).stewardUserId):toBe(1)
 			local tampered: Module.State = table.clone(done)
 			tampered.founders = { done.founders[1] }
@@ -271,8 +267,7 @@ return function(suite: Verify.Harness)
 			initiatorName = "Founder",
 		}
 		local begun = Module.formation(cfg).start(request, 0)
-		expect(assert(begun.state).expiresAtSec):toBe(2)
-		expect(assert(begun.state).fellowshipId):toBe("team:ab")
+		Spec.is(assert(begun.state).expiresAtSec, 2, assert(begun.state).fellowshipId, "team:ab")
 		cfg.maxFormationId = 1
 		expect(Module.formation(cfg).start(request, 0).reason):toBe("invalid_request")
 		cfg = table.clone(settings)

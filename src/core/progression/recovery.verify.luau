@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Module = require("./recovery")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local Core = Module.recovery({ coordinateLimit = 1000000, lowHealthRatio = 0.25, defaultCause = "defeat" })
@@ -14,22 +15,18 @@ return function(suite: Verify.Harness)
 	describe("DeathRecoveryCore", function()
 		it("carries the recovery echo without accepting malformed or non-finite points", function()
 			expect(Core.decodeEcho(Core.encodeEcho(corpse))):toEqual(corpse)
-			expect(Core.decodeEcho("nan,0,0")):toBe(nil)
-			expect(Core.decodeEcho("1,2,3,4")):toBe(nil)
+			Spec.is(Core.decodeEcho("nan,0,0"), nil, Core.decodeEcho("1,2,3,4"), nil)
 			expect(Core.decodeEcho({ x = 1, y = 2, z = 3 })):toBe(nil)
 			expect((pcall(Core.encodeEcho, { x = math.huge, y = 0, z = 0 }))):toBe(false)
 		end)
 		it("warns before defeat and keeps the echo distance tied to the place the player fell", function()
-			expect(Core.lowHealth(25, 100)):toBe(true)
-			expect(Core.lowHealth(26, 100)):toBe(false)
-			expect(Core.lowHealth(0, 100)):toBe(false)
-			expect(Core.lowHealth(1, 0)):toBe(false)
+			Spec.is(Core.lowHealth(25, 100), true, Core.lowHealth(26, 100), false)
+			Spec.is(Core.lowHealth(0, 100), false, Core.lowHealth(1, 0), false)
 			expect(Core.echoDistance({ x = 0, y = 0, z = 0 }, { x = 3, y = 0, z = 4 })):toBe(5)
 		end)
 		it("records one death, releases, and resolves at a safe anchor with the declared time cost only", function()
 			local death = assert(Core.die(nil, "wolf", "zone_a", corpse, anchor, 1.5))
-			expect(death.generation):toBe(1)
-			expect(death.cause):toBe("wolf")
+			Spec.is(death.generation, 1, death.cause, "wolf")
 			expect(death.corpse):toEqual(corpse)
 			expect(death.cost):toEqual({ items = 0, currency = 0, experience = 0, durability = 0, delaySec = 1.5 })
 			expect(Core.die(death, "duplicate", "zone_a", corpse, anchor, 1.5)):toBe(death)
@@ -49,8 +46,7 @@ return function(suite: Verify.Harness)
 				{ x = 9, y = 8, z = 7, yaw = 3, saved = false, travel = travel, extra = "retained" }
 			local nextPosition = Core.anchorPosition(current, death)
 			local destination: string = assert(nextPosition.travel).bind.zoneId
-			expect(destination):toBe("zone_b")
-			expect(nextPosition.travel):toBe(travel)
+			Spec.is(destination, "zone_b", nextPosition.travel, travel)
 			expect(nextPosition):toEqual({
 				x = 2,
 				y = 5,
@@ -61,8 +57,7 @@ return function(suite: Verify.Harness)
 				extra = "retained",
 				recoveryZoneId = "zone_a",
 			})
-			expect(current.x):toBe(9)
-			expect(current.saved):toBe(false)
+			Spec.is(current.x, 9, current.saved, false)
 			expect(Core.anchoredLastPosition(current, death)):toEqual(nextPosition)
 			local malformedPositions: { unknown } = { false, 0, "not-a-position" }
 			for _, malformed in malformedPositions do
@@ -106,11 +101,8 @@ return function(suite: Verify.Harness)
 	end)
 	it("uses supplied coordinate bounds, warning ratio and fallback cause", function()
 		local law = Module.recovery({ coordinateLimit = 10, lowHealthRatio = 0.5, defaultCause = "unknown" })
-		expect(law.lowHealth(50, 100)):toBe(true)
-		expect(law.lowHealth(51, 100)):toBe(false)
-		expect(law.decodeEcho("10,0,0")):toBeNil()
+		Spec.is(law.lowHealth(50, 100), true, law.lowHealth(51, 100), false, law.decodeEcho("10,0,0"), nil)
 		local death = assert(law.die(nil, "", "zone", { x = 0, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, -1))
-		expect(death.cause):toBe("unknown")
-		expect(death.cost.delaySec):toBe(0)
+		Spec.is(death.cause, "unknown", death.cost.delaySec, 0)
 	end)
 end

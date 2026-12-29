@@ -4,6 +4,7 @@ local Host = require("./character-admission")
 local LeaseStores = require("../core/identity/character-lease-store")
 local Roblox = require("@verify/src/roblox")
 local Routing = require("../core/identity/routing")
+local Spec = require("../../tools/fixtures/spec")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 
@@ -11,6 +12,10 @@ type Profile = { account: number, subject: string, generation: number, identity:
 local fixtureUniverse = 101
 local fixtureSource = 202
 local fixtureDestination = 303
+local function routed(characterId: string, fence: number): Host.Route
+	return { userId = 41, characterId = characterId, destinationId = "hub:entry", routeId = "route", fence = fence }
+end
+
 local function rig()
 	local trace: { string } = {}
 	local pending: { () -> () } = {}
@@ -30,6 +35,11 @@ local function rig()
 	local function mark(name: string): boolean
 		table.insert(trace, name)
 		return true
+	end
+	local function marks(name: string): (...unknown) -> boolean
+		return function(...: unknown): boolean
+			return mark(name)
+		end
 	end
 	local function configure(renewSeconds: number, retrySeconds: number, leaseSeconds: number): Host.Config<Profile>
 		return {
@@ -94,24 +104,14 @@ local function rig()
 		placeId = fixtureDestination,
 		sessionId = "session",
 		routing = {
-			projectPolicy = function(_raw: unknown): Routing.Policy?
-				return policy
-			end,
-			accept = function(_policy: unknown, _arrival: unknown): Routing.Decision
-				return { outcome = "accepted", route = route }
-			end,
+			projectPolicy = Spec.always(policy),
+			accept = Spec.always({ outcome = "accepted", route = route }),
 		},
 		routingContent = {},
 		catalog = {},
-		clear = function(_subject)
-			return mark("clear")
-		end,
-		preflight = function(_subject)
-			return mark("preflight")
-		end,
-		refuse = function(_subject, _reason)
-			return mark("refuse")
-		end,
+		clear = marks("clear"),
+		preflight = marks("preflight"),
+		refuse = marks("refuse"),
 		clock = function(): number
 			return control.now
 		end,
@@ -178,20 +178,14 @@ local function rig()
 				mark("load")
 				return profile
 			end,
-			unload = function(_context): boolean
-				return mark("unload")
-			end,
-			level = function(_context): number?
-				return 7
-			end,
+			unload = marks("unload"),
+			level = Spec.always(7),
 		},
 		session = {
 			bind = function(_subject, _context)
 				return mark("bind"), nil
 			end,
-			release = function(_subject, _context)
-				return mark("unbind")
-			end,
+			release = marks("unbind"),
 		},
 		actor = {
 			admitPlayer = function(_subject, _model)
@@ -207,25 +201,17 @@ local function rig()
 				mark("body")
 				return not control.bodyFailure, "body_failed"
 			end,
-			removePlayer = function(_subject)
-				return mark("removeBody")
-			end,
+			removePlayer = marks("removeBody"),
 		},
 		movement = {
 			admitPlayer = function(_subject)
 				return mark("movement"), nil
 			end,
-			removePlayer = function(_subject)
-				return mark("removeMovement")
-			end,
+			removePlayer = marks("removeMovement"),
 		},
 		players = {
-			present = function(_subject)
-				return true
-			end,
-			getJoinData = function(_subject): unknown
-				return {}
-			end,
+			present = Spec.always(true),
+			getJoinData = Spec.always({}),
 			getPlayers = function()
 				return { subject }
 			end,
@@ -244,15 +230,7 @@ local function rig()
 			end,
 		},
 		route = {
-			arrive = function(_carrier, _expectation): Host.Route?
-				return {
-					userId = 41,
-					characterId = "subject",
-					destinationId = "hub:entry",
-					routeId = "route",
-					fence = 1,
-				}
-			end,
+			arrive = Spec.always(routed("subject", 1)),
 		},
 		roster = {
 			owns = function(_id, _character)
@@ -261,12 +239,8 @@ local function rig()
 			markDeparted = function(_id, _character, _destination, _account)
 				return true, {}
 			end,
-			markLevel = function(_id, _character, _level)
-				return true
-			end,
-			markPlayed = function(_id, _character, _time)
-				return true
-			end,
+			markLevel = Spec.always(true),
+			markPlayed = Spec.always(true),
 		},
 		receipt = function(_subject, receipt)
 			control.version = receipt.profileVersion
@@ -290,6 +264,12 @@ local function rig()
 	}
 end
 
+local function started(r: typeof(rig())): Host.Runtime<Host.Subject>
+	local runtime = r.start()
+	assert(runtime.phase == "character_admission_started")
+	return runtime
+end
+
 local function refusals(r: typeof(rig())): { string }
 	local reasons: { string } = {}
 	r.deps.refuse = function(_subject, reason: string): boolean
@@ -307,10 +287,6 @@ local function count(trace: { string }, name: string): number
 		end
 	end
 	return total
-end
-
-local function routed(characterId: string, fence: number): Host.Route
-	return { userId = 41, characterId = characterId, destinationId = "hub:entry", routeId = "route", fence = fence }
 end
 
 local STAGES = {
@@ -335,18 +311,14 @@ return function(suite: Verify.Harness)
 	describe("staged character admission", function()
 		it("retries retained disposal custody without reopening admission or repeating successful cleanup", function()
 			local r = rig()
-			local runtime = r.start()
-			assert(runtime.phase == "character_admission_started")
+			local runtime = started(r)
 			r.control.removalFailure = true
 			expect(runtime.dispose()):toBe(false)
-			expect(runtime.isAdmitted(r.subject)):toBe(false)
-			expect(r.control.releases):toBe(0)
+			Spec.is(runtime.isAdmitted(r.subject), false, r.control.releases, 0)
 			r.control.removalFailure = false
-			expect(runtime.dispose()):toBe(true)
-			expect(r.control.releases):toBe(1)
+			Spec.is(runtime.dispose(), true, r.control.releases, 1)
 			local calls = #r.trace
-			expect(runtime.dispose()):toBe(true)
-			expect(#r.trace):toBe(calls)
+			Spec.is(runtime.dispose(), true, #r.trace, calls)
 		end)
 		it("retries failed native unsubscribe handles without repeating successful ones", function()
 			local r = rig()
@@ -364,15 +336,10 @@ return function(suite: Verify.Harness)
 					added += 1
 				end
 			end
-			local runtime = r.start()
-			assert(runtime.phase == "character_admission_started")
-			expect(runtime.dispose()):toBe(false)
-			expect(r.control.releases):toBe(1)
+			local runtime = started(r)
+			Spec.is(runtime.dispose(), false, r.control.releases, 1, runtime.dispose(), true)
 			expect(runtime.dispose()):toBe(true)
-			expect(runtime.dispose()):toBe(true)
-			expect(removing):toBe(2)
-			expect(added):toBe(1)
-			expect(r.control.releases):toBe(1)
+			Spec.is(removing, 2, added, 1, r.control.releases, 1)
 		end)
 		it("does not overlap disposal while native cleanup is suspended", function()
 			local environment = Roblox.testEnvironment({ handlerErrors = "raise" })
@@ -387,29 +354,22 @@ return function(suite: Verify.Harness)
 				end)
 				return remove(subject)
 			end
-			local runtime = r.start()
-			assert(runtime.phase == "character_admission_started")
+			local runtime = started(r)
 			local completed: boolean? = nil
 			environment.scheduler.spawn(function()
 				completed = runtime.dispose()
 			end)
-			expect(held == nil):toBe(false)
-			expect(runtime.dispose()):toBe(false)
-			expect(removed):toBe(1)
+			Spec.is(held == nil, false, runtime.dispose(), false, removed, 1)
 			environment.scheduler.resume(assert(held))
 			environment.step(0)
-			expect(completed):toBe(true)
-			expect(runtime.dispose()):toBe(true)
-			expect(removed):toBe(1)
-			expect(r.control.releases):toBe(1)
+			Spec.is(completed, true, runtime.dispose(), true)
+			Spec.is(removed, 1, r.control.releases, 1)
 			expect(environment.scheduler.failures):toEqual({})
 		end)
 		it("admits an opaque profile in order and unwinds its owners in reverse", function()
 			local r = rig()
-			local runtime = r.start()
-			assert(runtime.phase == "character_admission_started")
-			expect(runtime.isAdmitted(r.subject)):toBe(true)
-			expect(r.control.version):toBe(7)
+			local runtime = started(r)
+			Spec.is(runtime.isAdmitted(r.subject), true, r.control.version, 7)
 			local joined = table.concat(r.trace, ",")
 			expect(string.find(joined, "load,bind,project,actor,body,movement,receipt", 1, true) ~= nil):toBe(true)
 			expect(runtime.cleanup(r.subject)):toBe(true)
@@ -422,30 +382,24 @@ return function(suite: Verify.Harness)
 		it("unwinds completed owners after a later admission stage refuses", function()
 			local r = rig()
 			r.control.bodyFailure = true
-			local runtime = r.start()
-			assert(runtime.phase == "character_admission_started")
-			expect(runtime.isAdmitted(r.subject)):toBe(false)
-			expect(r.control.releases):toBe(1)
+			local runtime = started(r)
+			Spec.is(runtime.isAdmitted(r.subject), false, r.control.releases, 1)
 			expect(string.find(table.concat(r.trace, ","), "removeActor,unbind,unload,release", 1, true) ~= nil):toBe(
 				true
 			)
 		end)
 		it("retains session and lease authority until actor removal succeeds", function()
 			local r = rig()
-			local runtime = r.start()
-			assert(runtime.phase == "character_admission_started")
+			local runtime = started(r)
 			r.control.removalFailure = true
-			expect(runtime.cleanup(r.subject)):toBe(false)
-			expect(r.control.releases):toBe(0)
+			Spec.is(runtime.cleanup(r.subject), false, r.control.releases, 0)
 			expect((string.find(table.concat(r.trace, ","), "unbind", 1, true))):toBe(nil)
 			r.control.removalFailure = false
-			expect(runtime.cleanup(r.subject)):toBe(true)
-			expect(r.control.releases):toBe(1)
+			Spec.is(runtime.cleanup(r.subject), true, r.control.releases, 1)
 		end)
 		it("prevents an old renewal callback from advancing a replacement admission", function()
 			local r = rig()
-			local runtime = r.start()
-			assert(runtime.phase == "character_admission_started")
+			local runtime = started(r)
 			local old = assert(r.pending[1])
 			local snapshot = runtime.prepareReturn(r.subject)
 			assert(snapshot ~= nil)
@@ -453,65 +407,28 @@ return function(suite: Verify.Harness)
 			old()
 			expect(r.control.renewals):toBe(0)
 			assert(r.pending[2])()
-			expect(r.control.renewals):toBe(1)
-			expect(assert(runtime.previewDeparture(r.subject)).fence):toBe(2)
+			Spec.is(r.control.renewals, 1, assert(runtime.previewDeparture(r.subject)).fence, 2)
 			expect(runtime.dispose()):toBe(true)
 			assert(r.pending[3])()
 			expect(r.control.renewals):toBe(1)
 		end)
 		it("fences and unwinds an expired lease after renewal failure", function()
 			local r = rig()
-			local runtime = r.start()
-			assert(runtime.phase == "character_admission_started")
+			local runtime = started(r)
 			r.control.renewFailure = true
 			r.control.now = 20
 			assert(r.pending[1])()
-			expect(r.control.failures):toBe(1)
-			expect(runtime.isAdmitted(r.subject)):toBe(false)
-			expect(r.control.releases):toBe(1)
+			Spec.is(r.control.failures, 1, runtime.isAdmitted(r.subject), false, r.control.releases, 1)
 		end)
 		it("releases installed listeners when later connection setup fails", function()
 			local r = rig()
 			r.control.connectionFailure = true
 			expect(r.start().phase):toBe("character_admission_refused")
-			expect(table.concat(r.trace, ",")):toBe("disconnectRemoving")
-			expect(r.control.releases):toBe(0)
+			Spec.is(table.concat(r.trace, ","), "disconnectRemoving", r.control.releases, 0)
 		end)
 	end)
 	describe("character admission setup", function()
-		it("refuses an unusable zone key before touching any host operation", function()
-			for _, zoneKey in { "", "Sector", "sector zone" } do
-				local r = rig()
-				r.deps.zoneKey = zoneKey
-				expect(r.start()):toEqual({ phase = "character_admission_refused", reason = "zone_key_invalid" })
-				expect(r.trace):toEqual({})
-			end
-		end)
-		it("starts at place zero only with an explicit local scenario capability", function()
-			local capabilities: { boolean? } = { false, nil }
-			for index = 1, 2 do
-				local r = rig()
-				r.deps.placeId = 0
-				r.deps.localScenarioCapability = capabilities[index]
-				expect(r.start()):toEqual({ phase = "character_admission_refused", reason = "place_identity_invalid" })
-			end
-			for _, placeId in { -1, 0.5 } do
-				local r = rig()
-				r.deps.placeId = placeId
-				r.deps.localScenarioCapability = true
-				expect(r.start()):toEqual({ phase = "character_admission_refused", reason = "place_identity_invalid" })
-			end
-			local r = rig()
-			r.deps.placeId = 0
-			r.deps.localScenarioCapability = true
-			r.deps.players.getPlayers = function(): { Host.Subject }
-				return {}
-			end
-			expect(r.start().phase):toBe("character_admission_started")
-		end)
-		it("attempts every connection disposer when player enumeration fails", function()
-			local r = rig()
-			local disposed: { string } = {}
+		local function failRemovingCleanup(r: typeof(rig()), disposed: { string })
 			r.deps.players.connectRemoving = function(_callback): () -> ()
 				return function(): ()
 					table.insert(disposed, "removing")
@@ -523,6 +440,38 @@ return function(suite: Verify.Harness)
 					table.insert(disposed, "added")
 				end
 			end
+		end
+		it("refuses an unusable zone key before touching any host operation", function()
+			for _, zoneKey in { "", "Sector", "sector zone" } do
+				local r = rig()
+				r.deps.zoneKey = zoneKey
+				expect(r.start()):toEqual({ phase = "character_admission_refused", reason = "zone_key_invalid" })
+				expect(r.trace):toEqual({})
+			end
+		end)
+		it("starts at place zero only with an explicit local scenario capability", function()
+			local cases: { { placeId: number, capability: boolean? } } = {
+				{ placeId = 0, capability = false },
+				{ placeId = 0, capability = nil },
+				{ placeId = -1, capability = true },
+				{ placeId = 0.5, capability = true },
+			}
+			for _, case in cases do
+				local r = rig()
+				r.deps.placeId = case.placeId
+				r.deps.localScenarioCapability = case.capability
+				expect(r.start()):toEqual({ phase = "character_admission_refused", reason = "place_identity_invalid" })
+			end
+			local r = rig()
+			r.deps.placeId = 0
+			r.deps.localScenarioCapability = true
+			r.deps.players.getPlayers = Spec.always({})
+			expect(r.start().phase):toBe("character_admission_started")
+		end)
+		it("attempts every connection disposer when player enumeration fails", function()
+			local r = rig()
+			local disposed: { string } = {}
+			failRemovingCleanup(r, disposed)
 			r.deps.players.getPlayers = function(): { Host.Subject }
 				error("enumeration failed")
 			end
@@ -532,23 +481,12 @@ return function(suite: Verify.Harness)
 		it("clears admitted subjects and reports failure while a connection disposer raises", function()
 			local r = rig()
 			local trace: { string } = {}
-			r.deps.players.connectRemoving = function(_callback): () -> ()
-				return function(): ()
-					table.insert(trace, "removing")
-					error("removing cleanup failed")
-				end
-			end
-			r.deps.players.connectAdded = function(_callback)
-				return function()
-					table.insert(trace, "added")
-				end
-			end
+			failRemovingCleanup(r, trace)
 			r.deps.clear = function(_subject): boolean
 				table.insert(trace, "subject")
 				return true
 			end
-			local runtime = r.start()
-			assert(runtime.phase == "character_admission_started")
+			local runtime = started(r)
 			expect(runtime.dispose()):toBe(false)
 			expect(trace):toEqual({ "subject", "removing", "added", "subject" })
 			expect(runtime.dispose()):toBe(false)
@@ -570,23 +508,28 @@ return function(suite: Verify.Harness)
 						error("timing publish failed")
 					end,
 				}
-				local runtime = r.start()
-				assert(runtime.phase == "character_admission_started")
-				expect(runtime.isAdmitted(r.subject)):toBe(true)
-				expect(r.trace[#r.trace]):toBe("receipt")
+				local runtime = started(r)
+				Spec.is(runtime.isAdmitted(r.subject), true, r.trace[#r.trace], "receipt")
 			end
 		end)
 	end)
 
 	describe("character admission stages", function()
+		local function refusedBeforeLease(reason: string, configure: (typeof(rig())) -> ())
+			local r = rig()
+			local reasons = refusals(r)
+			configure(r)
+			expect(r.start().phase):toBe("character_admission_started")
+			expect(reasons):toEqual({ reason })
+			expect(count(r.trace, "lease")):toBe(0)
+		end
 		it("reports every stage in order without changing admission", function()
 			local r = rig()
 			local stages: { string } = {}
 			r.deps.stage = function(_subject, stage: string)
 				table.insert(stages, stage)
 			end
-			local runtime = r.start()
-			assert(runtime.phase == "character_admission_started")
+			local runtime = started(r)
 			expect(stages):toEqual(STAGES)
 			expect(runtime.isAdmitted(r.subject)):toBe(true)
 		end)
@@ -595,14 +538,11 @@ return function(suite: Verify.Harness)
 			admitted.deps.stage = function(_subject, _stage): ()
 				error("observer failed")
 			end
-			local runtime = admitted.start()
-			assert(runtime.phase == "character_admission_started")
+			local runtime = started(admitted)
 			expect(runtime.isAdmitted(admitted.subject)):toBe(true)
 			local refused = rig()
 			local stages: { string } = {}
-			refused.deps.preflight = function(_subject): boolean
-				return false
-			end
+			refused.deps.preflight = Spec.always(false)
 			refused.deps.stage = function(_subject, stage: string)
 				table.insert(stages, stage)
 			end
@@ -614,75 +554,44 @@ return function(suite: Verify.Harness)
 			transparent.deps.identity = function(subject: Host.Subject): unknown
 				return subject.UserId
 			end
-			local runtime = transparent.start()
-			assert(runtime.phase == "character_admission_started")
+			local runtime = started(transparent)
 			expect(runtime.isAdmitted(transparent.subject)):toBe(true)
 			for _, mapped in { 0, -1, -1.5, 9007199254740992 } do
-				local r = rig()
-				local reasons = refusals(r)
+				refusedBeforeLease("identity_invalid", function(r)
+					r.deps.identity = Spec.always(mapped)
+				end)
+			end
+			refusedBeforeLease("identity_invalid", function(r)
 				r.deps.identity = function(_subject): unknown
-					return mapped
+					error("identity failed")
 				end
-				expect(r.start().phase):toBe("character_admission_started")
-				expect(reasons):toEqual({ "identity_invalid" })
-				expect(count(r.trace, "lease")):toBe(0)
-			end
-			local raising = rig()
-			local reasons = refusals(raising)
-			raising.deps.identity = function(_subject): unknown
-				error("identity failed")
-			end
-			expect(raising.start().phase):toBe("character_admission_started")
-			expect(reasons):toEqual({ "identity_invalid" })
+			end)
 		end)
 		it("refuses a missing route or a fence no lease could have written before any lease", function()
-			local missing = rig()
-			local reasons = refusals(missing)
-			missing.deps.route.arrive = function(_carrier, _expectation): Host.Route?
-				return nil
-			end
-			expect(missing.start().phase):toBe("character_admission_started")
-			expect(reasons):toEqual({ "route_shape_invalid" })
-			expect(count(missing.trace, "lease")):toBe(0)
-			for _, fence in { 0, -1, 1.5 } do
-				local r = rig()
-				local refused = refusals(r)
-				r.deps.route.arrive = function(_carrier, _expectation): Host.Route?
-					return routed("subject", fence)
-				end
-				expect(r.start().phase):toBe("character_admission_started")
-				expect(refused):toEqual({ "route_shape_invalid" })
-				expect(count(r.trace, "lease")):toBe(0)
+			local routes: { Host.Route? } = { routed("subject", 0), routed("subject", -1), routed("subject", 1.5), nil }
+			for index = 1, 4 do
+				refusedBeforeLease("route_shape_invalid", function(r)
+					r.deps.route.arrive = Spec.always(routes[index])
+				end)
 			end
 		end)
 		it("refuses a routed character the subject no longer owns before any lease", function()
-			local unowned = rig()
-			local reasons = refusals(unowned)
-			unowned.deps.roster.owns = function(_id, _character): (boolean, unknown)
-				return false, nil
-			end
-			expect(unowned.start().phase):toBe("character_admission_started")
-			local raising = rig()
-			local raised = refusals(raising)
-			raising.deps.roster.owns = function(_id, _character): (boolean, unknown)
-				error("roster unavailable")
-			end
-			expect(raising.start().phase):toBe("character_admission_started")
-			local foreign = rig()
-			local foreignReasons = refusals(foreign)
-			foreign.deps.route.arrive = function(_carrier, _expectation): Host.Route?
-				return routed("other", 1)
-			end
-			foreign.deps.roster.owns = function(_id, character: string): (boolean, unknown)
-				return character == "subject", {}
-			end
-			expect(foreign.start().phase):toBe("character_admission_started")
-			for _, case in { { unowned, reasons }, { raising, raised }, { foreign, foreignReasons } } do
-				expect(case[2]):toEqual({ "roster_ownership_refused" })
-			end
-			for _, r in { unowned, raising, foreign } do
-				expect(count(r.trace, "lease")):toBe(0)
-			end
+			refusedBeforeLease("roster_ownership_refused", function(r)
+				r.deps.roster.owns = function(_id, _character): (boolean, unknown)
+					return false, nil
+				end
+			end)
+			refusedBeforeLease("roster_ownership_refused", function(r)
+				r.deps.roster.owns = function(_id, _character): (boolean, unknown)
+					error("roster unavailable")
+				end
+			end)
+			refusedBeforeLease("roster_ownership_refused", function(r)
+				r.deps.route.arrive = Spec.always(routed("other", 1))
+				r.deps.roster.owns = function(_id, character: string): (boolean, unknown)
+					return character == "subject", {}
+				end
+			end)
 		end)
 		it("releases the lease it took when the departure fence refuses or raises", function()
 			for _, raises in { false, true } do
@@ -694,12 +603,9 @@ return function(suite: Verify.Harness)
 					end
 					return { ok = false }
 				end
-				local runtime = r.start()
-				assert(runtime.phase == "character_admission_started")
+				local runtime = started(r)
 				expect(reasons):toEqual({ "fence_refused" })
-				expect(r.control.releases):toBe(1)
-				expect(count(r.trace, "load")):toBe(0)
-				expect(runtime.isAdmitted(r.subject)):toBe(false)
+				Spec.is(r.control.releases, 1, count(r.trace, "load"), 0, runtime.isAdmitted(r.subject), false)
 			end
 		end)
 		it("names the failing owner and its host reason when an owner refuses or raises", function()
@@ -714,17 +620,11 @@ return function(suite: Verify.Harness)
 						return false, "host:detail"
 					end
 					if seam == "actor" then
-						r.deps.actor.admitPlayer = function(_subject, _model)
-							return fail()
-						end
+						r.deps.actor.admitPlayer = fail
 					elseif seam == "body" then
-						r.deps.body.admitPlayer = function(_subject, _destination)
-							return fail()
-						end
+						r.deps.body.admitPlayer = fail
 					else
-						r.deps.movement.admitPlayer = function(_subject)
-							return fail()
-						end
+						r.deps.movement.admitPlayer = fail
 					end
 					expect(r.start().phase):toBe("character_admission_started")
 					local detail = if raises then seam .. " unavailable" else "host:detail"
@@ -743,12 +643,10 @@ return function(suite: Verify.Harness)
 					end
 					return false, "attribute_write_refused"
 				end
-				local runtime = r.start()
-				assert(runtime.phase == "character_admission_started")
+				local runtime = started(r)
 				expect(runtime.isAdmitted(r.subject)):toBe(true)
 				expect(reasons):toEqual({})
-				expect(r.control.releases):toBe(0)
-				expect(r.trace[#r.trace]):toBe("movement")
+				Spec.is(r.control.releases, 0, r.trace[#r.trace], "movement")
 			end
 		end)
 		it("restores a prepared return on the same session without routing again", function()
@@ -763,19 +661,13 @@ return function(suite: Verify.Harness)
 				table.insert(fences, assert(Value.raw(raw)).fence)
 				return { ok = true }
 			end
-			local runtime = r.start()
-			assert(runtime.phase == "character_admission_started")
+			local runtime = started(r)
 			local prepared = runtime.prepareReturn(r.subject)
 			local snapshot = assert(prepared)
-			expect(snapshot.userId):toBe(41)
-			expect(snapshot.characterId):toBe("subject")
-			expect(snapshot.fence):toBe(1)
-			expect(runtime.recover(r.subject, snapshot)):toBe(true)
-			expect(routes):toBe(1)
+			Spec.is(snapshot.userId, 41, snapshot.characterId, "subject", snapshot.fence, 1)
+			Spec.is(runtime.recover(r.subject, snapshot), true, routes, 1)
 			expect(fences):toEqual({ 3, 1 })
-			expect(count(r.trace, "lease")):toBe(2)
-			expect(count(r.trace, "release")):toBe(1)
-			expect(count(r.trace, "unbind")):toBe(1)
+			Spec.is(count(r.trace, "lease"), 2, count(r.trace, "release"), 1, count(r.trace, "unbind"), 1)
 			expect(runtime.isAdmitted(r.subject)):toBe(true)
 		end)
 		it("admits a subject once when its join signal fires while the first admission yields", function()
@@ -812,8 +704,7 @@ return function(suite: Verify.Harness)
 			assert(runtime.phase == "character_admission_started")
 			expect(admits):toBe(1)
 			join(r.subject)
-			expect(admits):toBe(1)
-			expect(runtime.isAdmitted(r.subject)):toBe(true)
+			Spec.is(admits, 1, runtime.isAdmitted(r.subject), true)
 		end)
 		it("refuses a renewal cadence that leaves no room for one retry inside the lease", function()
 			local cadence = "invalid admission renewal cadence"

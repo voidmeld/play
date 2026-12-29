@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Skills = require("./skills")
+local Spec = require("../../../tools/fixtures/spec")
 local Types = require("./types")
 local Verify = require("@verify/src/core")
 
@@ -89,8 +90,7 @@ return function(suite: Verify.Harness)
 		it("copies the catalogue and chance tables and leaves the configured tables untouched", function()
 			local supplied = config()
 			local configured = Skills.create(supplied)
-			expect(table.isfrozen(supplied)):toBe(false)
-			expect(table.isfrozen(supplied.catalogue)):toBe(false)
+			Spec.is(table.isfrozen(supplied), false, table.isfrozen(supplied.catalogue), false)
 			expect(table.isfrozen(supplied.skillUpChance)):toBe(false)
 			for _, row in supplied.catalogue do
 				expect(table.isfrozen(row)):toBe(false)
@@ -101,8 +101,7 @@ return function(suite: Verify.Harness)
 			expect(configured.SKILL_UP_CHANCE):toEqual(supplied.skillUpChance)
 			expect(table.isfrozen(configured.SKILL_UP_CHANCE)):toBe(true)
 			for index, row in configured.catalogue do
-				expect(row == supplied.catalogue[index]):toBe(false)
-				expect(table.isfrozen(row)):toBe(true)
+				Spec.is(row == supplied.catalogue[index], false, table.isfrozen(row), true)
 				expect(configured.byId[row.id] == row):toBe(true)
 			end
 		end)
@@ -114,10 +113,8 @@ return function(suite: Verify.Harness)
 			supplied.catalogue[4].primary = true
 			supplied.skillUpChance.orange = 0
 			table.remove(supplied.catalogue, 1)
-			expect(#configured.catalogue):toBe(4)
-			expect(assert(configured.profession("smith")).name):toBe("Smith")
-			expect(configured.byId.cook.primary):toBe(false)
-			expect(configured.skillUpChance("orange")):toBe(1)
+			Spec.is(#configured.catalogue, 4, assert(configured.profession("smith")).name, "Smith")
+			Spec.is(configured.byId.cook.primary, false, configured.skillUpChance("orange"), 1)
 			expect(configured.SKILL_UP_CHANCE.orange):toBe(1)
 			expect(configured.normalize({ skills = { smith = 1, tailor = 1, cook = 1 } }).skills):toEqual({
 				smith = 1,
@@ -162,8 +159,7 @@ return function(suite: Verify.Harness)
 				recipes = { basic = true, scroll = false },
 				questInputs = { a = false },
 			}
-			expect(core.sameState(odd, odd)):toBe(true)
-			expect(core.sameState(odd, core.copy(odd))):toBe(true)
+			Spec.is(core.sameState(odd, odd), true, core.sameState(odd, core.copy(odd)), true)
 			expect(core.sameState(core.copy(odd), odd)):toBe(true)
 			expect(core.sameState(odd, core.freezeState(odd))):toBe(true)
 		end)
@@ -173,16 +169,11 @@ return function(suite: Verify.Harness)
 				{ skills = { smith = 3 }, recipes = { basic = true }, questInputs = { a = true } }
 			local frozen = core.freezeState(source)
 			expect(frozen):toEqual({ skills = { smith = 3 }, recipes = { basic = true }, questInputs = { a = true } })
-			expect(table.isfrozen(frozen)):toBe(true)
-			expect(table.isfrozen(frozen.skills)):toBe(true)
-			expect(table.isfrozen(frozen.recipes)):toBe(true)
-			expect(table.isfrozen(assert(frozen.questInputs))):toBe(true)
-			expect(frozen.questInputs == source.questInputs):toBe(false)
-			expect(core.sameState(frozen, source)):toBe(true)
-			expect(table.isfrozen(source)):toBe(false)
-			expect(table.isfrozen(source.skills)):toBe(false)
-			expect(table.isfrozen(source.recipes)):toBe(false)
-			expect(table.isfrozen(assert(source.questInputs))):toBe(false)
+			Spec.is(table.isfrozen(frozen), true, table.isfrozen(frozen.skills), true)
+			Spec.is(table.isfrozen(frozen.recipes), true, table.isfrozen(assert(frozen.questInputs)), true)
+			Spec.is(frozen.questInputs == source.questInputs, false, core.sameState(frozen, source), true)
+			Spec.is(table.isfrozen(source), false, table.isfrozen(source.skills), false)
+			Spec.is(table.isfrozen(source.recipes), false, table.isfrozen(assert(source.questInputs)), false)
 			source.skills.smith = 4
 			assert(source.questInputs).b = true
 			expect(frozen.skills.smith):toBe(3)

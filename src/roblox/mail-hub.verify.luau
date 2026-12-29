@@ -2,23 +2,17 @@
 
 local Bdd = require("@verify/src/bdd")
 local Mail = require("./mail")
+local MailHost = require("../../tools/fixtures/mail-host")
 local Mailbox = require("../core/mail/mailbox")
 local Records = require("./social-records")
 local Result = require("../kernel/result")
 local Scene = require("../../tools/fixtures/persistence/store")
+local Spec = require("../../tools/fixtures/spec")
 local Transfer = require("./profile-transfer")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 
-type Bag = { [string]: number }
-type Profile = {
-	coin: number,
-	inventory: Bag,
-	pending: { [string]: Mail.Pointer },
-	recorded: { [string]: boolean },
-	characterId: string,
-	bound: { [string]: number },
-}
+type Profile = MailHost.Profile
 type Subject = { UserId: number }
 type World = {
 	now: number,
@@ -43,7 +37,6 @@ type World = {
 	inbox: Mail.Inbox,
 	hub: Mail.Hub,
 }
-type Surface = { read world: World }
 
 local TTL = 200
 local WINDOW = 300
@@ -51,139 +44,56 @@ local LIMIT = 6
 local FULL = 40
 local PAGE = 8
 
-local function bag(raw: Mailbox.Inventory): Bag
-	local out: Bag = {}
-	for key, count in raw do
-		if type(key) == "string" and type(count) == "number" then
-			out[key] = count
-		end
+local FAILED: Mail.Result = { ok = false }
+local UNREAD: Mail.Outcome = { ok = false, value = nil }
+local UNSET_INBOX: Mail.Inbox = {
+	envelopes = { getOutcome = Spec.always(UNREAD), updateOutcome = Spec.always(UNREAD) },
+	reserve = function(): (boolean, string?)
+		return false, nil
+	end,
+	release = Spec.always(false),
+	list = function(): Mail.InboxList
+		return { ok = false }
+	end,
+}
+local UNSET_HUB: Mail.Hub = {
+	projection = Spec.none,
+	intent = Spec.always(FAILED),
+	refresh = function(): Mail.HubInbox
+		return { ok = false }
+	end,
+	forget = function() end,
+}
+
+local core, host = MailHost.configure(FULL, 12)
+
+local function commit(w: World, context: Mail.Context, id: string, effect: Mail.Effect<Profile>): Transfer.Result
+	local profile = w.profiles[context.userId]
+	if profile == nil or profile.characterId ~= context.characterId then
+		return { ok = false, outcome = "rejected", reason = "no_profile" }
 	end
-	return out
+	if profile.recorded[id] then
+		return { ok = true, outcome = "replayed" }
+	end
+	if w.failProfile then
+		return { ok = false, outcome = "not_durable", reason = "save_failed" }
+	end
+	local updated, reason = effect(profile)
+	if updated == nil then
+		return { ok = false, outcome = "rejected", reason = reason }
+	end
+	updated = MailHost.copy(updated)
+	updated.recorded[id] = true
+	w.profiles[context.userId] = updated
+	local hook = w.point
+	if hook ~= nil then
+		hook("profile", updated)
+	end
+	return { ok = true, outcome = "committed" }
 end
-
-local function copy(profile: Profile): Profile
-	return {
-		coin = profile.coin,
-		inventory = table.clone(profile.inventory),
-		pending = table.clone(profile.pending),
-		recorded = table.clone(profile.recorded),
-		characterId = profile.characterId,
-		bound = table.clone(profile.bound),
-	}
-end
-
-local core = Mailbox.mailbox({
-	maxItems = 8,
-	maxCount = 9999,
-	maxCoin = 1000000,
-	maxUserId = 1000,
-	maxTimestamp = 10000000000,
-	maxTtl = 31536000,
-	itemIdLimit = 32,
-	requestIdLimit = 32,
-	characterIdLimit = 32,
-	maxPointers = FULL,
-	readAccount = function(profile: Profile): unknown
-		return { coin = profile.coin, inventory = profile.inventory }
-	end,
-	writeAccount = function(profile: Profile, account: Mailbox.Account): Profile
-		local updated = copy(profile)
-		updated.coin, updated.inventory = account.coin, bag(account.inventory)
-		return updated
-	end,
-	capacity = function(_profile: Profile): number
-		return 16
-	end,
-	entries = function(bag: Mailbox.Inventory): number
-		local count = 0
-		for _ in bag do
-			count += 1
-		end
-		return count
-	end,
-})
-
-local host = Mail.configure({
-	core = core,
-	identity = function(subject: unknown): unknown
-		local raw = Value.raw(subject)
-		return if raw ~= nil then raw.UserId else nil
-	end,
-	profileFor = function(surface: Surface, resolve: (number) -> Mail.Context?, id: number): (Profile?, Mail.Context?)
-		local context = resolve(id)
-		return if context ~= nil then surface.world.profiles[id] else nil, context
-	end,
-	commit = function(
-		surface: Surface,
-		context: Mail.Context,
-		id: string,
-		effect: Mail.Effect<Profile>
-	): Transfer.Result
-		local w = surface.world
-		local profile = w.profiles[context.userId]
-		if profile == nil or profile.characterId ~= context.characterId then
-			return { ok = false, outcome = "rejected", reason = "no_profile" }
-		end
-		if profile.recorded[id] then
-			return { ok = true, outcome = "replayed" }
-		end
-		if w.failProfile then
-			return { ok = false, outcome = "not_durable", reason = "save_failed" }
-		end
-		local updated, reason = effect(profile)
-		if updated == nil then
-			return { ok = false, outcome = "rejected", reason = reason }
-		end
-		updated = copy(updated)
-		updated.recorded[id] = true
-		w.profiles[context.userId] = updated
-		local hook = w.point
-		if hook ~= nil then
-			hook("profile", updated)
-		end
-		return { ok = true, outcome = "committed" }
-	end,
-	update = function(surface: Surface, context: Mail.Context, apply: (Profile) -> Profile)
-		local w = surface.world
-		w.profiles[context.userId] = apply(w.profiles[context.userId])
-	end,
-	characterId = function(profile: Profile): string?
-		return profile.characterId
-	end,
-	pointers = function(profile: Profile): { [string]: Mail.Pointer }?
-		return profile.pending
-	end,
-	withPointers = function(profile: Profile, pending: { [string]: Mail.Pointer }): Profile
-		local updated = copy(profile)
-		updated.pending = pending
-		return updated
-	end,
-	envelopeKey = function(id: string): string
-		return "mail:" .. id
-	end,
-	transactionId = function(id: string, phase: string): string
-		return "mail:" .. id .. ":" .. phase
-	end,
-	senderId = function(id: string): number?
-		return tonumber(string.match(id, "^(%d+):"))
-	end,
-	maxUserId = 1000,
-	maxPointers = FULL,
-	maxTtlSec = 31536000,
-	idLimit = 60,
-	rateWindowSec = 60,
-	rateLimit = 12,
-})
 
 local function contextFor(userId: number, characterId: string, revision: number): Mail.Context
-	return table.freeze({
-		userId = userId,
-		characterId = characterId,
-		key = "profile-" .. characterId,
-		sessionId = "session-" .. characterId .. "-" .. revision,
-		acquisitionId = "acquisition-" .. characterId .. "-" .. revision,
-		leaseRevision = revision,
-	})
+	return Spec.context(userId, characterId, "acquisition-" .. revision, revision, "session-" .. revision)
 end
 
 local function storeFor(w: World): Records.Store
@@ -231,7 +141,12 @@ end
 
 local function hubFor(w: World): Mail.Hub
 	return assert(host.hub({
-		profiles = { world = w },
+		profiles = {
+			profiles = w.profiles,
+			commit = function(context: Mail.Context, id: string, effect: Mail.Effect<Profile>): Transfer.Result
+				return commit(w, context, id, effect)
+			end,
+		},
 		inbox = w.inbox,
 		requireSessions = true,
 		contextFor = function(userId: number): Mail.Context?
@@ -281,8 +196,11 @@ end
 local function world(limit: number?): World
 	local w: World = {
 		now = 1000,
-		profiles = {},
-		contexts = {},
+		profiles = {
+			[11] = MailHost.profile(100, { ore = 3 }, "character-11"),
+			[20] = MailHost.profile(50, { wood = 2 }, "character-20"),
+		},
+		contexts = { [11] = contextFor(11, "character-11", 1), [20] = contextFor(20, "character-20", 1) },
 		online = { [11] = true },
 		subjects = { [11] = { UserId = 11 }, [20] = { UserId = 20 } },
 		values = {},
@@ -297,53 +215,11 @@ local function world(limit: number?): World
 		point = nil,
 		onRead = nil,
 		names = { [11] = "Alden", [20] = "Bryn" },
-		lookups = {},
+		lookups = { Bryn = { { userId = 20, characterId = "character-20", displayName = "Bryn" } } },
 		sequence = 0,
-		inbox = {
-			envelopes = {
-				getOutcome = function(_key: string): Mail.Outcome
-					return { ok = false, value = nil }
-				end,
-				updateOutcome = function(_key: string, _apply: (Mail.Envelope?) -> Mail.Envelope?): Mail.Outcome
-					return { ok = false, value = nil }
-				end,
-			},
-			reserve = function(_userId: number, _id: string, _envelope: Mail.Envelope): (boolean, string?)
-				return false, nil
-			end,
-			release = function(_userId: number, _id: string, _envelope: Mail.Envelope): boolean
-				return false
-			end,
-			list = function(_userId: number): Mail.InboxList
-				return { ok = false }
-			end,
-		},
-		hub = {
-			projection = function(_userId: number): Mail.HubView?
-				return nil
-			end,
-			intent = function(_player: unknown, _raw: unknown): Mail.Result
-				return { ok = false }
-			end,
-			refresh = function(_userId: number): Mail.HubInbox
-				return { ok = false }
-			end,
-			forget = function(_userId: number) end,
-		},
+		inbox = UNSET_INBOX,
+		hub = UNSET_HUB,
 	}
-	for _, userId in { 11, 20 } do
-		local characterId = "character-" .. userId
-		w.contexts[userId] = contextFor(userId, characterId, 1)
-		w.profiles[userId] = {
-			coin = if userId == 11 then 100 else 50,
-			inventory = if userId == 11 then { ore = 3 } else { wood = 2 },
-			pending = {},
-			recorded = {},
-			characterId = characterId,
-			bound = {},
-		}
-	end
-	w.lookups.Bryn = { { userId = 20, characterId = "character-20", displayName = "Bryn" } }
 	w.inbox = assert(host.inbox({
 		store = storeFor(w),
 		envelopeKey = function(id: string): string
@@ -368,9 +244,25 @@ local function send(w: World, requestId: string, coin: number?, items: { Mailbox
 	})
 end
 
-local function rejoin(w: World, userId: number)
+local function act(w: World, userId: number, kind: string, id: unknown): Mail.Result
+	return w.hub.intent(w.subjects[userId], { kind = kind, id = id })
+end
+
+local function lookup(w: World, userId: number, characterName: string): Mail.Result
+	return w.hub.intent(w.subjects[userId], { kind = "lookup", characterName = characterName })
+end
+
+local function panel(w: World, userId: number): Mail.HubView
+	return assert(w.hub.projection(userId))
+end
+
+local function replace(w: World, userId: number)
 	local previous = w.contexts[userId]
 	w.contexts[userId] = contextFor(userId, previous.characterId, previous.leaseRevision + 1)
+end
+
+local function rejoin(w: World, userId: number)
+	replace(w, userId)
 	w.online[userId] = true
 	w.hub = hubFor(w)
 end
@@ -394,6 +286,12 @@ local function conserved(w: World, id: string): { number }
 	}
 end
 
+local function prepared(w: World, id: string, coin: number, items: { Mailbox.Stack }?): Mail.Envelope
+	local built = assert(core.prepare(id, 11, 20, { coin = coin, items = items or {} }, w.now, TTL))
+	built.senderCharacterId, built.recipientCharacterId = "character-11", "character-20"
+	return built
+end
+
 local function age(w: World, seconds: number)
 	w.now += seconds
 end
@@ -407,8 +305,7 @@ local function full(): World
 	w.online[20] = true
 	for index = 1, FULL do
 		local id = letterId(index)
-		local built = assert(core.prepare(id, 11, 20, { coin = 1, items = {} }, w.now, TTL))
-		built.senderCharacterId, built.recipientCharacterId = "character-11", "character-20"
+		local built = prepared(w, id, 1)
 		assert((w.inbox.reserve(20, id, built)))
 		local sent = w.inbox.envelopes.updateOutcome("mail:" .. id, function(_found: Mail.Envelope?): Mail.Envelope?
 			return core.advance(built, "dispatch")
@@ -450,20 +347,16 @@ return function(suite: Verify.Harness)
 			local w = world()
 			expect(send(w, "offline").ok):toBe(true)
 			expect(conserved(w, "11:offline")):toEqual(TOTAL)
-			expect(send(w, "offline").ok):toBe(true)
-			expect(w.profiles[11].coin):toBe(92)
+			Spec.is(send(w, "offline").ok, true, w.profiles[11].coin, 92)
 			rejoin(w, 20)
-			local view = assert(w.hub.projection(20))
-			expect(view.rows[1].canClaim):toBe(true)
-			expect(view.rows[1].incoming):toBe(true)
-			expect(view.rows[1].coin):toBe(8)
-			expect(w.hub.intent(w.subjects[20], { kind = "claim", id = "11:offline" }).ok):toBe(true)
+			local view = panel(w, 20)
+			Spec.is(view.rows[1].canClaim, true, view.rows[1].incoming, true, view.rows[1].coin, 8)
+			expect(act(w, 20, "claim", "11:offline").ok):toBe(true)
 			local claimed = w.profiles[20]
-			w.hub.intent(w.subjects[20], { kind = "claim", id = "11:offline" })
+			act(w, 20, "claim", "11:offline")
 			expect(w.profiles[20]):toBe(claimed)
-			expect(assert(w.hub.projection(20)).rows):toEqual({})
-			expect(w.profiles[20].coin):toBe(58)
-			expect(w.profiles[20].inventory.ore):toBe(1)
+			expect(panel(w, 20).rows):toEqual({})
+			Spec.is(w.profiles[20].coin, 58, w.profiles[20].inventory.ore, 1)
 			expect(conserved(w, "11:offline")):toEqual(TOTAL)
 			rejoin(w, 11)
 			w.hub.projection(11)
@@ -488,7 +381,7 @@ return function(suite: Verify.Harness)
 				end
 				send(w, "crash")
 				w.online[20] = true
-				w.hub.intent(w.subjects[20], { kind = "claim", id = "11:crash" })
+				act(w, 20, "claim", "11:crash")
 				w.point = nil
 				w.failEnvelope, w.failProfile = false, false
 				rejoin(w, 11)
@@ -497,12 +390,12 @@ return function(suite: Verify.Harness)
 				w.hub.projection(20)
 				local found = envelope(w, "11:crash")
 				if found ~= nil and found.phase == "in_transit" then
-					w.hub.intent(w.subjects[20], { kind = "claim", id = "11:crash" })
+					act(w, 20, "claim", "11:crash")
 				end
 				expect(assert(envelope(w, "11:crash")).phase):toBe("claimed")
 				expect(conserved(w, "11:crash")):toEqual(TOTAL)
 				local before = { w.profiles[11].coin, w.profiles[20].coin }
-				w.hub.intent(w.subjects[20], { kind = "retry", id = "11:crash" })
+				act(w, 20, "retry", "11:crash")
 				expect({ w.profiles[11].coin, w.profiles[20].coin }):toEqual(before)
 				if seen < boundary then
 					break
@@ -517,24 +410,19 @@ return function(suite: Verify.Harness)
 			expect(send(w, "keep").ok):toBe(true)
 			age(w, TTL + 1)
 			w.hub.refresh(11)
-			local rows = assert(w.hub.projection(11)).rows
-			expect(#rows):toBe(1)
-			expect(rows[1].phase):toBe("expired")
-			expect(rows[1].canReclaim):toBe(true)
-			expect(rows[1].canClaim):toBe(false)
-			expect(rows[1].stored):toBe(false)
+			local rows = panel(w, 11).rows
+			Spec.is(#rows, 1, rows[1].phase, "expired", rows[1].canReclaim, true)
+			Spec.is(rows[1].canClaim, false, rows[1].stored, false)
 			w.online[20] = true
 			w.hub.refresh(20)
-			expect(#assert(w.hub.projection(20)).rows):toBe(0)
-			expect(w.hub.intent(w.subjects[20], { kind = "return", id = "11:keep" }).ok):toBe(false)
-			expect(w.hub.intent(w.subjects[20], { kind = "claim", id = "11:keep" }).ok):toBe(false)
+			Spec.is(#panel(w, 20).rows, 0, act(w, 20, "return", "11:keep").ok, false)
+			expect(act(w, 20, "claim", "11:keep").ok):toBe(false)
 			age(w, WINDOW)
 			w.hub.refresh(11)
-			expect(assert(w.hub.projection(11)).rows[1].stored):toBe(true)
+			expect(panel(w, 11).rows[1].stored):toBe(true)
 			expect(conserved(w, "11:keep")):toEqual(TOTAL)
-			expect(w.hub.intent(w.subjects[11], { kind = "return", id = "11:keep" }).ok):toBe(true)
-			expect(assert(envelope(w, "11:keep")).phase):toBe("returned")
-			expect(w.profiles[11].coin):toBe(100)
+			expect(act(w, 11, "return", "11:keep").ok):toBe(true)
+			Spec.is(assert(envelope(w, "11:keep")).phase, "returned", w.profiles[11].coin, 100)
 			expect(conserved(w, "11:keep")):toEqual(TOTAL)
 		end)
 
@@ -545,16 +433,15 @@ return function(suite: Verify.Harness)
 				if expire then
 					age(w, TTL + 1)
 					w.hub.refresh(11)
-					expect(w.hub.intent(w.subjects[11], { kind = "return", id = "11:return" }).ok):toBe(true)
+					expect(act(w, 11, "return", "11:return").ok):toBe(true)
 				else
 					w.online[20] = true
-					expect(w.hub.intent(w.subjects[20], { kind = "return", id = "11:return" }).ok):toBe(true)
+					expect(act(w, 20, "return", "11:return").ok):toBe(true)
 				end
 				expect(conserved(w, "11:return")):toEqual(TOTAL)
 				expect(w.profiles[11].coin):toBe(100)
-				w.hub.intent(w.subjects[11], { kind = "retry", id = "11:return" })
-				expect(w.profiles[11].coin):toBe(100)
-				expect(w.profiles[11].inventory.ore):toBe(3)
+				act(w, 11, "retry", "11:return")
+				Spec.is(w.profiles[11].coin, 100, w.profiles[11].inventory.ore, 3)
 			end
 		end)
 
@@ -562,32 +449,27 @@ return function(suite: Verify.Harness)
 			local w = world()
 			expect(send(w, "character").ok):toBe(true)
 			w.contexts[20] = contextFor(20, "character-20b", 1)
-			w.profiles[20] =
-				{ coin = 0, inventory = {}, pending = {}, recorded = {}, characterId = "character-20b", bound = {} }
+			w.profiles[20] = MailHost.profile(0, {}, "character-20b")
 			w.online[20] = true
-			expect(assert(w.hub.projection(20)).rows):toEqual({})
-			expect(w.hub.intent(w.subjects[20], { kind = "claim", id = "11:character" }).ok):toBe(false)
-			expect(w.profiles[20].coin):toBe(0)
+			expect(panel(w, 20).rows):toEqual({})
+			Spec.is(act(w, 20, "claim", "11:character").ok, false, w.profiles[20].coin, 0)
 			expect(assert(envelope(w, "11:character")).phase):toBe("in_transit")
 		end)
 
 		it("fails closed when the sender's session is replaced during a read or the durable hold", function()
 			for _, boundary in { "read", "hold" } do
 				local w = world()
-				local function replace()
+				local function interrupt()
 					w.onRead, w.point = nil, nil
-					local previous = w.contexts[11]
-					w.contexts[11] = contextFor(11, previous.characterId, previous.leaseRevision + 1)
+					replace(w, 11)
 				end
 				if boundary == "read" then
-					w.onRead = function(_key: string, _value: unknown)
-						replace()
-					end
+					w.onRead = interrupt
 				else
 					w.point = function(kind: string, value: unknown)
 						local fields = Value.raw(value)
 						if kind == "profile" and fields ~= nil and fields.coin == 92 then
-							replace()
+							interrupt()
 						end
 					end
 				end
@@ -609,15 +491,14 @@ return function(suite: Verify.Harness)
 				end
 			end
 			local claim = coroutine.create(function()
-				return w.hub.intent(w.subjects[20], { kind = "claim", id = "11:race" })
+				return act(w, 20, "claim", "11:race")
 			end)
 			expect(select(2, coroutine.resume(claim))):toBe("claim read")
 			expect(hubFor(w).intent(w.subjects[20], { kind = "return", id = "11:race" }).ok):toBe(true)
 			local resumed, reply = coroutine.resume(claim)
 			assert(resumed, reply)
 			w.hub.refresh(20)
-			expect(assert(envelope(w, "11:race")).phase):toBe("returned")
-			expect(w.profiles[20].coin):toBe(50)
+			Spec.is(assert(envelope(w, "11:race")).phase, "returned", w.profiles[20].coin, 50)
 			expect(next(w.profiles[20].pending)):toBeNil()
 			expect(conserved(w, "11:race")):toEqual(TOTAL)
 		end)
@@ -631,8 +512,7 @@ return function(suite: Verify.Harness)
 			expect(send(w, "bound").ok):toBe(false)
 			w.profiles[11].bound = {}
 			expect(send(w, "rich", 101, {}).ok):toBe(false)
-			expect(w.profiles[11].coin):toBe(100)
-			expect(w.profiles[11].inventory.ore):toBe(3)
+			Spec.is(w.profiles[11].coin, 100, w.profiles[11].inventory.ore, 3)
 		end)
 	end)
 
@@ -640,43 +520,30 @@ return function(suite: Verify.Harness)
 		it("frees index slots after a refused prepared write, reserves each id once and holds the cap", function()
 			local w = world()
 			w.rejectPrepare = true
-			expect(send(w, "prepare").ok):toBe(false)
-			expect(next(assert(w.inbox.list(11).entries))):toBeNil()
+			Spec.is(send(w, "prepare").ok, false, next(assert(w.inbox.list(11).entries)), nil)
 			expect(next(assert(w.inbox.list(20).entries))):toBeNil()
 			w.rejectPrepare = false
 			w.ambiguous = true
 			expect(send(w, "prepare").ok):toBe(true)
 			expect(conserved(w, "11:prepare")):toEqual(TOTAL)
-			local function prepared(id: string, coin: number, at: number): Mail.Envelope
-				local built = assert(core.prepare(id, 11, 20, { coin = coin, items = {} }, at, TTL))
-				built.senderCharacterId, built.recipientCharacterId = "character-11", "character-20"
-				return built
-			end
 			for index = 1, LIMIT - 1 do
-				local built = prepared("11:cap" .. index, 1, w.now)
+				local built = prepared(w, "11:cap" .. index, 1)
 				expect((w.inbox.reserve(20, built.id, built))):toBe(true)
 				expect((w.inbox.reserve(20, built.id, built))):toBe(true)
 			end
-			local extra = prepared("11:extra", 1, w.now)
+			local extra = prepared(w, "11:extra", 1)
 			expect((w.inbox.reserve(20, extra.id, extra))):toBe(false)
-			local count = 0
-			for _ in assert(w.inbox.list(20).entries) do
-				count += 1
-			end
-			expect(count):toBe(LIMIT)
-			local changed = prepared("11:cap1", 2, w.now + 1)
+			expect(Spec.count(assert(w.inbox.list(20).entries))):toBe(LIMIT)
+			age(w, 1)
+			local changed = prepared(w, "11:cap1", 2)
 			local reserved, reason = w.inbox.reserve(20, changed.id, changed)
-			expect(reserved):toBe(false)
-			expect(reason):toBe("request_conflict")
+			Spec.is(reserved, false, reason, "request_conflict")
 			expect(assert(w.inbox.list(20).entries)["11:cap1"].attachments.coin):toBe(1)
 		end)
 
 		it("keeps the original reservation when a changed replay conflicts with it", function()
 			local w = world()
-			local built = assert(
-				core.prepare("11:conflict", 11, 20, { coin = 8, items = { { itemId = "ore", count = 1 } } }, w.now, TTL)
-			)
-			built.senderCharacterId, built.recipientCharacterId = "character-11", "character-20"
+			local built = prepared(w, "11:conflict", 8, { { itemId = "ore", count = 1 } })
 			expect((w.inbox.reserve(20, built.id, built))):toBe(true)
 			expect(send(w, "conflict", 9).reason):toBe("request_conflict")
 			expect(assert(envelope(w, "11:conflict")).attachments.coin):toBe(8)
@@ -692,7 +559,7 @@ return function(suite: Verify.Harness)
 					if page > 1 then
 						expect(w.hub.refresh(viewer).ok):toBe(true)
 					end
-					local view = assert(w.hub.projection(viewer))
+					local view = panel(w, viewer)
 					expect({ #view.rows, view.used, view.remaining }):toEqual({ FULL, FULL, FULL - page * PAGE })
 					expect(claimable(view)):toBe(if viewer == 20 then page * PAGE else 0)
 					expect({ readsOf(w, "index/"), readsOf(w, "envelope/") }):toEqual({ page, page * PAGE })
@@ -708,17 +575,16 @@ return function(suite: Verify.Harness)
 			w.hub.projection(20)
 			table.clear(w.reads)
 			local id = letterId(7)
-			expect(w.hub.intent(w.subjects[20], { kind = "claim", id = id }).ok):toBe(true)
-			expect(w.profiles[20].coin):toBe(51)
-			expect(readsOf(w, "index/")):toBe(1)
+			expect(act(w, 20, "claim", id).ok):toBe(true)
+			Spec.is(w.profiles[20].coin, 51, readsOf(w, "index/"), 1)
 			local named = readsOf(w, "envelope/mail:" .. id)
 			expect(readsOf(w, "envelope/") - named <= PAGE):toBe(true)
-			local view = assert(w.hub.projection(20))
+			local view = panel(w, 20)
 			expect({ #view.rows, view.used }):toEqual({ FULL - 1, FULL - 1 })
 			table.clear(w.reads)
-			expect(w.hub.intent(w.subjects[20], { kind = "lookup", characterName = "Bryn" }).ok):toBe(true)
+			expect(lookup(w, 20, "Bryn").ok):toBe(true)
 			expect(w.reads):toEqual({})
-			expect(w.hub.intent(w.subjects[20], { kind = "refresh" }).ok):toBe(true)
+			expect(act(w, 20, "refresh").ok):toBe(true)
 			expect({ readsOf(w, "index/"), readsOf(w, "envelope/") }):toEqual({ 1, PAGE })
 		end)
 
@@ -728,14 +594,14 @@ return function(suite: Verify.Harness)
 			w.failRead = true
 			table.clear(w.reads)
 			expect(w.hub.refresh(20).ok):toBe(true)
-			local failed = assert(w.hub.projection(20))
+			local failed = panel(w, 20)
 			expect({ failed.available, #failed.rows, claimable(failed) }):toEqual({ true, FULL, PAGE })
 			expect({ readsOf(w, "index/"), readsOf(w, "envelope/") }):toEqual({ 1, 1 })
 			w.failRead = false
-			w.hub.intent(w.subjects[20], { kind = "lookup", characterName = "Nobody" })
+			lookup(w, 20, "Nobody")
 			w.hub.refresh(20)
-			expect(assert(w.hub.projection(20)).reply).never:toBe(false)
-			expect(claimable(assert(w.hub.projection(20)))):toBe(PAGE * 2)
+			expect(panel(w, 20).reply).never:toBe(false)
+			expect(claimable(panel(w, 20))):toBe(PAGE * 2)
 		end)
 
 		it("finishes an interrupted claim on the first page wherever its letter sorts", function()
@@ -744,8 +610,7 @@ return function(suite: Verify.Harness)
 			local held = assert(assert(w.inbox.list(20).entries)[id])
 			w.profiles[20].pending[id] = { id = id, envelope = held, intent = "claim" }
 			w.hub.projection(20)
-			expect(next(w.profiles[20].pending)):toBeNil()
-			expect(readsOf(w, "envelope/mail:" .. id) > 0):toBe(true)
+			Spec.is(next(w.profiles[20].pending), nil, readsOf(w, "envelope/mail:" .. id) > 0, true)
 			expect({ assert(envelope(w, id)).phase, w.profiles[20].coin }):toEqual({ "claimed", 51 })
 		end)
 
@@ -762,17 +627,11 @@ return function(suite: Verify.Harness)
 				local envelope = assert(core.read(settled.value))
 				expect(w.inbox.release(20, id, envelope)):toBe(true)
 			end
-			expect(assert(w.hub.projection(11)).remaining):toBe(FULL - PAGE)
-			local held = 0
-			for _ in w.profiles[11].pending do
-				held += 1
-			end
-			expect(held):toBe(FULL - PAGE)
+			Spec.is(panel(w, 11).remaining, FULL - PAGE, Spec.count(w.profiles[11].pending), FULL - PAGE)
 			for _ = 2, FULL / PAGE do
 				w.hub.refresh(11)
 			end
-			expect(assert(w.hub.projection(11)).remaining):toBe(0)
-			expect(next(w.profiles[11].pending)):toBeNil()
+			Spec.is(panel(w, 11).remaining, 0, next(w.profiles[11].pending), nil)
 		end)
 
 		it("settles an expired letter once and then reads it once for each refresh", function()
@@ -783,7 +642,7 @@ return function(suite: Verify.Harness)
 			table.clear(w.reads)
 			w.hub.refresh(11)
 			expect(w.reads):toEqual({ "index/11", "envelope/mail:11:keep" })
-			expect(assert(w.hub.projection(11)).rows[1].canReclaim):toBe(true)
+			expect(panel(w, 11).rows[1].canReclaim):toBe(true)
 		end)
 	end)
 
@@ -793,72 +652,63 @@ return function(suite: Verify.Harness)
 			expect(send(w, "named").ok):toBe(true)
 			w.online[20] = true
 			expect(w.hub.refresh(20).ok):toBe(true)
-			local row = assert(w.hub.projection(20)).rows[1]
-			expect(row.senderName):toBe("Alden")
-			expect(row.recipientName):toBe("Bryn")
-			expect(row.subject):toBe("Ore")
+			local row = panel(w, 20).rows[1]
+			Spec.is(row.senderName, "Alden", row.recipientName, "Bryn", row.subject, "Ore")
 			expect(row.daysLeft):toBe(1)
 			expect(row.items):toEqual({ { itemId = "ore", label = "Ore", count = 1 } })
 			w.names = {}
-			expect(w.hub.refresh(20).ok):toBe(true)
-			expect(assert(w.hub.projection(20)).rows[1].senderName):toBe("Alden")
+			Spec.is(w.hub.refresh(20).ok, true, panel(w, 20).rows[1].senderName, "Alden")
 			rejoin(w, 20)
-			local unnamed = assert(w.hub.projection(20)).rows[1]
-			expect(unnamed.senderName):toBe("Unknown character")
-			expect(unnamed.recipientName):toBe("Unknown character")
-			expect(send(w, "coin", 5, {}).ok):toBe(true)
-			expect(w.hub.refresh(20).ok):toBe(true)
-			expect(assert(w.hub.projection(20)).rows[1].subject):toBe("Coin enclosed")
+			local unnamed = panel(w, 20).rows[1]
+			Spec.is(unnamed.senderName, "Unknown character", unnamed.recipientName, "Unknown character")
+			Spec.is(send(w, "coin", 5, {}).ok, true, w.hub.refresh(20).ok, true)
+			expect(panel(w, 20).rows[1].subject):toBe("Coin enclosed")
 		end)
 
 		it("lists tradeable unbound stacks with labels, the used count and the latest reply", function()
 			local w = world()
 			w.profiles[11].inventory = { ore = 3, wood = 1, bound = 1, relic = 1 }
 			w.profiles[11].bound = { ore = 1 }
-			local view = assert(w.hub.projection(11))
+			local view = panel(w, 11)
 			expect(view.coin):toBe(100)
 			expect(view.items):toEqual({
 				{ itemId = "ore", label = "Ore", count = 2 },
 				{ itemId = "wood", label = "Wood", count = 1 },
 			})
-			expect(view.maxEntries):toBe(FULL)
-			expect(view.reply):toBe(false)
+			Spec.is(view.maxEntries, FULL, view.reply, false)
 			expect(send(w, "used").ok):toBe(true)
-			local after = assert(w.hub.projection(11))
+			local after = panel(w, 11)
 			expect(after.used):toBe(1)
 			expect(after.reply).never:toBe(false)
 			expect(after.requestId).never:toBe(view.requestId)
 			rejoin(w, 11)
-			expect(assert(w.hub.projection(11)).reply):toBe(false)
+			expect(panel(w, 11).reply):toBe(false)
 		end)
 
 		it("looks up recipients by character name and refuses unknown fields without a debit", function()
 			local w = world()
 			local before = w.profiles[11]
-			expect(w.hub.intent(w.subjects[11], { kind = "lookup", characterName = "Bryn" }).ok):toBe(true)
-			expect(assert(w.hub.projection(11)).recipients):toEqual({
+			expect(lookup(w, 11, "Bryn").ok):toBe(true)
+			expect(panel(w, 11).recipients):toEqual({
 				{ userId = 20, characterId = "character-20", displayName = "Bryn" },
 			})
-			expect(w.hub.intent(w.subjects[11], { kind = "lookup", characterName = "Nobody" }).reason):toBe(
-				"recipient_invalid"
-			)
+			expect(lookup(w, 11, "Nobody").reason):toBe("recipient_invalid")
 			expect(w.hub.intent(w.subjects[11], { kind = "lookup", userId = 20 }).reason):toBe("request_invalid")
-			expect(w.hub.intent(w.subjects[11], { kind = "claim", id = 5 }).reason):toBe("request_invalid")
-			expect(w.profiles[11]):toBe(before)
+			Spec.is(act(w, 11, "claim", 5).reason, "request_invalid", w.profiles[11], before)
 		end)
 
 		it("refuses another player's subject, an offline viewer and requests past the rate limit", function()
 			local w = world()
 			expect(w.hub.intent({ UserId = 11 }, { kind = "refresh" }).reason):toBe("session_unavailable")
-			expect(w.hub.intent(w.subjects[20], { kind = "refresh" }).reason):toBe("session_unavailable")
+			expect(act(w, 20, "refresh").reason):toBe("session_unavailable")
 			expect(w.hub.intent(w.subjects[11], "refresh").reason):toBe("session_unavailable")
 			expect(w.hub.projection(20)):toBeNil()
 			for _ = 1, 12 do
-				expect(w.hub.intent(w.subjects[11], { kind = "refresh" }).ok):toBe(true)
+				expect(act(w, 11, "refresh").ok):toBe(true)
 			end
-			expect(w.hub.intent(w.subjects[11], { kind = "refresh" }).reason):toBe("mail_busy")
+			expect(act(w, 11, "refresh").reason):toBe("mail_busy")
 			age(w, 60)
-			expect(w.hub.intent(w.subjects[11], { kind = "refresh" }).ok):toBe(true)
+			expect(act(w, 11, "refresh").ok):toBe(true)
 		end)
 	end)
 end

@@ -2,6 +2,7 @@
 
 local Bdd = require("@verify/src/bdd")
 local Profiles = require("./input-profile")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local profiles: { [string]: Profiles.Profile } = {
@@ -57,8 +58,7 @@ return function(suite: Verify.Harness)
 			expect(session.phase):toBe("mounted")
 			assert(session.press and session.move and session.stop)
 			for _, device in input.DEVICES do
-				expect(session.press("confirm", device)):toBe(true)
-				expect(session.move({ x = 1, y = 0 }, device)):toBe(true)
+				Spec.is(session.press("confirm", device), true, session.move({ x = 1, y = 0 }, device), true)
 			end
 			expect(routed):toEqual({
 				"0.5:touch",
@@ -72,14 +72,12 @@ return function(suite: Verify.Harness)
 			})
 			session.stop()
 			session.stop()
-			expect(releases()):toBe(2)
-			expect(session.press("select", "touch")):toBe(false)
+			Spec.is(releases(), 2, session.press("select", "touch"), false)
 			expect(session.move({ x = 1, y = 0 }, "keyboard")):toBe(false)
 		end)
 		it("releases previously mounted resources when a later binding fails", function()
 			local session, _routed, releases = fixture(true)
-			expect(session.reason):toBe("action_bind_failed")
-			expect(releases()):toBe(1)
+			Spec.is(session.reason, "action_bind_failed", releases(), 1)
 		end)
 		it("refuses malformed dependencies before mounting", function()
 			for _, owns in { {}, { "unknown" }, { "move", "move" } } do
@@ -102,8 +100,7 @@ return function(suite: Verify.Harness)
 			expect(second.parity(profiles.travel)):toBe(true)
 			expect(second.deviceOfInputName("MouseButton1")):toBe("keyboard")
 			expect(second.deviceOfInputName("Gamepad1")):toBe("gamepad")
-			expect(second.deviceOfInputName("Touch")):toBe("touch")
-			expect(second.deviceOfInputName("")):toBeNil()
+			Spec.is(second.deviceOfInputName("Touch"), "touch", second.deviceOfInputName(""), nil)
 		end)
 	end)
 end

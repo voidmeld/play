@@ -3,17 +3,10 @@ local Bdd = require("@verify/src/bdd")
 local Catalog = require("../../tools/fixtures/profession-catalog")
 local Host = require("./professions")
 local Skills = require("../core/professions/skills")
+local Spec = require("../../tools/fixtures/spec")
 local Stacks = require("../core/inventory/stacks")
 local Verify = require("@verify/src/core")
 
-local recipes = Catalog.recipes
-local core = Catalog.core
-local craft = Catalog.craft
-local harvest = Catalog.harvest
-local node = Catalog.node
-local fish = Catalog.fish
-local session = Catalog.session
-local learned = Catalog.learned
 type Profile = {
 	inventory: { [string]: number },
 	gold: number,
@@ -30,7 +23,7 @@ local function rig()
 		gold = 10,
 		faction = "team",
 		bagItem = "",
-		professions = learned(),
+		professions = Catalog.learned(),
 	}
 	local state: {
 		at: number,
@@ -41,18 +34,17 @@ local function rig()
 		observe: ((Host.Message<number>) -> ())?,
 	} =
 		{ at = 0, x = 0, health = 10, saves = 0, durable = false }
-	local serial = 0
 	local messages: { Host.Message<number> } = {}
 	local function save(_context: number): boolean
 		state.saves += 1
 		return state.durable
 	end
 	local policy: Host.Policy<Profile, number> = {
-		core = core,
-		crafting = craft,
-		fishing = fish,
-		gather = harvest,
-		session = session,
+		core = Catalog.core,
+		crafting = Catalog.craft,
+		fishing = Catalog.fish,
+		gather = Catalog.harvest,
+		session = Catalog.session,
 		nodes = {
 			available = function(held, id, now, period)
 				return held[id] == nil or math.floor(now / period) > held[id]
@@ -61,24 +53,18 @@ local function rig()
 				return math.floor(now / period)
 			end,
 			kind = function(id)
-				return if id == "node" then node else nil
+				return if id == "node" then Catalog.node else nil
 			end,
-			skinFor = function(_id)
-				return nil
-			end,
+			skinFor = Spec.none,
 			GATHER_RANGE_STUDS = 4,
 			CORPSE_RANGE_STUDS = 4,
 			CRAFT_SEC = 1,
 		},
-		recipes = recipes,
+		recipes = Catalog.recipes,
 		trainers = {
 			LEARN_COST = 2,
-			group = function(_id)
-				return nil
-			end,
-			groupOfProfession = function(_id)
-				return nil
-			end,
+			group = Spec.none,
+			groupOfProfession = Spec.none,
 			supplyPrice = function(_group, id)
 				return if id == "ore" then 2 else nil
 			end,
@@ -94,18 +80,10 @@ local function rig()
 		itemName = function(id)
 			return id
 		end,
-		recipeAllowed = function(_profile, _recipe)
-			return true
-		end,
-		recordProgress = function(_profile, _kind, _receipt, _color)
-			return 0
-		end,
-		progress = function(_profile)
-			return 0
-		end,
-		repairQuote = function(_profile)
-			return 0
-		end,
+		recipeAllowed = Spec.always(true),
+		recordProgress = Spec.always(0),
+		progress = Spec.always(0),
+		repairQuote = Spec.always(0),
 		repair = function(current, _price)
 			return current, nil
 		end,
@@ -130,35 +108,21 @@ local function rig()
 			end,
 			saveProfile = save,
 		},
-		context = function(_player: number)
-			return 1
-		end,
+		context = Spec.always(1),
 		zoneId = "zone",
 		clock = function()
 			return state.at
 		end,
-		rng = function()
-			return 0
-		end,
+		rng = Spec.always(0),
 		world = {
-			node = function(_id)
-				return { kindId = "node", x = 0, z = 0 }
-			end,
+			node = Spec.always({ kindId = "node", x = 0, z = 0 }),
 			sample = function(_player)
 				return { now = state.at, x = state.x, z = 0, health = state.health, alive = true, inCombat = false }
 			end,
-			stations = function(_player)
-				return { bench = true }
-			end,
-			trainerGroup = function(_player)
-				return "repair"
-			end,
-			nearWater = function(_player)
-				return true
-			end,
-			corpse = function(_player)
-				return nil
-			end,
+			stations = Spec.always({ bench = true }),
+			trainerGroup = Spec.always("repair"),
+			nearWater = Spec.always(true),
+			corpse = Spec.none,
 		},
 		send = function(_player: number, message: Host.Message<number>)
 			table.insert(messages, message)
@@ -166,10 +130,7 @@ local function rig()
 				state.observe(message)
 			end
 		end,
-		eventId = function()
-			serial += 1
-			return tostring(serial)
-		end,
+		eventId = Spec.serial(""),
 		commit = function(
 			context: number,
 			_receipt: string,
@@ -196,6 +157,14 @@ local function rig()
 	}
 end
 
+type Scene = typeof(rig())
+
+local function lastResult(scene: Scene): Host.ResultMessage
+	local message = scene.messages[#scene.messages]
+	assert(message.kind == "result")
+	return message
+end
+
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
@@ -203,12 +172,9 @@ return function(suite: Verify.Harness)
 		it("settles purchases through one durable profile effect", function()
 			local scene = rig()
 			scene.host.handle(1, "buy", "ore", nil)
-			expect(scene.state.saves):toBe(1)
-			expect(scene.profile().inventory.ore):toBe(5)
-			expect(scene.profile().gold):toBe(8)
+			Spec.is(scene.state.saves, 1, scene.profile().inventory.ore, 5, scene.profile().gold, 8)
 			scene.host.handle(1, "buy", "ore", nil)
-			expect(scene.profile().gold):toBe(8)
-			expect(scene.state.saves):toBe(2)
+			Spec.is(scene.profile().gold, 8, scene.state.saves, 2)
 		end)
 
 		it("preserves gold and inventory when a purchase cannot fit or be paid for", function()
@@ -216,17 +182,11 @@ return function(suite: Verify.Harness)
 			local profile = scene.profile()
 			profile.inventory.ore = 10
 			scene.host.handle(1, "buy", "ore", nil)
-			local rejected = scene.messages[#scene.messages]
-			assert(rejected.kind == "result")
-			expect(rejected.reason):toBe("inventory_full")
-			expect(profile.gold):toBe(10)
+			Spec.is(lastResult(scene).reason, "inventory_full", profile.gold, 10)
 			profile.gold = 1
 			profile.inventory.ore = 4
 			scene.host.handle(1, "buy", "ore", nil)
-			local poor = scene.messages[#scene.messages]
-			assert(poor.kind == "result")
-			expect(poor.reason):toBe("cannot_afford")
-			expect(scene.profile().inventory.ore):toBe(4)
+			Spec.is(lastResult(scene).reason, "cannot_afford", scene.profile().inventory.ore, 4)
 			expect(scene.state.saves):toBe(0)
 		end)
 
@@ -237,10 +197,7 @@ return function(suite: Verify.Harness)
 			assert(book.kind == "book" and book.book.repair)
 			scene.host.handle(1, "repair", book.book.repair.requestId, nil)
 			scene.host.handle(1, "buy", "ore", nil)
-			local last = scene.messages[#scene.messages]
-			assert(last.kind == "result")
-			expect(last.reason):toBe("not_saved")
-			expect(scene.profile().gold):toBe(10)
+			Spec.is(lastResult(scene).reason, "not_saved", scene.profile().gold, 10)
 		end)
 
 		it("defers a new fishing line started during a step until the next step", function()
@@ -272,10 +229,8 @@ return function(suite: Verify.Harness)
 				assert(cast.kind == "cast")
 				change()
 				scene.host.step()
-				local last = scene.messages[#scene.messages]
-				assert(last.kind == "result")
-				expect(last.action):toBe("fish")
-				expect(last.ok):toBe(false)
+				local last = lastResult(scene)
+				Spec.is(last.action, "fish", last.ok, false)
 				return last.reason
 			end
 			expect(interrupted(function()
@@ -295,16 +250,12 @@ return function(suite: Verify.Harness)
 			scene.state.health = math.nan
 			scene.state.at = 0.5
 			scene.host.step()
-			local ended = scene.messages[#scene.messages]
-			assert(ended.kind == "result")
-			expect(ended.action):toBe("craft")
-			expect(ended.ok):toBe(false)
-			expect(ended.reason):toBe("invalid_sample")
+			local ended = lastResult(scene)
+			Spec.is(ended.action, "craft", ended.ok, false, ended.reason, "invalid_sample")
 			scene.state.health = 10
 			scene.state.at = 5
 			scene.host.step()
-			expect(scene.messages[#scene.messages] == ended):toBe(true)
-			expect(scene.profile().inventory.bar):toBeNil()
+			Spec.is(scene.messages[#scene.messages] == ended, true, scene.profile().inventory.bar, nil)
 			expect(scene.profile().inventory.ore):toBe(4)
 		end)
 
@@ -312,11 +263,8 @@ return function(suite: Verify.Harness)
 			local scene = rig()
 			local function refused(action: string, arg: string?, reason: string)
 				scene.host.handle(1, action, arg, nil)
-				local last = scene.messages[#scene.messages]
-				assert(last.kind == "result")
-				expect(last.action):toBe(action)
-				expect(last.reason):toBe(reason)
-				expect(last.ok):toBe(false)
+				local last = lastResult(scene)
+				Spec.is(last.action, action, last.reason, reason, last.ok, false)
 			end
 			refused("learn", "other", "seek_trainer")
 			refused("unlearn", "primary", "confirm_required")
@@ -325,9 +273,7 @@ return function(suite: Verify.Harness)
 			refused("skin", nil, "no_corpse")
 			scene.host.handle(1, "craft", "recipe", nil)
 			scene.host.handle(1, "cancel", nil, nil)
-			local cancelled = scene.messages[#scene.messages]
-			assert(cancelled.kind == "result")
-			expect(cancelled.reason):toBe("cancelled")
+			expect(lastResult(scene).reason):toBe("cancelled")
 		end)
 
 		it("keeps a failed craft save pending and settles it before another public action", function()
@@ -336,8 +282,7 @@ return function(suite: Verify.Harness)
 			host.handle(1, "craft", "recipe", nil)
 			state.at = 1
 			host.step()
-			expect(scene.profile().inventory.ore):toBe(2)
-			expect(scene.profile().inventory.bar):toBe(1)
+			Spec.is(scene.profile().inventory.ore, 2, scene.profile().inventory.bar, 1)
 			host.handle(1, "craft", "recipe", nil)
 			state.at = 2
 			host.step()
@@ -346,9 +291,7 @@ return function(suite: Verify.Harness)
 			host.handle(1, "craft", "recipe", nil)
 			state.at = 3
 			host.step()
-			expect(scene.profile().inventory.bar):toBe(2)
-			expect(scene.profile().retained):toBe("kept")
-			expect(state.saves):toBe(4)
+			Spec.is(scene.profile().inventory.bar, 2, scene.profile().retained, "kept", state.saves, 4)
 			host.handle(1, "cast", nil, nil)
 			state.at = 5
 			host.step()
@@ -357,8 +300,7 @@ return function(suite: Verify.Harness)
 			host.handle(1, "gather", "node", nil)
 			state.at = 6
 			host.step()
-			expect(scene.profile().inventory.ore):toBe(2)
-			expect(host.harvestedSlots().node):toBe(0)
+			Spec.is(scene.profile().inventory.ore, 2, host.harvestedSlots().node, 0)
 			host.forget(1)
 			expect(#scene.messages > 0):toBe(true)
 		end)

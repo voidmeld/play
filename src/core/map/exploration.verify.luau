@@ -5,6 +5,7 @@ local Exploration = require("./exploration")
 local Geometry = require("./geometry")
 local Polyline = require("./polyline")
 local Renderer = require("./renderer")
+local Spec = require("../../../tools/fixtures/spec")
 local Updates = require("./updates")
 local Verify = require("@verify/src/core")
 local Viewport = require("./viewport")
@@ -35,10 +36,8 @@ return function(suite: Verify.Harness)
 			local before: Exploration.ExploredState = {}
 			local observed = { zoneId = "one", position = { x = 0, z = 0 } }
 			local result = assert(System.pipeline.transition(before, observed, pois(), markers()))
-			expect(before):toEqual({})
-			expect(result.state):toEqual({ one = { near = true, edge = true } })
-			expect(#result.presentations):toBe(2)
-			expect(result.presentations[2].kind):toBe("b")
+			Spec.equal(before, {}, result.state, { one = { near = true, edge = true } })
+			Spec.is(#result.presentations, 2, result.presentations[2].kind, "b")
 			expect(table.isfrozen(result.state.one)):toBe(true)
 			local again = assert(System.pipeline.transition(result.state, observed, pois(), markers()))
 			expect(#again.presentations):toBe(0)
@@ -93,12 +92,9 @@ return function(suite: Verify.Harness)
 				local before: Exploration.ExploredState = { one = { near = true, edge = true } }
 				local observed = { zoneId = "one", position = { x = 0, z = 0 } }
 				local result = System.reveal.transition(before, observed, pois())
-				expect(result.ok):toBe(true)
-				expect(result.reason):toBeNil()
-				expect(result.discoveries):toEqual({})
-				expect(result.state):toEqual(before)
-				expect(result.state ~= before):toBe(true)
-				expect(result.state.one ~= before.one):toBe(true)
+				Spec.is(result.ok, true, result.reason, nil)
+				Spec.equal(result.discoveries, {}, result.state, before)
+				Spec.is(result.state ~= before, true, result.state.one ~= before.one, true)
 				result.state.one.added = true
 				result.state.two = { away = true }
 				expect(before):toEqual({ one = { near = true, edge = true } })
@@ -106,8 +102,7 @@ return function(suite: Verify.Harness)
 				expect(found.state):toEqual(before)
 				local unknown: Exploration.ExploredState = { one = { missing = true } }
 				local refused = System.reveal.transition(unknown, observed, pois())
-				expect(refused.ok):toBe(false)
-				expect(refused.state):toBe(unknown)
+				Spec.is(refused.ok, false, refused.state, unknown)
 				expect(refused.discoveries):toEqual({})
 			end
 		)
@@ -115,9 +110,7 @@ return function(suite: Verify.Harness)
 			local before: Exploration.ExploredState = {}
 			local result =
 				System.reveal.transition(before, { zoneId = "one", position = { x = 1e308, z = 1e308 } }, pois())
-			expect(result.ok):toBe(false)
-			expect(result.state):toBe(before)
-			expect(result.reason):toBe("nonfinite_distance")
+			Spec.is(result.ok, false, result.state, before, result.reason, "nonfinite_distance")
 		end)
 		it("round trips bounded coordinates and rejects degenerate or nonfinite inputs", function()
 			local bounds = { minX = -20, maxX = 80, minZ = 10, maxZ = 210 }
@@ -141,8 +134,7 @@ return function(suite: Verify.Harness)
 				imageScale = 2,
 				trackedWaypoint = { zoneId = "one", position = { u = 1, v = 0.5 } },
 			}))
-			expect(#view.poiMarkers):toBe(1)
-			expect(assert(view.trackedWaypoint).edgeClamped):toBe(true)
+			Spec.is(#view.poiMarkers, 1, assert(view.trackedWaypoint).edgeClamped, true)
 			expect(assert(view.trackedWaypoint).x):toBe(1)
 			expect(Geometry.projectMarker(0.5, 0.5, 1, 0.5, 2)):toEqual({
 				x = 1.5,
@@ -158,8 +150,7 @@ return function(suite: Verify.Harness)
 			local early = assert(
 				update.transition(first.state, { atSeconds = 1.1, player = { u = 0.6, v = 0.5 }, markerRevision = 1 })
 			)
-			expect(early.output.pan):toBeNil()
-			expect(assert(early.output.markers).revision):toBe(1)
+			Spec.is(early.output.pan, nil, assert(early.output.markers).revision, 1)
 			local due = assert(
 				update.transition(early.state, { atSeconds = 1.25, player = { u = 0.6, v = 0.5 }, markerRevision = 1 })
 			)
@@ -194,16 +185,14 @@ return function(suite: Verify.Harness)
 			expect(off.viewportUpdate):toBeNil()
 			input.explicitEnabled = true
 			local on = assert(render.compose(input))
-			expect(on.surface.diameterPx):toBe(96)
-			expect(#assert(on.viewportUpdate).poiMarkers):toBe(1)
+			Spec.is(on.surface.diameterPx, 96, #assert(on.viewportUpdate).poiMarkers, 1)
 			expect(input.previousUpdateState):toEqual({})
 		end)
 		it("simplifies within tolerance while preserving route endpoints and input geometry", function()
 			local points = { { x = 0, y = 0 }, { x = 0.5, y = 0.01 }, { x = 1, y = 0 } }
 			expect(Polyline.simplifyPolyline(points, 0.02)):toEqual({ points[1], points[3] })
 			local smoothed = Polyline.smoothPolyline(points)
-			expect(smoothed[1]):toEqual(points[1])
-			expect(smoothed[#smoothed]):toEqual(points[3])
+			Spec.equal(smoothed[1], points[1], smoothed[#smoothed], points[3])
 			expect(points[2]):toEqual({ x = 0.5, y = 0.01 })
 		end)
 	end)

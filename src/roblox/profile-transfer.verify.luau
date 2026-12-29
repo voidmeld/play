@@ -2,6 +2,7 @@
 
 local Bdd = require("@verify/src/bdd")
 local Roblox = require("@verify/src/roblox")
+local Spec = require("../../tools/fixtures/spec")
 local Transfer = require("./profile-transfer")
 local Verify = require("@verify/src/core")
 
@@ -35,9 +36,7 @@ return function(suite: Verify.Harness)
 					return { ok = true, outcome = "committed" }
 				end
 			)
-			expect(result.reason):toBe("session_replaced")
-			expect(result.outcome):toBe("not_durable")
-			expect(balance):toBe(10)
+			Spec.is(result.reason, "session_replaced", result.outcome, "not_durable", balance, 10)
 		end)
 		it("compares completion against an owned identity snapshot", function()
 			local current = {
@@ -60,9 +59,7 @@ return function(suite: Verify.Harness)
 					return { ok = true, outcome = "committed" }
 				end
 			)
-			expect(result.ok):toBe(false)
-			expect(result.reason):toBe("session_replaced")
-			expect(current.leaseRevision):toBe(2)
+			Spec.is(result.ok, false, result.reason, "session_replaced", current.leaseRevision, 2)
 		end)
 		it("contains identity observation failures before and after the write", function()
 			for _, failedRead in { 1, 2 } do
@@ -83,9 +80,7 @@ return function(suite: Verify.Harness)
 						return { ok = true, outcome = "committed" }
 					end
 				)
-				expect(result.ok):toBe(false)
-				expect(result.outcome):toBe("not_durable")
-				expect(result.reason):toBe("profile_unavailable")
+				Spec.is(result.ok, false, result.outcome, "not_durable", result.reason, "profile_unavailable")
 				expect(writes):toBe(failedRead - 1)
 			end
 		end)
@@ -116,8 +111,7 @@ return function(suite: Verify.Harness)
 			current = identity({ leaseRevision = 2 })
 			environment.scheduler.resume(assert(held))
 			environment.step(0)
-			expect(assert(result).outcome):toBe("not_durable")
-			expect(assert(result).reason):toBe("session_replaced")
+			Spec.is(assert(result).outcome, "not_durable", assert(result).reason, "session_replaced")
 			expect(effects):toBe(1)
 			expect(environment.scheduler.failures):toEqual({})
 		end)
@@ -125,8 +119,7 @@ return function(suite: Verify.Harness)
 			expect(Transfer.sameSession(identity({}), identity({}))):toBe(true)
 			expect(Transfer.sameSession(identity({}), identity({ leaseRevision = 2 }))):toBe(false)
 			expect(Transfer.sameSession(identity({}), identity({ sessionId = "s2" }))):toBe(false)
-			expect(Transfer.sameSession(identity({}), nil)):toBe(false)
-			expect(Transfer.sameSession(nil, nil)):toBe(false)
+			Spec.is(Transfer.sameSession(identity({}), nil), false, Transfer.sameSession(nil, nil), false)
 		end)
 
 		it("reads the profile and its context, or neither", function()
@@ -143,13 +136,11 @@ return function(suite: Verify.Harness)
 			local found, context = Transfer.profileFor(reader, function(_userId: number): Transfer.Identity?
 				return identity({})
 			end, 7)
-			expect(found == profile):toBe(true)
-			expect(context ~= nil):toBe(true)
+			Spec.is(found == profile, true, context ~= nil, true)
 			local missing, none = Transfer.profileFor(reader, function(_userId: number): Transfer.Identity?
 				return nil
 			end, 7)
-			expect(missing == nil):toBe(true)
-			expect(none == nil):toBe(true)
+			Spec.is(missing == nil, true, none == nil, true)
 		end)
 
 		it("settles a write and reports a replaced session or a failed write as not durable", function()
@@ -170,16 +161,14 @@ return function(suite: Verify.Harness)
 					return committed
 				end
 			)
-			expect(replaced.outcome):toBe("not_durable")
-			expect(replaced.reason):toBe("session_replaced")
+			Spec.is(replaced.outcome, "not_durable", replaced.reason, "session_replaced")
 			expect(Transfer.settle(contextFor, 7, identity({ leaseRevision = 9 }), false, function(): Transfer.Result
 				return committed
 			end).ok):toBe(true)
 			local failed = Transfer.settle(contextFor, 7, identity({}), true, function(): Transfer.Result
 				error("store down")
 			end)
-			expect(failed.outcome):toBe("not_durable")
-			expect(failed.reason):toBe("profile_unavailable")
+			Spec.is(failed.outcome, "not_durable", failed.reason, "profile_unavailable")
 		end)
 
 		it("refuses a second entry for a busy key and releases the key after an error", function()
@@ -191,14 +180,11 @@ return function(suite: Verify.Harness)
 				end)
 				return "done"
 			end)
-			expect(outer):toBe("done")
-			expect(inner):toBe("busy")
-			expect(busy[1] == nil):toBe(true)
+			Spec.is(outer, "done", inner, "busy", busy[1] == nil, true)
 			local raised = pcall(Transfer.exclusive, busy, 1, "busy", function(): string
 				error("boom")
 			end)
-			expect(raised):toBe(false)
-			expect(busy[1] == nil):toBe(true)
+			Spec.is(raised, false, busy[1] == nil, true)
 		end)
 	end)
 end

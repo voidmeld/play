@@ -2,6 +2,7 @@
 
 local Bdd = require("@verify/src/bdd")
 local Host = require("./market-profile-wallet")
+local Spec = require("../../tools/fixtures/spec")
 local Stacks = require("../core/inventory/stacks")
 local Verify = require("@verify/src/core")
 local Wallets = require("../core/market/wallet")
@@ -91,7 +92,7 @@ local function rig()
 end
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
-	local describe, it, expect = test.describe, test.it, test.expect
+	local describe, it = test.describe, test.it
 	describe("profile market wallet", function()
 		it("preserves concurrent rewards while applying a paired wallet delta once", function()
 			local scene = rig()
@@ -102,11 +103,8 @@ return function(suite: Verify.Harness)
 			live.coin += 10
 			live.bag = { ore = 5 }
 			scene.set(live)
-			expect(scene.port.write(bought.state)):toBe(true)
-			expect(scene.profile().coin):toBe(105)
-			expect(scene.profile().bag.ore):toBe(6)
-			expect(scene.port.write(bought.state)):toBe(false)
-			expect(scene.saves()):toBe(1)
+			Spec.is(scene.port.write(bought.state), true, scene.profile().coin, 105)
+			Spec.is(scene.profile().bag.ore, 6, scene.port.write(bought.state), false, scene.saves(), 1)
 		end)
 		it("refuses bound removals and computes room from current capacity", function()
 			local scene = rig()
@@ -116,12 +114,9 @@ return function(suite: Verify.Harness)
 			local live = table.clone(scene.profile())
 			live.bound = true
 			scene.set(live)
-			expect(scene.port.write(sold.state)):toBe(false)
-			expect(scene.profile().bag.ore):toBe(3)
-			expect(scene.saves()):toBe(0)
+			Spec.is(scene.port.write(sold.state), false, scene.profile().bag.ore, 3, scene.saves(), 0)
 			live.bag = { ore = 3, wood = 1 }
-			expect(scene.port.room("bar")):toBe(0)
-			expect(scene.port.room("ore")):toBe(7)
+			Spec.is(scene.port.room("bar"), 0, scene.port.room("ore"), 7)
 		end)
 		it("uses final callback acceptance after a retry and reports save uncertainty", function()
 			local scene = rig()
@@ -133,15 +128,13 @@ return function(suite: Verify.Harness)
 				latest.coin = 0
 				return latest
 			end)
-			expect(scene.port.write(bought.state)):toBe(false)
-			expect(scene.saves()):toBe(0)
+			Spec.is(scene.port.write(bought.state), false, scene.saves(), 0)
 			local failed = rig()
 			local before = assert(failed.port.read())
 			local changed = wallet.npcTrade(before, "buy", "ore", 1, 5)
 			assert(changed.ok)
 			failed.fail()
-			expect(failed.port.write(changed.state)):toBe(false)
-			expect(failed.saves()):toBe(1)
+			Spec.is(failed.port.write(changed.state), false, failed.saves(), 1)
 		end)
 	end)
 end

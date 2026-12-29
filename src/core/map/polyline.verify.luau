@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Polyline = require("./polyline")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local function zigzag(): { Polyline.PixelPoint }
@@ -20,8 +21,7 @@ return function(suite: Verify.Harness)
 		it("returns copies of the retained points, so editing a simplified route leaves the input alone", function()
 			local points = zigzag()
 			local simplified = Polyline.simplifyPolyline(points, 0.5)
-			expect(simplified == points):toBe(false)
-			expect(#simplified):toBe(5)
+			Spec.is(simplified == points, false, #simplified, 5)
 			for index, point in simplified do
 				expect(point == points[index]):toBe(false)
 				expect(point):toEqual(points[index])
@@ -32,8 +32,7 @@ return function(suite: Verify.Harness)
 			expect(#points):toBe(5)
 			local ends = Polyline.simplifyPolyline(points, 2)
 			expect(ends):toEqual({ { x = 0, y = 0 }, { x = 4, y = 0 } })
-			expect(ends[1] == points[1]):toBe(false)
-			expect(ends[2] == points[5]):toBe(false)
+			Spec.is(ends[1] == points[1], false, ends[2] == points[5], false)
 		end)
 
 		it("returns copies of the points of a route too short to simplify or smooth", function()
@@ -48,15 +47,13 @@ return function(suite: Verify.Harness)
 					end
 				end
 			end
-			expect(single):toEqual({ { x = 3, y = 4 } })
-			expect(pair):toEqual({ { x = 0, y = 0 }, { x = 5, y = 5 } })
+			Spec.equal(single, { { x = 3, y = 4 } }, pair, { { x = 0, y = 0 }, { x = 5, y = 5 } })
 		end)
 
 		it("returns copies of the endpoints when smoothing, so editing them leaves the input alone", function()
 			local points = zigzag()
 			local smoothed = Polyline.smoothPolyline(points)
-			expect(smoothed[1] == points[1]):toBe(false)
-			expect(smoothed[#smoothed] == points[#points]):toBe(false)
+			Spec.is(smoothed[1] == points[1], false, smoothed[#smoothed] == points[#points], false)
 			for _, point in smoothed do
 				point.x += 100
 			end

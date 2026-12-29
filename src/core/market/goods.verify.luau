@@ -2,6 +2,7 @@
 
 local Bdd = require("@verify/src/bdd")
 local Goods = require("./goods")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 type Profile = { free: { [string]: number } }
@@ -49,8 +50,7 @@ return function(suite: Verify.Harness)
 				"wares.recipe",
 				"wares.other",
 			})
-			expect(goods.isCategoryBook("wares.weapon")):toBe(true)
-			expect(goods.isCategoryBook("other")):toBe(false)
+			Spec.is(goods.isCategoryBook("wares.weapon"), true, goods.isCategoryBook("other"), false)
 			local cases: { { value: unknown, book: string } } = {
 				{ value = { id = "a", slot = "hand" }, book = "wares.weapon" },
 				{ value = { id = "a", slot = "body" }, book = "wares.armor" },
@@ -75,9 +75,7 @@ return function(suite: Verify.Harness)
 				{ { id = "a", bindRule = "pickup" }, { id = "a", slot = "special" }, { id = "a", slot = "unknown" } }
 			for _, value in cases do
 				local book, why = goods.bookFor(value)
-				expect(book):toBeNil()
-				expect(why):toBe("item_bound")
-				expect(goods.tradeableCount(value, { free = { a = 3 } })):toBe(0)
+				Spec.is(book, nil, why, "item_bound", goods.tradeableCount(value, { free = { a = 3 } }), 0)
 			end
 			expect(goods.tradeableCount({ id = "a" }, { free = { a = 3 } })):toBe(3)
 		end)
@@ -123,7 +121,6 @@ return function(suite: Verify.Harness)
 	end)
 
 	it("returns a frozen goods catalog without freezing its configuration", function()
-		expect(table.isfrozen(goods)):toBe(true)
-		expect(table.isfrozen(settings)):toBe(false)
+		Spec.is(table.isfrozen(goods), true, table.isfrozen(settings), false)
 	end)
 end

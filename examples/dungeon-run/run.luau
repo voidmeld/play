@@ -3,54 +3,27 @@
 local Cast = require("../../src/core/cast/queue")
 local Choice = require("../../src/core/dialogue/choice")
 local Conversation = require("../../src/core/dialogue/conversation")
-local Debt = require("../../src/core/death/debt")
-local Decision = require("../../src/core/loot/decision")
 local Diminishing = require("../../src/core/control/diminishing")
 local Hits = require("../../src/core/combat/hits")
 local Instance = require("./instance")
-local Loot = require("../../src/core/loot/roll")
-local Membership = require("../../src/core/social/membership")
 local PartyRun = require("../../src/roblox/party-run")
-local Release = require("../../src/core/death/release")
 local Revive = require("../../src/core/death/revive")
-local Roster = require("../../src/core/social/roster")
+local Rules = require("./rules")
 local Run = require("../../src/core/quest/run")
-local Session = require("../../src/core/dialogue/session")
-local Sheet = require("../../src/core/stats/sheet")
 local Threat = require("../../src/core/threat/table")
 local Timed = require("../../src/core/effects/timed")
 
-type Point = { x: number, y: number, z: number }
-type Offer = { kind: "enter" }
+type Fighter = Rules.Fighter
+type Point = Rules.Point
 type Mob = { hp: number, maxHp: number }
 type Settlement = { xp: number, tick: number, paid: boolean }
-type Fighter = {
-	accountId: string,
-	userId: number,
-	characterId: string,
-	sheet: Sheet.Sheet,
-	hp: number,
-	xp: number,
-	kind: string,
-	melee: boolean,
-	position: Point,
-}
-
+local membership, stats, hits, threatRules = Rules.membership, Rules.stats, Rules.hits, Rules.threatRules
+local control, release, revive, debt = Rules.control, Rules.release, Rules.revive, Rules.debt
+local rewards, loot, decisions, casts = Rules.rewards, Rules.loot, Rules.decisions, Rules.casts
+local point, talk, greeting = Rules.point, Rules.talk, Rules.greeting
 local USERS: { [string]: number } = { ["player-1"] = 1, ["player-2"] = 2, ["player-3"] = 3 }
 local ENEMY_LEVEL = 10
 
-local membership = Membership.membership({
-	maxMembers = 3,
-	minimumPartyMembers = 2,
-	disconnectGraceSec = 60,
-	leaderSuccessionSec = 30,
-	leaderTransferTtlSec = 10,
-	inviteTtlSec = 20,
-	maxText = 64,
-	maxAt = 100000,
-	realms = { north = true },
-	defaultLootMode = "need_greed",
-})
 local party = assert(membership.open({ partyId = "party-1", realmId = "north", founderId = "player-1", at = 0 })).state
 
 local function join(accountId: string, at: number)
@@ -89,13 +62,10 @@ local host: Instance.Host = {
 	settle = function(runId: string, phaseId: string): string?
 		if phaseId ~= "warden" then
 			return nil
-		end
-		if not storeOnline then
+		elseif not storeOnline then
 			return "settlement_pending"
 		end
-		if settlements[runId] == nil then
-			settlements[runId] = { xp = 300, tick = 77, paid = false }
-		end
+		settlements[runId] = settlements[runId] or { xp = 300, tick = 77, paid = false }
 		return nil
 	end,
 	owing = function(runId: string): boolean
@@ -113,31 +83,9 @@ join("player-3", 3)
 assert(#party.members == 3 and #party.invites == 0)
 assert(journey.readiness(1).reason == nil)
 
-local keeper: Point = { x = 0, y = 0, z = 0 }
-local positions: { [number]: Point } = {
-	{ x = 30, y = 0, z = 0 },
-	{ x = 2, y = 0, z = 0 },
-	{ x = 3, y = 0, z = 0 },
-}
-local talk = Conversation.rules({ maxChoiceIndex = 2 })
-local sessionConfig: Session.Config<number, Point, Offer> = {
-	admit = talk.admit,
-	reach = function(actor: number, speaker: Point): boolean
-		return Conversation.within(positions[actor], speaker, 8)
-	end,
-	prepare = function(_actor: number, conversation: Conversation.Conversation)
-		local offers: { [number]: Offer } = { { kind = "enter" } }
-		return conversation, offers
-	end,
-}
-local sessions = Session.new(sessionConfig)
-local greeting = {
-	title = "Vault keeper",
-	body = "The vault opens for a full party.",
-	npcId = "keeper",
-	choices = { "Request entry", "Leave" },
-}
-
+local keeper = point(0, 0)
+local positions: { [number]: Point } = { point(30, 0), point(2, 0), point(3, 0) }
+local sessions = Rules.sessions(positions)
 assert(sessions.open(2, greeting, keeper) ~= nil)
 local eager = sessions.select(2, 1)
 assert(eager.ok and eager.choice.offer ~= nil and eager.choice.offer.kind == "enter")
@@ -150,7 +98,7 @@ sessions.close(2)
 assert(sessions.open(1, greeting, keeper) ~= nil)
 local distant = sessions.select(1, 1)
 assert(not distant.ok and distant.reason == "out_of_range" and sessions.current(1) == nil)
-positions[1] = { x = 1, y = 0, z = 0 }
+positions[1] = point(1, 0)
 local opened = assert(sessions.open(1, greeting, keeper))
 assert(talk.request("keeper", 3).kind == "refused")
 local request = talk.request("keeper", 1)
@@ -173,69 +121,17 @@ assert(#journey.memberUserIds(runId) == 3 and host.published[3].feedbackId == "j
 local again = journey.start(1)
 assert(not again.ok and again.reason == "run_already_active")
 
-local SLOTS: { [string]: string } = { chest = "armor", hand = "weapon" }
-local ITEMS: { [string]: unknown } = {
-	plate = { slot = "armor", stats = { armor = 100, vigor = 20 } },
-	jerkin = { slot = "armor", stats = { armor = 25, vigor = 5 } },
-	mace = { slot = "weapon", stats = { might = 10 } },
-	staff = { slot = "weapon", stats = { might = 22 } },
-	bow = { slot = "weapon", stats = { might = 14 } },
-}
-local stats = Sheet.rules({
-	keys = { "armor", "might", "vigor" },
-	slotAccepts = function(slot: string, category: string): boolean
-		return SLOTS[slot] == category
-	end,
-	tier = { levels = 10, soft = { might = 60 }, overSoft = 0.5 },
-	health = { base = 100, perLevel = 10, stat = "vigor" },
-	armor = { stat = "armor", constant = 100 },
-	values = { attack = { base = 5, terms = { { stat = "might" } } } },
-	base = function(level: number): Sheet.Values
-		return { might = level * 2, vigor = level }
-	end,
-})
-local function resolve(itemId: string): unknown
-	return ITEMS[itemId]
-end
-
-local function fighter(accountId: string, equipment: { [string]: string }, kind: string, melee: boolean): Fighter
-	local userId = USERS[accountId]
-	local record = host.records[userId]
-	local sheet = stats.forSubject({ level = record.level, equipment = equipment }, resolve)
-	return {
-		accountId = accountId,
-		userId = userId,
-		characterId = record.characterId,
-		sheet = sheet,
-		hp = sheet.maxHealth,
-		xp = record.level * 1000 + 400,
-		kind = kind,
-		melee = melee,
-		position = { x = 0, y = 0, z = 0 },
-	}
-end
-local guard = fighter("player-1", { chest = "plate", hand = "mace" }, "weapon", true)
-local caster = fighter("player-2", { hand = "staff" }, "spell", false)
-local archer = fighter("player-3", { chest = "jerkin", hand = "bow" }, "weapon", false)
+local guard = Rules.fighter("player-1", host.records[1], { chest = "plate", hand = "mace" }, "weapon", true)
+local caster = Rules.fighter("player-2", host.records[2], { hand = "staff" }, "spell", false)
+local archer = Rules.fighter("player-3", host.records[3], { chest = "jerkin", hand = "bow" }, "weapon", false)
 local fighters = { guard, caster, archer }
 assert(guard.sheet.maxHealth == 220 and guard.sheet.mitigation == 0.5 and guard.sheet.total.might == 30)
 assert(caster.sheet.maxHealth == 189 and stats.value("attack", caster.sheet.effective) == 45)
 assert(archer.sheet.maxHealth == 183 and archer.sheet.gear.armor == 25 and archer.sheet.level == 8)
-assert(stats.fromDefinitions({ chest = "mace" }, resolve).might == 0)
-
-local hits = Hits.rules({
-	miss = { base = 0.05, perLevelAbove = 0.01, perSkillBelowCap = 0.001, max = 0.5 },
-	skill = { perLevel = 5, upFloor = 0.1, favoredGap = 0 },
-	crit = { chance = 0.2, multipliers = { weapon = 1.5, spell = 2 } },
-	blockFraction = 0.5,
-	flatMiss = 0,
-	roll = Hits.exactRoll,
-})
-local threatRules = Threat.rules({ meleeTakeover = 1.1, rangedTakeover = 1.3, tauntLead = 1 })
+assert(stats.fromDefinitions({ chest = "mace" }, Rules.resolve).might == 0)
 
 local encounters = Instance.encounters
-local mobs: { [string]: Mob } = {}
-local threat: { [string]: Threat.State } = {}
+local mobs: { [string]: Mob }, threat: { [string]: Threat.State } = {}, {}
 local tracker = Run.newTracker(runId, 1, 1)
 local strikes = 0
 
@@ -257,8 +153,7 @@ local function advance(): boolean
 		Instance.rooms,
 		tracker,
 		function(instanceId: string): Run.WaveReading?
-			local mob = mobs[instanceId]
-			return if mob ~= nil then { hp = mob.hp, maxHp = mob.maxHp } else nil
+			return mobs[instanceId]
 		end,
 		function(_runId: string)
 			local points: { { x: number, z: number } } = {}
@@ -291,8 +186,7 @@ local function strike(attacker: Fighter, instanceId: string): Hits.StrikeResult
 	local mob = mobs[instanceId]
 	mob.hp = math.max(0, mob.hp - result.damage)
 	if result.damage > 0 then
-		local updated = threatRules.add(threat[instanceId], attacker.accountId, result.damage, attacker.melee)
-		threat[instanceId] = updated
+		threat[instanceId] = threatRules.add(threat[instanceId], attacker.accountId, result.damage, attacker.melee)
 	end
 	return result
 end
@@ -316,7 +210,7 @@ end
 local function moveTo(room: number, members: { Fighter })
 	for index, member in members do
 		local position = Instance.rooms[room].position
-		member.position = { x = position.x + index, y = 0, z = position.z }
+		member.position = point(position.x + index, position.z)
 	end
 end
 
@@ -350,7 +244,6 @@ local opener = strike(guard, warden)
 assert(opener.outcome == "hit" and opener.damage == 35)
 assert(threat[warden].targetActorId == "player-1")
 
-local casts = Cast.rules({ windowSec = 0.5, maxRequeues = 1, minRetrySec = 0.05 })
 local queue: Cast.State<string> = { nextToken = 1 }
 local windows = Cast.windows(host.now, 1.5, 0, 0)
 local bolt = strike(caster, warden)
@@ -404,13 +297,6 @@ local guarded = hits.defend({ damage = 120, block = 1, keys = { avoid = warden .
 guard.hp -= stats.mitigate(guarded.damage, guard.sheet.total.armor)
 assert(guarded.outcome == "block" and guarded.damage == 60 and guard.hp == 190)
 
-local control = Diminishing.rules({
-	resetSec = 18,
-	multipliers = { 1, 0.5, 0 },
-	categories = {
-		stun = { family = "stuns", durationCapSec = 5, immunityPrice = 0, immunityMinSec = 0, immunityMaxSec = 0 },
-	},
-})
 local resistance = Diminishing.empty()
 local stun = control.apply(resistance, "stun", 8, host.now)
 assert(stun.step == "full" and stun.grantedSec == 5 and next(resistance) == nil)
@@ -424,9 +310,6 @@ stun = control.apply(stun.dr, "stun", 4, host.now)
 assert(stun.immune and stun.grantedSec == 0)
 assert(control.apply(stun.dr, "stun", 4, host.now + 18).step == "full")
 
-local release = Release.release({ holdSec = 3 })
-local revive = Revive.revive({ windowSec = 30, nearbyRange = 40, reach = 5, healthFraction = 0.4 })
-local debt = Debt.debt({ startLevel = 5, slice = 0.1 })
 local function xpForLevel(level: number): number
 	return level * 1000
 end
@@ -468,10 +351,10 @@ local function claim(reviver: Fighter, target: Fighter, now: number): Revive.Ref
 	})
 end
 assert(claim(caster, caster, host.now) == "self")
-archer.position = { x = echo.x + 20, y = 0, z = echo.z }
+archer.position = point(echo.x + 20, echo.z)
 assert(claim(archer, caster, host.now) == "out_of_reach")
 assert(claim(guard, caster, host.now + 30) == "no_window")
-archer.position = { x = echo.x + 3, y = 0, z = echo.z }
+archer.position = point(echo.x + 3, echo.z)
 host.now += 4
 assert(claim(archer, caster, host.now) == nil and revive.remainingSec(window.untilAt, host.now) == 26)
 local raised = release.choose("revive", { anchor = keeper, corpse = echo })
@@ -490,7 +373,7 @@ local delay = release.delaySec(5)
 assert(delay == 5 and not release.canRecover(0, true, deadAt, host.now, delay))
 host.now += delay
 assert(release.canRecover(0, true, deadAt, host.now, delay))
-local landing: Point = { x = Instance.rooms[2].position.x, y = 0, z = Instance.rooms[2].position.z }
+local landing = point(Instance.rooms[2].position.x, Instance.rooms[2].position.z)
 local released = release.choose("release", { anchor = keeper, corpse = echo, release = landing })
 assert(not released.revive and released.debt == "keep" and released.target.z == landing.z)
 local wiped = journey.wipe(2)
@@ -524,7 +407,7 @@ assert(succeeded.leaderId == "character-2" and journey.runForUser(1) == nil)
 assert(host.published[2].feedbackId == "leader_departed" and host.published[2].leaderUserId == 2)
 assert(host.published[1].feedbackId == "member_departed")
 assert(host.recovered[#host.recovered].anchor == "courtyard" and #host.recovered[#host.recovered].characters == 1)
-guard.position = { x = 400, y = 0, z = 0 }
+guard.position = point(400, 0)
 threat[warden] = Threat.remove(threat[warden], guard.accountId)
 assert(threat[warden].targetActorId == "")
 assert(#party.members == 3 and party.leaderId == "player-1" and journey.verifyParty(2))
@@ -549,35 +432,6 @@ local replayed = journey.observeWorldOutcome(runId, "warden", `{runId}:2:warden`
 assert(not replayed.ok and replayed.reason == "run_not_active" and finished.extension.settlements == 1)
 assert(journey.retireSettled() == 0 and ledger.runState(runId) ~= nil)
 
-local rewards = Roster.sharing({
-	projectParty = membership.projectState,
-	radius = 30,
-	maxCoordinate = 1000,
-	maxText = 64,
-	maxAt = 100000,
-	maxAmount = 10000,
-	maxUnits = 100,
-	contributionKind = function(_kind: string): string?
-		return nil
-	end,
-	eventIdFor = function(eventId: string, accountId: string): string
-		return eventId .. "/" .. accountId
-	end,
-})
-local loot = Loot.roll({ receiptPrefix = "loot:" })
-local decisions = Decision.decision({ windowSeconds = 30 })
-local TABLES = {
-	{
-		id = "vault.warden",
-		mobIds = { "warden" },
-		picks = 2,
-		rolls = {
-			{ itemId = "warden_key", weight = 1, minCount = 1, maxCount = 1 },
-			{ itemId = "iron_scrap", weight = 3, minCount = 2, maxCount = 5 },
-			{ itemId = "vault_sigil", weight = 1, minCount = 1, maxCount = 1 },
-		},
-	},
-}
 local granted: { [string]: number } = {}
 local receipts: { [string]: string } = {}
 local shared = 0
@@ -598,7 +452,7 @@ local function pay(id: string): boolean
 		shared += share.amount
 	end
 	local leader = assert(ledger.runState(id)).leaderId
-	local drops = loot.dropsFor(TABLES, "warden", leader, settlement.tick)
+	local drops = loot.dropsFor(Rules.TABLES, "warden", leader, settlement.tick)
 	for pick, drop in drops do
 		local receipt = loot.receiptFor(drop, "warden", leader, settlement.tick, nil, pick)
 		local roll = assert(decisions.open(receipt, drop.itemId, {
@@ -623,7 +477,7 @@ end
 assert(pay(runId))
 assert(granted["player-1"] == nil and granted["player-2"] == 165 and granted["player-3"] == 165)
 local leaderId = assert(ledger.runState(runId)).leaderId
-local drops = loot.dropsFor(TABLES, "warden", leaderId, 77)
+local drops = loot.dropsFor(Rules.TABLES, "warden", leaderId, 77)
 assert(#drops == 2 and drops[1].itemId ~= drops[2].itemId)
 local firstReceipt = loot.receiptFor(drops[1], "warden", leaderId, 77, nil, 1)
 local secondReceipt = loot.receiptFor(drops[2], "warden", leaderId, 77, nil, 2)

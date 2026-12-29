@@ -6,6 +6,7 @@ local Codec = require("./codec")
 local Native = require("../roblox/persistence/store")
 local Result = require("./result")
 local Scene = require("../../tools/fixtures/persistence/store")
+local Spec = require("../../tools/fixtures/spec")
 local Store = require("./store")
 local Value = require("./value")
 local Verify = require("@verify/src/core")
@@ -76,8 +77,7 @@ return function(suite: Verify.Harness)
 			local desired: Record = { revision = 1, payload = "two" }
 			scene.seed("record", { revision = 0, payload = "foreign" })
 			local refused = scene.store.update("record", Store.compareAndSwap(true, expected, desired, codec))
-			expect(Result.reason(refused)):toBe("callback_cancelled")
-			expect(scene.writes()):toBe(1)
+			Spec.is(Result.reason(refused), "callback_cancelled", scene.writes(), 1)
 			scene.seed("record", expected)
 			local saved =
 				Result.unwrap(scene.store.update("record", Store.compareAndSwap(true, expected, desired, codec)))
@@ -88,9 +88,7 @@ return function(suite: Verify.Harness)
 			local empty: Record = { revision = 0, payload = "empty" }
 			local desired: Record = { revision = 1, payload = "next" }
 			local result = scene.store.update("record", Store.compareAndSwap(false, empty, desired, codec))
-			expect(Result.reason(result)):toBe("callback_cancelled")
-			expect(scene.writes()):toBe(0)
-			expect(scene.updates()):toBe(1)
+			Spec.is(Result.reason(result), "callback_cancelled", scene.writes(), 0, scene.updates(), 1)
 			expect(Result.unwrap(scene.store.read("record"))):toBeNil()
 		end)
 		it("retains uncertainty after a committed write until a successful readback", function()
@@ -104,8 +102,7 @@ return function(suite: Verify.Harness)
 			local result = scene.store.update("record", function(): unknown
 				return desired
 			end)
-			expect(Result.reason(result)):toBe("offline")
-			expect(scene.writes()):toBe(1)
+			Spec.is(Result.reason(result), "offline", scene.writes(), 1)
 			offline = false
 			local read = Result.unwrap(scene.store.read("record"))
 			expect(Result.unwrap(Store.committed(read, desired, codec))):toEqual(desired)
@@ -151,8 +148,7 @@ return function(suite: Verify.Harness)
 				end
 				return { revision = 1, payload = "first" }, nil
 			end)
-			expect(Result.reason(refusedOnRetry)):toBe("lease_held")
-			expect(scene.writes()):toBe(0)
+			Spec.is(Result.reason(refusedOnRetry), "lease_held", scene.writes(), 0)
 			local offline = Scene.new(clock, {
 				fault = function(): string?
 					return "offline"

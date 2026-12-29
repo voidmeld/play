@@ -3,6 +3,7 @@
 local Bdd = require("@verify/src/bdd")
 local Exchange = require("./exchange")
 local Receipts = require("./receipt")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local exchange =
@@ -40,11 +41,9 @@ return function(suite: Verify.Harness)
 			local source = receipt()
 			local projected = assert(receipts.project(source))
 			expect(projected):toEqual(source)
-			expect(projected == source):toBe(false)
-			expect(projected.players == source.players):toBe(false)
+			Spec.is(projected == source, false, projected.players == source.players, false)
 			local wire = assert(receipts.wire(projected))
-			expect(wire.characters["10"]):toBe("ten")
-			expect(wire.grants["1"]):toBe(true)
+			Spec.is(wire.characters["10"], "ten", wire.grants["1"], true)
 			expect(receipts.project(wire)):toEqual(source)
 			expect(table.isfrozen(wire.offers["1"])):toBe(true)
 		end)
@@ -107,8 +106,7 @@ return function(suite: Verify.Harness)
 			expect(receipts.project(malformed)):toBeNil()
 			malformed.grants = wire.grants
 			malformed.extra = true
-			expect(receipts.project(malformed)):toBeNil()
-			expect(receipts.project(setmetatable(receipt(), {}))):toBeNil()
+			Spec.is(receipts.project(malformed), nil, receipts.project(setmetatable(receipt(), {})), nil)
 		end)
 
 		it("uses configured pointer capacity and validates receipt identity", function()
@@ -117,8 +115,7 @@ return function(suite: Verify.Harness)
 			local second = receipt()
 			second.tradeId = "cd"
 			local pointers = { ab = { tradeId = "ab", receipt = first }, cd = { tradeId = "cd", receipt = second } }
-			expect(receipts.pointers({ ab = pointers.ab }) ~= nil):toBe(true)
-			expect(receipts.pointers(pointers)):toBeNil()
+			Spec.is(receipts.pointers({ ab = pointers.ab }) ~= nil, true, receipts.pointers(pointers), nil)
 			local cfg = table.clone(settings)
 			cfg.maxPointers = 2
 			expect(Receipts.receipts(cfg).pointers(pointers) ~= nil):toBe(true)
@@ -129,7 +126,6 @@ return function(suite: Verify.Harness)
 	end)
 
 	it("returns a frozen receipt rule set without freezing its configuration", function()
-		expect(table.isfrozen(receipts)):toBe(true)
-		expect(table.isfrozen(settings)):toBe(false)
+		Spec.is(table.isfrozen(receipts), true, table.isfrozen(settings), false)
 	end)
 end

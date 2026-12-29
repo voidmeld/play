@@ -1,6 +1,7 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
+local Spec = require("../../../tools/fixtures/spec")
 local Talents = require("./talents")
 local Verify = require("@verify/src/core")
 
@@ -26,8 +27,7 @@ return function(suite: Verify.Harness)
 		it("loads valid detached ranks and refunds invalid saves only with a valid runtime", function()
 			local saved = { classId = "role", revision = 3, ranks = { node = 1 }, respecCount = 2 }
 			local state, reason, compiled = Core.normalize(saved, "role", 1, runtime)
-			expect(reason):toBeNil()
-			expect(compiled):toBe(1)
+			Spec.is(reason, nil, compiled, 1)
 			assert(state)
 			state.ranks.node = 2
 			expect(saved.ranks.node):toBe(1)
@@ -41,8 +41,7 @@ return function(suite: Verify.Harness)
 				expect((Core.normalize(bad, "role", 1, runtime))):toBeNil()
 				expect((Core.load(bad, "role", 1, runtime))):toEqual(Talents.default("role"))
 			end
-			expect((Core.load(false, "role", 1, nil))):toBeNil()
-			expect((Core.load(false, "other", 1, runtime))):toBeNil()
+			Spec.is(Core.load(false, "role", 1, nil), nil, Core.load(false, "other", 1, runtime), nil)
 		end)
 		it("rejects malformed shapes, identities, ranks and nonfinite persisted counts", function()
 			local valid = Talents.default("role")
@@ -109,8 +108,7 @@ return function(suite: Verify.Harness)
 				}
 			do
 				local intent, reason = Talents.decodeIntent(bad)
-				expect(intent):toBeNil()
-				expect(reason):toBe("invalid_intent")
+				Spec.is(intent, nil, reason, "invalid_intent")
 			end
 			for _, good in
 				{
@@ -145,20 +143,15 @@ return function(suite: Verify.Harness)
 			expect(spent.ranks.node):toBe(1)
 			local stale, staleReason =
 				Talents.change(spent, { kind = "select", revision = 0, talentId = "node" }, nil, advance)
-			expect(stale):toBeNil()
-			expect(staleReason):toBe("stale_projection")
+			Spec.is(stale, nil, staleReason, "stale_projection")
 			local refused, reason = Talents.change(spent, { kind = "respec", revision = 1 }, "in_combat", advance)
-			expect(refused):toBeNil()
-			expect(reason):toBe("in_combat")
-			expect(calls):toBe(1)
+			Spec.is(refused, nil, reason, "in_combat", calls, 1)
 			local invalid, invalidReason =
 				Talents.change(spent, { kind = "select", revision = 1, talentId = "absent" }, nil, advance)
-			expect(invalid):toBeNil()
-			expect(invalidReason):toBe("unknown talent")
+			Spec.is(invalid, nil, invalidReason, "unknown talent")
 			local reset = assert(Talents.change(spent, { kind = "respec", revision = 1 }, true, advance))
 			expect(reset):toEqual({ classId = "role", revision = 2, ranks = {}, respecCount = 1 })
-			expect(spent.ranks.node):toBe(1)
-			expect((Talents.change(reset, { kind = "view" }, nil, advance))):toBe(reset)
+			Spec.is(spent.ranks.node, 1, Talents.change(reset, { kind = "view" }, nil, advance), reset)
 		end)
 	end)
 end

@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Module = require("./respawn")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local Respawn = Module.rules({ delayTicks = 1800, graceSec = 8 })
@@ -11,17 +12,12 @@ return function(suite: Verify.Harness)
 
 	describe("respawn timers", function()
 		it("uses an authored delay and falls back to the configured default", function()
-			expect(Respawn.delay(600)):toBe(600)
-			expect(Respawn.delay(nil)):toBe(1800)
-			expect(Respawn.delay(0)):toBe(1800)
-			expect(Respawn.delay(math.huge)):toBe(1800)
-			expect(Respawn.at(100, 600)):toBe(700)
+			Spec.is(Respawn.delay(600), 600, Respawn.delay(nil), 1800, Respawn.delay(0), 1800)
+			Spec.is(Respawn.delay(math.huge), 1800, Respawn.at(100, 600), 700)
 		end)
 
 		it("returns the spawn on its scheduled tick and never without a schedule", function()
-			expect(Respawn.due(699, 700)):toBe(false)
-			expect(Respawn.due(700, 700)):toBe(true)
-			expect(Respawn.due(10000, nil)):toBe(false)
+			Spec.is(Respawn.due(699, 700), false, Respawn.due(700, 700), true, Respawn.due(10000, nil), false)
 		end)
 	end)
 
@@ -35,8 +31,7 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("ends grace as soon as the game says it no longer holds", function()
-			expect(Respawn.hold(Respawn.grace("hero"), 0.05, false)):toBeNil()
-			expect(Respawn.grace(nil)):toBeNil()
+			Spec.is(Respawn.hold(Respawn.grace("hero"), 0.05, false), nil, Respawn.grace(nil), nil)
 			expect(Respawn.grace("")):toBeNil()
 			expect(Module.rules({ delayTicks = 10, graceSec = 0 }).grace("hero")):toBeNil()
 		end)

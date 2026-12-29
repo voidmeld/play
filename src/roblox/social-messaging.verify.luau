@@ -5,6 +5,7 @@ local Channels = require("../core/chat/channels")
 local NoteHost = require("./social-notes")
 local Notes = require("../core/social/notes")
 local Records = require("./social-records")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 local WhisperHost = require("./social-whispers")
 
@@ -104,16 +105,13 @@ return function(suite: Verify.Harness)
 	describe("social messaging hosts", function()
 		it("filters catalog delivery, deduplicates recipients and observes cooldown", function()
 			local r = noteRig()
-			expect(#r.service.recipients(1)):toBe(2)
-			expect(r.service.send(1, 2, "unknown").reason):toBe("phrase_unknown")
+			Spec.is(#r.service.recipients(1), 2, r.service.send(1, 2, "unknown").reason, "phrase_unknown")
 			assert(r.service.send(1, 2, "greeting").ok)
-			expect(r.control.notified):toBe(2)
-			expect(r.service.send(1, 3, "greeting").reason):toBe("note_cooldown")
+			Spec.is(r.control.notified, 2, r.service.send(1, 3, "greeting").reason, "note_cooldown")
 			r.control.clock += 3
 			r.control.filtered = false
 			local writes = r.control.writes
-			expect(r.service.send(1, 3, "greeting").reason):toBe("filter_refused")
-			expect(r.control.writes):toBe(writes)
+			Spec.is(r.service.send(1, 3, "greeting").reason, "filter_refused", r.control.writes, writes)
 		end)
 		it("keeps inbox privacy expiry and read acknowledgment authoritative", function()
 			local r = noteRig()
@@ -124,8 +122,7 @@ return function(suite: Verify.Harness)
 			assert(r.service.markRead(2, note.id).ok)
 			expect(r.service.projection(2).notes[1].read):toBe(true)
 			r.control.hidden = true
-			expect(r.service.projection(2).hidden):toBe(true)
-			expect(#r.service.projection(2).notes):toBe(0)
+			Spec.is(r.service.projection(2).hidden, true, #r.service.projection(2).notes, 0)
 			r.control.hidden = false
 			r.control.clock += 51
 			expect(#r.service.projection(2).notes):toBe(0)
@@ -137,8 +134,7 @@ return function(suite: Verify.Harness)
 			expect(r.service.send(1, 4, "greeting").reason):toBe("recipient_unknown")
 			r.control.clock += 3
 			r.control.permitted = false
-			expect(r.service.send(1, 2, "greeting").reason):toBe("contact_denied")
-			expect(r.control.writes):toBe(0)
+			Spec.is(r.service.send(1, 2, "greeting").reason, "contact_denied", r.control.writes, 0)
 		end)
 		it("deduplicates an in-flight pair and closes both cached views", function()
 			local pending: string? = nil
@@ -159,8 +155,7 @@ return function(suite: Verify.Harness)
 				return nil
 			end)
 			assert(service.open(1, 2).ok)
-			expect(pending):toBe("direct_chat_pending")
-			expect(service.projection(1)[1].displayName):toBe("Member 2")
+			Spec.is(pending, "direct_chat_pending", service.projection(1)[1].displayName, "Member 2")
 			expect(service.close(1)):toEqual({ 2 })
 			expect(#service.projection(2)):toBe(0)
 			expect(closed):toEqual({ "channel" })
@@ -182,8 +177,7 @@ return function(suite: Verify.Harness)
 			}, function(_id: number): string
 				return "Member"
 			end)
-			expect(service.open(1, 2).reason):toBe("direct_chat_target_absent")
-			expect(closed):toBe(1)
+			Spec.is(service.open(1, 2).reason, "direct_chat_target_absent", closed, 1)
 			expect(#service.projection(1)):toBe(0)
 		end)
 	end)
