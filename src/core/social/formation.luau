@@ -2,6 +2,8 @@
 --!native
 
 local Fields = require("../internal/fields")
+local Read = require("../internal/read")
+local Receipts = require("../internal/receipts")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
 
@@ -64,139 +66,71 @@ export type Config = {
 	maxFingerprint: number,
 }
 
+local need, check = Read.need, Read.check
+local freezeDeep = SocialShape.freezeDeep
+
+local STATE_FIELDS = Fields.set(
+	"schemaVersion",
+	"formationId",
+	"fellowshipId",
+	"nameId",
+	"realmId",
+	"homeSlotId",
+	"initiatorId",
+	"expiresAtSec",
+	"founders",
+	"invited",
+	"feeCopper",
+	"feeState",
+	"phase",
+	"revision",
+	"lastClockSec",
+	"receipts",
+	"receiptOrder"
+)
+local FOUNDER_FIELDS = Fields.set("userId", "name")
+local START_FIELDS = Fields.set("formationId", "nameId", "realmId", "homeSlotId", "initiatorId", "initiatorName")
+local FEE_STATES = Fields.set("none", "held", "refunded", "consumed")
+local PHASES = Fields.set("forming", "completed", "cancelled")
+
+local SYSTEM_EVENT = Fields.set("kind", "eventId", "expectedRevision")
+local ACTOR_EVENT = Fields.set("kind", "eventId", "expectedRevision", "actorUserId")
+local EVENT_FIELDS: { [string]: { [string]: boolean } } = {
+	invite = Fields.set("kind", "eventId", "expectedRevision", "actorUserId", "targetUserId", "targetRealmId"),
+	consent = Fields.set("kind", "eventId", "expectedRevision", "actorUserId", "actorRealmId", "actorName"),
+	decline = ACTOR_EVENT,
+	withdraw = ACTOR_EVENT,
+	cancel = ACTOR_EVENT,
+	fee_held = ACTOR_EVENT,
+	fee_refunded = SYSTEM_EVENT,
+	complete = ACTOR_EVENT,
+	sweep = SYSTEM_EVENT,
+}
+local MARKED = { "actorUserId", "targetUserId", "targetRealmId", "actorRealmId" }
+
+local function isFounder(state: State, userId: number): boolean
+	return Read.indexOf(state.founders, function(founder: Founder): boolean
+		return founder.userId == userId
+	end) ~= nil
+end
+
+local function cancel(state: State)
+	state.phase = "cancelled"
+	state.invited = {}
+end
+
+local function outcome(state: State?, replayed: boolean, reason: string?): Result
+	local result: Result = { ok = reason == nil, state = state, replayed = replayed, reason = reason }
+	return freezeDeep(result)
+end
+
+local function rejected(state: State?, reason: string): Result
+	return outcome(state, false, reason)
+end
+
 local System = {}
 
 function System.formation(config: Config)
-	local FOUNDER_KEYS: { [string]: boolean } = { userId = true, name = true }
-	local function readFounder(value: unknown): Founder?
-		local raw = Value.record(value, FOUNDER_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local userId = SocialShape.number(raw.userId)
-		local name = SocialShape.string(raw.name)
-		if userId == nil or name == nil then
-			return nil
-		end
-		return { userId = userId, name = name }
-	end
-
-	local STATE_KEYS: { [string]: boolean } = Fields.set(
-		"schemaVersion",
-		"formationId",
-		"fellowshipId",
-		"nameId",
-		"realmId",
-		"homeSlotId",
-		"initiatorId",
-		"expiresAtSec",
-		"founders",
-		"invited",
-		"feeCopper",
-		"feeState",
-		"phase",
-		"revision",
-		"lastClockSec",
-		"receipts",
-		"receiptOrder"
-	)
-	local function readState(value: unknown): State?
-		local raw = Value.record(value, STATE_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		local formationId = SocialShape.string(raw.formationId)
-		local fellowshipId = SocialShape.string(raw.fellowshipId)
-		local nameId = SocialShape.string(raw.nameId)
-		local realmId = SocialShape.string(raw.realmId)
-		local homeSlotId = SocialShape.string(raw.homeSlotId)
-		local initiatorId = SocialShape.number(raw.initiatorId)
-		local expiresAtSec = SocialShape.number(raw.expiresAtSec)
-		local founders = SocialShape.array(raw.founders, readFounder)
-		local invited = SocialShape.array(raw.invited, SocialShape.number)
-		local feeCopper = SocialShape.number(raw.feeCopper)
-		local feeState = SocialShape.string(raw.feeState)
-		local phase = SocialShape.string(raw.phase)
-		local revision = SocialShape.number(raw.revision)
-		local lastClockSec = SocialShape.number(raw.lastClockSec)
-		local receipts = SocialShape.map(raw.receipts, SocialShape.string, SocialShape.string)
-		local receiptOrder = SocialShape.array(raw.receiptOrder, SocialShape.string)
-		if
-			schemaVersion == nil
-			or formationId == nil
-			or fellowshipId == nil
-			or nameId == nil
-			or realmId == nil
-			or homeSlotId == nil
-			or initiatorId == nil
-			or expiresAtSec == nil
-			or founders == nil
-			or invited == nil
-			or feeCopper == nil
-			or feeState == nil
-			or phase == nil
-			or revision == nil
-			or lastClockSec == nil
-			or receipts == nil
-			or receiptOrder == nil
-		then
-			return nil
-		end
-		return {
-			schemaVersion = schemaVersion,
-			formationId = formationId,
-			fellowshipId = fellowshipId,
-			nameId = nameId,
-			realmId = realmId,
-			homeSlotId = homeSlotId,
-			initiatorId = initiatorId,
-			expiresAtSec = expiresAtSec,
-			founders = founders,
-			invited = invited,
-			feeCopper = feeCopper,
-			feeState = feeState,
-			phase = phase,
-			revision = revision,
-			lastClockSec = lastClockSec,
-			receipts = receipts,
-			receiptOrder = receiptOrder,
-		}
-	end
-
-	local START_REQUEST_KEYS: { [string]: boolean } =
-		Fields.set("formationId", "nameId", "realmId", "homeSlotId", "initiatorId", "initiatorName")
-	local function readStartRequest(value: unknown): StartRequest?
-		local raw = Value.record(value, START_REQUEST_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local formationId = SocialShape.string(raw.formationId)
-		local nameId = SocialShape.string(raw.nameId)
-		local realmId = SocialShape.string(raw.realmId)
-		local homeSlotId = SocialShape.string(raw.homeSlotId)
-		local initiatorId = SocialShape.number(raw.initiatorId)
-		local initiatorName = SocialShape.string(raw.initiatorName)
-		if
-			formationId == nil
-			or nameId == nil
-			or realmId == nil
-			or homeSlotId == nil
-			or initiatorId == nil
-			or initiatorName == nil
-		then
-			return nil
-		end
-		return {
-			formationId = formationId,
-			nameId = nameId,
-			realmId = realmId,
-			homeSlotId = homeSlotId,
-			initiatorId = initiatorId,
-			initiatorName = initiatorName,
-		}
-	end
-
 	local SCHEMA_VERSION = 1
 	local REQUIRED_FOUNDERS = config.requiredFounders
 	local FEE_COPPER = config.fee
@@ -206,243 +140,159 @@ function System.formation(config: Config)
 	local MAX_NAME_LENGTH = config.maxNameLength
 	local REALMS = config.realms
 	local NAME_IDS = config.nameIds
-	local FEE_STATES = SocialShape.freezeDeep({ none = true, held = true, refunded = true, consumed = true })
-	local PHASES = SocialShape.freezeDeep({ forming = true, completed = true, cancelled = true })
 
-	local whole = SocialShape.whole
-	local opaque = SocialShape.opaque
-	local exact = SocialShape.exact
-	local dense = SocialShape.dense
-	local freezeDeep = SocialShape.freezeDeep
-
-	local STATE_FIELDS = SocialShape.freezeDeep({
-		schemaVersion = true,
-		formationId = true,
-		fellowshipId = true,
-		nameId = true,
-		realmId = true,
-		homeSlotId = true,
-		initiatorId = true,
-		expiresAtSec = true,
-		founders = true,
-		invited = true,
-		feeCopper = true,
-		feeState = true,
-		phase = true,
-		revision = true,
-		lastClockSec = true,
-		receipts = true,
-		receiptOrder = true,
-	})
-
-	local EVENT_FIELDS: { [string]: { [string]: boolean } } = SocialShape.freezeDeep({
-		invite = SocialShape.freezeDeep({
-			kind = true,
-			eventId = true,
-			expectedRevision = true,
-			actorUserId = true,
-			targetUserId = true,
-			targetRealmId = true,
-		}),
-		consent = SocialShape.freezeDeep({
-			kind = true,
-			eventId = true,
-			expectedRevision = true,
-			actorUserId = true,
-			actorRealmId = true,
-			actorName = true,
-		}),
-		decline = SocialShape.freezeDeep({ kind = true, eventId = true, expectedRevision = true, actorUserId = true }),
-		withdraw = SocialShape.freezeDeep({ kind = true, eventId = true, expectedRevision = true, actorUserId = true }),
-		cancel = SocialShape.freezeDeep({ kind = true, eventId = true, expectedRevision = true, actorUserId = true }),
-		fee_held = SocialShape.freezeDeep({ kind = true, eventId = true, expectedRevision = true, actorUserId = true }),
-		fee_refunded = SocialShape.freezeDeep({ kind = true, eventId = true, expectedRevision = true }),
-		complete = SocialShape.freezeDeep({ kind = true, eventId = true, expectedRevision = true, actorUserId = true }),
-		sweep = SocialShape.freezeDeep({ kind = true, eventId = true, expectedRevision = true }),
-	})
-
-	local function founderIndex(state: State, userId: number): number?
-		for index, founder in state.founders do
-			if founder.userId == userId then
-				return index
-			end
-		end
-		return nil
+	local function readUserId(value: unknown): number?
+		return Value.whole(value, 1, MAX_TIME)
 	end
 
 	local function copyState(value: unknown): State?
-		if not exact(value, STATE_FIELDS) then
-			return nil
-		end
-		local raw = readState(value)
-		if
-			raw == nil
-			or raw.schemaVersion ~= SCHEMA_VERSION
-			or not opaque(raw.formationId, config.maxId)
-			or not opaque(raw.fellowshipId, config.maxId)
-			or NAME_IDS[raw.nameId] ~= true
-			or REALMS[raw.realmId] ~= true
-			or not opaque(raw.homeSlotId, config.maxId)
-			or not whole(raw.initiatorId, 1, MAX_TIME)
-			or not whole(raw.expiresAtSec, 0, MAX_TIME)
-			or raw.feeCopper ~= FEE_COPPER
-			or FEE_STATES[raw.feeState] ~= true
-			or PHASES[raw.phase] ~= true
-			or not whole(raw.revision, 0, config.maxRevision)
-			or not whole(raw.lastClockSec, 0, MAX_TIME)
-			or dense(raw.founders, REQUIRED_FOUNDERS) == nil
-			or dense(raw.invited, REQUIRED_FOUNDERS) == nil
-			or dense(raw.receiptOrder, MAX_RECEIPTS) == nil
-			or type(raw.receipts) ~= "table"
-		then
-			return nil
-		end
-		local founders: { Founder } = {}
-		local seen: { [number]: boolean } = {}
-		for _, founder in raw.founders do
-			if
-				not exact(founder, { userId = true, name = true })
-				or not whole(founder.userId, 1, MAX_TIME)
-				or not opaque(founder.name, MAX_NAME_LENGTH)
-				or seen[founder.userId]
-			then
-				return nil
+		return Read.from(Value.record(value, STATE_FIELDS, true), function(raw): State
+			local initiatorId = need(readUserId(raw.initiatorId))
+			local seen: { [number]: boolean } = {}
+			local function claim(userId: unknown): number
+				local id = need(readUserId(userId))
+				check(not seen[id])
+				seen[id] = true
+				return id
 			end
-			seen[founder.userId] = true
-			founders[#founders + 1] = { userId = founder.userId, name = founder.name }
-		end
-		if #founders == 0 or founders[1].userId ~= raw.initiatorId then
-			return nil
-		end
-		local invited: { number } = {}
-		for _, userId in raw.invited do
-			if not whole(userId, 1, MAX_TIME) or seen[userId] or #founders + #invited >= REQUIRED_FOUNDERS then
-				return nil
-			end
-			seen[userId] = true
-			invited[#invited + 1] = userId
-		end
-		if raw.phase == "completed" and (#founders ~= REQUIRED_FOUNDERS or raw.feeState ~= "consumed") then
-			return nil
-		end
-		local receipts: { [string]: string } = {}
-		local receiptOrder: { string } = {}
-		for _, eventId in raw.receiptOrder do
-			if
-				not opaque(eventId, config.maxId)
-				or receipts[eventId] ~= nil
-				or not opaque(raw.receipts[eventId], config.maxFingerprint)
-			then
-				return nil
-			end
-			receipts[eventId] = raw.receipts[eventId]
-			receiptOrder[#receiptOrder + 1] = eventId
-		end
-		for eventId in raw.receipts do
-			if receipts[eventId] == nil then
-				return nil
-			end
-		end
-		return {
-			schemaVersion = SCHEMA_VERSION,
-			formationId = raw.formationId,
-			fellowshipId = raw.fellowshipId,
-			nameId = raw.nameId,
-			realmId = raw.realmId,
-			homeSlotId = raw.homeSlotId,
-			initiatorId = raw.initiatorId,
-			expiresAtSec = raw.expiresAtSec,
-			founders = founders,
-			invited = invited,
-			feeCopper = FEE_COPPER,
-			feeState = assert(SocialShape.string(raw.feeState)),
-			phase = assert(SocialShape.string(raw.phase)),
-			revision = raw.revision,
-			lastClockSec = raw.lastClockSec,
-			receipts = receipts,
-			receiptOrder = receiptOrder,
-		}
-	end
-
-	local function outcome(value: Result): Result
-		return SocialShape.freezeDeep(value)
-	end
-
-	local function rejected(state: State?, reason: string): Result
-		return outcome({ ok = false, state = state, replayed = false, reason = reason })
-	end
-
-	local function fingerprint(event: SocialShape.Raw): string
-		local parts = { event.kind, tostring(event.expectedRevision) }
-		for _, key in { "actorUserId", "targetUserId", "targetRealmId", "actorRealmId" } do
-			if assert(SocialShape.raw(event))[key] ~= nil then
-				parts[#parts + 1] = key .. "=" .. tostring(assert(SocialShape.raw(event))[key])
-			end
-		end
-		return table.concat(parts, "|")
+			local founders = Read.records(raw.founders, REQUIRED_FOUNDERS, FOUNDER_FIELDS, function(row): Founder
+				return { userId = claim(row.userId), name = need(Value.opaque(row.name, MAX_NAME_LENGTH)) }
+			end, false)
+			local invited = need(Read.arrayOf(raw.invited, REQUIRED_FOUNDERS - #founders, claim, false))
+			local feeState, phase = need(Read.known(FEE_STATES, raw.feeState)), need(Read.known(PHASES, raw.phase))
+			check(
+				raw.schemaVersion == SCHEMA_VERSION
+					and raw.feeCopper == FEE_COPPER
+					and #founders > 0
+					and founders[1].userId == initiatorId
+					and (phase ~= "completed" or #founders == REQUIRED_FOUNDERS and feeState == "consumed")
+			)
+			local order = Value.dense(raw.receiptOrder, MAX_RECEIPTS, false)
+			local ring = need(Receipts.ring(raw.receipts, order, MAX_RECEIPTS, config.maxId, config.maxFingerprint))
+			return {
+				schemaVersion = SCHEMA_VERSION,
+				formationId = need(Value.opaque(raw.formationId, config.maxId)),
+				fellowshipId = need(Value.opaque(raw.fellowshipId, config.maxId)),
+				nameId = need(Read.known(NAME_IDS, raw.nameId)),
+				realmId = need(Read.known(REALMS, raw.realmId)),
+				homeSlotId = need(Value.opaque(raw.homeSlotId, config.maxId)),
+				initiatorId = initiatorId,
+				expiresAtSec = need(Value.whole(raw.expiresAtSec, 0, MAX_TIME)),
+				founders = founders,
+				invited = invited,
+				feeCopper = FEE_COPPER,
+				feeState = feeState,
+				phase = phase,
+				revision = need(Value.whole(raw.revision, 0, config.maxRevision)),
+				lastClockSec = need(Value.whole(raw.lastClockSec, 0, MAX_TIME)),
+				receipts = ring.receipts,
+				receiptOrder = ring.receiptOrder,
+			}
+		end)
 	end
 
 	local FellowshipFormationCore = {}
 
 	function FellowshipFormationCore.start(request: unknown, nowSec: unknown): Result
-		if
-			not exact(request, {
-				formationId = true,
-				nameId = true,
-				realmId = true,
-				homeSlotId = true,
-				initiatorId = true,
-				initiatorName = true,
-			}) or not whole(nowSec, 0, MAX_TIME)
-		then
-			return rejected(nil, "invalid_request")
-		end
-		local value = readStartRequest(request)
-		if
-			value == nil
-			or not opaque(value.formationId, config.maxFormationId)
-			or NAME_IDS[value.nameId] ~= true
-			or REALMS[value.realmId] ~= true
-			or not opaque(value.homeSlotId, config.maxId)
-			or not whole(value.initiatorId, 1, MAX_TIME)
-			or not opaque(value.initiatorName, MAX_NAME_LENGTH)
-		then
-			return rejected(nil, "invalid_request")
-		end
-		return outcome({
-			ok = true,
-			state = {
+		local state = Read.from(Value.record(request, START_FIELDS, true), function(raw): State
+			local now, initiatorId = need(Value.whole(nowSec, 0, MAX_TIME)), need(readUserId(raw.initiatorId))
+			local formationId = need(Value.opaque(raw.formationId, config.maxFormationId))
+			return {
 				schemaVersion = SCHEMA_VERSION,
-				formationId = value.formationId,
-				fellowshipId = config.fellowshipPrefix .. value.formationId,
-				nameId = value.nameId,
-				realmId = value.realmId,
-				homeSlotId = value.homeSlotId,
-				initiatorId = value.initiatorId,
-				expiresAtSec = (assert(SocialShape.number(nowSec))) + FORMATION_TTL_SEC,
-				founders = { { userId = value.initiatorId, name = value.initiatorName } },
+				formationId = formationId,
+				fellowshipId = config.fellowshipPrefix .. formationId,
+				nameId = need(Read.known(NAME_IDS, raw.nameId)),
+				realmId = need(Read.known(REALMS, raw.realmId)),
+				homeSlotId = need(Value.opaque(raw.homeSlotId, config.maxId)),
+				initiatorId = initiatorId,
+				expiresAtSec = now + FORMATION_TTL_SEC,
+				founders = { { userId = initiatorId, name = need(Value.opaque(raw.initiatorName, MAX_NAME_LENGTH)) } },
 				invited = {},
 				feeCopper = FEE_COPPER,
 				feeState = "none",
 				phase = "forming",
 				revision = 0,
-				lastClockSec = assert(SocialShape.number(nowSec)),
+				lastClockSec = now,
 				receipts = {},
 				receiptOrder = {},
-			},
-			replayed = false,
-			reason = nil,
-		})
+			}
+		end)
+		return if state == nil then rejected(nil, "invalid_request") else outcome(state, false)
 	end
 
 	function FellowshipFormationCore.projectState(value: unknown): State?
-		local state = copyState(value)
-		return if state == nil then nil else freezeDeep(state)
+		return freezeDeep(copyState(value))
 	end
 
-	local function cancel(state: State)
-		state.phase = "cancelled"
-		state.invited = {}
+	local function apply(state: State, event: Value.Raw, nowSec: number): string?
+		local kind, actor = event.kind, readUserId(event.actorUserId)
+		if kind == "fee_refunded" then
+			if state.phase ~= "cancelled" or state.feeState ~= "held" then
+				return "nothing_to_refund"
+			end
+			state.feeState = "refunded"
+		elseif state.phase ~= "forming" then
+			return "formation_closed"
+		elseif nowSec >= state.expiresAtSec then
+			cancel(state)
+		elseif kind == "sweep" then
+			return nil
+		elseif kind == "consent" then
+			local name = Value.opaque(event.actorName, MAX_NAME_LENGTH)
+			if actor == nil or event.actorRealmId ~= state.realmId then
+				return "realm_mismatch"
+			elseif name == nil then
+				return "invalid_event"
+			elseif isFounder(state, actor) then
+				return "already_consented"
+			end
+			local index = table.find(state.invited, actor)
+			if index == nil then
+				return "invite_unknown"
+			end
+			table.remove(state.invited, index)
+			table.insert(state.founders, { userId = actor, name = name })
+		elseif kind == "decline" then
+			if actor == nil or table.find(state.invited, actor) == nil then
+				return "invite_unknown"
+			end
+			cancel(state)
+		elseif kind == "withdraw" then
+			if actor == nil or not isFounder(state, actor) then
+				return "forged_membership"
+			end
+			cancel(state)
+		elseif actor ~= state.initiatorId then
+			return "forged_membership"
+		elseif kind == "invite" then
+			local target = readUserId(event.targetUserId)
+			if event.targetRealmId ~= state.realmId then
+				return "realm_mismatch"
+			elseif target == nil then
+				return "invalid_event"
+			elseif isFounder(state, target) or table.find(state.invited, target) ~= nil then
+				return "already_listed"
+			elseif #state.founders + #state.invited >= REQUIRED_FOUNDERS then
+				return "formation_full"
+			end
+			table.insert(state.invited, target)
+		elseif kind == "cancel" then
+			cancel(state)
+		elseif kind == "fee_held" then
+			if state.feeState ~= "none" then
+				return "fee_already_held"
+			end
+			state.feeState = "held"
+		else
+			if #state.founders ~= REQUIRED_FOUNDERS then
+				return "founders_missing"
+			elseif state.feeState ~= "held" then
+				return "fee_unpaid"
+			end
+			state.phase = "completed"
+			state.feeState = "consumed"
+		end
+		return nil
 	end
 
 	function FellowshipFormationCore.transition(previous: unknown, eventValue: unknown, nowSecValue: unknown): Result
@@ -450,146 +300,42 @@ function System.formation(config: Config)
 		if state == nil then
 			return rejected(nil, "invalid_state")
 		end
-		if type(eventValue) ~= "table" or type((assert(SocialShape.raw(eventValue))).kind) ~= "string" then
-			return rejected(state, "invalid_event")
-		end
-		local event = SocialShape.raw(eventValue)
-		if event == nil then
-			return rejected(state, "invalid_event")
-		end
-		local eventKind = event.kind
-		if type(eventKind) ~= "string" then
-			return rejected(state, "invalid_event")
-		end
-		local fields = EVENT_FIELDS[eventKind]
+		local candidate = Value.raw(eventValue)
+		local fields = if candidate == nil then nil else Read.lookup(EVENT_FIELDS, candidate.kind)
+		local event = if fields == nil then nil else Value.record(candidate, fields, true)
+		local eventId: string? = if event == nil then nil else Value.opaque(event.eventId, config.maxId)
+		local nowSec = Value.whole(nowSecValue, state.lastClockSec, MAX_TIME)
 		if
-			fields == nil
-			or not exact(event, fields)
-			or not opaque(event.eventId, config.maxId)
-			or not whole(event.expectedRevision, 0, config.maxRevision)
-			or not whole(nowSecValue, state.lastClockSec, MAX_TIME)
+			event == nil
+			or eventId == nil
+			or nowSec == nil
+			or Value.whole(event.expectedRevision, 0, config.maxRevision) == nil
 		then
 			return rejected(state, "invalid_event")
 		end
-		local nowSec = assert(SocialShape.number(nowSecValue))
-		local mark = fingerprint(event)
-		local prior = state.receipts[assert(SocialShape.string(event.eventId))]
+		local mark = table.concat(Receipts.labeled(event, MARKED), "|")
+		local prior = state.receipts[eventId]
 		if prior ~= nil then
-			return if prior == mark
-				then outcome({ ok = true, state = state, replayed = true, reason = nil })
-				else rejected(state, "receipt_conflict")
+			return if prior == mark then outcome(state, true) else rejected(state, "receipt_conflict")
 		end
 		if event.expectedRevision ~= state.revision then
 			return rejected(state, "revision_conflict")
 		end
-		local kind = event.kind
-		local actor = event.actorUserId
-		if kind == "fee_refunded" then
-			if state.phase ~= "cancelled" or state.feeState ~= "held" then
-				return rejected(state, "nothing_to_refund")
-			end
-			state.feeState = "refunded"
-		elseif state.phase == "completed" then
-			return rejected(state, "formation_closed")
-		elseif state.phase == "cancelled" then
-			return rejected(state, "formation_closed")
-		elseif nowSec >= state.expiresAtSec and kind ~= "sweep" then
-			cancel(state)
-		elseif kind == "sweep" then
-			if nowSec >= state.expiresAtSec then
-				cancel(state)
-			end
-		elseif kind == "invite" then
-			if actor ~= state.initiatorId then
-				return rejected(state, "forged_membership")
-			end
-			if event.targetRealmId ~= state.realmId then
-				return rejected(state, "realm_mismatch")
-			end
-			if not whole(event.targetUserId, 1, MAX_TIME) then
-				return rejected(state, "invalid_event")
-			end
-			if
-				founderIndex(state, assert(SocialShape.number(event.targetUserId))) ~= nil
-				or table.find(state.invited, assert(SocialShape.number(event.targetUserId))) ~= nil
-			then
-				return rejected(state, "already_listed")
-			end
-			if #state.founders + #state.invited >= REQUIRED_FOUNDERS then
-				return rejected(state, "formation_full")
-			end
-			state.invited[#state.invited + 1] = assert(SocialShape.number(event.targetUserId))
-		elseif kind == "consent" then
-			if not whole(actor, 1, MAX_TIME) or event.actorRealmId ~= state.realmId then
-				return rejected(state, "realm_mismatch")
-			end
-			if not opaque(event.actorName, MAX_NAME_LENGTH) then
-				return rejected(state, "invalid_event")
-			end
-			if founderIndex(state, assert(SocialShape.number(actor))) ~= nil then
-				return rejected(state, "already_consented")
-			end
-			local index = table.find(state.invited, assert(SocialShape.number(actor)))
-			if index == nil then
-				return rejected(state, "invite_unknown")
-			end
-			table.remove(state.invited, index)
-			state.founders[#state.founders + 1] =
-				{ userId = assert(SocialShape.number(actor)), name = assert(SocialShape.string(event.actorName)) }
-		elseif kind == "decline" then
-			if not whole(actor, 1, MAX_TIME) or table.find(state.invited, assert(SocialShape.number(actor))) == nil then
-				return rejected(state, "invite_unknown")
-			end
-			cancel(state)
-		elseif kind == "withdraw" then
-			if not whole(actor, 1, MAX_TIME) or founderIndex(state, assert(SocialShape.number(actor))) == nil then
-				return rejected(state, "forged_membership")
-			end
-			cancel(state)
-		elseif kind == "cancel" then
-			if actor ~= state.initiatorId then
-				return rejected(state, "forged_membership")
-			end
-			cancel(state)
-		elseif kind == "fee_held" then
-			if actor ~= state.initiatorId then
-				return rejected(state, "forged_membership")
-			end
-			if state.feeState ~= "none" then
-				return rejected(state, "fee_already_held")
-			end
-			state.feeState = "held"
-		elseif kind == "complete" then
-			if actor ~= state.initiatorId then
-				return rejected(state, "forged_membership")
-			end
-			if #state.founders ~= REQUIRED_FOUNDERS then
-				return rejected(state, "founders_missing")
-			end
-			if state.feeState ~= "held" then
-				return rejected(state, "fee_unpaid")
-			end
-			state.phase = "completed"
-			state.feeState = "consumed"
+		local refusal = apply(state, event, nowSec)
+		if refusal ~= nil then
+			return rejected(state, refusal)
 		end
 		state.revision += 1
 		state.lastClockSec = nowSec
-		state.receipts[assert(SocialShape.string(event.eventId))] = mark
-		state.receiptOrder[#state.receiptOrder + 1] = assert(SocialShape.string(event.eventId))
-		if #state.receiptOrder > MAX_RECEIPTS then
-			local evicted = table.remove(state.receiptOrder, 1)
-			if evicted ~= nil then
-				state.receipts[evicted] = nil
-			end
-		end
-		return outcome({ ok = true, state = state, replayed = false, reason = nil })
+		Receipts.remember(state, eventId, mark, MAX_RECEIPTS)
+		return outcome(state, false)
 	end
 
 	FellowshipFormationCore.REQUIRED_FOUNDERS = REQUIRED_FOUNDERS
 	FellowshipFormationCore.FEE_COPPER = FEE_COPPER
 	FellowshipFormationCore.FORMATION_TTL_SEC = FORMATION_TTL_SEC
 
-	return SocialShape.freezeDeep(FellowshipFormationCore)
+	return freezeDeep(FellowshipFormationCore)
 end
 
 return table.freeze(System)

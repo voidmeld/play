@@ -72,8 +72,7 @@ local function cloneLoadout(loadout: Talents.Loadout?): Talents.Loadout
 end
 
 local function bucketOf(loadout: Talents.Loadout?, role: string): Bucket
-	local bucket = if loadout ~= nil then loadout.roles[role] else nil
-	return bucket or emptyBucket()
+	return if loadout ~= nil then loadout.roles[role] or emptyBucket() else emptyBucket()
 end
 
 local function cost(spec: Spec, node: Node, rank: number): number
@@ -95,6 +94,10 @@ local function spendByLine(spec: Spec, ranks: { [string]: number }, belowTier: n
 	return spend
 end
 
+local function lineSpend(spec: Spec, ranks: { [string]: number }, node: Node): number
+	return spendByLine(spec, ranks, node.tier)[node.lineId] or 0
+end
+
 local function spentTotal(spec: Spec, ranks: { [string]: number }): number
 	local total = 0
 	for _, spent in spendByLine(spec, ranks) do
@@ -113,18 +116,11 @@ local function stateProblem(spec: Spec, bucket: Bucket, points: number): string?
 			return INVALID_STATE
 		end
 		local row = tierRow(spec, node.tier)
-		if row == nil then
-			return INVALID_STATE
-		end
-		local below = spendByLine(spec, bucket.ranks, node.tier)
-		if (below[node.lineId] or 0) < row.gate then
+		if row == nil or lineSpend(spec, bucket.ranks, node) < row.gate then
 			return INVALID_STATE
 		end
 	end
-	if spentTotal(spec, bucket.ranks) > points then
-		return INVALID_STATE
-	end
-	return nil
+	return if spentTotal(spec, bucket.ranks) > points then INVALID_STATE else nil
 end
 
 local function rankRefusal(
@@ -154,7 +150,7 @@ local function rankRefusal(
 	if row == nil then
 		return UNKNOWN_TALENT
 	end
-	if (spendByLine(spec, bucket.ranks, node.tier)[node.lineId] or 0) < row.gate then
+	if lineSpend(spec, bucket.ranks, node) < row.gate then
 		return TIER_LOCKED
 	end
 	if points - spentTotal(spec, bucket.ranks) < row.costPerRank then
@@ -175,11 +171,8 @@ local function addRank(
 	if refusal ~= nil then
 		return { ok = false, state = nextLoadout, reason = refusal }
 	end
-	local bucket = nextLoadout.roles[role]
-	if bucket == nil then
-		bucket = emptyBucket()
-		nextLoadout.roles[role] = bucket
-	end
+	local bucket = bucketOf(nextLoadout, role)
+	nextLoadout.roles[role] = bucket
 	bucket.ranks[talentId] = (bucket.ranks[talentId] or 0) + 1
 	return { ok = true, state = nextLoadout, reason = nil }
 end

@@ -1,11 +1,10 @@
 --!strict
 
 local Codec = require("../kernel/codec")
+local Ops = require("./internal/account-ops")
 local RosterKernel = require("../core/identity/roster")
 local Routing = require("../core/identity/routing")
 local Value = require("../kernel/value")
-
-type Raw = Value.Raw
 
 export type Disconnectable = { Disconnect: (Disconnectable) -> () }
 export type Subscription = (() -> ()) | Disconnectable
@@ -297,14 +296,21 @@ local function outcome(phase: string, reason: string?): Outcome
 	return table.freeze({ phase = phase, reason = reason })
 end
 
-local function phaseOf(state: unknown): unknown
-	local raw = Value.raw(state)
-	return if raw == nil then nil else raw.phase
-end
-
 local function field(value: unknown, key: string): unknown
 	local raw = Value.raw(value)
 	return if raw == nil then nil else raw[key]
+end
+
+local function phaseOf(state: unknown): unknown
+	return field(state, "phase")
+end
+
+local function ignorePhase(_phase: string) end
+
+local function quietly<Args...>(callback: ((Args...) -> ())?, ...: Args...)
+	if callback ~= nil then
+		pcall(callback, ...)
+	end
 end
 
 local function text(value: unknown): string?
@@ -312,38 +318,21 @@ local function text(value: unknown): string?
 end
 
 local function refusal(snapshot: Snapshot): string?
-	if snapshot.userId == nil then
-		return "selection_no_identity"
-	end
-	if snapshot.present ~= true then
-		return "selection_not_present"
-	end
-	if snapshot.allowed ~= true then
-		return "selection_rate_limited"
-	end
 	local entry = snapshot.entry
-	if entry == nil then
-		return "selection_no_entry"
-	end
-	if entry.userId ~= snapshot.userId then
-		return "selection_identity_mismatch"
-	end
-	if entry.cancelled then
-		return "selection_cancelled"
-	end
-	if entry.departureState == "teleporting" or entry.departureState == "releasing" then
-		return "selection_departure_pending"
-	end
-	if entry.admitted then
-		return "selection_already_admitted"
-	end
-	if entry.token ~= nil then
-		return "selection_request_pending"
-	end
-	if entry.creating then
-		return "selection_creation_open"
-	end
-	return nil
+	return if snapshot.userId == nil
+		then "selection_no_identity"
+		elseif snapshot.present ~= true then "selection_not_present"
+		elseif snapshot.allowed ~= true then "selection_rate_limited"
+		elseif entry == nil then "selection_no_entry"
+		elseif entry.userId ~= snapshot.userId then "selection_identity_mismatch"
+		elseif entry.cancelled then "selection_cancelled"
+		elseif
+			entry.departureState == "teleporting" or entry.departureState == "releasing"
+		then "selection_departure_pending"
+		elseif entry.admitted then "selection_already_admitted"
+		elseif entry.token ~= nil then "selection_request_pending"
+		elseif entry.creating then "selection_creation_open"
+		else nil
 end
 
 local function sessionOf(context: Context): Routing.Session
@@ -389,20 +378,20 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 	local function phaseTimer(requestId: string, attempt: number): (string) -> ()
 		local timing = hooks.timing
 		if timing == nil then
-			return function(_phase: string) end
+			return ignorePhase
 		end
 		local called, timer = pcall(timing, requestId, attempt)
 		if not called or type(timer) ~= "function" then
-			return function(_phase: string) end
+			return ignorePhase
 		end
 		return function(phase: string)
 			pcall(timer, phase)
 		end
 	end
 
-	local function hook(name: string, callback: (() -> ())?)
+	local function hook<Args...>(name: string, callback: ((Args...) -> ())?, ...: Args...)
 		if callback ~= nil then
-			local ok, failure = pcall(callback)
+			local ok, failure = pcall(callback, ...)
 			if not ok then
 				ports.report("roster lobby hook failed: " .. name .. ": " .. tostring(failure))
 			end
@@ -419,14 +408,11 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 	end
 
 	local function entryBoundary(player: P, stage: string, result: string, requestId: string)
-		local boundary = hooks.boundary
-		if boundary ~= nil then
-			pcall(
-				boundary,
-				player,
-				{ stage = stage, source = "server", outcome = result, requestId = requestId, actor = "server" }
-			)
-		end
+		quietly(
+			hooks.boundary,
+			player,
+			{ stage = stage, source = "server", outcome = result, requestId = requestId, actor = "server" }
+		)
 	end
 
 	local function fire(channel: string, deliver: ((P, unknown) -> ())?, player: P, payload: unknown): boolean
@@ -444,6 +430,19 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			)
 		end
 		return ok
+	end
+
+	local function respond(
+		channel: string,
+		deliver: (P, unknown) -> (),
+		player: P,
+		payload: unknown,
+		requestId: string,
+		result: string
+	): boolean
+		local delivered = fire(channel, deliver, player, payload)
+		entryBoundary(player, channel .. "_response", if delivered then result else "undeliverable", requestId)
+		return delivered
 	end
 
 	local function mark(player: P, value: string)
@@ -483,8 +482,9 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		return #roster.characters < ports.accounts.accountLimit and occupied < ports.accounts.realmLimit
 	end
 
-	local function release(entry: Lobby, phase: ((string) -> ())?): boolean
+	local function release(entry: Lobby, timer: ((string) -> ())?): boolean
 		local owned, lease = entry.owned, entry.lease
+		local phase = timer or ignorePhase
 		if owned.receipt then
 			if ports.receipt(entry.player, nil) ~= true then
 				return false
@@ -493,9 +493,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		end
 		if owned.session then
 			local released = ports.sessions.release(entry.player, entry.context)
-			if phase then
-				phase("session_release")
-			end
+			phase("session_release")
 			if released ~= true then
 				return false
 			end
@@ -504,9 +502,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		if owned.profile then
 			local context = entry.context
 			local saved = context ~= nil and ports.profiles.unload(context)
-			if phase then
-				phase("profile_save_unlock")
-			end
+			phase("profile_save_unlock")
 			if saved ~= true then
 				return false
 			end
@@ -523,9 +519,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 				lease.acquisitionId,
 				lease.revision
 			)
-			if phase then
-				phase("lease_release")
-			end
+			phase("lease_release")
 			if released.ok ~= true then
 				return false
 			end
@@ -549,19 +543,16 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 	end
 
 	local function recordRefusal(userId: number?, stage: string, detail: string?)
-		local record = hooks.refusal
-		if record == nil or type(userId) ~= "number" then
-			return
+		if type(userId) == "number" then
+			quietly(hooks.refusal, userId, stage, detail)
 		end
-		pcall(record, userId, stage, detail)
 	end
 
 	local function refuse(player: P, requestId: string, reason: string, detail: string?, retryAfterSeconds: number?)
 		warnRefusal(detail or reason, identity(player), requestId)
 		recordRefusal(identity(player), "selection_refused:" .. reason, detail)
-		local delivered =
-			fire("selection", send.selection, player, wire.selectionRefused(requestId, reason, retryAfterSeconds))
-		entryBoundary(player, "selection_response", if delivered then reason else "undeliverable", requestId)
+		local payload = wire.selectionRefused(requestId, reason, retryAfterSeconds)
+		respond("selection", send.selection, player, payload, requestId, reason)
 	end
 
 	local function refuseCreate(player: P, requestId: string, reason: string, detail: string?)
@@ -581,12 +572,18 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 	local function refuseDeparture(player: P, requestId: string, reason: string, detail: string?)
 		warnRefusal(detail or reason)
 		recordRefusal(identity(player), "departure_refused:" .. reason, detail)
-		local departed = hooks.departed
-		if departed ~= nil and (reason == "released_recoverable" or reason == "handoff_refused") then
-			pcall(departed, false)
+		if reason == "released_recoverable" or reason == "handoff_refused" then
+			quietly(hooks.departed, false)
 		end
-		local delivered = fire("departure", send.departure, player, wire.departureRefused(requestId, reason))
-		entryBoundary(player, "departure_response", if delivered then reason else "undeliverable", requestId)
+		respond("departure", send.departure, player, wire.departureRefused(requestId, reason), requestId, reason)
+	end
+
+	local function visiting(player: P): boolean
+		return not closed and visitAttempts[player] ~= nil and present(player)
+	end
+
+	local function lively(entry: Lobby): boolean
+		return not closed and not entry.cancelled and entries[entry.player] == entry and present(entry.player)
 	end
 
 	local function resetToRoster(entry: Lobby): boolean
@@ -610,14 +607,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			return false
 		end
 		local state = readyState(account, entry.userId)
-		if
-			state == nil
-			or closed
-			or entry.cancelled
-			or entries[entry.player] ~= entry
-			or not visitAttempts[entry.player]
-			or not present(entry.player)
-		then
+		if state == nil or visitAttempts[entry.player] == nil or not lively(entry) then
 			return false
 		end
 		entry.state = state
@@ -662,10 +652,6 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		end
 		entry.cancelled = true
 		return false
-	end
-
-	local function visiting(player: P): boolean
-		return not closed and visitAttempts[player] ~= nil and present(player)
 	end
 
 	local function fresh(player: P, userId: number, state: unknown): Lobby
@@ -815,8 +801,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			return false
 		end
 		local payload = wire.selectionAccepted(requestId, context.characterId, entry.userId, revision, profile)
-		local accepted = payload ~= nil and fire("selection", send.selection, player, payload)
-		entryBoundary(player, "selection_response", if accepted then "accepted" else "undeliverable", requestId)
+		local accepted = respond("selection", send.selection, player, payload, requestId, "accepted")
 		if accepted then
 			entry.selectionAtUnix = ports.clock()
 		end
@@ -846,11 +831,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		local token = ports.operationId(entry.userId, serial)
 		entry.token = token
 		local function live(): boolean
-			return not closed
-				and not entry.cancelled
-				and entries[player] == entry
-				and entry.token == token
-				and present(player)
+			return entry.token == token and lively(entry)
 		end
 		local function held(ok: boolean, detail: string, reason: string?): boolean
 			if ok and live() then
@@ -860,9 +841,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			if
 				cleanup(entry) == "released"
 				and recover
-				and not closed
-				and visitAttempts[player]
-				and present(player)
+				and visiting(player)
 				and entries[player] == entry
 				and entry.token == token
 				and holdsNothing(entry)
@@ -973,8 +952,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		if not held(acceptedPayload ~= nil, "equipment_snapshot_unavailable") then
 			return
 		end
-		local accepted = fire("selection", send.selection, player, acceptedPayload)
-		entryBoundary(player, "selection_response", if accepted then "accepted" else "undeliverable", requestId)
+		local accepted = respond("selection", send.selection, player, acceptedPayload, requestId, "accepted")
 		if not held(accepted, "acceptance_undeliverable") then
 			return
 		end
@@ -1008,11 +986,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		local entry: Lobby = welcomed
 		entry.creating = true
 		local function live(): boolean
-			return not closed
-				and not entry.cancelled
-				and not entry.admitted
-				and entries[player] == entry
-				and present(player)
+			return not entry.admitted and lively(entry)
 		end
 		local function settle(reason: string?, detail: string?)
 			entry.creating = false
@@ -1047,15 +1021,10 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		local characterId = text(field(field(submitted, "selection"), "characterId"))
 		if field(submitted, "ok") ~= true or characterId == nil then
 			local failure = text(field(submitted, "error"))
-			settle(if failure ~= nil then CREATION_REASONS[failure] or "create_refused" else "create_refused", failure)
+			settle(CREATION_REASONS[failure or ""] or "create_refused", failure)
 			return
 		end
-		local created = creation.created
-		if created ~= nil then
-			hook("created", function()
-				created(player, choice)
-			end)
-		end
+		hook("created", creation.created, player, choice)
 		local reloaded = loadAccount(entry.userId)
 		local state = if reloaded ~= nil then readyState(reloaded, entry.userId) else nil
 		local encoded = if state ~= nil
@@ -1136,14 +1105,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 				refuseDeletion(player, requestId, "unavailable", "account_unavailable")
 				return
 			end
-			local owned = false
-			for _, character in roster.characters do
-				if character.characterId == characterId then
-					owned = true
-					break
-				end
-			end
-			if not owned then
+			if Ops.indexOf(roster.characters, characterId) == nil then
 				refuseDeletion(player, requestId, "character_unowned")
 				return
 			end
@@ -1241,24 +1203,16 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		entry.departureState = "inflight"
 		local issuedAtUnix = ports.clock()
 		local function liveFault(): string?
-			if closed then
-				return "server_closed"
-			elseif entry.cancelled then
-				return "entry_cancelled"
-			elseif not entry.admitted then
-				return "entry_not_admitted"
-			elseif entry.departureState ~= "inflight" then
-				return "departure_state_changed"
-			elseif not present(player) then
-				return "player_absent"
-			end
-			return nil
-		end
-		local function live(): boolean
-			return liveFault() == nil
+			return if closed
+				then "server_closed"
+				elseif entry.cancelled then "entry_cancelled"
+				elseif not entry.admitted then "entry_not_admitted"
+				elseif entry.departureState ~= "inflight" then "departure_state_changed"
+				elseif not present(player) then "player_absent"
+				else nil
 		end
 		local function refuseWith(reason: string)
-			local deliverable = live()
+			local deliverable = liveFault() == nil
 			if entry.departureState == "inflight" then
 				entry.departureState = "ready"
 			end
@@ -1268,14 +1222,10 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			end
 		end
 		local function ready(ok: boolean, detail: string): boolean
-			if ok and live() then
+			if ok and liveFault() == nil then
 				return true
 			end
-			if not ok then
-				warnRefusal(detail)
-			else
-				warnRefusal("departure_abandoned:" .. (liveFault() or "unknown"))
-			end
+			warnRefusal(if ok then "departure_abandoned:" .. (liveFault() or "unknown") else detail)
 			refuseWith(classified(entry, requestId))
 			return false
 		end
@@ -1297,13 +1247,9 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		end
 		local selected: Selected = assert(selectedCandidate)
 		local heldSession = ports.sessions.current(player)
-		local selectedCard: Card? = nil
-		for _, card in if roster ~= nil then roster.characters else {} do
-			if card.characterId == selected.characterId then
-				selectedCard = card
-				break
-			end
-		end
+		local cards = if roster ~= nil then roster.characters else {}
+		local cardIndex = Ops.indexOf(cards, selected.characterId)
+		local selectedCard: Card? = if cardIndex ~= nil then cards[cardIndex] else nil
 		local resolvedDestinationId = ports.destinations.choose(selected, selectedCard, profile, destinationId)
 		if not ready(resolvedDestinationId ~= nil, "destination_unavailable") then
 			return
@@ -1324,7 +1270,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			attempt = entry.departureAttempts,
 			resolution = ports.destinations.resolve(selected, selectedCard, destinationId),
 		})
-		if not live() then
+		if liveFault() ~= nil then
 			return
 		end
 		local route = decision.route
@@ -1381,11 +1327,8 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			local reservedOk = if reserved then field(result, "ok") else nil
 			if reserved and reservedOk == false then
 				local reason = field(result, "reason")
-				if reason == "already_present" then
-					refuseWith("handoff_pending")
-					return
-				elseif reason == "capacity_unavailable" then
-					refuseWith("capacity_unavailable")
+				if reason == "already_present" or reason == "capacity_unavailable" then
+					refuseWith(if reason == "already_present" then "handoff_pending" else "capacity_unavailable")
 					return
 				end
 			end
@@ -1395,15 +1338,18 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			accessCode = text(field(result, "accessCode"))
 			entry.reservedCarrier = carrier
 		end
-		local options, disposeOptions = ports.teleport.createOptions()
+		local options, disposer = ports.teleport.createOptions()
+		local function disposeOptions()
+			if disposer then
+				disposer()
+			end
+		end
 		ports.teleport.carry(options, carrier, accessCode)
 		entry.requestId, entry.carrier, entry.route = requestId, carrier, route
 		entry.departureTiming = phase
 		entry.departureState = "releasing"
 		if not release(entry, phase) then
-			if disposeOptions then
-				disposeOptions()
-			end
+			disposeOptions()
 			recoverable(entry, requestId, "release_refused")
 			return
 		end
@@ -1414,9 +1360,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			or entries[player] ~= entry
 			or ports.clock() >= carrier.expiresAtUnix
 		then
-			if disposeOptions then
-				disposeOptions()
-			end
+			disposeOptions()
 			recoverable(entry, requestId)
 			return
 		end
@@ -1426,9 +1370,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		local teleported, failure = pcall(ports.teleport.teleport, route.destinationPlaceId, player, options)
 		phase(if teleported then "teleport_returned" else "teleport_threw")
 		entryBoundary(player, "teleport_init", if teleported then "returned" else "failed", requestId)
-		if disposeOptions then
-			disposeOptions()
-		end
+		disposeOptions()
 		if entries[player] ~= entry or entry.carrier ~= carrier or entry.departureState ~= "teleporting" then
 			return
 		end
@@ -1438,13 +1380,9 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			return
 		end
 		mark(player, "departing")
-		local departed = hooks.departed
-		if departed ~= nil then
-			pcall(departed, true)
-		end
-		local delivered =
-			fire("departure", send.departure, player, wire.departureAccepted(requestId, route.destinationId))
-		entryBoundary(player, "departure_response", if delivered then "accepted" else "undeliverable", requestId)
+		quietly(hooks.departed, true)
+		local accepted = wire.departureAccepted(requestId, route.destinationId)
+		respond("departure", send.departure, player, accepted, requestId, "accepted")
 	end
 
 	local function teleportFailed(player: P, placeId: number, options: O)
@@ -1484,12 +1422,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			entries[player] = nil
 		end
 		visitAttempts[player] = 0
-		local started = hooks.visitStarted
-		if started ~= nil then
-			hook("visitStarted", function()
-				started(player)
-			end)
-		end
+		hook("visitStarted", hooks.visitStarted, player)
 		mark(player, "awaiting_selection")
 		local direct = hooks.direct
 		if direct ~= nil then
@@ -1515,7 +1448,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 					return entry ~= nil and entry.departureState == "teleporting"
 				end,
 				present = function(): boolean
-					return not closed and visitAttempts[player] ~= nil and present(player)
+					return visiting(player)
 				end,
 			})
 		end
@@ -1528,12 +1461,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 			timing("player_removing")
 		end
 		if visitAttempts[player] then
-			local ended = hooks.visitEnded
-			if ended ~= nil then
-				hook("visitEnded", function()
-					ended(player)
-				end)
-			end
+			hook("visitEnded", hooks.visitEnded, player)
 		end
 		visitAttempts[player] = nil
 		local current = entries[player]
@@ -1560,8 +1488,7 @@ local function start<P, A, O>(ports: Ports<P, A, O>): Outcome
 		table.clear(subscriptions)
 		local unregisterClose = unregister
 		if not fromClose and unregisterClose then
-			local unregistered = unregisterClose()
-			ok = unregistered and ok
+			ok = unregisterClose() and ok
 		end
 		unregister = nil
 		for _, entry in entries do

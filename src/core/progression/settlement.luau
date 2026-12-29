@@ -1,10 +1,11 @@
 --!strict
 --!native
 local Fields = require("../internal/fields")
+local Read = require("../internal/read")
+local Receipts = require("../internal/receipts")
 local Run = require("../quest/run")
 local Value = require("../../kernel/value")
 type RunState = Run.RunState
-type Member = Run.Member
 export type RewardReceipt<Q> = {
 	requestFingerprint: string,
 	runId: string,
@@ -69,228 +70,79 @@ export type Config<P, S, C, Q> = {
 	hasReceipt: (S, string) -> boolean,
 	grant: (S, string, string, C) -> GrantResult<S>,
 }
+
+local SCHEMA_VERSION = 1
+local HISTORY_FIELDS =
+	Fields.set("schemaVersion", "expeditionId", "characterId", "revision", "eligibleClears", "receipts", "rewardedRuns")
+local RECEIPT_FIELDS = Fields.set("requestFingerprint", "runId", "roleId", "itemId", "quality", "clearNumber")
+local REQUEST_FIELDS = Fields.set("transactionId", "expectedRevision", "characterId", "roleId")
+
+local need, check = Read.need, Read.check
+
+local function text(value: unknown): string?
+	return Value.opaque(value, math.huge)
+end
+
+local function readRewardRequest(value: unknown): RewardRequest?
+	return Read.from(Value.record(value, REQUEST_FIELDS, false, false), function(raw): RewardRequest
+		return {
+			transactionId = need(text(raw.transactionId)),
+			characterId = need(text(raw.characterId)),
+			roleId = need(text(raw.roleId)),
+			expectedRevision = need(Value.whole(raw.expectedRevision, 0, math.huge)),
+		}
+	end)
+end
+
 local System = {}
 function System.settlement<P, S, C, Q>(config: Config<P, S, C, Q>)
-	local SCHEMA_VERSION = 1
-	local HISTORY_FIELDS: { [string]: boolean } = Fields.set(
-		"schemaVersion",
-		"expeditionId",
-		"characterId",
-		"revision",
-		"eligibleClears",
-		"receipts",
-		"rewardedRuns"
-	)
-
-	local REWARD_RECEIPT_FIELDS: { [string]: boolean } =
-		Fields.set("requestFingerprint", "runId", "roleId", "itemId", "quality", "clearNumber")
-
-	local REWARD_REQUEST_FIELDS: { [string]: boolean } =
-		Fields.set("transactionId", "expectedRevision", "characterId", "roleId")
-
-	local Reason = table.freeze({
-		invalidPackage = "invalid_package",
-		invalidState = "invalid_state",
-		invalidEvent = "invalid_event",
-		invalidClock = "invalid_clock",
-		missingState = "missing_state",
-		runAlreadyStarted = "run_already_started",
-		receiptConflict = "receipt_conflict",
-		revisionConflict = "revision_conflict",
-		runNotActive = "run_not_active",
-		phaseConflict = "phase_conflict",
-		unknownMember = "unknown_member",
-		alreadyDisconnected = "already_disconnected",
-		alreadyConnected = "already_connected",
-		memberDeparted = "member_departed",
-		recoveryWindowExpired = "recovery_window_expired",
-		leaderDepartureRequired = "leader_departure_required",
-		leaderMismatch = "leader_mismatch",
-		noConnectedSuccessor = "no_connected_successor",
-		wipeRosterMismatch = "wipe_roster_mismatch",
-		invalidHistory = "invalid_history",
-		invalidPersonalState = "invalid_personal_state",
-		invalidRewardRequest = "invalid_reward_request",
-		runNotCompleted = "run_not_completed",
-		characterNotInRun = "character_not_in_run",
-		unknownRole = "unknown_role",
-		runAlreadyRewarded = "run_already_rewarded",
-		receiptStateMismatch = "receipt_state_mismatch",
-		personalTransactionRejected = "personal_transaction_rejected",
-	})
-
-	local finite = Value.finite
-
-	local function whole(value: unknown): boolean
-		return (type(value) == "number" and finite(value)) and value >= 0 and value == math.floor(value)
-	end
-
-	local nonempty = Value.nonempty
-
-	local function hasOnlyFields(value: unknown, fields: { [string]: boolean }): boolean
-		if type(value) ~= "table" then
-			return false
-		end
-		for key in value do
-			if type(key) ~= "string" or not fields[key] then
-				return false
-			end
-		end
-		return true
-	end
-
-	local function segment(value: string): string
-		return #value .. ":" .. value
-	end
-
-	local function memberIndex(members: { Member }, memberId: string): number?
-		for index, member in members do
-			if member.id == memberId then
-				return index
-			end
-		end
-		return nil
-	end
-
-	local function copyRewardReceipt(value: unknown): RewardReceipt<Q>?
-		if not hasOnlyFields(value, REWARD_RECEIPT_FIELDS) then
-			return nil
-		end
-		local source = assert(Value.raw(value))
-		local quality = config.readQuality(source.quality)
-		if
-			not (type(source.requestFingerprint) == "string" and nonempty(source.requestFingerprint))
-			or not (type(source.runId) == "string" and nonempty(source.runId))
-			or not (type(source.roleId) == "string" and nonempty(source.roleId))
-			or not (type(source.itemId) == "string" and nonempty(source.itemId))
-			or quality == nil
-			or not (type(source.clearNumber) == "number" and whole(source.clearNumber))
-			or source.clearNumber < 1
-		then
-			return nil
-		end
+	local function copyRewardReceipt(value: unknown): RewardReceipt<Q>
+		local raw = need(Value.record(value, RECEIPT_FIELDS, false, false))
 		return {
-			requestFingerprint = source.requestFingerprint,
-			runId = source.runId,
-			roleId = source.roleId,
-			itemId = source.itemId,
-			quality = quality,
-			clearNumber = source.clearNumber,
+			quality = need(config.readQuality(raw.quality)),
+			requestFingerprint = need(text(raw.requestFingerprint)),
+			runId = need(text(raw.runId)),
+			roleId = need(text(raw.roleId)),
+			itemId = need(text(raw.itemId)),
+			clearNumber = need(Value.whole(raw.clearNumber, 1, math.huge)),
 		}
 	end
 
 	local function copyRewardHistory(value: unknown, package: P): RewardHistory<Q>?
-		if not hasOnlyFields(value, HISTORY_FIELDS) then
-			return nil
-		end
-		local source = assert(Value.raw(value))
-		if
-			source.schemaVersion ~= SCHEMA_VERSION
-			or type(source.expeditionId) ~= "string"
-			or source.expeditionId ~= config.packageId(package)
-			or not (type(source.characterId) == "string" and nonempty(source.characterId))
-			or not (type(source.revision) == "number" and whole(source.revision))
-			or not (type(source.eligibleClears) == "number" and whole(source.eligibleClears))
-			or source.revision ~= source.eligibleClears
-			or type(source.receipts) ~= "table"
-			or type(source.rewardedRuns) ~= "table"
-		then
-			return nil
-		end
-		local receipts: { [string]: RewardReceipt<Q> } = {}
-		local clearNumbers: { [number]: boolean } = {}
-		local receiptCount = 0
-		local eligibleClears = source.eligibleClears
-		for transactionId, valueReceipt in source.receipts do
-			local receipt = copyRewardReceipt(valueReceipt)
-			if
-				not (type(transactionId) == "string" and nonempty(transactionId))
-				or receipt == nil
-				or receipt.clearNumber > eligibleClears
-				or clearNumbers[receipt.clearNumber]
-			then
-				return nil
+		return Read.from(Value.record(value, HISTORY_FIELDS, false, false), function(raw): RewardHistory<Q>
+			local expeditionId = raw.expeditionId
+			check(raw.schemaVersion == SCHEMA_VERSION and type(expeditionId) == "string")
+			check(expeditionId == config.packageId(package))
+			local characterId = need(text(raw.characterId))
+			local clears = need(Value.whole(raw.eligibleClears, 0, math.huge))
+			check(raw.revision == clears)
+			local receiptRows, runRows = need(Value.raw(raw.receipts)), need(Value.raw(raw.rewardedRuns))
+			local receipts = need(Read.mapOf(receiptRows, math.huge, text, copyRewardReceipt))
+			local clearNumbers: { [number]: boolean } = {}
+			for _, receipt in receipts do
+				check(receipt.clearNumber <= clears and not clearNumbers[receipt.clearNumber])
+				clearNumbers[receipt.clearNumber] = true
 			end
-			local acceptedReceipt = receipt
-			local transactionIdString = transactionId
-			clearNumbers[acceptedReceipt.clearNumber] = true
-			receiptCount += 1
-			receipts[transactionIdString] = acceptedReceipt
-		end
-		if receiptCount ~= source.revision then
-			return nil
-		end
-		local rewardedRuns: { [string]: string } = {}
-		local runCount = 0
-		for runId, transactionId in source.rewardedRuns do
-			local transactionIdString = transactionId
-			local receipt = if type(transactionIdString) == "string" then receipts[transactionIdString] else nil
-			if
-				not (type(runId) == "string" and nonempty(runId))
-				or not (type(transactionId) == "string" and nonempty(transactionId))
-				or receipt == nil
-				or receipt.runId ~= runId
-			then
-				return nil
+			local rewardedRuns = need(Read.mapOf(runRows, math.huge, text, text))
+			for runId, transactionId in rewardedRuns do
+				check(need(receipts[transactionId]).runId == runId)
 			end
-			local runIdString = runId
-			runCount += 1
-			rewardedRuns[runIdString] = transactionId
-		end
-		if runCount ~= receiptCount then
-			return nil
-		end
-		for clearNumber = 1, eligibleClears do
-			if not clearNumbers[clearNumber] then
-				return nil
-			end
-		end
-		local expeditionId = source.expeditionId
-		local characterId = source.characterId
-		local revision = source.revision
-		return {
-			schemaVersion = SCHEMA_VERSION,
-			expeditionId = expeditionId,
-			characterId = characterId,
-			revision = revision,
-			eligibleClears = eligibleClears,
-			receipts = receipts,
-			rewardedRuns = rewardedRuns,
-		}
-	end
-
-	local function readRewardRequest(value: unknown): RewardRequest?
-		local raw = Value.record(value, REWARD_REQUEST_FIELDS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local transactionId, characterId, roleId = raw.transactionId, raw.characterId, raw.roleId
-		local revision = Value.whole(raw.expectedRevision, 0, math.huge)
-		if
-			type(transactionId) ~= "string"
-			or transactionId == ""
-			or type(characterId) ~= "string"
-			or characterId == ""
-			or type(roleId) ~= "string"
-			or roleId == ""
-			or revision == nil
-		then
-			return nil
-		end
-		return { transactionId = transactionId, characterId = characterId, roleId = roleId, expectedRevision = revision }
-	end
-
-	local function requestFingerprint(runId: string, request: RewardRequest): string
-		return segment(runId) .. segment(request.characterId) .. segment(request.roleId)
+			check(Read.count(receipts) == clears and Read.count(rewardedRuns) == clears)
+			return {
+				schemaVersion = SCHEMA_VERSION,
+				expeditionId = need(text(expeditionId)),
+				characterId = characterId,
+				revision = clears,
+				eligibleClears = clears,
+				receipts = receipts,
+				rewardedRuns = rewardedRuns,
+			}
+		end)
 	end
 
 	local function rewardRejected(history: RewardHistory<Q>?, personalState: S?, reason: string): RewardRejected<S, Q>
-		local result: RewardRejected<S, Q> = {
-			ok = false,
-			history = history,
-			personalState = personalState,
-			reason = reason,
-		}
+		local result: RewardRejected<S, Q> =
+			{ ok = false, history = history, personalState = personalState, reason = reason }
 		return Value.freezeDeep(result)
 	end
 
@@ -303,7 +155,7 @@ function System.settlement<P, S, C, Q>(config: Config<P, S, C, Q>)
 		local copied = config.copyPersonalState(personalState)
 		local quality = config.readQuality(reward.quality)
 		if copied == nil or quality == nil then
-			return rewardRejected(history, nil, Reason.invalidPersonalState)
+			return rewardRejected(history, nil, "invalid_personal_state")
 		end
 		local ownedReward = table.clone(reward)
 		ownedReward.quality = quality
@@ -327,84 +179,86 @@ function System.settlement<P, S, C, Q>(config: Config<P, S, C, Q>)
 	): RewardResult<S, Q>
 		local package = config.readPackage(packageValue)
 		if package == nil then
-			return rewardRejected(nil, nil, Reason.invalidPackage)
+			return rewardRejected(nil, nil, "invalid_package")
 		end
 		local runState = config.readRunState(runStateValue, package)
 		if runState == nil then
-			return rewardRejected(nil, nil, Reason.invalidState)
+			return rewardRejected(nil, nil, "invalid_state")
 		end
 		local history = copyRewardHistory(historyValue, package)
 		if history == nil then
-			return rewardRejected(nil, nil, Reason.invalidHistory)
+			return rewardRejected(nil, nil, "invalid_history")
 		end
 		local personalState = config.copyPersonalState(personalStateValue)
 		if personalState == nil then
-			return rewardRejected(history, nil, Reason.invalidPersonalState)
+			return rewardRejected(history, nil, "invalid_personal_state")
+		end
+		local function reject(reason: string): RewardResult<S, Q>
+			return rewardRejected(history, personalState, reason)
 		end
 		local request = readRewardRequest(requestValue)
 		if request == nil then
-			return rewardRejected(history, personalState, Reason.invalidRewardRequest)
+			return reject("invalid_reward_request")
 		end
 		if runState.status ~= "completed" then
-			return rewardRejected(history, personalState, Reason.runNotCompleted)
+			return reject("run_not_completed")
 		end
-		local memberAt = memberIndex(runState.members, request.characterId)
+		local memberAt = Read.indexOf(runState.members, function(member: Run.Member): boolean
+			return member.id == request.characterId
+		end)
 		if history.characterId ~= request.characterId or memberAt == nil then
-			return rewardRejected(history, personalState, Reason.characterNotInRun)
+			return reject("character_not_in_run")
 		end
 		if runState.members[memberAt].departed then
-			return rewardRejected(history, personalState, Reason.memberDeparted)
+			return reject("member_departed")
 		end
 		if not config.knownRole(package, request.roleId) then
-			return rewardRejected(history, personalState, Reason.unknownRole)
+			return reject("unknown_role")
 		end
-		local fingerprint = requestFingerprint(runState.runId, request)
-		local prior = history.receipts[request.transactionId]
+		local transactionId = request.transactionId
+		local fingerprint = Receipts.fingerprint(runState.runId, request.characterId, request.roleId)
+		local prior = history.receipts[transactionId]
 		if prior ~= nil then
 			if prior.requestFingerprint ~= fingerprint then
-				return rewardRejected(history, personalState, Reason.receiptConflict)
+				return reject("receipt_conflict")
 			end
-			local transaction = config.grant(personalState, request.transactionId, prior.itemId, catalogs)
+			local transaction = config.grant(personalState, transactionId, prior.itemId, catalogs)
 			if not transaction.ok or not transaction.replayed then
-				return rewardRejected(history, personalState, Reason.receiptStateMismatch)
+				return reject("receipt_state_mismatch")
 			end
 			return rewardApplied(history, transaction.state, {
-				transactionId = request.transactionId,
+				transactionId = transactionId,
 				itemId = prior.itemId,
 				quality = prior.quality,
 				clearNumber = prior.clearNumber,
 				roleUpgrade = config.roleUpgrade(prior.quality),
 			}, true)
 		end
-		if config.hasReceipt(personalState, request.transactionId) then
-			return rewardRejected(history, personalState, Reason.receiptStateMismatch)
+		if config.hasReceipt(personalState, transactionId) then
+			return reject("receipt_state_mismatch")
 		end
 		if request.expectedRevision ~= history.revision then
-			return rewardRejected(history, personalState, Reason.revisionConflict)
+			return reject("revision_conflict")
 		end
 		if history.rewardedRuns[runState.runId] ~= nil then
-			return rewardRejected(history, personalState, Reason.runAlreadyRewarded)
+			return reject("run_already_rewarded")
 		end
 		local clearNumber = history.eligibleClears + 1
 		local reward = config.rewardForClear(package, request.roleId, clearNumber)
 		if reward == nil then
-			return rewardRejected(history, personalState, Reason.unknownRole)
+			return reject("unknown_role")
 		end
-		reward.transactionId = request.transactionId
-		local transaction = config.grant(personalState, request.transactionId, reward.itemId, catalogs)
+		reward.transactionId = transactionId
+		local transaction = config.grant(personalState, transactionId, reward.itemId, catalogs)
 		if not transaction.ok then
-			return rewardRejected(
-				history,
-				personalState,
-				Reason.personalTransactionRejected .. ":" .. transaction.reason
-			)
+			return reject("personal_transaction_rejected:" .. transaction.reason)
 		end
 		if transaction.replayed then
-			return rewardRejected(history, personalState, Reason.receiptStateMismatch)
+			return reject("receipt_state_mismatch")
 		end
 		history.revision += 1
 		history.eligibleClears = clearNumber
-		history.receipts[request.transactionId] = {
+		history.receipts[transactionId] = {
 			requestFingerprint = fingerprint,
 			runId = runState.runId,
 			roleId = request.roleId,
@@ -412,21 +266,19 @@ function System.settlement<P, S, C, Q>(config: Config<P, S, C, Q>)
 			quality = reward.quality,
 			clearNumber = clearNumber,
 		}
-		history.rewardedRuns[runState.runId] = request.transactionId
+		history.rewardedRuns[runState.runId] = transactionId
 		return rewardApplied(history, transaction.state, reward, false)
 	end
 
 	local function emptyRewardHistory(expeditionId: unknown, characterId: unknown): RewardHistory<Q>?
-		if
-			not (type(expeditionId) == "string" and nonempty(expeditionId))
-			or not (type(characterId) == "string" and nonempty(characterId))
-		then
+		local expedition, character = text(expeditionId), text(characterId)
+		if expedition == nil or character == nil then
 			return nil
 		end
 		local history: RewardHistory<Q> = {
 			schemaVersion = SCHEMA_VERSION,
-			expeditionId = expeditionId,
-			characterId = characterId,
+			expeditionId = expedition,
+			characterId = character,
 			revision = 0,
 			eligibleClears = 0,
 			receipts = {},

@@ -18,18 +18,15 @@ function Contexts.mount(plan: { Template }, raw: Surfaces?, phases: { mounted: s
 	local function refusal(reason: string): Mounted
 		return mounted(phases.refused, {}, reason)
 	end
-	if type(raw) ~= "table" then
-		return refusal("surfaces_invalid")
-	end
-	local fields = raw
 	if
-		type(fields.template) ~= "function"
-		or type(fields.existing) ~= "function"
-		or type(fields.adopt) ~= "function"
+		type(raw) ~= "table"
+		or type(raw.template) ~= "function"
+		or type(raw.existing) ~= "function"
+		or type(raw.adopt) ~= "function"
 	then
 		return refusal("surfaces_invalid")
 	end
-	local surfaces = fields
+	local surfaces = raw
 	local names: { string } = {}
 	for _, row in plan do
 		local read, present = pcall(surfaces.existing, row.name)

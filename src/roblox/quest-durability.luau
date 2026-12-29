@@ -138,14 +138,6 @@ local function configure<Z>(config: Config<Z>): API
 		recoverable = table.freeze(table.clone(recovery.reasons))
 		maxReacquireAttempts = recovery.maxAttempts
 	end
-	local LeaseRecord = { copy = config.copyLease }
-	local LeaseRepository = { renew = config.renew, release = config.release }
-	local ProfileSession = { LEASE_SECONDS = config.leaseSeconds }
-	local Session = config.session
-	local ZoneQuestRecord = config.journal
-	local MAX_CONSECUTIVE_SAVE_FAILURES = config.maxConsecutiveSaveFailures
-	local LEASE_RENEW_SECONDS = config.renewSeconds
-	local LEASE_RETRY_SECONDS = config.retrySeconds
 	local FENCE_LOSS_REASONS = table.freeze(table.clone(config.fenceLossReasons))
 	local repairProgress = config.repairProgress
 	local function repairWith(
@@ -166,12 +158,14 @@ local function configure<Z>(config: Config<Z>): API
 		end
 	end
 
-	local function newerOwnedLease(candidate: Lease?, entry: Entry<Z>): boolean
-		return candidate ~= nil
-			and candidate.characterId == entry.lease.characterId
+	local function ownsLease(candidate: Lease, entry: Entry<Z>): boolean
+		return candidate.characterId == entry.lease.characterId
 			and candidate.sessionId == entry.sessionId
 			and candidate.acquisitionId == entry.acquisitionId
-			and candidate.revision > entry.lease.revision
+	end
+
+	local function newerOwnedLease(candidate: Lease?, entry: Entry<Z>): boolean
+		return candidate ~= nil and ownsLease(candidate, entry) and candidate.revision > entry.lease.revision
 	end
 
 	local function new(deps: Deps): Handle
@@ -191,6 +185,11 @@ local function configure<Z>(config: Config<Z>): API
 			return entry.phase
 		end
 
+		local function releaseLease(characterId: string, entry: Entry<Z>, lease: Lease)
+			local sessionId, acquisitionId = entry.sessionId, entry.acquisitionId
+			return config.release(deps.store, deps.leaseKeyFor, characterId, sessionId, acquisitionId, lease.revision)
+		end
+
 		local function holdLease(entry: Entry<Z>, lease: Lease)
 			entry.lease = lease
 			if lease.expiresAt > deps.clock() then
@@ -205,11 +204,8 @@ local function configure<Z>(config: Config<Z>): API
 				captured = current
 				return nil
 			end)
-			local current = if read then LeaseRecord.copy(captured) else nil
-			local owned = current ~= nil
-				and current.characterId == entry.lease.characterId
-				and current.sessionId == entry.sessionId
-				and current.acquisitionId == entry.acquisitionId
+			local current = if read then config.copyLease(captured) else nil
+			local owned = current ~= nil and ownsLease(current, entry)
 			if current == nil or not newerOwnedLease(current, entry) or current.expiresAt <= deps.clock() then
 				return false, owned
 			end
@@ -222,8 +218,13 @@ local function configure<Z>(config: Config<Z>): API
 				return false
 			end
 			entry.reacquiring = true
-			local outcome =
-				Session.acquireAndHydrate(sessionDeps, entry.zoneId, characterId, entry.sessionId, entry.acquisitionId)
+			local outcome = config.session.acquireAndHydrate(
+				sessionDeps,
+				entry.zoneId,
+				characterId,
+				entry.sessionId,
+				entry.acquisitionId
+			)
 			entry.reacquiring = false
 			if not outcome.ok then
 				local reason = outcome.reason or "lease_lost"
@@ -231,7 +232,7 @@ local function configure<Z>(config: Config<Z>): API
 				entry.reacquireFailures += 1
 				if recoverable[reason] and entry.reacquireFailures < maxReacquireAttempts then
 					entry.reacquireAt = deps.clock()
-						+ math.min(LEASE_RETRY_SECONDS * 2 ^ (entry.reacquireFailures - 1), LEASE_RENEW_SECONDS)
+						+ math.min(config.retrySeconds * 2 ^ (entry.reacquireFailures - 1), config.renewSeconds)
 				else
 					entry.phase = "fenced"
 				end
@@ -240,14 +241,7 @@ local function configure<Z>(config: Config<Z>): API
 			local previous = config.snapshot(entry.zoneSnapshot)
 			local current = config.snapshot(outcome.zoneSnapshot)
 			if previous.found ~= current.found or previous.revision ~= current.revision then
-				LeaseRepository.release(
-					deps.store,
-					deps.leaseKeyFor,
-					characterId,
-					entry.sessionId,
-					entry.acquisitionId,
-					outcome.lease.revision
-				)
+				releaseLease(characterId, entry, outcome.lease)
 				entry.phase = "fenced"
 				entry.reason = "quest_record_diverged"
 				return false
@@ -278,15 +272,19 @@ local function configure<Z>(config: Config<Z>): API
 			return not reacquire(characterId, entry)
 		end
 
+		local function scheduleFlush(characterId: string, entry: Entry<Z>)
+			entry.flushScheduled = true
+			deps.schedule(saveDelay, function()
+				if entries[characterId] == entry then
+					handle.flush(characterId)
+				end
+			end)
+		end
+
 		local function retryFlush(characterId: string, entry: Entry<Z>, quests: Quests?)
 			entry.dirty = entry.dirty or quests
 			if not entry.flushScheduled then
-				entry.flushScheduled = true
-				deps.schedule(saveDelay, function()
-					if entries[characterId] == entry then
-						handle.flush(characterId)
-					end
-				end)
+				scheduleFlush(characterId, entry)
 			end
 		end
 
@@ -294,18 +292,18 @@ local function configure<Z>(config: Config<Z>): API
 			if entries[characterId] ~= entry or entry.phase ~= "active" then
 				return
 			end
-			local delay = LEASE_RENEW_SECONDS
+			local delay = config.renewSeconds
 			if entry.reacquiring then
-				delay = LEASE_RETRY_SECONDS
+				delay = config.retrySeconds
 			elseif entry.reacquireAt ~= nil then
 				if leaseLapsed(characterId, entry) then
 					if currentPhase(entry) ~= "active" then
 						return
 					end
-					delay = math.max((entry.reacquireAt or 0) - deps.clock(), LEASE_RETRY_SECONDS)
+					delay = math.max((entry.reacquireAt or 0) - deps.clock(), config.retrySeconds)
 				end
 			elseif not entry.flushing then
-				local renewed = LeaseRepository.renew(
+				local renewed = config.renew(
 					deps.store,
 					deps.leaseKeyFor,
 					characterId,
@@ -313,7 +311,7 @@ local function configure<Z>(config: Config<Z>): API
 					entry.acquisitionId,
 					entry.lease.revision,
 					deps.clock(),
-					ProfileSession.LEASE_SECONDS
+					config.leaseSeconds
 				)
 				if renewed.ok then
 					holdLease(entry, renewed.value)
@@ -324,17 +322,17 @@ local function configure<Z>(config: Config<Z>): API
 					if reacquire(characterId, entry) then
 						entry.renewBackoff = nil
 					elseif currentPhase(entry) == "active" then
-						delay = LEASE_RETRY_SECONDS
+						delay = config.retrySeconds
 					else
 						return
 					end
 				else
 					local backoff = if entry.renewBackoff == nil
-						then LEASE_RETRY_SECONDS
-						else math.min(entry.renewBackoff * 2, LEASE_RENEW_SECONDS)
+						then config.retrySeconds
+						else math.min(entry.renewBackoff * 2, config.renewSeconds)
 					entry.renewBackoff = backoff
-					local remaining = entry.lease.expiresAt - deps.clock() - LEASE_RETRY_SECONDS
-					delay = math.max(LEASE_RETRY_SECONDS, math.min(backoff, remaining))
+					local remaining = entry.lease.expiresAt - deps.clock() - config.retrySeconds
+					delay = math.max(config.retrySeconds, math.min(backoff, remaining))
 				end
 			end
 			if deps.scheduleLeaseRenewal ~= nil then
@@ -360,18 +358,16 @@ local function configure<Z>(config: Config<Z>): API
 			rawRecord: unknown,
 			draft: boolean
 		): (PreparedDirty<Z>?, string?)
-			local fields = if type(rawRecord) == "table" and getmetatable(rawRecord) == nil
-				then Value.raw(rawRecord)
-				else nil
+			local fields = if Value.hasMetatable(rawRecord) then nil else Value.raw(rawRecord)
 			if fields == nil then
 				return nil, "record_invalid"
 			end
 			local decoded: QuestRecord?, reason: string? = nil, nil
 			if draft and fields.version == nil then
 				decoded, reason =
-					ZoneQuestRecord.create(entry.zoneId, characterId, fields.quests, fields.semanticEventIds)
+					config.journal.create(entry.zoneId, characterId, fields.quests, fields.semanticEventIds)
 			else
-				decoded, reason = ZoneQuestRecord.decode(rawRecord)
+				decoded, reason = config.journal.decode(rawRecord)
 			end
 			if decoded == nil then
 				return nil, reason or "record_invalid"
@@ -379,7 +375,7 @@ local function configure<Z>(config: Config<Z>): API
 			if decoded.characterId ~= characterId or decoded.zoneId ~= entry.zoneId then
 				return nil, "identity_mismatch"
 			end
-			local stored, storedReason = ZoneQuestRecord.storageQuests(decoded)
+			local stored, storedReason = config.journal.storageQuests(decoded)
 			if stored == nil then
 				return nil, storedReason or "record_invalid"
 			end
@@ -405,19 +401,11 @@ local function configure<Z>(config: Config<Z>): API
 		end
 
 		local function applyDirty(prepared: PreparedDirty<Z>)
-			prepared.entry.dirty = prepared.stored
-			prepared.entry.dirtyRecord = prepared.record
-			if not prepared.entry.flushScheduled then
-				prepared.entry.flushScheduled = true
-				local characterId = prepared.characterId
-				local scheduled = pcall(deps.schedule, saveDelay, function()
-					if entries[characterId] == prepared.entry then
-						handle.flush(characterId)
-					end
-				end)
-				if not scheduled then
-					prepared.entry.flushScheduled = false
-				end
+			local entry = prepared.entry
+			entry.dirty = prepared.stored
+			entry.dirtyRecord = prepared.record
+			if not entry.flushScheduled and not pcall(scheduleFlush, prepared.characterId, entry) then
+				entry.flushScheduled = false
 			end
 		end
 
@@ -427,8 +415,7 @@ local function configure<Z>(config: Config<Z>): API
 			sessionId: string,
 			acquisitionId: string
 		): AttachOutcome
-			local existing = entries[characterId]
-			if existing ~= nil then
+			if entries[characterId] ~= nil then
 				return { ok = false, reason = "already_attached" }
 			end
 			local leaseKey = deps.leaseKeyFor(characterId)
@@ -441,7 +428,7 @@ local function configure<Z>(config: Config<Z>): API
 			for _, staleId in staleIds do
 				handle.detach(staleId)
 			end
-			local outcome = Session.acquireAndHydrate(sessionDeps, zoneId, characterId, sessionId, acquisitionId)
+			local outcome = config.session.acquireAndHydrate(sessionDeps, zoneId, characterId, sessionId, acquisitionId)
 			if not outcome.ok then
 				return { ok = false, reason = outcome.reason }
 			end
@@ -459,7 +446,7 @@ local function configure<Z>(config: Config<Z>): API
 			entries[characterId] = attached
 			local repaired: { string } = {}
 			local failed: { string } = {}
-			local record, recordReason = ZoneQuestRecord.fromStorageQuests(
+			local record, recordReason = config.journal.fromStorageQuests(
 				zoneId,
 				characterId,
 				config.snapshot(outcome.zoneSnapshot).quests,
@@ -480,13 +467,13 @@ local function configure<Z>(config: Config<Z>): API
 			end
 			attached.record = record
 			if #repaired > 0 then
-				local stored = ZoneQuestRecord.storageQuests(record)
+				local stored = config.journal.storageQuests(record)
 				if stored ~= nil then
 					applyDirty({ characterId = characterId, entry = attached, stored = stored, record = record })
 				end
 			end
 			if deps.scheduleLeaseRenewal ~= nil then
-				pcall(deps.scheduleLeaseRenewal, LEASE_RENEW_SECONDS, function()
+				pcall(deps.scheduleLeaseRenewal, config.renewSeconds, function()
 					keepLeaseAlive(characterId, attached)
 				end)
 			end
@@ -545,7 +532,8 @@ local function configure<Z>(config: Config<Z>): API
 			end
 			entry.dirty = nil
 			entry.flushing = true
-			local saved = Session.saveZoneQuests(sessionDeps, entry.session, entry.lease, entry.zoneSnapshot, quests)
+			local saved =
+				config.session.saveZoneQuests(sessionDeps, entry.session, entry.lease, entry.zoneSnapshot, quests)
 			entry.flushing = false
 			local adoptedLease = if newerOwnedLease(saved.lease, entry) then saved.lease else nil
 			if adoptedLease then
@@ -590,7 +578,7 @@ local function configure<Z>(config: Config<Z>): API
 				return { ok = false, reason = saved.reason }
 			end
 			entry.failures += 1
-			if entry.failures >= MAX_CONSECUTIVE_SAVE_FAILURES then
+			if entry.failures >= config.maxConsecutiveSaveFailures then
 				entry.dirty = entry.dirty or quests
 				entry.phase = "stopping"
 				entry.reason = saved.reason
@@ -604,37 +592,26 @@ local function configure<Z>(config: Config<Z>): API
 			return flush(characterId, false)
 		end
 
-		local function admitDirty(characterId: string, record: unknown): string?
-			local prepared, reason = prepareDirty(characterId, record)
-			if prepared == nil then
-				return reason or "record_invalid"
-			end
-			applyDirty(prepared)
-			return nil
-		end
-
 		local function admitDirtyBatch(updates: { unknown }): { DirtyRefusal }
 			local prepared: { PreparedDirty<Z> } = {}
 			local indexes: { number } = {}
 			local refused: { DirtyRefusal } = {}
 			local seen: { [string]: boolean } = {}
+			local function refuse(index: number, characterId: string?, reason: string)
+				table.insert(refused, { index = index, characterId = characterId, reason = reason })
+			end
 			for index, rawUpdate in updates do
-				local update = if type(rawUpdate) == "table" and getmetatable(rawUpdate) == nil
-					then Value.raw(rawUpdate)
-					else nil
+				local update = if Value.hasMetatable(rawUpdate) then nil else Value.raw(rawUpdate)
 				local characterId = if update ~= nil then update.characterId else nil
 				if update == nil or type(characterId) ~= "string" then
-					table.insert(refused, { index = index, reason = "update_invalid" })
+					refuse(index, nil, "update_invalid")
 				elseif seen[characterId] then
-					table.insert(refused, { index = index, characterId = characterId, reason = "character_duplicate" })
+					refuse(index, characterId, "character_duplicate")
 				else
 					seen[characterId] = true
 					local nextDirty, reason = prepareDirty(characterId, update.record)
 					if nextDirty == nil then
-						table.insert(
-							refused,
-							{ index = index, characterId = characterId, reason = reason or "record_invalid" }
-						)
+						refuse(index, characterId, reason or "record_invalid")
 					else
 						table.insert(prepared, nextDirty)
 						table.insert(indexes, index)
@@ -644,10 +621,7 @@ local function configure<Z>(config: Config<Z>): API
 			for position, nextDirty in prepared do
 				local reason = unwritable(nextDirty.characterId, nextDirty.entry)
 				if reason ~= nil then
-					table.insert(
-						refused,
-						{ index = indexes[position], characterId = nextDirty.characterId, reason = reason }
-					)
+					refuse(indexes[position], nextDirty.characterId, reason)
 				end
 			end
 			if #refused > 0 then
@@ -662,17 +636,21 @@ local function configure<Z>(config: Config<Z>): API
 			return refused
 		end
 
-		function handle.markDirty(characterId: string, record: unknown): boolean
-			return admitDirty(characterId, record) == nil
-		end
-
 		function handle.markDirtyBatch(updates: { unknown }): boolean
 			return #admitDirtyBatch(updates) == 0
 		end
 
 		function handle.admitDirty(characterId: string, record: unknown): DirtyResult
-			local reason = admitDirty(characterId, record)
-			return table.freeze({ ok = reason == nil, reason = reason })
+			local prepared, reason = prepareDirty(characterId, record)
+			if prepared == nil then
+				return table.freeze({ ok = false, reason = reason or "record_invalid" })
+			end
+			applyDirty(prepared)
+			return table.freeze({ ok = true })
+		end
+
+		function handle.markDirty(characterId: string, record: unknown): boolean
+			return handle.admitDirty(characterId, record).ok
 		end
 
 		function handle.admitDirtyBatch(updates: { unknown }): DirtyBatchResult
@@ -691,10 +669,7 @@ local function configure<Z>(config: Config<Z>): API
 			return entry.phase == "stopping" or entry.phase == "release"
 		end
 
-		function handle.overwriteRecord(
-			characterId: string,
-			record: unknown
-		): { ok: boolean, reason: string?, skipped: boolean? }
+		function handle.overwriteRecord(characterId: string, record: unknown): Result
 			local entry = entries[characterId]
 			if entry == nil or entry.phase ~= "active" then
 				return { ok = false, reason = "not_attached" }
@@ -739,14 +714,7 @@ local function configure<Z>(config: Config<Z>): API
 				return { ok = false, reason = flushed.reason }
 			end
 			entry.phase = "release"
-			local released = LeaseRepository.release(
-				deps.store,
-				deps.leaseKeyFor,
-				characterId,
-				entry.sessionId,
-				entry.acquisitionId,
-				entry.lease.revision
-			)
+			local released = releaseLease(characterId, entry, entry.lease)
 			if not released.ok then
 				entry.reason = released.reason
 				return { ok = false, reason = released.reason }

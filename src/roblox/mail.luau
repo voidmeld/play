@@ -1,7 +1,11 @@
 --!strict
 
+local Economy = require("./internal/economy-host")
+local Fields = require("../core/internal/fields")
+local HubSession = require("./internal/hub-session")
 local Mail = require("../core/mail/mailbox")
 local RateWindow = require("../core/internal/rate-window")
+local Read = require("../core/internal/read")
 local Records = require("./social-records")
 local Transfer = require("./profile-transfer")
 local Value = require("../kernel/value")
@@ -187,6 +191,11 @@ type Memory = {
 
 local LETTERS_PER_LOAD = 8
 local NAME_RETRY_LOADS = 8
+local DAY = 86400
+local REQUEST_FIELDS = Fields.set("requestId", "recipientId", "recipientCharacterId", "attachments")
+local OPEN_FIELDS = Fields.set("kind", "id")
+local SEND_FIELDS = Fields.set("kind", "requestId", "recipientId", "recipientCharacterId", "attachments")
+local LOOKUP_FIELDS = Fields.set("kind", "characterName")
 
 local function workBefore(left: Work, right: Work): boolean
 	if left.rank ~= right.rank then
@@ -203,9 +212,14 @@ end
 
 local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surface>
 	config = table.freeze(table.clone(config))
-	for _, bound in { config.maxUserId, config.maxPointers, config.maxTtlSec, config.idLimit, config.rateLimit } do
-		assert(Value.whole(bound, 1, 9007199254740991) ~= nil, "invalid mail bound")
-	end
+	Economy.bounds(
+		"invalid mail bound",
+		config.maxUserId,
+		config.maxPointers,
+		config.maxTtlSec,
+		config.idLimit,
+		config.rateLimit
+	)
 	assert(Value.finite(config.rateWindowSec) and config.rateWindowSec > 0, "invalid mail rate window")
 	local lettersPerLoad = config.lettersPerLoad or math.min(LETTERS_PER_LOAD, config.maxPointers)
 	assert(Value.whole(lettersPerLoad, 1, config.maxPointers) ~= nil, "invalid mail page")
@@ -214,37 +228,24 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 	type Attachments = Mail.Attachments
 	type CommitResult = Transfer.Result
 	type ProfileEffect = Effect<P>
-	type EnvelopeTransform = (Envelope?) -> Envelope?
 	local MailCore = config.core
-
 	local MAX_USER_ID = config.maxUserId
 	local RATE_WINDOW = config.rateWindowSec
 	local RATE_LIMIT = config.rateLimit
 
-	local function whole(value: unknown, low: number, high: number): boolean
-		return type(value) == "number" and value == math.floor(value) and value >= low and value <= high
+	local function refused(reason: string?, pending: boolean?): Result
+		return { ok = false, pending = pending, reason = reason }
 	end
 
-	local function exact(value: unknown, fields: { [string]: boolean }): boolean
-		if type(value) ~= "table" or getmetatable(value) ~= nil then
-			return false
-		end
-		for key in value do
-			if type(key) ~= "string" or fields[key] ~= true then
-				return false
-			end
-		end
-		return true
+	local function characterOf(envelope: Envelope, userId: number): string?
+		return if envelope.senderId == userId then envelope.senderCharacterId else envelope.recipientCharacterId
 	end
 
 	local function actorId(player: unknown, identify: ((unknown) -> unknown)?): number?
 		local ok, userId = pcall(function(): unknown
-			if identify ~= nil then
-				return identify(player)
-			end
-			return config.identity(player)
+			return if identify ~= nil then identify(player) else config.identity(player)
 		end)
-		return if ok and type(userId) == "number" and whole(userId, 1, MAX_USER_ID) then userId else nil
+		return if ok then Value.whole(userId, 1, MAX_USER_ID) else nil
 	end
 
 	local function profileFor(deps: Deps, userId: number): (Profile?, Context?)
@@ -258,14 +259,11 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		userId: number,
 		id: string,
 		effect: ProfileEffect,
-		envelope: Envelope?,
+		envelope: Envelope,
 		expected: Context?
 	): CommitResult
 		local profile, context = profileFor(deps, userId)
-		local characterId = if envelope == nil
-			then nil
-			elseif envelope.senderId == userId then envelope.senderCharacterId
-			else envelope.recipientCharacterId
+		local characterId = characterOf(envelope, userId)
 		if
 			profile == nil
 			or context == nil
@@ -292,14 +290,8 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			return nil
 		end
 		local pointers = table.clone(config.pointers(profile) or {})
-		if pointers[envelope.id] == nil then
-			local count = 0
-			for _ in pointers do
-				count += 1
-			end
-			if count >= config.maxPointers then
-				return nil
-			end
+		if pointers[envelope.id] == nil and Read.count(pointers) >= config.maxPointers then
+			return nil
 		end
 		pointers[envelope.id] = { id = envelope.id, envelope = envelope, intent = intent }
 		return config.withPointers(profile, pointers)
@@ -332,7 +324,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		return envelope, true
 	end
 
-	local function write(deps: Deps, id: string, phase: string, transform: EnvelopeTransform): Envelope?
+	local function write(deps: Deps, id: string, phase: string, transform: (Envelope?) -> Envelope?): Envelope?
 		local ok, result = pcall(deps.envelopes.updateOutcome, config.envelopeKey(id), transform)
 		local decoded = if ok and type(result) == "table" and result.ok then MailCore.read(result.value) else nil
 		if decoded ~= nil and decoded.id == id and decoded.phase == phase then
@@ -342,22 +334,19 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		return if readable and envelope ~= nil and envelope.phase == phase then envelope else nil
 	end
 
-	local function same(envelope: Envelope, senderId: number, recipientId: number, attachments: Attachments): boolean
-		if
-			envelope.senderId ~= senderId
-			or envelope.recipientId ~= recipientId
-			or envelope.attachments.coin ~= attachments.coin
-			or #envelope.attachments.items ~= #attachments.items
-		then
-			return false
-		end
-		for index, stack in attachments.items do
-			local original = envelope.attachments.items[index]
-			if original.itemId ~= stack.itemId or original.count ~= stack.count then
-				return false
+	local function advance(deps: Deps, id: string, phase: string, action: string, clock: (() -> number)?): Envelope?
+		return write(deps, id, phase, function(current: Envelope?): Envelope?
+			if current == nil then
+				return nil
 			end
-		end
-		return true
+			return MailCore.advance(current, action, if clock ~= nil then clock() else nil)
+		end)
+	end
+
+	local function same(envelope: Envelope, senderId: number, recipientId: number, attachments: Attachments): boolean
+		return envelope.senderId == senderId
+			and envelope.recipientId == recipientId
+			and Economy.sameGoods(attachments, envelope.attachments)
 	end
 
 	local MailService = {}
@@ -377,16 +366,17 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			or type(deps.reserveInbox) ~= "function"
 			or type(deps.releaseInbox) ~= "function"
 			or type(deps.clock) ~= "function"
-			or not whole(deps.ttlSec, 1, config.maxTtlSec)
+			or Value.whole(deps.ttlSec, 1, config.maxTtlSec) == nil
 		then
 			return nil, "dependencies_invalid"
 		end
 		local inFlight: { [string]: boolean } = {}
 
 		local rates: RateWindow.Rates = {}
-		local rate = RateWindow.create(rates, function(): number
+		local function now(): number
 			return deps.clock()
-		end, RATE_WINDOW, RATE_LIMIT)
+		end
+		local rate = RateWindow.create(rates, now, RATE_WINDOW, RATE_LIMIT)
 
 		local function releaseInbox(envelope: Envelope): boolean
 			local ok, released = pcall(deps.releaseInbox, envelope.recipientId, envelope.id, envelope)
@@ -403,9 +393,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 
 		local function clearAdmittedPointer(userId: number, envelope: Envelope, expected: Context?): boolean
 			local profile, context = profileFor(deps, userId)
-			local characterId = if envelope.senderId == userId
-				then envelope.senderCharacterId
-				else envelope.recipientCharacterId
+			local characterId = characterOf(envelope, userId)
 			if
 				profile ~= nil
 				and context ~= nil
@@ -442,21 +430,33 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			return true
 		end
 
-		local function recoverInner(id: string, callerId: number?, callerContext: Context?): Result
-			if inFlight[id] then
-				return { ok = false, pending = true, reason = "mail_busy" }
+		local function opened(id: string): (Envelope?, Result?)
+			local envelope, readable = read(deps, id)
+			return envelope, if readable then nil else refused("envelope_unavailable", true)
+		end
+
+		local function letter(id: string): (Envelope?, Result)
+			if type(id) ~= "string" or #id > config.idLimit then
+				return nil, refused("request_invalid")
 			end
-			inFlight[id] = true
+			local envelope, refusal = opened(id)
+			return envelope, refusal or refused("mail_unknown")
+		end
+
+		local function participantLetter(userId: number, id: string): (Envelope?, Result)
+			local envelope, refusal = letter(id)
+			if envelope ~= nil and userId ~= envelope.senderId and userId ~= envelope.recipientId then
+				return nil, refused("mail_unknown")
+			end
+			return envelope, refusal
+		end
+
+		local function recoverInner(id: string, callerId: number?, callerContext: Context?): Result
 			local senderId = config.senderId(id)
 			local senderContext = if senderId ~= nil then deps.contextFor(senderId) else nil
-			local observed, readable = read(deps, id)
-			if not readable then
-				inFlight[id] = nil
-				return { ok = false, pending = true, reason = "envelope_unavailable" }
-			end
+			local observed, refusal = opened(id)
 			if observed == nil then
-				inFlight[id] = nil
-				return { ok = false, reason = "mail_unknown" }
+				return refusal or refused("mail_unknown")
 			end
 			local envelope: Envelope = observed
 			local contexts =
@@ -465,7 +465,6 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				contexts[callerId] = callerContext
 			end
 			local function done(ok: boolean, pending: boolean, reason: string?, current: Envelope?): Result
-				inFlight[id] = nil
 				return { ok = ok, pending = pending, reason = reason, envelope = current }
 			end
 			if deps.requireSessions then
@@ -480,8 +479,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				end
 				envelope = latest
 			end
-			local preparedPhase = envelope.phase
-			if preparedPhase == "prepared" then
+			if envelope.phase == "prepared" then
 				local held = commit(deps, envelope.senderId, config.transactionId(id, "hold"), function(profile)
 					for _, stack in envelope.attachments.items do
 						if not deps.tradeable(envelope.senderId, profile, stack.itemId, stack.count) then
@@ -492,53 +490,41 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				end, envelope, contexts[envelope.senderId])
 				if not held.ok then
 					if held.outcome == "rejected" then
-						local cancelled = write(deps, id, "cancelled", function(current: Envelope?): Envelope?
-							return if current ~= nil then MailCore.advance(current, "cancel") else nil
-						end)
+						local cancelled = advance(deps, id, "cancelled", "cancel")
 						if cancelled ~= nil then
 							return done(false, not releaseInbox(cancelled), "hold_rejected", cancelled)
 						end
 					end
 					return done(false, true, "hold_pending", envelope)
 				end
-				local dispatched = write(deps, id, "in_transit", function(current: Envelope?): Envelope?
-					return if current ~= nil then MailCore.advance(current, "dispatch") else nil
-				end)
+				local dispatched = advance(deps, id, "in_transit", "dispatch")
 				if dispatched == nil then
 					return done(false, true, "dispatch_pending", nil)
 				end
 				envelope = dispatched
 			end
-			local transitPhase = envelope.phase
-			if transitPhase == "in_transit" then
-				local action: string? = nil
-				local phase: string? = nil
+			if envelope.phase == "in_transit" then
+				local action: string?, phase: string? = nil, nil
 				if deps.clock() >= envelope.expiresAt then
-					action = "expire"
-					phase = "expired"
+					action, phase = "expire", "expired"
 				else
 					local recipient = profileFor(deps, envelope.recipientId)
 					local pointer = if recipient ~= nil and type(config.pointers(recipient)) == "table"
 						then (config.pointers(recipient) or {})[id]
 						else nil
 					if type(pointer) == "table" and pointer.intent == "claim" then
-						action = "claim"
-						phase = "claiming"
+						action, phase = "claim", "claiming"
 					end
 				end
 				if action ~= nil and phase ~= nil then
-					local decision = action
-					local decided = write(deps, id, phase, function(current: Envelope?): Envelope?
-						return if current ~= nil then MailCore.advance(current, decision, deps.clock()) else nil
-					end)
+					local decided = advance(deps, id, phase, action, now)
 					if decided == nil then
 						return done(false, true, "decision_pending", nil)
 					end
 					envelope = decided
 				end
 			end
-			local expiryPhase = envelope.phase
-			if expiryPhase == "expired" then
+			if envelope.phase == "expired" then
 				if not releaseRecipientInbox(envelope) then
 					return done(false, true, "inbox_release_pending", envelope)
 				end
@@ -560,9 +546,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 					return done(false, true, "delivery_pending", envelope)
 				end
 				local phase = if recipient then "claimed" else "returned"
-				local resolved = write(deps, id, phase, function(current: Envelope?): Envelope?
-					return if current ~= nil then MailCore.advance(current, action) else nil
-				end)
+				local resolved = advance(deps, id, phase, action)
 				if resolved == nil then
 					return done(false, true, "resolution_pending", nil)
 				end
@@ -585,44 +569,34 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		end
 
 		local function recover(id: string, callerId: number?, callerContext: Context?): Result
-			local ran, result = pcall(recoverInner, id, callerId, callerContext)
-			if not ran then
-				inFlight[id] = nil
-				return { ok = false, pending = true, reason = "mail_unavailable" }
+			if inFlight[id] then
+				return refused("mail_busy", true)
 			end
-			return result
+			inFlight[id] = true
+			local ran, result = pcall(recoverInner, id, callerId, callerContext)
+			inFlight[id] = nil
+			return if ran then result else refused("mail_unavailable", true)
 		end
 
 		local function send(player: unknown, request: unknown): Result
 			local senderId = actorId(player, deps.identity)
 			if senderId == nil or not rate(senderId) then
-				return { ok = false, reason = "rate_or_actor_invalid" }
+				return refused("rate_or_actor_invalid")
 			end
 			local senderContext = deps.contextFor(senderId)
-			if
-				not exact(
-					request,
-					{ requestId = true, recipientId = true, recipientCharacterId = true, attachments = true }
-				)
-			then
-				return { ok = false, reason = "request_invalid" }
+			local raw = Value.record(request, REQUEST_FIELDS)
+			if raw == nil then
+				return refused("request_invalid")
 			end
-			local raw = assert(Value.raw(request))
-			local recipientId = raw.recipientId
+			local recipientId = Value.whole(raw.recipientId, 1, MAX_USER_ID)
 			local id = MailCore.id(senderId, raw.requestId)
 			local attachments = MailCore.attachments(raw.attachments)
-			if
-				id == nil
-				or type(recipientId) ~= "number"
-				or not whole(recipientId, 1, MAX_USER_ID)
-				or recipientId == senderId
-				or attachments == nil
-			then
-				return { ok = false, reason = "request_invalid" }
+			if id == nil or recipientId == nil or recipientId == senderId or attachments == nil then
+				return refused("request_invalid")
 			end
-			local existing, readable = read(deps, id)
-			if not readable then
-				return { ok = false, pending = true, reason = "envelope_unavailable" }
+			local existing, refusal = opened(id)
+			if refusal ~= nil then
+				return refusal
 			end
 			if existing ~= nil then
 				if
@@ -636,7 +610,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 						)
 					)
 				then
-					return { ok = false, reason = "request_conflict" }
+					return refused("request_conflict")
 				end
 				return recover(id, senderId, senderContext)
 			end
@@ -646,39 +620,38 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				or not deps.allowed(senderId, recipientId)
 				or deps.resolveRecipient(recipientId, raw.recipientCharacterId, senderId) ~= true
 			then
-				return { ok = false, reason = "mail_unavailable" }
+				return refused("mail_unavailable")
 			end
 			local debited, reason = MailCore.debit(profile, attachments)
 			if debited == nil then
-				return { ok = false, reason = reason }
+				return refused(reason)
 			end
 			for _, stack in attachments.items do
 				if not deps.tradeable(senderId, profile, stack.itemId, stack.count) then
-					return { ok = false, reason = "item_bound" }
+					return refused("item_bound")
 				end
 			end
-			local now = deps.clock()
-			local prepared = MailCore.prepare(id, senderId, recipientId, attachments, now, deps.ttlSec)
+			local prepared = MailCore.prepare(id, senderId, recipientId, attachments, deps.clock(), deps.ttlSec)
 			if prepared == nil then
-				return { ok = false, reason = "mail_invalid" }
+				return refused("mail_invalid")
 			end
 			if deps.requireSessions then
 				if senderContext == nil or not sameSession(senderContext, deps.contextFor(senderId)) then
-					return { ok = false, reason = "session_replaced" }
+					return refused("session_replaced")
 				end
 				prepared.senderCharacterId = senderContext.characterId
 				if type(raw.recipientCharacterId) ~= "string" then
-					return { ok = false, reason = "recipient_invalid" }
+					return refused("recipient_invalid")
 				end
 				prepared.recipientCharacterId = raw.recipientCharacterId
 				if not MailCore.valid(prepared) then
-					return { ok = false, reason = "recipient_invalid" }
+					return refused("recipient_invalid")
 				end
 			end
 			local reserved, available, reserveReason = pcall(deps.reserveInbox, recipientId, id, prepared)
 			if not reserved or available ~= true then
 				if reserveReason == "request_conflict" then
-					return { ok = false, reason = "request_conflict" }
+					return refused("request_conflict")
 				end
 				local cancelled = write(deps, id, "cancelled", function(current: Envelope?): Envelope?
 					return if current == nil then MailCore.advance(prepared, "cancel") else nil
@@ -693,13 +666,13 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				if confirmed and after == nil then
 					local released, removed = pcall(deps.releaseInbox, recipientId, id, prepared)
 					if released and removed == true then
-						return { ok = false, reason = "prepare_failed" }
+						return refused("prepare_failed")
 					end
 				end
-				return { ok = false, pending = true, reason = "prepare_pending" }
+				return refused("prepare_pending", true)
 			end
 			if not same(created, senderId, recipientId, attachments) then
-				return { ok = false, reason = "request_conflict" }
+				return refused("request_conflict")
 			end
 			return recover(id, senderId, senderContext)
 		end
@@ -707,31 +680,25 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		local function decide(player: unknown, id: string, action: string): Result
 			local userId = actorId(player, deps.identity)
 			local context = if userId ~= nil then deps.contextFor(userId) else nil
-			if userId == nil or type(id) ~= "string" or #id > config.idLimit then
-				return { ok = false, reason = "request_invalid" }
+			if userId == nil then
+				return refused("request_invalid")
 			end
-			local envelope, readable = read(deps, id)
-			if not readable then
-				return { ok = false, pending = true, reason = "envelope_unavailable" }
-			end
-			if envelope == nil or (userId ~= envelope.senderId and userId ~= envelope.recipientId) then
-				return { ok = false, reason = "mail_unknown" }
+			local envelope, refusal = participantLetter(userId, id)
+			if envelope == nil then
+				return refusal
 			end
 			if
 				deps.requireSessions
 				and (
 					context == nil
 					or not sameSession(context, deps.contextFor(userId))
-					or context.characterId
-						~= (if envelope.senderId == userId
-							then envelope.senderCharacterId
-							else envelope.recipientCharacterId)
+					or context.characterId ~= characterOf(envelope, userId)
 				)
 			then
-				return { ok = false, reason = "session_replaced" }
+				return refused("session_replaced")
 			end
 			if action == "claim" and (userId ~= envelope.recipientId or deps.clock() >= envelope.expiresAt) then
-				return { ok = false, reason = "claim_unavailable" }
+				return refused("claim_unavailable")
 			end
 			local nextPhase = if action == "claim" then "claiming" else "returning"
 			if envelope.phase == nextPhase then
@@ -740,15 +707,10 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			local declining = action == "return" and envelope.phase == "in_transit" and userId == envelope.recipientId
 			local reclaiming = action == "return" and envelope.phase == "expired" and userId == envelope.senderId
 			if action == "claim" and envelope.phase ~= "in_transit" then
-				return { ok = false, reason = "mail_decided" }
+				return refused("mail_decided")
 			end
 			if action == "return" and not declining and not reclaiming then
-				return {
-					ok = false,
-					reason = if action == "return" and envelope.phase == "in_transit"
-						then "return_unavailable"
-						else "mail_decided",
-				}
+				return refused(if envelope.phase == "in_transit" then "return_unavailable" else "mail_decided")
 			end
 			if action == "claim" then
 				local accepted = commit(
@@ -763,38 +725,27 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 					context
 				)
 				if not accepted.ok then
-					return { ok = false, pending = true, reason = "accept_pending" }
+					return refused("accept_pending", true)
 				end
 			end
-			local updated = write(deps, id, nextPhase, function(current: Envelope?): Envelope?
-				return if current ~= nil then MailCore.advance(current, action) else nil
-			end)
+			local updated = advance(deps, id, nextPhase, action)
 			if updated == nil then
-				return { ok = false, pending = true, reason = "decision_pending" }
+				return refused("decision_pending", true)
 			end
 			return recover(id, userId, context)
 		end
 
 		local function expire(id: string): Result
-			if type(id) ~= "string" or #id > config.idLimit then
-				return { ok = false, reason = "request_invalid" }
-			end
-			local envelope, readable = read(deps, id)
-			if not readable then
-				return { ok = false, pending = true, reason = "envelope_unavailable" }
-			end
+			local envelope, refusal = letter(id)
 			if envelope == nil then
-				return { ok = false, reason = "mail_unknown" }
+				return refusal
 			end
 			if deps.clock() < envelope.expiresAt then
-				return { ok = false, reason = "not_expired" }
+				return refused("not_expired")
 			end
 			if envelope.phase == "in_transit" then
-				local returning = write(deps, id, "expired", function(current: Envelope?): Envelope?
-					return if current ~= nil then MailCore.advance(current, "expire", deps.clock()) else nil
-				end)
-				if returning == nil then
-					return { ok = false, pending = true, reason = "decision_pending" }
+				if advance(deps, id, "expired", "expire", now) == nil then
+					return refused("decision_pending", true)
 				end
 			end
 			return recover(id)
@@ -802,15 +753,12 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 
 		local function status(player: unknown, id: string): Result
 			local userId = actorId(player, deps.identity)
-			if userId == nil or type(id) ~= "string" or #id > config.idLimit then
-				return { ok = false, reason = "request_invalid" }
+			if userId == nil then
+				return refused("request_invalid")
 			end
-			local envelope, readable = read(deps, id)
-			if not readable then
-				return { ok = false, pending = true, reason = "envelope_unavailable" }
-			end
-			if envelope == nil or (userId ~= envelope.senderId and userId ~= envelope.recipientId) then
-				return { ok = false, reason = "mail_unknown" }
+			local envelope, refusal = participantLetter(userId, id)
+			if envelope == nil then
+				return refusal
 			end
 			return { ok = true, envelope = envelope }
 		end
@@ -819,11 +767,11 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			local context = deps.contextFor(userId)
 			local profile = profileFor(deps, userId)
 			if profile == nil then
-				return { ok = false, pending = true, reason = "session_unavailable" }
+				return refused("session_unavailable", true)
 			end
 			local pointers = config.pointers(profile) or {}
 			if type(pointers) ~= "table" then
-				return { ok = false, pending = true, reason = "pending_mail_invalid" }
+				return refused("pending_mail_invalid", true)
 			end
 			local outcomes = {}
 			for id, pointer in pointers do
@@ -840,7 +788,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 					or (pointer.intent == "hold" and pointer.envelope.senderId ~= userId)
 					or (pointer.intent == "claim" and pointer.envelope.recipientId ~= userId)
 				then
-					return { ok = false, pending = true, reason = "pending_mail_invalid" }
+					return refused("pending_mail_invalid", true)
 				end
 				outcomes[id] = recover(id, userId, context)
 			end
@@ -862,12 +810,6 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		}),
 			nil
 	end
-
-	local DAY = 86400
-	local OPEN_FIELDS = { kind = true, id = true }
-	local SEND_FIELDS =
-		{ kind = true, requestId = true, recipientId = true, recipientCharacterId = true, attachments = true }
-	local LOOKUP_FIELDS = { kind = true, characterName = true }
 
 	function MailService.hub(depsValue: HubDependencies<P, Surface>): (Hub?, string?)
 		local deps = depsValue
@@ -918,15 +860,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 
 		local function row(userId: number, id: string, envelope: Envelope, nameOf: (number, string?) -> string): HubRow
 			local now = deps.clock()
-			local items: { HubItem } = {}
-			for _, stack in envelope.attachments.items do
-				local item = deps.itemFor(stack.itemId)
-				items[#items + 1] = {
-					itemId = stack.itemId,
-					count = stack.count,
-					label = if item ~= nil then item.label else stack.itemId,
-				}
-			end
+			local items = HubSession.stacks(envelope.attachments.items, deps.itemFor)
 			return {
 				id = id,
 				senderId = envelope.senderId,
@@ -1029,11 +963,18 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			local pointers: { [string]: Pointer } = if type(held) == "table" then held else {}
 			local work: { Work } = {}
 			local own: { string } = {}
+			local function queue(id: string, due: boolean, urgent: boolean, claiming: boolean, reservation: Envelope?)
+				table.insert(work, {
+					id = id,
+					rank = if id == touched then 0 elseif due then 1 else 2,
+					last = memory.tried[id] or 0,
+					urgent = urgent,
+					claiming = claiming,
+					reservation = reservation,
+				})
+			end
 			for id, reservation in entries do
-				local characterId = if reservation.senderId == userId
-					then reservation.senderCharacterId
-					else reservation.recipientCharacterId
-				if characterId ~= context.characterId then
+				if characterOf(reservation, userId) ~= context.characterId then
 					continue
 				end
 				own[#own + 1] = id
@@ -1042,26 +983,12 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				local known = memory.letters[id]
 				local due = known == nil or unsettled(userId, known, claiming)
 				if due or sweep or id == touched then
-					work[#work + 1] = {
-						id = id,
-						rank = if id == touched then 0 elseif due then 1 else 2,
-						last = memory.tried[id] or 0,
-						urgent = claiming,
-						claiming = claiming,
-						reservation = reservation,
-					}
+					queue(id, due, claiming, claiming, reservation)
 				end
 			end
 			for id in pointers do
 				if type(id) == "string" and entries[id] == nil then
-					work[#work + 1] = {
-						id = id,
-						rank = if id == touched then 0 else 1,
-						last = memory.tried[id] or 0,
-						urgent = true,
-						claiming = false,
-						reservation = nil,
-					}
+					queue(id, true, true, false, nil)
 				end
 			end
 			for id in memory.letters do
@@ -1148,11 +1075,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			if not current(userId, context) then
 				return { ok = false, reason = "session_replaced" }
 			end
-			local used = #rows - #own
-			for _ in entries do
-				used += 1
-			end
-			return { ok = true, rows = rows, used = used, remaining = remaining }
+			return { ok = true, rows = rows, used = #rows - #own + Read.count(entries), remaining = remaining }
 		end
 
 		local function load(userId: number, touched: string?, sweep: boolean): HubInbox
@@ -1193,21 +1116,19 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			end
 			local account = deps.account(profile)
 			local view: HubInbox = views[userId] or { ok = false }
-			local items: { HubItem } = {}
 			local unbound = deps.unboundCount
-			for itemId, count in account.inventory do
-				local item = deps.itemFor(itemId)
-				if item ~= nil and deps.tradeable(userId, profile, itemId, 1) then
-					items[#items + 1] = {
-						itemId = itemId,
-						count = if unbound ~= nil then math.min(count, unbound(profile, itemId)) else count,
-						label = item.label,
-					}
-				end
-			end
-			table.sort(items, function(a: HubItem, b: HubItem): boolean
-				return a.itemId < b.itemId
-			end)
+			local items = HubSession.owned(
+				account.inventory,
+				deps.itemFor,
+				function(itemId: string): boolean
+					return deps.tradeable(userId, profile, itemId, 1)
+				end,
+				if unbound ~= nil
+					then function(itemId: string): number
+						return unbound(profile, itemId)
+					end
+					else nil
+			)
 			return {
 				available = view.ok == true,
 				rows = view.rows or {},
@@ -1228,7 +1149,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				local resolve = deps.recipients
 				local rows = if resolve ~= nil then resolve(command.characterName, userId) else nil
 				if not current(userId, context) then
-					return { ok = false, reason = "session_replaced" }
+					return refused("session_replaced")
 				end
 				local list: { HubRecipient } = rows or {}
 				recipients[userId] = list
@@ -1238,16 +1159,13 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				local loaded = load(userId, nil, true)
 				return { ok = loaded.ok, pending = loaded.pending, reason = loaded.reason }
 			elseif kind == "send" then
-				return mail.send(player, {
-					requestId = command.requestId,
-					recipientId = command.recipientId,
-					recipientCharacterId = command.recipientCharacterId,
-					attachments = command.attachments,
-				})
+				local request = table.clone(command)
+				request.kind = nil
+				return mail.send(player, request)
 			end
 			local id = command.id
 			if type(id) ~= "string" then
-				return { ok = false, reason = "request_invalid" }
+				return refused("request_invalid")
 			elseif kind == "claim" then
 				return mail.claim(player, id)
 			elseif kind == "return" then
@@ -1256,18 +1174,18 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				local status = mail.status(player, id)
 				return if status.ok then mail.recover(id, userId, context) else status
 			end
-			return { ok = false, reason = "request_invalid" }
+			return refused("request_invalid")
 		end
 
 		local function intent(player: unknown, raw: unknown): Result
 			local command = if type(raw) == "table" and getmetatable(raw) == nil then Value.raw(raw) else nil
 			local userId = actorId(player, deps.identity)
 			if userId == nil or command == nil then
-				return { ok = false, reason = "session_unavailable" }
+				return refused("session_unavailable")
 			end
 			local context = deps.contextFor(userId)
 			if context == nil or deps.playerFor(userId) ~= player then
-				return { ok = false, reason = "session_unavailable" }
+				return refused("session_unavailable")
 			end
 			local now = deps.clock()
 			local rate = rates[userId]
@@ -1276,29 +1194,28 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				rates[userId] = rate
 			end
 			if rate.count >= RATE_LIMIT or busy[userId] then
-				return { ok = false, reason = "mail_busy" }
+				return refused("mail_busy")
 			end
 			rate.count += 1
 			local fields = if command.kind == "send"
 				then SEND_FIELDS
 				elseif command.kind == "lookup" then LOOKUP_FIELDS
 				else OPEN_FIELDS
-			for key in command do
-				if type(key) ~= "string" or not fields[key] then
-					return { ok = false, reason = "request_invalid" }
-				end
+			if Value.record(command, fields) == nil then
+				return refused("request_invalid")
 			end
-			local ran, result = pcall(dispatch, player, userId, context, command)
+			local ran, received = pcall(dispatch, player, userId, context, command)
+			local result = if ran then received else refused("mail_unavailable", true)
 			if not current(userId, context) then
-				return { ok = false, reason = "session_replaced" }
+				return refused("session_replaced")
 			end
 			local reply: HubReply = {
-				ok = ran and result.ok,
-				pending = if ran then result.pending else true,
-				reason = if ran then result.reason else "mail_unavailable",
+				ok = result.ok,
+				pending = result.pending,
+				reason = result.reason,
 				action = command.kind,
-				envelope = if ran then result.envelope else nil,
-				outcomes = if ran then result.outcomes else nil,
+				envelope = result.envelope,
+				outcomes = result.outcomes,
 			}
 			local loadedAlready = command.kind == "refresh"
 				or (command.kind == "lookup" and views[userId] ~= nil and contexts[userId] == context)
@@ -1339,6 +1256,9 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		then
 			return nil, "dependencies_invalid"
 		end
+		local function idOf(envelope: Envelope): string
+			return envelope.id
+		end
 		local envelopes, envelopesReason = Records.keyed({
 			store = deps.store,
 			keyFor = deps.envelopeKey,
@@ -1346,9 +1266,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			wire = function(envelope: Envelope): unknown
 				return if MailCore.valid(envelope) then envelope else nil
 			end,
-			idOf = function(envelope: Envelope): string
-				return envelope.id
-			end,
+			idOf = idOf,
 			prefix = config.envelopeKey(""),
 			invalid = "envelope_invalid",
 		})
@@ -1359,9 +1277,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			store = deps.store,
 			keyFor = deps.indexKey,
 			read = MailCore.read,
-			idOf = function(envelope: Envelope): string
-				return envelope.id
-			end,
+			idOf = idOf,
 			owns = function(envelope: Envelope, userId: number): boolean
 				return envelope.senderId == userId or envelope.recipientId == userId
 			end,

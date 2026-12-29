@@ -1,6 +1,7 @@
 --!strict
 
 local Bank = require("../core/bank/vault")
+local Economy = require("./internal/economy-host")
 local RateWindow = require("../core/internal/rate-window")
 local Transfer = require("./profile-transfer")
 local Value = require("../kernel/value")
@@ -98,16 +99,24 @@ local function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
 	type Deps = Dependencies<P, C, S>
 	local BankCore = config.core
 	local MAX_USER_ID, MAX_REACH = config.maxUserId, config.maxReach
-	local RATE_WINDOW, RATE_LIMIT = config.rateWindowSec, config.rateLimit
 
-	local function actorId(player: Subject): number?
+	local function refused(reason: string?, pending: boolean?): Result
+		return { ok = false, pending = pending, reason = reason }
+	end
+
+	local function actorId(player: Subject, identity: ((Subject) -> number?)?): number?
+		if identity ~= nil then
+			return Value.whole(identity(player), 1, MAX_USER_ID)
+		end
 		local ok, userId = pcall(function(): unknown
-			return (player).UserId
+			return player.UserId
 		end)
 		return if ok then Value.whole(userId, 1, MAX_USER_ID) else nil
 	end
 
-	local finite = Value.finite
+	local function located(point: Point): boolean
+		return Value.finite(point.x) and Value.finite(point.y) and Value.finite(point.z)
+	end
 
 	local function near(playerValue: Location?, bankerValue: Banker?): boolean
 		local player = playerValue
@@ -124,38 +133,23 @@ local function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
 		then
 			return false
 		end
-		local first = player.position
-		local second = banker.position
-		if
-			not finite(first.x)
-			or not finite(first.y)
-			or not finite(first.z)
-			or not finite(second.x)
-			or not finite(second.y)
-			or not finite(second.z)
-		then
-			return false
-		end
-		local dx = first.x - second.x
-		local dy = first.y - second.y
-		local dz = first.z - second.z
-		return dx * dx + dy * dy + dz * dz <= MAX_REACH * MAX_REACH
+		local first, second = player.position, banker.position
+		return located(first) and located(second) and Economy.within(first, second, MAX_REACH)
 	end
 
 	local BankService = {}
 
 	function BankService.create(raw: Deps): (Handle?, string?)
-		local fields = raw
 		if
 			type(raw) ~= "table"
-			or type(fields.profiles) ~= "table"
-			or type(fields.contextFor) ~= "function"
-			or type(fields.playerFor) ~= "function"
-			or type(fields.positionFor) ~= "function"
-			or type(fields.bankerFor) ~= "function"
-			or type(fields.canBank) ~= "function"
-			or type(fields.clock) ~= "function"
-			or (fields.identity ~= nil and type(fields.identity) ~= "function")
+			or type(raw.profiles) ~= "table"
+			or type(raw.contextFor) ~= "function"
+			or type(raw.playerFor) ~= "function"
+			or type(raw.positionFor) ~= "function"
+			or type(raw.bankerFor) ~= "function"
+			or type(raw.canBank) ~= "function"
+			or type(raw.clock) ~= "function"
+			or (raw.identity ~= nil and type(raw.identity) ~= "function")
 		then
 			return nil, "dependencies_invalid"
 		end
@@ -165,45 +159,43 @@ local function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
 		local rates: RateWindow.Rates = {}
 		local rate = RateWindow.create(rates, function(): number
 			return deps.clock()
-		end, RATE_WINDOW, RATE_LIMIT)
+		end, config.rateWindowSec, config.rateLimit)
 
 		local function intent(player: Subject, rawRequest: unknown): Result
-			local rawUserId =
-				Value.whole(if deps.identity ~= nil then deps.identity(player) else actorId(player), 1, MAX_USER_ID)
-			if rawUserId == nil or deps.playerFor(rawUserId) ~= player or not rate(rawUserId) then
-				return { ok = false, reason = "actor_or_rate_invalid" }
+			local userId = actorId(player, deps.identity)
+			if userId == nil or deps.playerFor(userId) ~= player or not rate(userId) then
+				return refused("actor_or_rate_invalid")
 			end
-			local userId = rawUserId
 			local request = BankCore.request(rawRequest)
 			if request == nil then
-				return { ok = false, reason = "request_invalid" }
+				return refused("request_invalid")
 			end
 			if busy[userId] then
-				return { ok = false, pending = true, reason = "bank_busy" }
+				return refused("bank_busy", true)
 			end
 			local context = deps.contextFor(userId)
 			if context == nil then
-				return { ok = false, reason = "session_unavailable" }
+				return refused("session_unavailable")
 			end
 			local profile = config.read(deps.profiles, context)
 			if profile == nil then
-				return { ok = false, reason = "profile_unavailable" }
+				return refused("profile_unavailable")
 			end
 			local position = deps.positionFor(userId)
 			local banker = deps.bankerFor(request.bankerId)
-			if banker == nil or (banker).id ~= request.bankerId or not near(position, banker) then
-				return { ok = false, reason = "banker_unreachable" }
+			if banker == nil or banker.id ~= request.bankerId or not near(position, banker) then
+				return refused("banker_unreachable")
 			end
 			if deps.canBank(userId, profile, request.itemId, request.kind) ~= true then
-				return { ok = false, reason = "item_bound" }
+				return refused("item_bound")
 			end
 			local bank = if config.bank(profile) ~= nil then BankCore.project(config.bank(profile)) else nil
 			if bank == nil then
-				return { ok = false, reason = "bank_state_invalid" }
+				return refused("bank_state_invalid")
 			end
 			local previous = bank.receipts[request.requestId]
 			if previous ~= nil and not BankCore.sameRequest(previous, request) then
-				return { ok = false, reason = "request_conflict" }
+				return refused("request_conflict")
 			end
 			busy[userId] = true
 			local transactionId = config.transactionId(userId, request.requestId)
@@ -222,22 +214,22 @@ local function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
 			end)
 			busy[userId] = nil
 			if not ok or result.outcome == "not_durable" then
-				return { ok = false, pending = true, reason = "bank_not_durable" }
+				return refused("bank_not_durable", true)
 			end
 			if not result.ok then
-				return { ok = false, reason = result.reason }
+				return refused(result.reason)
 			end
 			local saved = config.read(deps.profiles, context)
 			local persisted = if saved ~= nil then BankCore.project(config.bank(saved)) else nil
 			local receipt = if persisted ~= nil then persisted.receipts[request.requestId] else nil
 			if persisted == nil then
-				return { ok = false, pending = true, reason = "receipt_unavailable" }
+				return refused("receipt_unavailable", true)
 			end
 			if receipt == nil and result.outcome == "replayed" then
 				return { ok = true, outcome = result.outcome, bank = persisted }
 			end
 			if receipt == nil or not BankCore.sameRequest(receipt, request) then
-				return { ok = false, pending = true, reason = "receipt_unavailable" }
+				return refused("receipt_unavailable", true)
 			end
 			return { ok = true, outcome = result.outcome, bank = persisted }
 		end
@@ -279,6 +271,10 @@ local function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
 			return left ~= nil and right ~= nil and deps.sameSession(left, right)
 		end
 
+		local function reset(userId: number, context: C?)
+			sessions[userId], tokens[userId], pending[userId], replies[userId] = context, nil, nil, nil
+		end
+
 		local function profileFor(userId: number): (Profile?, C?)
 			local context = deps.contextFor(userId)
 			return if context ~= nil then config.read(deps.profiles, context) else nil, context
@@ -289,10 +285,7 @@ local function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
 				return false
 			end
 			if not same(sessions[userId], context) then
-				sessions[userId] = context
-				tokens[userId] = nil
-				pending[userId] = nil
-				replies[userId] = nil
+				reset(userId, context)
 			end
 			return true
 		end
@@ -384,31 +377,30 @@ local function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
 		end
 
 		local function intent(player: Subject, rawRequest: unknown): Result
-			local userId =
-				Value.whole(if deps.identity ~= nil then deps.identity(player) else actorId(player), 1, MAX_USER_ID)
+			local userId = actorId(player, deps.identity)
 			if userId == nil or deps.playerFor(userId) ~= player then
-				return { ok = false, reason = "actor_or_rate_invalid" }
+				return refused("actor_or_rate_invalid")
 			end
 			local profile, context = profileFor(userId)
 			if not bindSession(userId, profile, context) then
-				return { ok = false, reason = "session_unavailable" }
+				return refused("session_unavailable")
 			end
 			local session = sessions[userId]
 			local request = BankCore.request(rawRequest)
 			if request == nil or request.requestId ~= tokens[userId] then
-				return { ok = false, reason = "request_stale" }
+				return refused("request_stale")
 			end
 			if busy[userId] then
-				return { ok = false, pending = true, reason = "bank_busy" }
+				return refused("bank_busy", true)
 			end
 			local prior = pending[userId]
 			if prior ~= nil and not BankCore.sameRequest(prior, request) then
-				return { ok = false, reason = "request_conflict" }
+				return refused("request_conflict")
 			end
 			busy[userId] = true
 			local ran, outcome = pcall(inner.intent, player, request)
 			busy[userId] = nil
-			local result: Result = if ran then outcome else { ok = false, pending = true, reason = "bank_not_durable" }
+			local result: Result = if ran then outcome else refused("bank_not_durable", true)
 			local current, currentContext = profileFor(userId)
 			if
 				deps.playerFor(userId) ~= player
@@ -438,10 +430,7 @@ local function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
 
 		local function forget(userId: number)
 			inner.forget(userId)
-			tokens[userId] = nil
-			pending[userId] = nil
-			replies[userId] = nil
-			sessions[userId] = nil
+			reset(userId, nil)
 		end
 
 		local hub: Hub = { projection = projection, intent = intent, forget = forget }
@@ -450,7 +439,7 @@ local function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
 
 	BankService.reachable = near
 	BankService.MAX_REACH = MAX_REACH
-	BankService.RATE_LIMIT = RATE_LIMIT
+	BankService.RATE_LIMIT = config.rateLimit
 
 	return table.freeze(BankService)
 end

@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Read = require("../internal/read")
 local Value = require("../../kernel/value")
 
 export type Standing = { rating: number, games: number, wins: number, losses: number, draws: number }
@@ -42,24 +43,21 @@ function Rating.rules(config: Config)
 	end
 
 	local function read(value: unknown): Standing?
-		local data =
-			Value.record(value, { rating = true, games = true, wins = true, losses = true, draws = true }, true)
-		if data == nil then
-			return nil
-		end
-		local games = Value.whole(data.games, 0, config.maximumGames)
-		if games == nil then
-			return nil
-		end
-		local wins = Value.whole(data.wins, 0, games)
-		local losses = Value.whole(data.losses, 0, games)
-		local draws = Value.whole(data.draws, 0, games)
-		local reach = config.maximumFactor * games
-		local rating = Value.whole(data.rating, math.max(config.floor, config.initial - reach), config.initial + reach)
-		if wins == nil or losses == nil or draws == nil or rating == nil or wins + losses + draws ~= games then
-			return nil
-		end
-		return { rating = rating, games = games, wins = wins, losses = losses, draws = draws }
+		local fields = { rating = true, games = true, wins = true, losses = true, draws = true }
+		return Read.from(Value.record(value, fields, true), function(data): Standing
+			local games = Read.need(Value.whole(data.games, 0, config.maximumGames))
+			local reach = config.maximumFactor * games
+			local low = math.max(config.floor, config.initial - reach)
+			local standing = {
+				rating = Read.need(Value.whole(data.rating, low, config.initial + reach)),
+				games = games,
+				wins = Read.need(Value.whole(data.wins, 0, games)),
+				losses = Read.need(Value.whole(data.losses, 0, games)),
+				draws = Read.need(Value.whole(data.draws, 0, games)),
+			}
+			Read.check(standing.wins + standing.losses + standing.draws == games)
+			return standing
+		end)
 	end
 
 	local function factorOf(standing: Standing): number

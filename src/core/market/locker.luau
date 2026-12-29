@@ -2,6 +2,9 @@
 --!native
 
 local Book = require("./book")
+local Codec = require("../../kernel/codec")
+local Fields = require("../internal/fields")
+local Read = require("../internal/read")
 local Value = require("../../kernel/value")
 
 export type Row = { bookId: string, receipt: Book.Receipt }
@@ -37,201 +40,125 @@ export type Config = {
 	realms: { [string]: boolean },
 }
 
+type Change = { replayed: boolean, receipts: { Book.Receipt } }
+
+local SCHEMA_VERSION = 1
+local STATE_FIELDS = Fields.set("schemaVersion", "realmId", "ownerId", "rows", "applied")
+local ROW_FIELDS = Fields.set("bookId", "receipt")
+local DELIVER_FIELDS = Fields.set("kind", "bookId", "serial", "receipts")
+local CLAIM_FIELDS = Fields.set("kind", "characterId", "receiptIds")
+
+local freezeDeep, need, check, demand = Value.freezeDeep, Read.need, Read.check, Read.demand
+
 local Lockers = {}
 
 function Lockers.locker(config: Config)
-	local SCHEMA_VERSION = 1
-	local freezeDeep = Value.freezeDeep
-	local dense = Value.dense
-	local STATE_FIELDS = Value.freezeDeep({
-		schemaVersion = true,
-		realmId = true,
-		ownerId = true,
-		rows = true,
-		applied = true,
-	})
-	local ROW_FIELDS = Value.freezeDeep({ bookId = true, receipt = true })
-	local DELIVER_FIELDS = Value.freezeDeep({ kind = true, bookId = true, serial = true, receipts = true })
-	local CLAIM_FIELDS = Value.freezeDeep({ kind = true, characterId = true, receiptIds = true })
+	local function identity(value: unknown): string?
+		return Value.opaque(value, config.maxId)
+	end
+
+	local function serialOf(value: unknown): number?
+		return Value.whole(value, 1, config.maxTime)
+	end
 
 	local function copyState(value: unknown): State?
-		local raw = Value.record(value, STATE_FIELDS, true)
-		if raw == nil then
-			return nil
-		end
-		local realmId = raw.realmId
-		local ownerId = Value.whole(raw.ownerId, 1, config.maxTime)
-		local rawRows = dense(raw.rows, config.maxRows)
-		local rawApplied = Value.raw(raw.applied)
-		if
-			raw.schemaVersion ~= SCHEMA_VERSION
-			or type(realmId) ~= "string"
-			or config.realms[realmId] ~= true
-			or ownerId == nil
-			or rawRows == nil
-			or rawApplied == nil
-		then
-			return nil
-		end
-		local applied: { [string]: number } = {}
-		local books = 0
-		for key, entry in rawApplied do
-			local bookId, serial = Value.opaque(key, config.maxId), Value.whole(entry, 1, config.maxTime)
-			if bookId == nil or serial == nil then
-				return nil
-			end
-			applied[bookId] = serial
-			books += 1
-		end
-		if books > config.maxBooks then
-			return nil
-		end
-		local rows: { Row } = {}
-		local seen: { [string]: boolean } = {}
-		for _, entry in rawRows do
-			local row = Value.record(entry, ROW_FIELDS, true)
-			if row == nil then
-				return nil
-			end
-			local bookId = Value.opaque(row.bookId, config.maxId)
-			local receipt = config.projectReceipt(row.receipt)
-			if
-				bookId == nil
-				or applied[bookId] == nil
-				or receipt == nil
-				or receipt.ownerId ~= ownerId
-				or seen[receipt.receiptId]
-			then
-				return nil
-			end
-			seen[receipt.receiptId] = true
-			table.insert(rows, { bookId = bookId, receipt = receipt })
-		end
-		return { schemaVersion = SCHEMA_VERSION, realmId = realmId, ownerId = ownerId, rows = rows, applied = applied }
+		return Read.from(Value.record(value, STATE_FIELDS), function(raw): State
+			check(raw.schemaVersion == SCHEMA_VERSION)
+			local realmId, ownerId = need(Read.known(config.realms, raw.realmId)), need(serialOf(raw.ownerId))
+			local rows = need(Value.dense(raw.rows, config.maxRows))
+			local applied = need(Read.mapOf(Value.raw(raw.applied), config.maxBooks, identity, serialOf))
+			return {
+				schemaVersion = SCHEMA_VERSION,
+				realmId = realmId,
+				ownerId = ownerId,
+				rows = need(Read.uniqueArrayOf(rows, config.maxRows, function(entry: unknown): Row
+					local row = need(Value.record(entry, ROW_FIELDS, true))
+					local bookId, receipt = identity(row.bookId), need(config.projectReceipt(row.receipt))
+					check(receipt.ownerId == ownerId and applied[need(bookId)] ~= nil)
+					return { bookId = need(bookId), receipt = receipt }
+				end, function(row: Row): unknown
+					return row.receipt.receiptId
+				end)),
+				applied = applied,
+			}
+		end)
 	end
 
-	local function refused(reason: string): Result
-		local result: Result = { ok = false, state = nil, replayed = false, reason = reason, receipts = nil }
-		return freezeDeep(result)
-	end
-
-	local function accepted(state: State, replayed: boolean, receipts: { Book.Receipt }): Result
-		local result: Result = { ok = true, state = state, replayed = replayed, reason = nil, receipts = receipts }
-		return freezeDeep(result)
-	end
-
-	local function deliver(state: State, command: Value.Raw): Result
-		local bookId = Value.opaque(command.bookId, config.maxId)
-		local serial = Value.whole(command.serial, 1, config.maxTime)
-		local parcel = dense(command.receipts, config.maxRows)
-		if bookId == nil or serial == nil or parcel == nil or #parcel == 0 then
-			return refused("command_invalid")
-		end
+	local function deliver(state: State, command: Value.Raw, needed: Codec.RequireField): Change
+		local bookId = needed(identity(command.bookId), "command_invalid")
+		local serial = needed(serialOf(command.serial), "command_invalid")
+		local parcel = needed(Value.dense(command.receipts, config.maxRows), "command_invalid")
+		demand(needed, #parcel > 0, "command_invalid")
 		local receipts: { Book.Receipt } = {}
-		for _, entry in parcel do
-			local receipt = config.projectReceipt(entry)
-			if receipt == nil then
-				return refused("command_invalid")
-			end
-			if receipt.ownerId ~= state.ownerId then
-				return refused("receipt_not_owned")
-			end
-			table.insert(receipts, receipt)
+		for index, entry in parcel do
+			local receipt = needed(config.projectReceipt(entry), "command_invalid")
+			demand(needed, receipt.ownerId == state.ownerId, "receipt_not_owned")
+			receipts[index] = receipt
 		end
 		if serial <= (state.applied[bookId] or 0) then
-			return accepted(state, true, {})
+			return { replayed = true, receipts = {} }
 		end
-		local books = 0
-		for _ in state.applied do
-			books += 1
-		end
-		if #state.rows + #receipts > config.maxRows or (state.applied[bookId] == nil and books >= config.maxBooks) then
-			return refused("locker_full")
-		end
+		demand(
+			needed,
+			#state.rows + #receipts <= config.maxRows
+				and (state.applied[bookId] ~= nil or Read.count(state.applied) < config.maxBooks),
+			"locker_full"
+		)
 		local held: { [string]: boolean } = {}
 		for _, row in state.rows do
 			held[row.receipt.receiptId] = true
 		end
 		for _, receipt in receipts do
-			if held[receipt.receiptId] then
-				return refused("receipt_conflict")
-			end
+			demand(needed, not held[receipt.receiptId], "receipt_conflict")
 			held[receipt.receiptId] = true
 			table.insert(state.rows, { bookId = bookId, receipt = receipt })
 		end
 		state.applied[bookId] = serial
-		return accepted(state, false, receipts)
+		return { replayed = false, receipts = receipts }
 	end
 
-	local function idSet(value: unknown): { [string]: boolean }?
-		local ids = dense(value, config.maxRows)
-		if ids == nil then
-			return nil
+	local function claim(state: State, command: Value.Raw, needed: Codec.RequireField): Change
+		local binding = command.kind == "bind"
+		demand(needed, binding or command.kind == "ack", "command_invalid")
+		local characterId = identity(command.characterId)
+		demand(needed, characterId ~= nil or (command.characterId == nil and not binding), "command_invalid")
+		local wanted: { [string]: boolean } = {}
+		local ids = Read.arrayOf(command.receiptIds, config.maxRows, function(id: unknown): string?
+			return Value.opaque(id, config.maxId * 2)
+		end)
+		for _, id in needed(ids, "command_invalid") do
+			wanted[id] = true
 		end
-		local set: { [string]: boolean } = {}
-		for _, candidate in ids do
-			local receiptId = Value.opaque(candidate, config.maxId * 2)
-			if receiptId == nil then
-				return nil
-			end
-			set[receiptId] = true
-		end
-		return set
-	end
-
-	local function acknowledge(state: State, command: Value.Raw): Result
-		local acknowledged = idSet(command.receiptIds)
-		local characterId = if command.characterId ~= nil then Value.opaque(command.characterId, config.maxId) else nil
-		if acknowledged == nil or (command.characterId ~= nil and characterId == nil) then
-			return refused("command_invalid")
-		end
-		local kept: { Row } = {}
-		local removed: { Book.Receipt } = {}
-		for _, row in state.rows do
-			local owner = row.receipt.ownerCharacterId
-			if acknowledged[row.receipt.receiptId] and (owner == nil or owner == characterId) then
-				table.insert(removed, row.receipt)
-			else
-				table.insert(kept, row)
-			end
-		end
-		state.rows = kept
-		return accepted(state, #removed == 0, removed)
-	end
-
-	local function bind(state: State, command: Value.Raw): Result
-		local wanted = idSet(command.receiptIds)
-		local characterId = Value.opaque(command.characterId, config.maxId)
-		if wanted == nil or characterId == nil then
-			return refused("command_invalid")
-		end
-		local bound: { Book.Receipt } = {}
+		local claimed: { Book.Receipt } = {}
 		local rows: { Row } = {}
 		for _, row in state.rows do
-			local owner = row.receipt.ownerCharacterId
-			if wanted[row.receipt.receiptId] and (owner == nil or owner == characterId) then
-				local receipt: Book.Receipt = table.clone(row.receipt)
-				receipt.ownerCharacterId = characterId
-				table.insert(bound, receipt)
-				table.insert(rows, { bookId = row.bookId, receipt = receipt })
-			else
+			local receipt = row.receipt
+			local owner = receipt.ownerCharacterId
+			if not wanted[receipt.receiptId] or (owner ~= nil and owner ~= characterId) then
 				table.insert(rows, row)
+				continue
 			end
+			if binding then
+				receipt = table.clone(receipt)
+				receipt.ownerCharacterId = characterId
+				table.insert(rows, { bookId = row.bookId, receipt = receipt })
+			end
+			table.insert(claimed, receipt)
 		end
 		state.rows = rows
-		return accepted(state, #bound == 0, bound)
+		return { replayed = #claimed == 0, receipts = claimed }
 	end
 
 	local Locker = {}
 
 	function Locker.emptyState(realmId: unknown, ownerId: unknown): State?
-		local owner = Value.whole(ownerId, 1, config.maxTime)
-		if type(realmId) ~= "string" or config.realms[realmId] ~= true or owner == nil then
+		local realmName, owner = Read.known(config.realms, realmId), serialOf(ownerId)
+		if realmName == nil or owner == nil then
 			return nil
 		end
 		return freezeDeep({
 			schemaVersion = SCHEMA_VERSION,
-			realmId = realmId,
+			realmId = realmName,
 			ownerId = owner,
 			rows = {},
 			applied = {},
@@ -239,27 +166,24 @@ function Lockers.locker(config: Config)
 	end
 
 	function Locker.projectState(value: unknown): State?
-		local state = copyState(value)
-		return if state == nil then nil else freezeDeep(state)
+		return freezeDeep(copyState(value))
 	end
 
 	function Locker.apply(previous: unknown, commandValue: unknown): Result
-		local state = copyState(previous)
-		if state == nil then
-			return refused("state_invalid")
-		end
-		local deliverable = Value.record(commandValue, DELIVER_FIELDS, true)
-		if deliverable ~= nil and deliverable.kind == "deliver" then
-			return deliver(state, deliverable)
-		end
-		local claim = Value.record(commandValue, CLAIM_FIELDS)
-		if claim ~= nil and claim.kind == "ack" then
-			return acknowledge(state, claim)
-		end
-		if claim ~= nil and claim.kind == "bind" then
-			return bind(state, claim)
-		end
-		return refused("command_invalid")
+		local state: State? = nil
+		local change, reason = Read.attempt(function(needed): Change
+			local opened = needed(copyState(previous), "state_invalid")
+			state = opened
+			local deliverable = Value.record(commandValue, DELIVER_FIELDS, true)
+			if deliverable ~= nil and deliverable.kind == "deliver" then
+				return deliver(opened, deliverable, needed)
+			end
+			return claim(opened, needed(Value.record(commandValue, CLAIM_FIELDS), "command_invalid"), needed)
+		end)
+		local result: Result = if change == nil
+			then { ok = false, state = nil, replayed = false, reason = reason, receipts = nil }
+			else { ok = true, state = state, replayed = change.replayed, reason = nil, receipts = change.receipts }
+		return freezeDeep(result)
 	end
 
 	return table.freeze(Locker)

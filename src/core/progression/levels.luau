@@ -21,50 +21,35 @@ local System = {}
 function System.levels(config: Config)
 	local CURVE_ID = config.curveId
 	local EXPECTED_MAX_LEVEL = config.maxLevel
-	local function validWhole(value: unknown): boolean
-		return type(value) == "number"
-			and value == math.floor(value)
-			and value == value
-			and value ~= math.huge
-			and value ~= -math.huge
-	end
-
 	local function validateCurve(candidate: unknown): Curve
-		if type(candidate) ~= "table" then
-			error("Play levels: invalid authored curve id")
-		end
-		local curve = assert(Value.raw(candidate))
-		if curve.id ~= CURVE_ID then
+		local curve = Value.raw(candidate)
+		if curve == nil or curve.id ~= CURVE_ID then
 			error("Play levels: invalid authored curve id")
 		end
 		if curve.maxLevel ~= EXPECTED_MAX_LEVEL then
 			error("Play levels: invalid authored curve max level")
 		end
-		local maxLevel = EXPECTED_MAX_LEVEL
-		if type(curve.rows) ~= "table" then
+		local maxLevel, rows = EXPECTED_MAX_LEVEL, curve.rows
+		if type(rows) ~= "table" or #rows ~= maxLevel then
 			error("Play levels: invalid authored curve row count")
 		end
-		local rows = assert(Value.raw(curve.rows))
 		local out: { CurveRow } = {}
-		if #curve.rows ~= maxLevel then
-			error("Play levels: invalid authored curve row count")
-		end
 		local previousXp = -1
 		for index, entry in rows do
 			local row = Value.raw(entry)
-			if row == nil or not validWhole(row.level) or row.level ~= index then
+			local level = if row ~= nil then Value.whole(row.level, -math.huge, math.huge) else nil
+			if row == nil or level == nil or level ~= index then
 				error("Play levels: invalid authored curve level sequence")
 			end
-			local totalXp = row.totalXp
-			if type(totalXp) ~= "number" or not validWhole(totalXp) or totalXp < 0 or totalXp <= previousXp then
+			local totalXp = Value.whole(row.totalXp, 0, math.huge)
+			if totalXp == nil or totalXp <= previousXp then
 				error("Play levels: invalid authored curve thresholds")
 			end
 			if index == 1 and totalXp ~= 0 then
 				error("Play levels: invalid authored curve first threshold")
 			end
 			previousXp = totalXp
-			assert(type(row.level) == "number" and type(index) == "number")
-			out[index] = { level = row.level, totalXp = totalXp }
+			out[level] = { level = level, totalXp = totalXp }
 		end
 		if out[maxLevel] == nil or out[maxLevel].level ~= maxLevel then
 			error("Play levels: invalid authored curve terminal row")

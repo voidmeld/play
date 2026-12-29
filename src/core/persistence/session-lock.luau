@@ -18,18 +18,17 @@ export type AcquireResult = {
 }
 
 local function sl_tryAcquire(state: LockState, requesterId: string, now: number, ttl: number): AcquireResult
-	local ownLock = state.sessionId == requesterId
-	local lockFresh = state.sessionId ~= nil and state.lockExpiry > now
-
-	if state.sessionId == nil then
-		return { granted = true, newState = { sessionId = requesterId, lockExpiry = now + ttl }, reason = "unlocked" }
-	elseif ownLock then
-		return { granted = true, newState = { sessionId = requesterId, lockExpiry = now + ttl }, reason = "refresh" }
-	elseif lockFresh then
-		return { granted = false, newState = nil, reason = "held" }
-	else
-		return { granted = true, newState = { sessionId = requesterId, lockExpiry = now + ttl }, reason = "steal" }
-	end
+	local reason = if state.sessionId == nil
+		then "unlocked"
+		elseif state.sessionId == requesterId then "refresh"
+		elseif state.lockExpiry > now then "held"
+		else "steal"
+	local granted = reason ~= "held"
+	return {
+		granted = granted,
+		newState = if granted then { sessionId = requesterId, lockExpiry = now + ttl } else nil,
+		reason = reason,
+	}
 end
 SessionLock.tryAcquire = sl_tryAcquire
 

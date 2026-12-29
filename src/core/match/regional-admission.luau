@@ -3,6 +3,7 @@
 
 local Atomic = require("../../kernel/store")
 local Codec = require("../../kernel/codec")
+local Read = require("../internal/read")
 local Result = require("../../kernel/result")
 local Value = require("../../kernel/value")
 
@@ -108,14 +109,20 @@ export type Handle<R> = {
 }
 
 local MAX = 9007199254740991
+local SLOT_STATES: { [string]: SlotState } = { reserved = "reserved", active = "active", reconnect = "reconnect" }
 local Admission = {}
 
+local function copyRow(slot: Slot): Slot
+	return table.clone(slot)
+end
+
 local function draft(state: State): State
-	local slots: { [string]: Slot } = {}
-	for userId, slot in state.slots do
-		slots[userId] = table.clone(slot)
-	end
-	return { capacity = state.capacity, revision = state.revision, slots = slots, route = table.clone(state.route) }
+	return {
+		capacity = state.capacity,
+		revision = state.revision,
+		slots = Read.cloneMap(state.slots, copyRow),
+		route = table.clone(state.route),
+	}
 end
 
 local function commit(state: State): Change
@@ -124,14 +131,6 @@ local function commit(state: State): Change
 	end
 	state.revision += 1
 	return Result.ok(state)
-end
-
-local function count(slots: { [string]: Slot }): number
-	local total = 0
-	for _ in slots do
-		total += 1
-	end
-	return total
 end
 
 local function matches(slot: Slot, ticket: Ticket): boolean
@@ -160,6 +159,8 @@ function Admission.rules(config: Config): Rules
 		return { capacity = config.capacity, revision = 0, slots = {}, route = { placeId = config.placeId } }
 	end
 
+	local need = Read.need
+
 	local function opaque(value: unknown): string?
 		return Value.opaque(value, config.idLimit)
 	end
@@ -172,53 +173,39 @@ function Admission.rules(config: Config): Rules
 	end
 
 	local function copySlot(userId: unknown, raw: unknown): Slot?
-		local row = Value.raw(raw)
-		if row == nil or type(userId) ~= "string" then
-			return nil
-		end
-		local id = Value.whole(tonumber(userId), 1, MAX)
-		local expiresAt = Value.whole(row.expiresAt, 0, MAX)
-		local partyExpiresAt = Value.whole(row.partyExpiresAt, 0, MAX)
-		local partyId, roster = opaque(row.partyId), Value.opaque(row.roster, config.partyLimit * 17)
-		local state: SlotState? = if row.state == "reserved"
-			then "reserved"
-			elseif row.state == "active" then "active"
-			elseif row.state == "reconnect" then "reconnect"
-			else nil
-		if
-			id == nil
-			or tostring(id) ~= userId
-			or expiresAt == nil
-			or partyExpiresAt == nil
-			or partyId == nil
-			or roster == nil
-			or state == nil
-		then
-			return nil
-		end
-		local slot: Slot = {
-			state = state,
-			expiresAt = expiresAt,
-			partyExpiresAt = partyExpiresAt,
-			partyId = partyId,
-			roster = roster,
-			cancelled = if row.cancelled == true then true else nil,
+		return Read.from(Value.raw(raw), function(row): Slot
+			local state = need(Read.lookup(SLOT_STATES, row.state))
+			local id = if type(userId) == "string" then Value.whole(tonumber(userId), 1, MAX) else nil
+			Read.check(id ~= nil and tostring(id) == userId)
+			local slot: Slot = {
+				state = state,
+				expiresAt = need(Value.whole(row.expiresAt, 0, MAX)),
+				partyExpiresAt = need(Value.whole(row.partyExpiresAt, 0, MAX)),
+				partyId = need(opaque(row.partyId)),
+				roster = need(Value.opaque(row.roster, config.partyLimit * 17)),
+				cancelled = if row.cancelled == true then true else nil,
+			}
+			if row.characterId ~= nil or state ~= "reserved" then
+				slot.characterId, slot.routeId = need(opaque(row.characterId)), need(opaque(row.routeId))
+				slot.fence = need(Value.whole(row.fence, 1, MAX))
+			end
+			if state ~= "reserved" then
+				slot.ownerFence = need(Value.whole(row.ownerFence, 1, MAX))
+				slot.ownerExpiresAt = need(Value.whole(row.ownerExpiresAt, 0, MAX))
+			end
+			return slot
+		end)
+	end
+
+	local function copyRoute(source: Value.Raw): Route
+		return {
+			placeId = config.placeId,
+			allocationId = Read.optText(source.allocationId, config.idLimit),
+			allocationExpiry = Read.optWhole(source.allocationExpiry, 0, MAX),
+			matchmakingType = Read.optText(source.matchmakingType, config.idLimit),
+			accessCode = Read.optText(source.accessCode, config.idLimit),
+			privateServerId = Read.optText(source.privateServerId, config.idLimit),
 		}
-		if row.characterId ~= nil or state ~= "reserved" then
-			slot.characterId, slot.routeId = opaque(row.characterId), opaque(row.routeId)
-			slot.fence = Value.whole(row.fence, 1, MAX)
-			if slot.characterId == nil or slot.routeId == nil or slot.fence == nil then
-				return nil
-			end
-		end
-		if state ~= "reserved" then
-			slot.ownerFence = Value.whole(row.ownerFence, 1, MAX)
-			slot.ownerExpiresAt = Value.whole(row.ownerExpiresAt, 0, MAX)
-			if slot.ownerFence == nil or slot.ownerExpiresAt == nil then
-				return nil
-			end
-		end
-		return slot
 	end
 
 	local function copy(raw: unknown): (State?, string?)
@@ -229,27 +216,14 @@ function Admission.rules(config: Config): Rules
 		if source.capacity ~= config.capacity then
 			return nil, "capacity_mismatch"
 		end
-		local route = Value.raw(source.route)
-		if route == nil or route.placeId ~= config.placeId then
+		local rawRoute = Value.raw(source.route)
+		if rawRoute == nil or rawRoute.placeId ~= config.placeId then
 			return nil, "route_place_mismatch"
 		end
 		local revision, rows = Value.whole(source.revision, 0, MAX - 1), Value.raw(source.slots)
-		if revision == nil or rows == nil then
+		local route = Read.from(rawRoute, copyRoute)
+		if revision == nil or rows == nil or route == nil then
 			return nil, "admission_invalid"
-		end
-		local expiry = Value.whole(route.allocationExpiry, 0, MAX)
-		if route.allocationExpiry ~= nil and expiry == nil then
-			return nil, "admission_invalid"
-		end
-		local ids: { [string]: string } = {}
-		for _, name in { "allocationId", "matchmakingType", "accessCode", "privateServerId" } do
-			if route[name] ~= nil then
-				local id = opaque(route[name])
-				if id == nil then
-					return nil, "admission_invalid"
-				end
-				ids[name] = id
-			end
 		end
 		local slots: { [string]: Slot } = {}
 		for userId, row in rows do
@@ -259,23 +233,10 @@ function Admission.rules(config: Config): Rules
 			end
 			slots[userId] = slot
 		end
-		if count(slots) > config.capacity then
+		if Read.count(slots) > config.capacity then
 			return nil, "capacity_exceeded"
 		end
-		return {
-			capacity = config.capacity,
-			revision = revision,
-			slots = slots,
-			route = {
-				placeId = config.placeId,
-				allocationId = ids.allocationId,
-				allocationExpiry = expiry,
-				matchmakingType = ids.matchmakingType,
-				accessCode = ids.accessCode,
-				privateServerId = ids.privateServerId,
-			},
-		},
-			nil
+		return { capacity = config.capacity, revision = revision, slots = slots, route = route }, nil
 	end
 
 	local function sweep(state: State, authority: Authority, now: number)
@@ -326,6 +287,22 @@ function Admission.rules(config: Config): Rules
 			return "authority_lease_expired"
 		end
 		return nil
+	end
+
+	local function owned(
+		current: State,
+		authority: Authority,
+		server: Server,
+		now: number,
+		apply: (State) -> Change
+	): Change
+		local refused = ownership(current, authority, server, now)
+		if refused ~= nil then
+			return Result.fail(refused)
+		end
+		local state = draft(current)
+		sweep(state, authority, now)
+		return apply(state)
 	end
 
 	local function allocate(
@@ -418,7 +395,7 @@ function Admission.rules(config: Config): Rules
 		sweep(state, authority, now)
 		local slots, self = state.slots, tostring(request.userId)
 		local roster = table.concat(members, ",")
-		local total = count(slots)
+		local total = Read.count(slots)
 		for _, slot in slots do
 			if slot.partyId == request.partyId and slot.partyExpiresAt > now and slot.roster ~= roster then
 				return Result.fail("party_roster_changed")
@@ -482,75 +459,63 @@ function Admission.rules(config: Config): Rules
 		if not validTicket(ticket) then
 			return Result.fail("request_invalid")
 		end
-		local refused = ownership(current, authority, server, now)
-		if refused ~= nil then
-			return Result.fail(refused)
-		end
-		local state = draft(current)
-		sweep(state, authority, now)
-		local self = tostring(ticket.userId)
-		local slot = state.slots[self]
-		if slot == nil then
-			return Result.fail(if current.slots[self] ~= nil then "reservation_expired" else "reservation_absent")
-		elseif slot.cancelled then
-			return Result.fail("reservation_cancelled")
-		elseif not matches(slot, ticket) then
-			return Result.fail("reservation_mismatch")
-		elseif slot.state == "active" then
-			return Result.ok(current)
-		end
-		slot.state, slot.ownerFence, slot.ownerExpiresAt = "active", authority.fence, authority.expiresAt
-		return commit(state)
+		return owned(current, authority, server, now, function(state: State): Change
+			local self = tostring(ticket.userId)
+			local slot = state.slots[self]
+			if slot == nil then
+				return Result.fail(if current.slots[self] ~= nil then "reservation_expired" else "reservation_absent")
+			elseif slot.cancelled then
+				return Result.fail("reservation_cancelled")
+			elseif not matches(slot, ticket) then
+				return Result.fail("reservation_mismatch")
+			elseif slot.state == "active" then
+				return Result.ok(current)
+			end
+			slot.state, slot.ownerFence, slot.ownerExpiresAt = "active", authority.fence, authority.expiresAt
+			return commit(state)
+		end)
 	end
 
 	local function restore(current: State, authority: Authority, server: Server, ticket: Ticket, now: number): Change
 		if not validTicket(ticket) then
 			return Result.fail("request_invalid")
 		end
-		local refused = ownership(current, authority, server, now)
-		if refused ~= nil then
-			return Result.fail(refused)
-		end
-		local state = draft(current)
-		sweep(state, authority, now)
-		local self = tostring(ticket.userId)
-		local slot = state.slots[self]
-		if slot ~= nil then
-			return if slot.state == "active" and matches(slot, ticket)
-				then Result.ok(current)
-				else Result.fail("reservation_conflict")
-		end
-		if count(state.slots) >= state.capacity then
-			return Result.fail("capacity_unavailable")
-		end
-		state.slots[self] = {
-			state = "active",
-			expiresAt = now + config.partySeconds,
-			partyExpiresAt = now + config.partySeconds,
-			partyId = "solo:" .. self,
-			roster = self,
-			characterId = ticket.characterId,
-			routeId = ticket.routeId,
-			fence = ticket.fence,
-			ownerFence = authority.fence,
-			ownerExpiresAt = authority.expiresAt,
-		}
-		return commit(state)
+		return owned(current, authority, server, now, function(state: State): Change
+			local self = tostring(ticket.userId)
+			local slot = state.slots[self]
+			if slot ~= nil then
+				return if slot.state == "active" and matches(slot, ticket)
+					then Result.ok(current)
+					else Result.fail("reservation_conflict")
+			end
+			if Read.count(state.slots) >= state.capacity then
+				return Result.fail("capacity_unavailable")
+			end
+			state.slots[self] = {
+				state = "active",
+				expiresAt = now + config.partySeconds,
+				partyExpiresAt = now + config.partySeconds,
+				partyId = "solo:" .. self,
+				roster = self,
+				characterId = ticket.characterId,
+				routeId = ticket.routeId,
+				fence = ticket.fence,
+				ownerFence = authority.fence,
+				ownerExpiresAt = authority.expiresAt,
+			}
+			return commit(state)
+		end)
 	end
 
 	local function renew(current: State, authority: Authority, server: Server, now: number): Change
-		local refused = ownership(current, authority, server, now)
-		if refused ~= nil then
-			return Result.fail(refused)
-		end
-		local state = draft(current)
-		sweep(state, authority, now)
-		for _, slot in state.slots do
-			if slot.state == "active" then
-				slot.ownerExpiresAt = authority.expiresAt
+		return owned(current, authority, server, now, function(state: State): Change
+			for _, slot in state.slots do
+				if slot.state == "active" then
+					slot.ownerExpiresAt = authority.expiresAt
+				end
 			end
-		end
-		return commit(state)
+			return commit(state)
+		end)
 	end
 
 	local function depart(
@@ -611,17 +576,13 @@ function Admission.rules(config: Config): Rules
 	end
 
 	local function reconnect(current: State, authority: Authority, server: Server, userId: number, now: number): Change
-		local refused = ownership(current, authority, server, now)
-		if refused ~= nil then
-			return Result.fail(refused)
-		end
-		local state = draft(current)
-		sweep(state, authority, now)
-		local slot = state.slots[tostring(userId)]
-		if slot == nil or slot.state ~= "reconnect" or slot.cancelled then
-			return Result.fail("reconnect_missing")
-		end
-		return commit(state)
+		return owned(current, authority, server, now, function(state: State): Change
+			local slot = state.slots[tostring(userId)]
+			if slot == nil or slot.state ~= "reconnect" or slot.cancelled then
+				return Result.fail("reconnect_missing")
+			end
+			return commit(state)
+		end)
 	end
 
 	return table.freeze({

@@ -29,15 +29,12 @@ function System.index(config: Config)
 		for _, binding in objectiveBindings() do
 			local targetId = binding.targets[field]
 			if binding.event == event and targetId ~= nil then
-				local list = out[targetId]
-				if list == nil then
-					list = {}
-					out[targetId] = list
-				end
+				local list = out[targetId] or {}
 				table.insert(
 					list,
 					{ questId = binding.questId, objectiveId = binding.objectiveId, targetId = targetId }
 				)
+				out[targetId] = list
 			end
 		end
 		return out

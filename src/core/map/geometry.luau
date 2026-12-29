@@ -1,7 +1,8 @@
 --!strict
 --!native
 
-local Value = require("../../kernel/value")
+local MapRead = require("../internal/map-read")
+local Read = require("../internal/read")
 
 local MinimapGeometry = {}
 
@@ -19,57 +20,16 @@ export type MarkerProjection = {
 
 local CIRCLE_RADIUS_NORMALIZED = 0.5
 
-local finite = Value.finite
+local fraction = MapRead.fraction
 
-local function normalized(value: unknown): boolean
-	return (type(value) == "number" and finite(value)) and value >= 0 and value <= 1
-end
-
-local function oversizedScale(value: unknown): boolean
-	return (type(value) == "number" and finite(value)) and value > 1
-end
-
-local function project(
-	playerU: unknown,
-	playerV: unknown,
-	markerU: unknown,
-	markerV: unknown,
-	imageScale: unknown
-): MarkerProjection?
-	if
-		not (type(playerU) == "number" and normalized(playerU))
-		or not (type(playerV) == "number" and normalized(playerV))
-		or not (type(markerU) == "number" and normalized(markerU))
-		or not (type(markerV) == "number" and normalized(markerV))
-		or not (type(imageScale) == "number" and oversizedScale(imageScale))
-	then
-		return nil
-	end
-	local x = 0.5 + (markerU - playerU) * imageScale
-	local y = 0.5 + (markerV - playerV) * imageScale
-	local deltaX = x - 0.5
-	local deltaY = y - 0.5
-	local distance = math.sqrt(deltaX * deltaX + deltaY * deltaY)
-	return {
-		x = x,
-		y = y,
-		withinWindow = distance <= CIRCLE_RADIUS_NORMALIZED,
-		edgeClamped = false,
-	}
+local function oversizedScale(value: unknown): number?
+	local scale = Read.finite(value)
+	return if scale ~= nil and scale > 1 then scale else nil
 end
 
 function MinimapGeometry.imagePan(playerU: unknown, playerV: unknown, imageScale: unknown): PanOffset?
-	if
-		not (type(playerU) == "number" and normalized(playerU))
-		or not (type(playerV) == "number" and normalized(playerV))
-		or not (type(imageScale) == "number" and oversizedScale(imageScale))
-	then
-		return nil
-	end
-	return {
-		x = 0.5 - playerU * imageScale,
-		y = 0.5 - playerV * imageScale,
-	}
+	local u, v, scale = fraction(playerU), fraction(playerV), oversizedScale(imageScale)
+	return if u == nil or v == nil or scale == nil then nil else { x = 0.5 - u * scale, y = 0.5 - v * scale }
 end
 
 function MinimapGeometry.projectMarker(
@@ -79,7 +39,15 @@ function MinimapGeometry.projectMarker(
 	markerV: unknown,
 	imageScale: unknown
 ): MarkerProjection?
-	return project(playerU, playerV, markerU, markerV, imageScale)
+	local fromU, fromV, toU, toV = fraction(playerU), fraction(playerV), fraction(markerU), fraction(markerV)
+	local scale = oversizedScale(imageScale)
+	if fromU == nil or fromV == nil or toU == nil or toV == nil or scale == nil then
+		return nil
+	end
+	local x, y = 0.5 + (toU - fromU) * scale, 0.5 + (toV - fromV) * scale
+	local deltaX, deltaY = x - 0.5, y - 0.5
+	local distance = math.sqrt(deltaX * deltaX + deltaY * deltaY)
+	return { x = x, y = y, withinWindow = distance <= CIRCLE_RADIUS_NORMALIZED, edgeClamped = false }
 end
 
 function MinimapGeometry.projectTrackedWaypoint(
@@ -89,20 +57,13 @@ function MinimapGeometry.projectTrackedWaypoint(
 	waypointV: unknown,
 	imageScale: unknown
 ): MarkerProjection?
-	local projection = project(playerU, playerV, waypointU, waypointV, imageScale)
+	local projection = MinimapGeometry.projectMarker(playerU, playerV, waypointU, waypointV, imageScale)
 	if projection == nil or projection.withinWindow then
 		return projection
 	end
-	local deltaX = projection.x - 0.5
-	local deltaY = projection.y - 0.5
-	local distance = math.sqrt(deltaX * deltaX + deltaY * deltaY)
-	local edgeScale = CIRCLE_RADIUS_NORMALIZED / distance
-	return {
-		x = 0.5 + deltaX * edgeScale,
-		y = 0.5 + deltaY * edgeScale,
-		withinWindow = false,
-		edgeClamped = true,
-	}
+	local deltaX, deltaY = projection.x - 0.5, projection.y - 0.5
+	local edgeScale = CIRCLE_RADIUS_NORMALIZED / math.sqrt(deltaX * deltaX + deltaY * deltaY)
+	return { x = 0.5 + deltaX * edgeScale, y = 0.5 + deltaY * edgeScale, withinWindow = false, edgeClamped = true }
 end
 
 return table.freeze(MinimapGeometry)

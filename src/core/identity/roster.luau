@@ -45,11 +45,32 @@ local function create(policy: Policy.Policy)
 		"lastDestinationId"
 	)
 
-	local function whole(value: unknown): boolean
-		return type(value) == "number"
-			and value == value
-			and value == math.floor(value)
-			and math.abs(value) ~= math.huge
+	local LEVEL_REFUSAL = ("level must be a whole number within %d..%d"):format(MIN_LEVEL, MAX_LEVEL)
+
+	local function check(accepted: boolean, message: string)
+		if not accepted then
+			error("RosterKernel: " .. message, 3)
+		end
+	end
+
+	local function expect<T>(value: T?, message: string): T
+		if value == nil then
+			error("RosterKernel: " .. message, 3)
+		end
+		return value
+	end
+
+	local function readKnown(candidate: unknown, known: { [string]: boolean }, kind: string): Value.Raw
+		local raw = Value.raw(candidate)
+		if raw == nil then
+			error("RosterKernel: " .. kind .. " must be a table", 3)
+		end
+		for key in raw do
+			if type(key) ~= "string" or not known[key] then
+				error("RosterKernel: unknown " .. kind .. " field " .. tostring(key), 3)
+			end
+		end
+		return raw
 	end
 
 	local function nonempty(value: unknown, field: string): string
@@ -59,75 +80,32 @@ local function create(policy: Policy.Policy)
 		return value
 	end
 
-	local declaredDestinationShape = policy.validDestination
-
-	local function copyCharacter(character: CharacterIdentity): CharacterIdentity
-		return {
-			characterId = character.characterId,
-			displayName = character.displayName,
-			realmId = character.realmId,
-			peopleId = character.peopleId,
-			classId = character.classId,
-			appearancePresetId = character.appearancePresetId,
-			createdAtUnix = character.createdAtUnix,
-			lastPlayedAtUnix = character.lastPlayedAtUnix,
-			level = character.level,
-			lastDestinationId = character.lastDestinationId,
-		}
-	end
-
-	local function copyRoster(roster: Roster): Roster
-		local characters = {}
-		for index, character in roster.characters do
-			characters[index] = copyCharacter(character)
-		end
-		return { schemaVersion = roster.schemaVersion, userId = roster.userId, characters = characters }
-	end
+	local validDestination = policy.validDestination
 
 	local function validateCharacter(candidate: unknown, stored: boolean?): CharacterIdentity
-		if type(candidate) ~= "table" then
-			error("RosterKernel: " .. "character must be a table", 2)
-		end
-		local raw = assert(Value.raw(candidate))
-		for key in raw do
-			if type(key) ~= "string" or not KNOWN_CHARACTER_FIELDS[key] then
-				error("RosterKernel: " .. ("unknown character field " .. tostring(key)), 2)
-			end
-		end
+		local raw = readKnown(candidate, KNOWN_CHARACTER_FIELDS, "character")
 		local characterId = nonempty(raw.characterId, "characterId")
 		local nameOk, displayName = policy.validateName(raw.displayName)
 		if not nameOk or type(displayName) ~= "string" or displayName ~= raw.displayName then
-			error("RosterKernel: " .. "displayName is invalid or noncanonical", 2)
+			error("RosterKernel: displayName is invalid or noncanonical", 2)
 		end
-		if characterId == displayName then
-			error("RosterKernel: " .. "displayName must not be reused as identity", 2)
-		end
+		check(characterId ~= displayName, "displayName must not be reused as identity")
 		local realmId = nonempty(raw.realmId, "realmId")
-		if stored ~= true and not REALMS[realmId] then
-			error("RosterKernel: " .. ("unknown realm " .. realmId), 2)
-		end
+		check(stored == true or REALMS[realmId], "unknown realm " .. realmId)
 		local peopleId = nonempty(raw.peopleId, "peopleId")
-		if stored ~= true and not PLAYABLE_PEOPLE_IDS[peopleId] then
-			error("RosterKernel: " .. ("unknown peopleId " .. peopleId), 2)
-		end
+		check(stored == true or PLAYABLE_PEOPLE_IDS[peopleId], "unknown peopleId " .. peopleId)
 		local classId = nonempty(raw.classId, "classId")
 		local appearance = nonempty(raw.appearancePresetId, "appearancePresetId")
-		local created, played, level, destination =
-			raw.createdAtUnix, raw.lastPlayedAtUnix, raw.level, raw.lastDestinationId
-		if type(created) ~= "number" or not whole(created) or created < 0 then
-			error("RosterKernel: " .. "createdAtUnix must be a non-negative whole number", 2)
-		end
-		if type(played) ~= "number" or not whole(played) or played < created then
-			error("RosterKernel: " .. "lastPlayedAtUnix must be a whole number no earlier than creation", 2)
-		end
-		if type(level) ~= "number" or not whole(level) or level < MIN_LEVEL or level > MAX_LEVEL then
-			error("RosterKernel: " .. (("level must be a whole number within %d..%d"):format(MIN_LEVEL, MAX_LEVEL)), 2)
-		end
-		if destination ~= false and (type(destination) ~= "string" or not declaredDestinationShape(destination)) then
-			error(
-				"RosterKernel: " .. "lastDestinationId must be a namespaced destination id or the never-departed value",
-				2
-			)
+		local created =
+			expect(Value.whole(raw.createdAtUnix, 0, math.huge), "createdAtUnix must be a non-negative whole number")
+		local played = expect(
+			Value.whole(raw.lastPlayedAtUnix, created, math.huge),
+			"lastPlayedAtUnix must be a whole number no earlier than creation"
+		)
+		local level = expect(Value.whole(raw.level, MIN_LEVEL, MAX_LEVEL), LEVEL_REFUSAL)
+		local destination = raw.lastDestinationId
+		if destination ~= false and (type(destination) ~= "string" or not validDestination(destination)) then
+			error("RosterKernel: lastDestinationId must be a namespaced destination id or the never-departed value", 2)
 		end
 		return {
 			characterId = characterId,
@@ -144,32 +122,12 @@ local function create(policy: Policy.Policy)
 	end
 
 	local function validate(candidate: unknown, stored: boolean?): Roster
-		if type(candidate) ~= "table" then
-			error("RosterKernel: " .. "roster must be a table", 2)
-		end
-		local raw = assert(Value.raw(candidate))
-		for key in raw do
-			if type(key) ~= "string" or not KNOWN_ROSTER_FIELDS[key] then
-				error("RosterKernel: " .. ("unknown roster field " .. tostring(key)), 2)
-			end
-		end
-		if raw.schemaVersion ~= SCHEMA_VERSION then
-			error("RosterKernel: " .. "unsupported schemaVersion", 2)
-		end
-		local userId = raw.userId
-		if type(userId) ~= "number" or not whole(userId) or userId <= 0 then
-			error("RosterKernel: " .. "userId must be a positive whole number", 2)
-		end
-		if type(raw.characters) ~= "table" then
-			error("RosterKernel: " .. "characters must be a table", 2)
-		end
-		local rows = Value.dense(raw.characters, math.huge, false)
-		if rows == nil then
-			error("RosterKernel: " .. "characters must be a dense array", 2)
-		end
-		if #rows > ACCOUNT_LIMIT then
-			error("RosterKernel: " .. "account roster exceeds limit", 2)
-		end
+		local raw = readKnown(candidate, KNOWN_ROSTER_FIELDS, "roster")
+		check(raw.schemaVersion == SCHEMA_VERSION, "unsupported schemaVersion")
+		local userId = expect(Value.whole(raw.userId, 1, math.huge), "userId must be a positive whole number")
+		check(type(raw.characters) == "table", "characters must be a table")
+		local rows = expect(Value.dense(raw.characters, math.huge, false), "characters must be a dense array")
+		check(#rows <= ACCOUNT_LIMIT, "account roster exceeds limit")
 		local seenIds: { [string]: boolean } = {}
 		local seenNames: { [string]: boolean } = {}
 		local realmCounts: { [string]: number } = {}
@@ -177,107 +135,79 @@ local function create(policy: Policy.Policy)
 		for index, row in rows do
 			local character = validateCharacter(row, stored)
 			characters[index] = character
-			if seenIds[character.characterId] then
-				error("RosterKernel: " .. ("duplicate characterId " .. character.characterId), 2)
-			end
+			check(not seenIds[character.characterId], "duplicate characterId " .. character.characterId)
 			seenIds[character.characterId] = true
-			local nameKey = policy.registryKey(character.displayName)
-			if nameKey == nil then
-				error("RosterKernel: " .. "displayName has no registry key", 2)
-			end
-			if seenNames[nameKey] then
-				error("RosterKernel: " .. ("duplicate case-insensitive displayName " .. character.displayName), 2)
-			end
+			local nameKey = expect((policy.registryKey(character.displayName)), "displayName has no registry key")
+			check(not seenNames[nameKey], "duplicate case-insensitive displayName " .. character.displayName)
 			seenNames[nameKey] = true
 			local count = (realmCounts[character.realmId] or 0) + 1
-			if count > REALM_LIMIT then
-				error("RosterKernel: " .. "realm roster exceeds limit", 2)
-			end
+			check(count <= REALM_LIMIT, "realm roster exceeds limit")
 			realmCounts[character.realmId] = count
 		end
 		return { schemaVersion = SCHEMA_VERSION, userId = userId, characters = characters }
 	end
 
+	local function owned(roster: Roster, characterId: unknown): (CharacterIdentity, number)
+		for index, character in roster.characters do
+			if character.characterId == characterId then
+				return character, index
+			end
+		end
+		error("RosterKernel: characterId is not owned by roster", 3)
+	end
+
 	local function add(roster: unknown, character: unknown): Roster
-		local nextRoster = copyRoster(validate(roster))
-		nextRoster.characters[#nextRoster.characters + 1] = copyCharacter(validateCharacter(character))
+		local nextRoster = validate(roster)
+		table.insert(nextRoster.characters, validateCharacter(character))
 		validate(nextRoster)
 		return nextRoster
 	end
 
 	local function remove(roster: unknown, characterId: unknown, stored: boolean?): (Roster, CharacterIdentity)
-		local nextRoster = copyRoster(validate(roster, stored))
-		if type(characterId) ~= "string" or #characterId == 0 then
-			error("RosterKernel: " .. "characterId is invalid", 2)
-		end
-		for index, character in nextRoster.characters do
-			if character.characterId == characterId then
-				local removed = assert(table.remove(nextRoster.characters, index))
-				return nextRoster, removed
-			end
-		end
-		error("RosterKernel: characterId is not owned by roster", 2)
+		local nextRoster = validate(roster, stored)
+		check(Value.nonempty(characterId), "characterId is invalid")
+		local removed, index = owned(nextRoster, characterId)
+		table.remove(nextRoster.characters, index)
+		return nextRoster, removed
 	end
 
 	local function markPlayed(roster: unknown, characterId: unknown, playedAtUnix: unknown): Roster
-		local nextRoster = copyRoster(validate(roster))
-		if type(playedAtUnix) ~= "number" or not whole(playedAtUnix) or playedAtUnix < 0 then
-			error("RosterKernel: " .. "playedAtUnix must be a non-negative whole number", 2)
-		end
-		local played = playedAtUnix
-		for _, character in nextRoster.characters do
-			if character.characterId == characterId then
-				if played < character.lastPlayedAtUnix then
-					error("RosterKernel: " .. "playedAtUnix must not move backward", 2)
-				end
-				character.lastPlayedAtUnix = played
-				return nextRoster
-			end
-		end
-		error("RosterKernel: characterId is not owned by roster", 2)
+		local nextRoster = validate(roster)
+		local played =
+			expect(Value.whole(playedAtUnix, 0, math.huge), "playedAtUnix must be a non-negative whole number")
+		local character = owned(nextRoster, characterId)
+		check(played >= character.lastPlayedAtUnix, "playedAtUnix must not move backward")
+		character.lastPlayedAtUnix = played
+		return nextRoster
 	end
 
 	local function markLevel(roster: unknown, characterId: unknown, level: unknown): Roster
-		local nextRoster = copyRoster(validate(roster))
-		if type(level) ~= "number" or not whole(level) or level < MIN_LEVEL or level > MAX_LEVEL then
-			error("RosterKernel: " .. (("level must be a whole number within %d..%d"):format(MIN_LEVEL, MAX_LEVEL)), 2)
-		end
-		local nextLevel = level
-		for _, character in nextRoster.characters do
-			if character.characterId == characterId then
-				if nextLevel < character.level then
-					error("RosterKernel: " .. "level must not move backward", 2)
-				end
-				character.level = nextLevel
-				return nextRoster
-			end
-		end
-		error("RosterKernel: characterId is not owned by roster", 2)
+		local nextRoster = validate(roster)
+		local nextLevel = expect(Value.whole(level, MIN_LEVEL, MAX_LEVEL), LEVEL_REFUSAL)
+		local character = owned(nextRoster, characterId)
+		check(nextLevel >= character.level, "level must not move backward")
+		character.level = nextLevel
+		return nextRoster
 	end
 
 	local function markDeparted(roster: unknown, characterId: unknown, destinationId: unknown): Roster
-		local nextRoster = copyRoster(validate(roster))
-		if type(destinationId) ~= "string" or not declaredDestinationShape(destinationId) then
-			error("RosterKernel: " .. "lastDestinationId must be a namespaced destination id", 2)
+		local nextRoster = validate(roster)
+		if type(destinationId) ~= "string" or not validDestination(destinationId) then
+			error("RosterKernel: lastDestinationId must be a namespaced destination id", 2)
 		end
-		for _, character in nextRoster.characters do
-			if character.characterId == characterId then
-				character.lastDestinationId = destinationId
-				return nextRoster
-			end
-		end
-		error("RosterKernel: characterId is not owned by roster", 2)
+		owned(nextRoster, characterId).lastDestinationId = destinationId
+		return nextRoster
 	end
 
 	local function realmCards(roster: unknown, realmId: unknown): { CharacterIdentity }
 		local current = validate(roster)
 		if type(realmId) ~= "string" or not REALMS[realmId] then
-			error("RosterKernel: " .. ("unknown realm " .. tostring(realmId)), 2)
+			error("RosterKernel: unknown realm " .. tostring(realmId), 2)
 		end
 		local cards: { CharacterIdentity } = {}
 		for _, character in current.characters do
 			if character.realmId == realmId then
-				cards[#cards + 1] = copyCharacter(character)
+				table.insert(cards, character)
 			end
 		end
 		table.sort(cards, function(left: CharacterIdentity, right: CharacterIdentity)

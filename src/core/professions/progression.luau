@@ -2,6 +2,8 @@
 --!native
 
 local Milestones = require("./milestones")
+local Read = require("../internal/read")
+local Shape = require("../internal/shape")
 local Tokens = require("./tokens")
 local Value = require("../../kernel/value")
 local WorkOrders = require("../orders/work")
@@ -50,6 +52,10 @@ function Progression.create(config: Config)
 			workOrder = { orderId = "", capabilityRank = 0, state = WorkOrders.emptyState() },
 		}
 	end
+	local function readTokens(raw: unknown, allowEmpty: boolean): Tokens?
+		local valid = tokens.normalize(raw, allowEmpty)
+		return if valid == nil then nil else { craft = valid.craft, equip = valid.equip, order = valid.order }
+	end
 	local function normalize(raw: unknown, characterId: unknown): (State?, string?)
 		local fields = Value.record(
 			raw,
@@ -60,18 +66,16 @@ function Progression.create(config: Config)
 			return nil, "state_invalid"
 		end
 		local revision = Value.whole(fields.revision, 0, MAX_INTEGER)
-		local savedTokens = tokens.normalize(fields.tokens, true)
+		local savedTokens = readTokens(fields.tokens, true)
 		local slots = Value.record(fields.gatherSlots, nodes)
 		if revision == nil or savedTokens == nil or slots == nil then
 			return nil, "state_invalid"
 		end
-		local gatherSlots: { [string]: number } = {}
-		for id, rawSlot in slots do
-			local slot = Value.whole(rawSlot, 0, MAX_INTEGER)
-			if type(id) ~= "string" or slot == nil then
-				return nil, "gather_slot_invalid"
-			end
-			gatherSlots[id] = slot
+		local gatherSlots = Read.mapOf(slots, math.huge, Shape.string, function(slot: unknown): number?
+			return Value.whole(slot, 0, MAX_INTEGER)
+		end)
+		if gatherSlots == nil then
+			return nil, "gather_slot_invalid"
 		end
 		local savedMilestones = milestones.normalize(fields.milestones, characterId)
 		if savedMilestones == nil then
@@ -79,57 +83,47 @@ function Progression.create(config: Config)
 		end
 		local orderFields =
 			Value.record(fields.workOrder, { orderId = true, capabilityRank = true, state = true }, true)
-		if orderFields == nil then
-			return nil, "work_order_invalid"
-		end
-		local id = orderFields.orderId
-		local rank = Value.whole(orderFields.capabilityRank, 0, 1)
-		if type(id) ~= "string" or rank == nil then
+		local id = if orderFields ~= nil then orderFields.orderId else nil
+		local rank = if orderFields ~= nil then Value.whole(orderFields.capabilityRank, 0, 1) else nil
+		if orderFields == nil or type(id) ~= "string" or rank == nil then
 			return nil, "work_order_invalid"
 		end
 		local order = if id == "" then emptyOrder else orders[id]
 		local state = if order ~= nil then WorkOrders.projectState(orderFields.state, order) else nil
 		if
 			state == nil
-			or (state.claimed and rank ~= 1)
-			or (not state.claimed and rank ~= 0)
+			or order == nil
+			or rank ~= (if state.claimed then 1 else 0)
 			or (id == "" and state.phase ~= "unaccepted")
 		then
 			return nil, "work_order_invalid"
 		end
-		local selected = assert(order)
-		for _, step in selected.steps do
+		for _, step in order.steps do
 			if state.phase == "completed" and state.stepProgress[step.id] ~= step.targetCount then
 				return nil, "work_order_invalid"
 			end
 		end
 		for _, reward in state.claims do
-			if reward ~= selected.rewardId then
+			if reward ~= order.rewardId then
 				return nil, "work_order_invalid"
 			end
 		end
-		if
-			(id == "" and next(state.claims) ~= nil)
-			or (state.claimed and next(state.claims) == nil)
-			or (not selected.repeatable and not state.claimed and next(state.claims) ~= nil)
-		then
+		local rewarded = next(state.claims) ~= nil
+		if state.claimed and not rewarded or rewarded and (id == "" or not order.repeatable and not state.claimed) then
 			return nil, "work_order_invalid"
 		end
 		return {
 			revision = revision,
 			gatherSlots = gatherSlots,
 			milestones = savedMilestones,
-			tokens = { craft = savedTokens.craft, equip = savedTokens.equip, order = savedTokens.order },
+			tokens = savedTokens,
 			workOrder = { orderId = id, capabilityRank = rank, state = state },
 		},
 			nil
 	end
 	local function projectTokens(raw: unknown): (Tokens?, string?)
-		local valid = tokens.normalize(raw)
-		if valid == nil then
-			return nil, "tokens_invalid"
-		end
-		return { craft = valid.craft, equip = valid.equip, order = valid.order }, nil
+		local valid = readTokens(raw, false)
+		return valid, if valid == nil then "tokens_invalid" else nil
 	end
 	return table.freeze({
 		default = default,

@@ -2,7 +2,8 @@
 --!native
 
 local Fields = require("../internal/fields")
-local Shape = require("../social/shape")
+local Read = require("../internal/read")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 
 export type DestinationProjection = {
@@ -187,19 +188,11 @@ local function create(config: Config): API
 
 	local BINDING_FIELDS: { [string]: boolean } = Fields.set("channel", "universeId", "sourcePlaceId", "places")
 
-	local PLACE_FIELDS: { [string]: boolean } = {
-		destinationId = true,
-		placeId = true,
-	}
+	local PLACE_FIELDS: { [string]: boolean } = Fields.set("destinationId", "placeId")
 
-	local BUDGET_FIELDS: { [string]: boolean } = {
-		targetSeconds = true,
-		maxAttemptsPerSession = true,
-	}
+	local BUDGET_FIELDS: { [string]: boolean } = Fields.set("targetSeconds", "maxAttemptsPerSession")
 
-	local HANDOFF_FIELDS: { [string]: boolean } = {
-		freshnessSeconds = true,
-	}
+	local HANDOFF_FIELDS: { [string]: boolean } = Fields.set("freshnessSeconds")
 
 	local REFUSAL_FIELDS: { [string]: boolean } = Fields.set("id", "recoverable", "retryable", "holdsAtDoor", "line")
 
@@ -237,42 +230,45 @@ local function create(config: Config): API
 
 	local REALMS = table.freeze(table.clone(config.realms))
 
-	local function plainRaw(value: unknown): Shape.Raw?
-		if type(value) ~= "table" or getmetatable(value) ~= nil then
-			return nil
-		end
-		return Shape.raw(value)
+	local need, text = Read.need, Value.opaque
+	local structuralId, namespacedId = config.structuralId, config.namespacedId
+
+	local function plainRaw(value: unknown): Value.Raw?
+		return if Value.hasMetatable(value) then nil else Value.raw(value)
 	end
 
-	local function exactRaw(value: unknown, fields: { [string]: boolean }): Shape.Raw?
-		return Value.record(value, fields, true)
-	end
-
-	local function rowsOf(source: unknown): { unknown }?
-		return Value.dense(source, MAX_SAFE_INTEGER)
+	local function record<T>(value: unknown, fields: { [string]: boolean }, build: (Value.Raw) -> T): T?
+		return Read.from(Value.record(value, fields, true), build)
 	end
 
 	local function whole(value: unknown, minimum: number): number?
 		return Value.whole(value, minimum, MAX_SAFE_INTEGER)
 	end
 
-	local text = Value.opaque
-
-	local structuralId = config.structuralId
-	local namespacedId = config.namespacedId
+	local function indexed<T>(source: unknown, decode: Read.Decode<T>, keyOf: (T) -> string): { [string]: T }?
+		local rows = Read.arrayOf(source, MAX_SAFE_INTEGER, decode)
+		if rows == nil then
+			return nil
+		end
+		local out: { [string]: T } = {}
+		for _, row in rows do
+			local key = keyOf(row)
+			if out[key] ~= nil then
+				return nil
+			end
+			out[key] = row
+		end
+		return table.freeze(out)
+	end
 
 	local function sessionOf(value: unknown): Session?
-		local raw = exactRaw(value, SESSION_FIELDS)
-		if raw == nil then
-			return nil
-		end
-		local sessionId = text(raw.sessionId, config.idLimit)
-		local acquisitionId = text(raw.acquisitionId, config.idLimit)
-		local leaseRevision = whole(raw.leaseRevision, 1)
-		if sessionId == nil or acquisitionId == nil or leaseRevision == nil then
-			return nil
-		end
-		return { sessionId = sessionId, acquisitionId = acquisitionId, leaseRevision = leaseRevision }
+		return record(value, SESSION_FIELDS, function(raw): Session
+			return {
+				sessionId = need(text(raw.sessionId, config.idLimit)),
+				acquisitionId = need(text(raw.acquisitionId, config.idLimit)),
+				leaseRevision = need(whole(raw.leaseRevision, 1)),
+			}
+		end)
 	end
 
 	local function sameSession(left: Session, right: Session): boolean
@@ -282,335 +278,178 @@ local function create(config: Config): API
 	end
 
 	local function characterOf(value: unknown): Character?
-		local raw = exactRaw(value, CHARACTER_FIELDS)
-		if raw == nil then
-			return nil
-		end
-		local characterId = text(raw.characterId, config.idLimit)
-		local realmId = Shape.string(raw.realmId)
-		local level = whole(raw.level, 1)
-		if characterId == nil or realmId == nil or REALMS[realmId] == nil or level == nil then
-			return nil
-		end
-		return { characterId = characterId, realmId = realmId, level = level }
+		return record(value, CHARACTER_FIELDS, function(raw): Character
+			local realmId = need(Shape.string(raw.realmId))
+			Read.check(REALMS[realmId] ~= nil)
+			return {
+				characterId = need(text(raw.characterId, config.idLimit)),
+				realmId = realmId,
+				level = need(whole(raw.level, 1)),
+			}
+		end)
 	end
 
 	local function refusalRowOf(value: unknown): RefusalRow?
-		local raw = exactRaw(value, REFUSAL_FIELDS)
-		if raw == nil then
-			return nil
-		end
-		local id = structuralId(raw.id)
-		local recoverable = Shape.boolean(raw.recoverable)
-		local retryable = Shape.boolean(raw.retryable)
-		local holdsAtDoor = Shape.boolean(raw.holdsAtDoor)
-		local line = text(raw.line, config.refusalLineLimit)
-		if id == nil or recoverable == nil or retryable == nil or holdsAtDoor == nil or line == nil then
-			return nil
-		end
-		return table.freeze({
-			id = id,
-			recoverable = recoverable,
-			retryable = retryable,
-			holdsAtDoor = holdsAtDoor,
-			line = line,
-		})
-	end
-
-	local function projectRefusals(source: unknown): { [string]: RefusalRow }?
-		local list = rowsOf(source)
-		if list == nil or #list == 0 then
-			return nil
-		end
-		local rows: { [string]: RefusalRow } = {}
-		for _, entry in list do
-			local row = refusalRowOf(entry)
-			if row == nil or rows[row.id] ~= nil then
-				return nil
-			end
-			rows[row.id] = row
-		end
-		for _, reason in REASON_IDS do
-			if rows[reason] == nil then
-				return nil
-			end
-		end
-		return table.freeze(rows)
+		return record(value, REFUSAL_FIELDS, function(raw): RefusalRow
+			return table.freeze({
+				id = need(structuralId(raw.id)),
+				recoverable = need(Shape.boolean(raw.recoverable)),
+				retryable = need(Shape.boolean(raw.retryable)),
+				holdsAtDoor = need(Shape.boolean(raw.holdsAtDoor)),
+				line = need(text(raw.line, config.refusalLineLimit)),
+			})
+		end)
 	end
 
 	local function destinationOf(value: unknown): DestinationProjection?
-		local raw = plainRaw(value)
-		if raw == nil then
-			return nil
-		end
-		local id = namespacedId(raw.id)
-		local zoneId = structuralId(raw.zoneId)
-		local realm = Shape.string(raw.realm)
-		local isStarter = Shape.boolean(raw.isStarter)
-		local requiresUnlock = Shape.boolean(raw.requiresUnlock)
-		local unlockId = Shape.string(raw.unlockId)
-		local minLevel = whole(raw.minLevel, 1)
-		if
-			id == nil
-			or zoneId == nil
-			or realm == nil
-			or isStarter == nil
-			or requiresUnlock == nil
-			or unlockId == nil
-			or minLevel == nil
-		then
-			return nil
-		end
-		return table.freeze({
-			id = id,
-			zoneId = zoneId,
-			realm = realm,
-			isStarter = isStarter,
-			requiresUnlock = requiresUnlock,
-			unlockId = unlockId,
-			minLevel = minLevel,
-		})
+		return Read.from(plainRaw(value), function(raw): DestinationProjection
+			return table.freeze({
+				id = need(namespacedId(raw.id)),
+				zoneId = need(structuralId(raw.zoneId)),
+				realm = need(Shape.string(raw.realm)),
+				isStarter = need(Shape.boolean(raw.isStarter)),
+				requiresUnlock = need(Shape.boolean(raw.requiresUnlock)),
+				unlockId = need(Shape.string(raw.unlockId)),
+				minLevel = need(whole(raw.minLevel, 1)),
+			})
+		end)
 	end
 
-	local function projectDestinations(source: unknown): { [string]: DestinationProjection }?
-		local list = rowsOf(source)
-		if list == nil or #list == 0 then
-			return nil
-		end
-		local rows: { [string]: DestinationProjection } = {}
-		for _, entry in list do
-			local row = destinationOf(entry)
-			if row == nil or rows[row.id] ~= nil then
-				return nil
-			end
-			rows[row.id] = row
-		end
-		return table.freeze(rows)
-	end
-
-	local function projectUnrouted(source: unknown): { [string]: boolean }?
-		local list = rowsOf(source)
-		if list == nil then
-			return nil
-		end
-		local channels: { [string]: boolean } = {}
-		for _, entry in list do
-			local raw = exactRaw(entry, UNROUTED_FIELDS)
-			if raw == nil then
-				return nil
-			end
-			local channel = structuralId(raw.channel)
-			if
-				channel == nil
-				or text(raw.routedFromGate, config.unroutedStatusLimit) == nil
-				or text(raw.reason, config.unroutedReasonLimit) == nil
-				or channels[channel]
-			then
-				return nil
-			end
-			channels[channel] = true
-		end
-		return table.freeze(channels)
+	local function unroutedChannelOf(value: unknown): string?
+		return record(value, UNROUTED_FIELDS, function(raw): string
+			need(text(raw.routedFromGate, config.unroutedStatusLimit))
+			need(text(raw.reason, config.unroutedReasonLimit))
+			return need(structuralId(raw.channel))
+		end)
 	end
 
 	local function budgetOf(value: unknown): Budget?
-		local raw = exactRaw(value, BUDGET_FIELDS)
-		if raw == nil then
-			return nil
-		end
-		local targetSeconds = whole(raw.targetSeconds, 1)
-		local maxAttemptsPerSession = whole(raw.maxAttemptsPerSession, 1)
-		if targetSeconds == nil or maxAttemptsPerSession == nil then
-			return nil
-		end
-		return table.freeze({ targetSeconds = targetSeconds, maxAttemptsPerSession = maxAttemptsPerSession })
+		return record(value, BUDGET_FIELDS, function(raw): Budget
+			return table.freeze({
+				targetSeconds = need(whole(raw.targetSeconds, 1)),
+				maxAttemptsPerSession = need(whole(raw.maxAttemptsPerSession, 1)),
+			})
+		end)
 	end
 
 	local function handoffOf(value: unknown, minimum: number): Handoff?
-		local raw = exactRaw(value, HANDOFF_FIELDS)
-		local freshnessSeconds = if raw ~= nil then whole(raw.freshnessSeconds, minimum) else nil
-		if freshnessSeconds == nil then
-			return nil
-		end
-		return table.freeze({ freshnessSeconds = freshnessSeconds })
+		return record(value, HANDOFF_FIELDS, function(raw): Handoff
+			return table.freeze({ freshnessSeconds = need(whole(raw.freshnessSeconds, minimum)) })
+		end)
 	end
 
 	local function placeOf(value: unknown): PlaceBinding?
-		local raw = exactRaw(value, PLACE_FIELDS)
-		if raw == nil then
-			return nil
-		end
-		local destinationId = namespacedId(raw.destinationId)
-		local placeId = whole(raw.placeId, 1)
-		if destinationId == nil or placeId == nil then
-			return nil
-		end
-		return table.freeze({ destinationId = destinationId, placeId = placeId })
+		return record(value, PLACE_FIELDS, function(raw): PlaceBinding
+			return table.freeze({
+				destinationId = need(namespacedId(raw.destinationId)),
+				placeId = need(whole(raw.placeId, 1)),
+			})
+		end)
 	end
 
 	local function projectBinding(
 		source: unknown,
 		destinations: { [string]: DestinationProjection },
-		unrouted: { [string]: boolean }
+		unrouted: { [string]: string }
 	): Binding?
-		local raw = exactRaw(source, BINDING_FIELDS)
-		if raw == nil then
-			return nil
-		end
-		local channel = structuralId(raw.channel)
-		local universeId = whole(raw.universeId, 1)
-		local sourcePlaceId = whole(raw.sourcePlaceId, 1)
-		if channel == nil or unrouted[channel] or universeId == nil or sourcePlaceId == nil then
-			return nil
-		end
-		local list = rowsOf(raw.places)
-		if list == nil or #list == 0 then
-			return nil
-		end
-		local places: { PlaceBinding } = {}
-		local seenDestinations: { [string]: boolean } = {}
-		local seenPlaces: { [number]: boolean } = {}
-		for _, entry in list do
-			local place = placeOf(entry)
-			if
-				place == nil
-				or destinations[place.destinationId] == nil
-				or seenDestinations[place.destinationId]
-				or seenPlaces[place.placeId]
-				or place.placeId == sourcePlaceId
-			then
-				return nil
+		return record(source, BINDING_FIELDS, function(raw): Binding
+			local channel = need(structuralId(raw.channel))
+			local universeId, sourcePlaceId = need(whole(raw.universeId, 1)), need(whole(raw.sourcePlaceId, 1))
+			local places = need(Read.arrayOf(raw.places, MAX_SAFE_INTEGER, placeOf))
+			Read.check(unrouted[channel] == nil and #places > 0)
+			local seen: { [string | number]: boolean } = { [sourcePlaceId] = true }
+			for _, place in places do
+				local destinationId, placeId = place.destinationId, place.placeId
+				Read.check(destinations[destinationId] ~= nil and not seen[destinationId] and not seen[placeId])
+				seen[destinationId], seen[placeId] = true, true
 			end
-			seenDestinations[place.destinationId] = true
-			seenPlaces[place.placeId] = true
-			places[#places + 1] = place
-		end
-		return table.freeze({
-			channel = channel,
-			universeId = universeId,
-			sourcePlaceId = sourcePlaceId,
-			places = table.freeze(places),
-		})
+			return table.freeze({
+				channel = channel,
+				universeId = universeId,
+				sourcePlaceId = sourcePlaceId,
+				places = table.freeze(places),
+			})
+		end)
 	end
 
 	local Routing = {}
 
 	function Routing.projectPolicy(source: unknown): Policy?
-		local raw = plainRaw(source)
-		if raw == nil then
-			return nil
-		end
-		local destinations = projectDestinations(raw.destinations)
-		local unrouted = projectUnrouted(raw.unroutedChannels)
-		local refusals = projectRefusals(raw.refusals)
-		local budget = budgetOf(raw.budget)
-		if destinations == nil or unrouted == nil or refusals == nil or budget == nil then
-			return nil
-		end
-		local handoff = handoffOf(raw.handoff, budget.targetSeconds)
-		if handoff == nil then
-			return nil
-		end
-		local binding = projectBinding(raw.binding, destinations, unrouted)
-		if binding == nil then
-			return nil
-		end
-		local placeByDestinationId: { [string]: number } = {}
-		for _, place in binding.places do
-			placeByDestinationId[place.destinationId] = place.placeId
-		end
-		return table.freeze({
-			binding = binding,
-			budget = budget,
-			handoff = handoff,
-			refusals = refusals,
-			destinations = destinations,
-			placeByDestinationId = table.freeze(placeByDestinationId),
-		})
-	end
-
-	local function mapOf<V>(value: unknown, valueOf: (unknown) -> V?): { [string]: V }?
-		return Shape.map(value, Shape.string, valueOf)
+		return Read.from(plainRaw(source), function(raw): Policy
+			local destinations = need(indexed(raw.destinations, destinationOf, function(row): string
+				return row.id
+			end))
+			local unrouted = need(indexed(raw.unroutedChannels, unroutedChannelOf, function(channel): string
+				return channel
+			end))
+			local refusals = need(indexed(raw.refusals, refusalRowOf, function(row): string
+				return row.id
+			end))
+			Read.check(next(destinations) ~= nil)
+			for _, reason in REASON_IDS do
+				need(refusals[reason])
+			end
+			local budget = need(budgetOf(raw.budget))
+			local handoff = need(handoffOf(raw.handoff, budget.targetSeconds))
+			local binding = need(projectBinding(raw.binding, destinations, unrouted))
+			local placeByDestinationId: { [string]: number } = {}
+			for _, place in binding.places do
+				placeByDestinationId[place.destinationId] = place.placeId
+			end
+			return table.freeze({
+				binding = binding,
+				budget = budget,
+				handoff = handoff,
+				refusals = refusals,
+				destinations = destinations,
+				placeByDestinationId = table.freeze(placeByDestinationId),
+			})
+		end)
 	end
 
 	local function policyOf(value: unknown): Policy?
-		local raw = plainRaw(value)
-		if raw == nil then
-			return nil
-		end
-		local refusals = mapOf(raw.refusals, refusalRowOf)
-		local destinations = mapOf(raw.destinations, destinationOf)
-		local placeByDestinationId = mapOf(raw.placeByDestinationId, Shape.number)
-		local binding = plainRaw(raw.binding)
-		local budget = budgetOf(raw.budget)
-		local handoff = handoffOf(raw.handoff, 1)
-		if
-			refusals == nil
-			or destinations == nil
-			or placeByDestinationId == nil
-			or binding == nil
-			or budget == nil
-			or handoff == nil
-		then
-			return nil
-		end
-		for _, reason in REASON_IDS do
-			local row = refusals[reason]
-			if row == nil or row.id ~= reason then
-				return nil
+		return Read.from(plainRaw(value), function(raw): Policy
+			local refusals = need(Shape.map(raw.refusals, Shape.string, refusalRowOf))
+			for _, reason in REASON_IDS do
+				Read.check(need(refusals[reason]).id == reason)
 			end
-		end
-		local channel = Shape.string(binding.channel)
-		local universeId = Shape.number(binding.universeId)
-		local sourcePlaceId = Shape.number(binding.sourcePlaceId)
-		local places = Shape.array(binding.places, placeOf)
-		if channel == nil or universeId == nil or sourcePlaceId == nil or places == nil then
-			return nil
-		end
-		return {
-			binding = { channel = channel, universeId = universeId, sourcePlaceId = sourcePlaceId, places = places },
-			budget = budget,
-			handoff = handoff,
-			refusals = refusals,
-			destinations = destinations,
-			placeByDestinationId = placeByDestinationId,
-		}
-	end
-
-	local function refusalFor(policy: Policy?, requestId: unknown, reason: string, attempt: unknown): Refusal
-		local row = if policy ~= nil then policy.refusals[reason] else nil
-		local resolved = if row ~= nil then row else BINDING_INVALID
-		return table.freeze({
-			requestId = text(requestId, config.idLimit) or UNKNOWN_REQUEST_ID,
-			reason = resolved.id,
-			recoverable = resolved.recoverable,
-			retryable = resolved.retryable,
-			holdsAtDoor = resolved.holdsAtDoor,
-			attempt = whole(attempt, 1) or 1,
-			line = resolved.line,
-		})
+			local binding = need(plainRaw(raw.binding))
+			return {
+				binding = {
+					channel = need(Shape.string(binding.channel)),
+					universeId = need(Shape.number(binding.universeId)),
+					sourcePlaceId = need(Shape.number(binding.sourcePlaceId)),
+					places = need(Shape.array(binding.places, placeOf)),
+				},
+				budget = need(budgetOf(raw.budget)),
+				handoff = need(handoffOf(raw.handoff, 1)),
+				refusals = refusals,
+				destinations = need(Shape.map(raw.destinations, Shape.string, destinationOf)),
+				placeByDestinationId = need(Shape.map(raw.placeByDestinationId, Shape.string, Shape.number)),
+			}
+		end)
 	end
 
 	local function refused(policy: Policy?, requestId: unknown, reason: string, attempt: unknown): Decision
+		local row = if policy ~= nil then policy.refusals[reason] or BINDING_INVALID else BINDING_INVALID
 		return table.freeze({
 			outcome = "refused",
 			route = nil,
-			refusal = refusalFor(policy, requestId, reason, attempt),
+			refusal = table.freeze({
+				requestId = text(requestId, config.idLimit) or UNKNOWN_REQUEST_ID,
+				reason = row.id,
+				recoverable = row.recoverable,
+				retryable = row.retryable,
+				holdsAtDoor = row.holdsAtDoor,
+				attempt = whole(attempt, 1) or 1,
+				line = row.line,
+			}),
 		})
 	end
 
 	function Routing.refuse(policy: unknown, requestId: unknown, reason: unknown, attempt: unknown): Decision
 		local resolved = if policy ~= nil then policyOf(policy) else nil
-		if type(reason) ~= "string" or (policy ~= nil and resolved == nil) then
-			return refused(nil, requestId, "binding_invalid", attempt)
-		end
-		local known = false
-		for _, id in REASON_IDS do
-			if id == reason then
-				known = true
-			end
-		end
-		if not known then
+		if type(reason) ~= "string" or (policy ~= nil and resolved == nil) or table.find(REASON_IDS, reason) == nil then
 			return refused(nil, requestId, "binding_invalid", attempt)
 		end
 		return refused(resolved, requestId, reason, attempt)
@@ -634,63 +473,24 @@ local function create(config: Config): API
 	end
 
 	local function requestOf(value: unknown): Request?
-		local raw = plainRaw(value)
-		if raw == nil then
-			return nil
-		end
-		for key in raw do
-			if type(key) ~= "string" or REQUEST_FIELDS[key] ~= true then
-				return nil
-			end
-		end
-		for key in REQUEST_FIELDS do
-			if key ~= "resolution" and raw[key] == nil then
-				return nil
-			end
-		end
-		local channel = structuralId(raw.channel)
-		local universeId = whole(raw.universeId, 1)
-		local sourcePlaceId = whole(raw.sourcePlaceId, 1)
-		local requestId = text(raw.requestId, config.idLimit)
-		local destinationId = namespacedId(raw.destinationId)
-		local character = characterOf(raw.character)
-		local requestSession = sessionOf(raw.requestSession)
-		local heldSession = sessionOf(raw.heldSession)
-		local selectionAtUnix = whole(raw.selectionAtUnix, 0)
-		local issuedAtUnix = whole(raw.issuedAtUnix, 0)
-		local nowUnix = whole(raw.nowUnix, 0)
-		local attempt = whole(raw.attempt, 1)
-		if
-			channel == nil
-			or universeId == nil
-			or sourcePlaceId == nil
-			or requestId == nil
-			or destinationId == nil
-			or character == nil
-			or requestSession == nil
-			or heldSession == nil
-			or selectionAtUnix == nil
-			or issuedAtUnix == nil
-			or nowUnix == nil
-			or attempt == nil
-		then
-			return nil
-		end
-		return {
-			channel = channel,
-			universeId = universeId,
-			sourcePlaceId = sourcePlaceId,
-			requestId = requestId,
-			destinationId = destinationId,
-			character = character,
-			requestSession = requestSession,
-			heldSession = heldSession,
-			selectionAtUnix = selectionAtUnix,
-			issuedAtUnix = issuedAtUnix,
-			nowUnix = nowUnix,
-			attempt = attempt,
-			resolution = raw.resolution,
-		}
+		return Read.from(Value.record(value, REQUEST_FIELDS), function(raw): Request
+			Read.check(raw.channel ~= nil and raw.destinationId ~= nil)
+			return {
+				channel = need(structuralId(raw.channel)),
+				universeId = need(whole(raw.universeId, 1)),
+				sourcePlaceId = need(whole(raw.sourcePlaceId, 1)),
+				requestId = need(text(raw.requestId, config.idLimit)),
+				destinationId = need(namespacedId(raw.destinationId)),
+				character = need(characterOf(raw.character)),
+				requestSession = need(sessionOf(raw.requestSession)),
+				heldSession = need(sessionOf(raw.heldSession)),
+				selectionAtUnix = need(whole(raw.selectionAtUnix, 0)),
+				issuedAtUnix = need(whole(raw.issuedAtUnix, 0)),
+				nowUnix = need(whole(raw.nowUnix, 0)),
+				attempt = need(whole(raw.attempt, 1)),
+				resolution = raw.resolution,
+			}
+		end)
 	end
 
 	local function requestIdOf(request: unknown): unknown
@@ -703,117 +503,91 @@ local function create(config: Config): API
 		if resolved == nil then
 			return refused(nil, requestIdOf(request), "binding_invalid", nil)
 		end
-		local requestFields = requestOf(request)
-		if requestFields == nil then
+		local fields = requestOf(request)
+		if fields == nil then
 			return refused(resolved, requestIdOf(request), "intent_malformed", nil)
+		end
+		local function refuse(reason: string): Decision
+			return refused(resolved, fields.requestId, reason, fields.attempt)
 		end
 		local binding = resolved.binding
 		if
-			requestFields.channel ~= binding.channel
-			or requestFields.universeId ~= binding.universeId
-			or requestFields.sourcePlaceId ~= binding.sourcePlaceId
+			fields.channel ~= binding.channel
+			or fields.universeId ~= binding.universeId
+			or fields.sourcePlaceId ~= binding.sourcePlaceId
 		then
-			return refused(resolved, requestFields.requestId, "channel_unrouted", requestFields.attempt)
+			return refuse("channel_unrouted")
 		end
-		if requestFields.attempt > resolved.budget.maxAttemptsPerSession then
-			return refused(resolved, requestFields.requestId, "attempts_exhausted", requestFields.attempt)
+		if fields.attempt > resolved.budget.maxAttemptsPerSession then
+			return refuse("attempts_exhausted")
 		end
+		if fields.nowUnix < fields.issuedAtUnix or fields.issuedAtUnix < fields.selectionAtUnix then
+			return refuse("intent_stale")
+		end
+		local deadlineAtUnix = fields.issuedAtUnix + resolved.budget.targetSeconds
+		if fields.nowUnix > deadlineAtUnix then
+			return refuse("target_missed")
+		end
+		if not sameSession(fields.requestSession, fields.heldSession) then
+			return refuse("session_split")
+		end
+		if fields.resolution == nil then
+			return refuse(classifyUnroutable(resolved, fields))
+		end
+		local destination = resolved.destinations[fields.destinationId]
+		local resolution = plainRaw(fields.resolution)
+		local resolvedDestination = if resolution ~= nil then plainRaw(resolution.destination) else nil
 		if
-			requestFields.nowUnix < requestFields.issuedAtUnix
-			or requestFields.issuedAtUnix < requestFields.selectionAtUnix
-		then
-			return refused(resolved, requestFields.requestId, "intent_stale", requestFields.attempt)
-		end
-		local deadlineAtUnix = requestFields.issuedAtUnix + resolved.budget.targetSeconds
-		if requestFields.nowUnix > deadlineAtUnix then
-			return refused(resolved, requestFields.requestId, "target_missed", requestFields.attempt)
-		end
-		if not sameSession(requestFields.requestSession, requestFields.heldSession) then
-			return refused(resolved, requestFields.requestId, "session_split", requestFields.attempt)
-		end
-		local resolution = requestFields.resolution
-		if resolution == nil then
-			return refused(
-				resolved,
-				requestFields.requestId,
-				classifyUnroutable(resolved, requestFields),
-				requestFields.attempt
-			)
-		end
-		local destination = resolved.destinations[requestFields.destinationId]
-		local resolutionFields = plainRaw(resolution)
-		local resolvedDestination = if resolutionFields ~= nil then plainRaw(resolutionFields.destination) else nil
-		if
-			resolutionFields == nil
+			resolution == nil
 			or resolvedDestination == nil
 			or destination == nil
-			or resolvedDestination.id ~= requestFields.destinationId
+			or resolvedDestination.id ~= fields.destinationId
 			or resolvedDestination.zoneId ~= destination.zoneId
 			or resolvedDestination.realm ~= destination.realm
-			or resolutionFields.characterId ~= requestFields.character.characterId
-			or resolutionFields.realmId ~= requestFields.character.realmId
+			or resolution.characterId ~= fields.character.characterId
+			or resolution.realmId ~= fields.character.realmId
 		then
-			return refused(resolved, requestFields.requestId, "intent_malformed", requestFields.attempt)
+			return refuse("intent_malformed")
 		end
-		local destinationPlaceId = resolved.placeByDestinationId[requestFields.destinationId]
+		local destinationPlaceId = resolved.placeByDestinationId[fields.destinationId]
 		if destinationPlaceId == nil then
-			return refused(resolved, requestFields.requestId, "destination_unbound", requestFields.attempt)
+			return refuse("destination_unbound")
 		end
 		return table.freeze({
 			outcome = "routed",
 			refusal = nil,
 			route = table.freeze({
-				requestId = requestFields.requestId,
-				destinationId = requestFields.destinationId,
+				requestId = fields.requestId,
+				destinationId = fields.destinationId,
 				zoneId = destination.zoneId,
 				realm = destination.realm,
-				characterId = requestFields.character.characterId,
-				realmId = requestFields.character.realmId,
+				characterId = fields.character.characterId,
+				realmId = fields.character.realmId,
 				universeId = binding.universeId,
 				sourcePlaceId = binding.sourcePlaceId,
 				destinationPlaceId = destinationPlaceId,
-				sessionId = requestFields.heldSession.sessionId,
-				acquisitionId = requestFields.heldSession.acquisitionId,
-				issuedAtUnix = requestFields.issuedAtUnix,
+				sessionId = fields.heldSession.sessionId,
+				acquisitionId = fields.heldSession.acquisitionId,
+				issuedAtUnix = fields.issuedAtUnix,
 				deadlineAtUnix = deadlineAtUnix,
-				carrierExpiresAtUnix = requestFields.issuedAtUnix + resolved.handoff.freshnessSeconds,
-				attempt = requestFields.attempt,
+				carrierExpiresAtUnix = fields.issuedAtUnix + resolved.handoff.freshnessSeconds,
+				attempt = fields.attempt,
 			}),
 		})
 	end
 
 	local function arrivalOf(value: unknown): Arrival?
-		local raw = exactRaw(value, ARRIVAL_FIELDS)
-		if raw == nil then
-			return nil
-		end
-		local channel = structuralId(raw.channel)
-		local universeId = whole(raw.universeId, 1)
-		local placeId = whole(raw.placeId, 1)
-		local sourceUniverseId = whole(raw.sourceUniverseId, 1)
-		local sourcePlaceId = whole(raw.sourcePlaceId, 1)
-		local destinationId = namespacedId(raw.destinationId)
-		local characterId = text(raw.characterId, config.idLimit)
-		if
-			channel == nil
-			or universeId == nil
-			or placeId == nil
-			or sourceUniverseId == nil
-			or sourcePlaceId == nil
-			or destinationId == nil
-			or characterId == nil
-		then
-			return nil
-		end
-		return {
-			channel = channel,
-			universeId = universeId,
-			placeId = placeId,
-			sourceUniverseId = sourceUniverseId,
-			sourcePlaceId = sourcePlaceId,
-			destinationId = destinationId,
-			characterId = characterId,
-		}
+		return record(value, ARRIVAL_FIELDS, function(raw): Arrival
+			return {
+				channel = need(structuralId(raw.channel)),
+				universeId = need(whole(raw.universeId, 1)),
+				placeId = need(whole(raw.placeId, 1)),
+				sourceUniverseId = need(whole(raw.sourceUniverseId, 1)),
+				sourcePlaceId = need(whole(raw.sourcePlaceId, 1)),
+				destinationId = need(namespacedId(raw.destinationId)),
+				characterId = need(text(raw.characterId, config.idLimit)),
+			}
+		end)
 	end
 
 	function Routing.accept(policy: unknown, arrival: unknown): Decision
@@ -875,11 +649,8 @@ local function create(config: Config): API
 	function Routing.boundPlaceIds(policy: unknown): { number }
 		local resolved = policyOf(policy)
 		local ids: { number } = {}
-		if resolved == nil then
-			return table.freeze(ids)
-		end
-		for _, place in resolved.binding.places do
-			ids[#ids + 1] = place.placeId
+		for index, place in if resolved ~= nil then resolved.binding.places else {} do
+			ids[index] = place.placeId
 		end
 		return table.freeze(ids)
 	end

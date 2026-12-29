@@ -7,6 +7,7 @@ type State = Core.State
 type Party = PartyTypes.State
 type Membership = RecordTypes.WarbandMembership
 type Records = RecordTypes.Service
+type Beacon = { leaderUserId: number, leaderName: string, objectiveId: string }
 export type PartyResult = { read ok: boolean, read found: boolean?, read party: Party?, read reason: string? }
 export type Dependencies = {
 	records: Records?,
@@ -62,6 +63,11 @@ export type Config = {
 	read memberFallback: (number) -> string,
 }
 export type API = { read create: (Dependencies) -> Handle }
+
+local function byLeader(left: { leaderUserId: number }, right: { leaderUserId: number }): boolean
+	return left.leaderUserId < right.leaderUserId
+end
+
 local function configure(config: Config): API
 	config = table.freeze(table.clone(config))
 	assert(config.maxParties >= 1 and config.maxParties % 1 == 0, "invalid warband party limit")
@@ -69,6 +75,26 @@ local function configure(config: Config): API
 	local WarbandSocial = {}
 
 	function WarbandSocial.create(deps: Dependencies): Handle
+		local function refuse(reason: string?, audience: { number }): Result
+			return { ok = false, reason = reason, audience = audience }
+		end
+
+		local function keysOf(seen: { [number]: boolean }): { number }
+			local ids: { number } = {}
+			for id in seen do
+				table.insert(ids, id)
+			end
+			return ids
+		end
+
+		local function partyIds(state: State?): { string }
+			local ids: { string } = {}
+			for _, unit in if state ~= nil then state.units else {} do
+				table.insert(ids, unit.partyId)
+			end
+			return ids
+		end
+
 		local cached: { [string]: State } = {}
 		local invitations: { [string]: string } = {}
 		local requests: { [string]: { [string]: { leaderUserId: number, objectiveId: string, expiresAtSec: number } } } =
@@ -93,12 +119,7 @@ local function configure(config: Config): API
 		end
 		local function snapshots(state: State?, extra: Party?): (Core.Parties?, string?)
 			local rows: Core.Parties = {}
-			local ids: { string } = {}
-			if state ~= nil then
-				for _, unit in state.units do
-					table.insert(ids, unit.partyId)
-				end
-			end
+			local ids = partyIds(state)
 			if extra ~= nil and table.find(ids, extra.partyId) == nil then
 				table.insert(ids, extra.partyId)
 			end
@@ -132,8 +153,8 @@ local function configure(config: Config): API
 					cached[id] = nil
 				end
 			end
-			for _, unit in state.units do
-				cached[unit.partyId] = state
+			for _, id in partyIds(state) do
+				cached[id] = state
 			end
 		end
 		local function current(party: Party): (State?, Membership?, string?)
@@ -195,12 +216,7 @@ local function configure(config: Config): API
 		end
 		local function audience(state: State?, extra: Party?): { number }
 			local seen: { [number]: boolean } = {}
-			local ids: { string } = {}
-			if state ~= nil then
-				for _, unit in state.units do
-					table.insert(ids, unit.partyId)
-				end
-			end
+			local ids = partyIds(state)
 			if extra ~= nil then
 				table.insert(ids, extra.partyId)
 			end
@@ -215,10 +231,7 @@ local function configure(config: Config): API
 					end
 				end
 			end
-			local result: { number } = {}
-			for userId in seen do
-				table.insert(result, userId)
-			end
+			local result = keysOf(seen)
 			table.sort(result)
 			return result
 		end
@@ -233,24 +246,24 @@ local function configure(config: Config): API
 			local party = actorParty(userId)
 			local records = deps.records
 			if party == nil or records == nil then
-				return { ok = false, reason = "warband_party_required", audience = { userId } }
+				return refuse("warband_party_required", { userId })
 			end
 			if party.leaderId ~= tostring(userId) then
-				return { ok = false, reason = "warband_not_leader", audience = { userId } }
+				return refuse("warband_not_leader", { userId })
 			end
 			local state, member, reason = current(party)
 			if reason ~= nil then
-				return { ok = false, reason = reason, audience = { userId } }
+				return refuse(reason, { userId })
 			end
 			local target = if targetId > 0 then actorParty(targetId) else nil
 			local beforeAudience = audience(state, target)
 			if kind == "request_invite" then
 				if state ~= nil or member ~= nil or target == nil or target.leaderId ~= tostring(targetId) then
-					return { ok = false, reason = "warband_request_invalid", audience = { userId } }
+					return refuse("warband_request_invalid", { userId })
 				end
 				local host, _, unavailable = current(target)
 				if unavailable ~= nil then
-					return { ok = false, reason = unavailable, audience = { userId } }
+					return refuse(unavailable, { userId })
 				end
 				if
 					host == nil
@@ -261,13 +274,10 @@ local function configure(config: Config): API
 					or not deps.objectiveAllowed(userId, objectiveId, zoneId)
 					or not deps.inviteAllowed(userId, targetId)
 				then
-					return { ok = false, reason = "warband_request_invalid", audience = { userId } }
+					return refuse("warband_request_invalid", { userId })
 				end
-				local rows = requests[host.warbandId]
-				if rows == nil then
-					rows = {}
-					requests[host.warbandId] = rows
-				end
+				local rows = requests[host.warbandId] or {}
+				requests[host.warbandId] = rows
 				local prior = rows[party.partyId]
 				if prior == nil or prior.expiresAtSec <= deps.clock() then
 					local count = 0
@@ -277,7 +287,7 @@ local function configure(config: Config): API
 						end
 					end
 					if count >= config.maxParties then
-						return { ok = false, reason = "warband_request_invalid", audience = { userId } }
+						return refuse("warband_request_invalid", { userId })
 					end
 					rows[party.partyId] = {
 						leaderUserId = userId,
@@ -293,60 +303,56 @@ local function configure(config: Config): API
 			local result: Core.Result
 			if kind == "found" then
 				if state ~= nil or member ~= nil then
-					return { ok = false, reason = "warband_membership_held", audience = beforeAudience }
+					return refuse("warband_membership_held", beforeAudience)
 				end
 				local rows, failure = snapshots(nil, party)
 				if rows == nil or rows[party.partyId] == nil then
-					return { ok = false, reason = failure or "character_unavailable", audience = { userId } }
+					return refuse(failure or "character_unavailable", { userId })
 				end
 				sequence += 1
 				id = config.warbandId(party.partyId, deps.clock(), sequence)
 				local claimed = records.claimWarbandMembership(party.partyId, id)
 				if not claimed.ok or claimed.membership == nil then
-					return { ok = false, reason = claimed.reason, audience = { userId } }
+					return refuse(claimed.reason, { userId })
 				end
 				member = claimed.membership
 				result = records.foundWarband(id, party.partyId, rows[party.partyId], member.revision)
 			else
 				if id == nil then
-					return { ok = false, reason = "warband_unknown", audience = beforeAudience }
+					return refuse("warband_unknown", beforeAudience)
 				end
 				if kind == "accept" then
 					if state ~= nil or member ~= nil then
-						return { ok = false, reason = "warband_membership_held", audience = beforeAudience }
+						return refuse("warband_membership_held", beforeAudience)
 					end
 					local read = records.readWarband(id)
 					if not read.ok or read.state == nil then
-						return { ok = false, reason = read.reason, audience = beforeAudience }
+						return refuse(read.reason, beforeAudience)
 					end
 					state = read.state
 					local invite = state.invites[party.partyId]
 					if invite ~= nil then
 						local inviter = deps.readParty(invite.byPartyId)
 						if not inviter.ok then
-							return {
-								ok = false,
-								reason = inviter.reason or "party_unavailable",
-								audience = beforeAudience,
-							}
+							return refuse(inviter.reason or "party_unavailable", beforeAudience)
 						end
 						local inviterId = if inviter.party ~= nil then tonumber(inviter.party.leaderId) else nil
 						if inviterId == nil or not deps.inviteAllowed(inviterId, userId) then
-							return { ok = false, reason = "warband_invite_invalid", audience = beforeAudience }
+							return refuse("warband_invite_invalid", beforeAudience)
 						end
 					end
 					local claimed = records.claimWarbandMembership(party.partyId, id)
 					if not claimed.ok or claimed.membership == nil then
-						return { ok = false, reason = claimed.reason, audience = beforeAudience }
+						return refuse(claimed.reason, beforeAudience)
 					end
 					member = claimed.membership
 				end
 				if state == nil then
-					return { ok = false, reason = "warband_unknown", audience = beforeAudience }
+					return refuse("warband_unknown", beforeAudience)
 				end
 				local rows, failure = snapshots(state, if kind == "accept" then party else target)
 				if rows == nil then
-					return { ok = false, reason = failure, audience = beforeAudience }
+					return refuse(failure, beforeAudience)
 				end
 				if kind == "invite" then
 					if
@@ -354,26 +360,17 @@ local function configure(config: Config): API
 						or target.leaderId ~= tostring(targetId)
 						or not deps.inviteAllowed(userId, targetId)
 					then
-						return { ok = false, reason = "warband_invite_invalid", audience = beforeAudience }
+						return refuse("warband_invite_invalid", beforeAudience)
 					end
 					local held = records.readWarbandMembership(target.partyId)
 					if not held.ok or held.membership ~= nil then
-						return {
-							ok = false,
-							reason = held.reason or "warband_membership_held",
-							audience = beforeAudience,
-						}
+						return refuse(held.reason or "warband_membership_held", beforeAudience)
 					end
 				end
-				if
-					(kind == "order" or kind == "rally" or kind == "marker")
-					and not deps.objectiveAllowed(userId, objectiveId, zoneId)
-				then
-					return { ok = false, reason = "warband_objective_invalid", audience = beforeAudience }
-				end
 				local orderKind = string.match(kind, "^order:(%a+)$")
-				if orderKind ~= nil and not deps.objectiveAllowed(userId, objectiveId, zoneId) then
-					return { ok = false, reason = "warband_objective_invalid", audience = beforeAudience }
+				local aimed = kind == "order" or kind == "rally" or kind == "marker" or orderKind ~= nil
+				if aimed and not deps.objectiveAllowed(userId, objectiveId, zoneId) then
+					return refuse("warband_objective_invalid", beforeAudience)
 				end
 				result = records.applyWarband(id, {
 					kind = if orderKind ~= nil then "order" else kind,
@@ -387,7 +384,7 @@ local function configure(config: Config): API
 				}, rows)
 			end
 			if not result.ok or result.state == nil then
-				return { ok = false, reason = result.reason or "not_durable", audience = beforeAudience }
+				return refuse(result.reason or "not_durable", beforeAudience)
 			end
 			remember(result.state)
 			if kind == "invite" and target ~= nil then
@@ -400,7 +397,7 @@ local function configure(config: Config): API
 			if (kind == "found" or kind == "accept") and member ~= nil then
 				local confirmed = records.confirmWarbandMembership(party.partyId, member)
 				if not confirmed.ok then
-					return { ok = false, reason = confirmed.reason, audience = beforeAudience }
+					return refuse(confirmed.reason, beforeAudience)
 				end
 				invitations[party.partyId] = nil
 			end
@@ -408,12 +405,12 @@ local function configure(config: Config): API
 			if removed ~= nil then
 				local held = records.readWarbandMembership(removed.partyId)
 				if not held.ok then
-					return { ok = false, reason = held.reason, audience = beforeAudience }
+					return refuse(held.reason, beforeAudience)
 				end
 				if held.membership ~= nil and held.membership.warbandId == result.state.warbandId then
 					local released = records.releaseWarbandMembership(removed.partyId, held.membership)
 					if not released.ok then
-						return { ok = false, reason = released.reason, audience = beforeAudience }
+						return refuse(released.reason, beforeAudience)
 					end
 				end
 			end
@@ -424,11 +421,19 @@ local function configure(config: Config): API
 			for _, idAfter in audience(result.state, party) do
 				seen[idAfter] = true
 			end
-			local ids: { number } = {}
-			for idMember in seen do
-				table.insert(ids, idMember)
+			return { ok = true, audience = keysOf(seen) }
+		end
+		local function advertise(into: { Beacon }, userId: number, leader: number, objectiveId: string, zoneId: string?)
+			if
+				not deps.inviteAllowed(userId, leader)
+				or (zoneId ~= nil and not deps.objectiveAllowed(userId, objectiveId, zoneId))
+			then
+				return
 			end
-			return { ok = true, audience = ids }
+			local leaderName = deps.nameFor(leader)
+			if leaderName ~= nil then
+				table.insert(into, { leaderUserId = leader, leaderName = leaderName, objectiveId = objectiveId })
+			end
 		end
 		local function project(userId: number, refresh: boolean?): Projection
 			local party = actorParty(userId)
@@ -481,24 +486,12 @@ local function configure(config: Config): API
 								and commander.party ~= nil
 							then tonumber(commander.party.leaderId)
 							else nil
-						if
-							leader ~= nil
-							and deps.inviteAllowed(userId, leader)
-							and deps.objectiveAllowed(userId, host.rallyObjectiveId, config.rallyZone)
-						then
-							local name = deps.nameFor(leader)
-							if name ~= nil then
-								table.insert(
-									result.rallyHosts,
-									{ leaderUserId = leader, leaderName = name, objectiveId = host.rallyObjectiveId }
-								)
-							end
+						if leader ~= nil then
+							advertise(result.rallyHosts, userId, leader, host.rallyObjectiveId, config.rallyZone)
 						end
 					end
 				end
-				table.sort(result.rallyHosts, function(a: { leaderUserId: number }, b: { leaderUserId: number })
-					return a.leaderUserId < b.leaderUserId
-				end)
+				table.sort(result.rallyHosts, byLeader)
 			end
 			local state: State? = cached[party.partyId]
 			if refresh or state == nil then
@@ -529,24 +522,10 @@ local function configure(config: Config): API
 			result.isCommander = result.isLeader and state.commanderPartyId == party.partyId
 			result.canCommand = result.isLeader and config.command(state, party.partyId)
 			if result.canCommand then
-				local rows = requests[state.warbandId]
-				if rows ~= nil then
-					for _, request in rows do
-						if deps.inviteAllowed(userId, request.leaderUserId) then
-							local name = deps.nameFor(request.leaderUserId)
-							if name ~= nil then
-								table.insert(result.requests, {
-									leaderUserId = request.leaderUserId,
-									leaderName = name,
-									objectiveId = request.objectiveId,
-								})
-							end
-						end
-					end
+				for _, request in requests[state.warbandId] or {} do
+					advertise(result.requests, userId, request.leaderUserId, request.objectiveId)
 				end
-				table.sort(result.requests, function(a: { leaderUserId: number }, b: { leaderUserId: number })
-					return a.leaderUserId < b.leaderUserId
-				end)
+				table.sort(result.requests, byLeader)
 			end
 			result.canAcceptTransfer = result.isLeader
 				and state.transfer ~= nil
@@ -600,11 +579,7 @@ local function configure(config: Config): API
 					current(read.party)
 				end
 			end
-			local ids: { number } = {}
-			for id in affected do
-				table.insert(ids, id)
-			end
-			return ids
+			return keysOf(affected)
 		end
 		return table.freeze({ act = act, project = project, refresh = refresh })
 	end

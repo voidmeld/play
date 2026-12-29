@@ -1,8 +1,10 @@
 --!strict
 --!native
 
+local Codec = require("../../kernel/codec")
 local Fields = require("../internal/fields")
 local Policy = require("./policy")
+local Read = require("../internal/read")
 local Registry = require("./name-claims")
 local Value = require("../../kernel/value")
 
@@ -39,40 +41,47 @@ local function create(policy: Policy.Policy)
 		then
 			return nil
 		end
-		local value: Claim = {
-			displayName = claim.displayName,
-			userId = claim.userId,
-			characterId = claim.characterId,
-			claimedAtUnix = claim.claimedAtUnix,
-			schemaVersion = claim.schemaVersion,
-		}
-		return Value.freezeDeep(value)
+		return Value.freezeDeep(claim)
 	end
 
 	function Record.validate(raw: unknown): NameRecord?
-		local source = Value.record(raw, FIELDS, true)
-		if source == nil or source.schemaVersion ~= Record.SCHEMA_VERSION then
-			return nil
-		end
-		local revision = Value.whole(source.revision, 0, Record.MAX_REVISION)
-		local key = source.registryKey
-		if revision == nil or type(key) ~= "string" or not policy.validRegistryKey(key) then
-			return nil
-		end
-		local claim: Claim | false
-		if source.claim == false then
-			claim = false
-		else
-			local found = copiedClaim(source.claim)
-			if found == nil or policy.registryKey(found.displayName) ~= key then
-				return nil
-			end
-			claim = found
-		end
-		local value: NameRecord =
-			{ schemaVersion = Record.SCHEMA_VERSION, revision = revision, registryKey = key, claim = claim }
-		issued[value] = value
-		return Value.freezeDeep(value)
+		return Read.from(Value.record(raw, FIELDS, true), function(source): NameRecord
+			Read.check(source.schemaVersion == Record.SCHEMA_VERSION)
+			local revision = Read.need(Value.whole(source.revision, 0, Record.MAX_REVISION))
+			local text = source.registryKey
+			local key = Read.need(if type(text) == "string" and policy.validRegistryKey(text) then text else nil)
+			local claim: Claim | false = if source.claim == false then false else Read.need(copiedClaim(source.claim))
+			Read.check(claim == false or policy.registryKey(claim.displayName) == key)
+			local value: NameRecord =
+				{ schemaVersion = Record.SCHEMA_VERSION, revision = revision, registryKey = key, claim = claim }
+			issued[value] = value
+			return Value.freezeDeep(value)
+		end)
+	end
+
+	local function recorded(key: string?, revision: number, claim: Claim | false): NameRecord?
+		return Record.validate({
+			schemaVersion = Record.SCHEMA_VERSION,
+			revision = revision,
+			registryKey = key,
+			claim = claim,
+		})
+	end
+
+	local function foreign(raw: unknown, current: NameRecord?, key: string?): boolean
+		return raw ~= nil and (current == nil or current.registryKey ~= key)
+	end
+
+	local function claimOf(current: NameRecord?): Claim?
+		return if current == nil or current.claim == false then nil else current.claim
+	end
+
+	local function identified(displayName: unknown, userId: unknown, characterId: unknown): string?
+		local key = policy.registryKey(displayName)
+		return if whole(userId, 1, Record.MAX_SAFE_INTEGER)
+				and Value.opaque(characterId, Record.MAX_CHARACTER_ID_BYTES) ~= nil
+			then key
+			else nil
 	end
 
 	local function standing(raw: unknown): NameRecord?
@@ -85,47 +94,13 @@ local function create(policy: Policy.Policy)
 
 	function Record.empty(displayNameRaw: unknown): NameRecord?
 		local key = policy.registryKey(displayNameRaw)
-		if key == nil then
-			return nil
-		end
-		return Record.validate({
-			schemaVersion = Record.SCHEMA_VERSION,
-			revision = 0,
-			registryKey = key,
-			claim = false,
-		})
+		return if key == nil then nil else recorded(key, 0, false)
 	end
 
 	function Record.equal(leftRaw: unknown, rightRaw: unknown): boolean
 		local left = Record.validate(leftRaw)
 		local right = Record.validate(rightRaw)
-		if
-			left == nil
-			or right == nil
-			or left.schemaVersion ~= right.schemaVersion
-			or left.revision ~= right.revision
-			or left.registryKey ~= right.registryKey
-			or type(left.claim) ~= type(right.claim)
-		then
-			return false
-		end
-		if left.claim == false or right.claim == false then
-			return left.claim == right.claim
-		end
-		return left.claim.schemaVersion == (right.claim).schemaVersion
-			and left.claim.displayName == (right.claim).displayName
-			and left.claim.userId == (right.claim).userId
-			and left.claim.characterId == (right.claim).characterId
-			and left.claim.claimedAtUnix == (right.claim).claimedAtUnix
-	end
-
-	local function nextRecord(raw: NameRecord, revision: number, claim: Claim | false): NameRecord?
-		return Record.validate({
-			schemaVersion = Record.SCHEMA_VERSION,
-			revision = revision,
-			registryKey = raw.registryKey,
-			claim = claim,
-		})
+		return left ~= nil and right ~= nil and Codec.equalData(left, right)
 	end
 
 	function Record.claim(currentRaw: unknown, requestedRaw: unknown): (NameRecord?, string)
@@ -135,30 +110,20 @@ local function create(policy: Policy.Policy)
 		end
 		local key = (policy.registryKey(requested.displayName))
 		local current = standing(currentRaw)
-		if currentRaw ~= nil and (current == nil or current.registryKey ~= key) then
+		if foreign(currentRaw, current, key) then
 			return nil, "invalid"
 		end
 		if current ~= nil and current.claim == false and current.revision >= Record.MAX_REVISION then
 			return current, "exhausted"
 		end
-		local kernelCurrent = if current == nil or current.claim == false then nil else current.claim
-		local ok, nextClaim, status = pcall(registry.claim, kernelCurrent, requested)
+		local ok, nextClaim, status = pcall(registry.claim, claimOf(current), requested)
 		if not ok then
 			return nil, "invalid"
 		end
-		if status == "owned" then
-			return current, "owned"
+		if status ~= "claimed" then
+			return current, status
 		end
-		if status == "taken" then
-			return current, "taken"
-		end
-		return Record.validate({
-			schemaVersion = Record.SCHEMA_VERSION,
-			revision = if current == nil then 0 else current.revision + 1,
-			registryKey = key,
-			claim = nextClaim,
-		}),
-			"claimed"
+		return recorded(key, if current == nil then 0 else current.revision + 1, nextClaim), "claimed"
 	end
 
 	function Record.release(
@@ -167,35 +132,25 @@ local function create(policy: Policy.Policy)
 		userId: unknown,
 		characterId: unknown
 	): (NameRecord?, string)
-		local key = policy.registryKey(displayNameRaw)
-		if
-			key == nil
-			or not whole(userId, 1, Record.MAX_SAFE_INTEGER)
-			or type(characterId) ~= "string"
-			or #characterId == 0
-			or #characterId > Record.MAX_CHARACTER_ID_BYTES
-		then
+		local key = identified(displayNameRaw, userId, characterId)
+		if key == nil then
 			return nil, "invalid"
 		end
 		local current = standing(currentRaw)
-		if currentRaw ~= nil and (current == nil or current.registryKey ~= key) then
+		if foreign(currentRaw, current, key) then
 			return nil, "invalid"
 		end
-		local kernelCurrent = if current == nil or current.claim == false then nil else current.claim
-		local ok, _, status = pcall(registry.release, kernelCurrent, userId, characterId)
+		local ok, _, status = pcall(registry.release, claimOf(current), userId, characterId)
 		if not ok then
 			return nil, "invalid"
 		end
-		if status == "absent" then
-			return current, "absent"
-		end
-		if status == "mismatch" then
-			return current, "mismatch"
+		if status ~= "released" then
+			return current, status
 		end
 		if current == nil or current.revision >= Record.MAX_REVISION then
 			return current, "exhausted"
 		end
-		return nextRecord(current, current.revision + 1, false), "released"
+		return recorded(key, current.revision + 1, false), "released"
 	end
 
 	function Record.availability(
@@ -204,26 +159,16 @@ local function create(policy: Policy.Policy)
 		userId: unknown,
 		characterId: unknown
 	): string
-		local key = policy.registryKey(displayNameRaw)
-		if
-			key == nil
-			or not whole(userId, 1, Record.MAX_SAFE_INTEGER)
-			or type(characterId) ~= "string"
-			or #characterId == 0
-			or #characterId > Record.MAX_CHARACTER_ID_BYTES
-		then
+		local key = identified(displayNameRaw, userId, characterId)
+		if key == nil then
 			return "invalid"
 		end
 		local current = if currentRaw == nil then nil else Record.validate(currentRaw)
-		if currentRaw ~= nil and (current == nil or current.registryKey ~= key) then
+		if foreign(currentRaw, current, key) then
 			return "invalid"
 		end
-		local kernelCurrent = if current == nil or current.claim == false then nil else current.claim
-		local ok, status = pcall(registry.availability, kernelCurrent, userId, characterId)
-		if not ok then
-			return "invalid"
-		end
-		return status
+		local ok, status = pcall(registry.availability, claimOf(current), userId, characterId)
+		return if ok then status else "invalid"
 	end
 
 	return table.freeze(Record)

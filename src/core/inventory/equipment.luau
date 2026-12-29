@@ -1,5 +1,8 @@
 --!strict
 --!native
+local Fields = require("../internal/fields")
+local Read = require("../internal/read")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 export type Requirements = {
 	read levelReq: number,
@@ -65,18 +68,51 @@ export type API = {
 	read planEquip: (Inventory, Equipment, string, number, string, ItemLookup, unknown, string?) -> Plan,
 	read planUnequip: (Inventory, Equipment, string, string?) -> Plan,
 }
+type Durability = { read maximum: number, read contactWear: number, read damageWear: number, read repairCopper: number }
+type Copies = { [string]: { number } }
+
+local WEAR_FIELDS = Fields.set("equipped", "bag", "bank")
+
+local need = Read.need
+
+local function plain(value: unknown): Value.Raw
+	return need(if Value.hasMetatable(value) then nil else Value.raw(value))
+end
+
+local function ruleOf(getDef: ItemLookup, itemId: string): Durability?
+	local def = getDef(itemId)
+	return if def ~= nil then def.durability else nil
+end
+
+local function wearAmount(value: unknown, maximum: number): number?
+	return if type(value) == "number"
+			and value == math.floor(value)
+			and value >= 1
+			and value <= maximum
+		then value
+		else nil
+end
+
+local function storedCopies(value: unknown, maximum: number): { number }?
+	if type(value) ~= "table" or getmetatable(value) ~= nil then
+		return nil
+	end
+	local copies: { number } = {}
+	for index, amount in value do
+		copies[need(Value.whole(index, 1, #value))] = need(wearAmount(amount, maximum))
+	end
+	return copies
+end
+
 local function equipment(config: Config): API
 	config = table.freeze(table.clone(config))
 	assert(config.maxStack >= 1 and config.maxStack % 1 == 0, "invalid equipment stack limit")
 	local function copyWear(wear: Wear): Wear
-		local copy: Wear = { equipped = table.clone(wear.equipped), bag = {}, bank = {} }
-		for id, copies in wear.bag do
-			copy.bag[id] = table.clone(copies)
-		end
-		for id, copies in wear.bank do
-			copy.bank[id] = table.clone(copies)
-		end
-		return copy
+		return {
+			equipped = table.clone(wear.equipped),
+			bag = Read.cloneMap(wear.bag, table.clone),
+			bank = Read.cloneMap(wear.bank, table.clone),
+		}
 	end
 
 	local function defaultWear(): Wear
@@ -90,79 +126,30 @@ local function equipment(config: Config): API
 		bank: { read [string]: number? },
 		getDef: ItemLookup
 	): Wear?
-		if type(raw) ~= "table" or getmetatable(raw) ~= nil then
-			return nil
-		end
-		local input = assert(Value.raw(raw))
-		for key in input do
-			if key ~= "equipped" and key ~= "bag" and key ~= "bank" then
-				return nil
+		return Read.from(Value.record(raw, WEAR_FIELDS), function(input): Wear
+			local function maximumOf(itemId: string?): number
+				return need(ruleOf(getDef, need(itemId))).maximum
 			end
-		end
-		local out = defaultWear()
-		for _, location in { "equipped", "bag", "bank" } do
-			local values = input[location]
-			if type(values) ~= "table" or getmetatable(values) ~= nil then
-				return nil
+			local function stored(value: unknown, held: { read [string]: number? }): Copies
+				local out: Copies = {}
+				for key, entry in plain(value) do
+					local itemId = need(Shape.string(key))
+					local copies = need(storedCopies(entry, maximumOf(itemId)))
+					Read.check(#copies <= (held[itemId] or 0))
+					out[itemId] = copies
+				end
+				return out
 			end
-			for id, value in values do
-				if type(id) ~= "string" then
-					return nil
-				end
-				local itemId = if location == "equipped" then slots[id] else id
-				if itemId == nil then
-					return nil
-				end
-				local def = getDef(itemId)
-				local rule = if def ~= nil then def.durability else nil
-				if rule == nil then
-					return nil
-				end
-				local function valid(amount: unknown): boolean
-					return type(amount) == "number"
-						and amount == math.floor(amount)
-						and amount >= 1
-						and amount <= rule.maximum
-				end
-				if location == "equipped" then
-					if type(value) ~= "number" or not valid(value) then
-						return nil
-					end
-					out.equipped[id] = value
-				else
-					if type(value) ~= "table" or getmetatable(value) ~= nil then
-						return nil
-					end
-					local copies: { number } = {}
-					local held = (if location == "bag" then bag else bank)[id] or 0
-					for index, amount in value do
-						if
-							type(amount) ~= "number"
-							or type(index) ~= "number"
-							or index ~= math.floor(index)
-							or index < 1
-							or index > #value
-							or not valid(amount)
-						then
-							return nil
-						end
-						copies[index] = amount
-					end
-					if #copies > held then
-						return nil
-					end
-					if location == "bag" then
-						out.bag[id] = copies
-					else
-						out.bank[id] = copies
-					end
-				end
+			local equipped: { [string]: number } = {}
+			for key, amount in plain(input.equipped) do
+				local slot = need(Shape.string(key))
+				equipped[slot] = need(wearAmount(amount, maximumOf(slots[slot])))
 			end
-		end
-		return out
+			return { equipped = equipped, bag = stored(input.bag, bag), bank = stored(input.bank, bank) }
+		end)
 	end
 
-	local function addStoredWear(copies: { [string]: { number } }, itemId: string, amount: number?)
+	local function addStoredWear(copies: Copies, itemId: string, amount: number?)
 		if amount == nil or amount <= 0 then
 			return
 		end
@@ -174,7 +161,7 @@ local function equipment(config: Config): API
 		copies[itemId] = list
 	end
 
-	local function takeStoredWear(copies: { [string]: { number } }, itemId: string): number?
+	local function takeStoredWear(copies: Copies, itemId: string): number?
 		local list = copies[itemId]
 		if list == nil then
 			return nil
@@ -193,11 +180,7 @@ local function equipment(config: Config): API
 		if displaced ~= nil then
 			addStoredWear(copy.bag, displaced, copy.equipped[slot])
 		end
-		if taken ~= nil then
-			copy.equipped[slot] = taken
-		else
-			copy.equipped[slot] = nil
-		end
+		copy.equipped[slot] = taken
 		return copy
 	end
 
@@ -225,10 +208,7 @@ local function equipment(config: Config): API
 			if before[slot] ~= itemId then
 				local updated = copy or copyWear(wear)
 				copy = updated
-				local amount = takeStoredWear(updated.bag, itemId)
-				if amount ~= nil then
-					updated.equipped[slot] = amount
-				end
+				updated.equipped[slot] = takeStoredWear(updated.bag, itemId) or updated.equipped[slot]
 			end
 		end
 		return copy or wear
@@ -236,8 +216,10 @@ local function equipment(config: Config): API
 
 	local function transferWear(wear: Wear, itemId: string, count: number, kind: "deposit" | "withdraw"): Wear
 		local copy = copyWear(wear)
-		local source = if kind == "deposit" then copy.bag else copy.bank
-		local destination = if kind == "deposit" then copy.bank else copy.bag
+		local source, destination = copy.bank, copy.bag
+		if kind == "deposit" then
+			source, destination = copy.bag, copy.bank
+		end
 		for _ = 1, math.min(count, #(source[itemId] or {})) do
 			addStoredWear(destination, itemId, takeStoredWear(source, itemId))
 		end
@@ -261,8 +243,7 @@ local function equipment(config: Config): API
 	): Wear
 		local copy = copyWear(wear)
 		for slot, itemId in slots do
-			local def = getDef(itemId)
-			local rule = if def ~= nil then def.durability else nil
+			local rule = ruleOf(getDef, itemId)
 			if rule ~= nil then
 				local amount = if kind == "contact" then rule.contactWear else rule.damageWear
 				if amount > 0 then
@@ -276,8 +257,7 @@ local function equipment(config: Config): API
 	local function activeEquipment(wear: Wear, slots: Equipment, getDef: ItemLookup): Equipment
 		local active = table.clone(slots)
 		for slot, itemId in slots do
-			local def = getDef(itemId)
-			local rule = if def ~= nil then def.durability else nil
+			local rule = ruleOf(getDef, itemId)
 			if rule ~= nil and (wear.equipped[slot] or 0) >= rule.maximum then
 				active[slot] = nil
 			end
@@ -288,8 +268,7 @@ local function equipment(config: Config): API
 	local function repairQuote(wear: Wear, slots: Equipment, getDef: ItemLookup): number
 		local copper = 0
 		for slot, itemId in slots do
-			local def = getDef(itemId)
-			local rule = if def ~= nil then def.durability else nil
+			local rule = ruleOf(getDef, itemId)
 			if rule ~= nil then
 				copper += math.min(rule.maximum, wear.equipped[slot] or 0) * rule.repairCopper / rule.maximum
 			end
@@ -316,8 +295,7 @@ local function equipment(config: Config): API
 		end
 		local copy = copyWear(wear)
 		for slot, itemId in slots do
-			local def = getDef(itemId)
-			if def ~= nil and def.durability ~= nil then
+			if ruleOf(getDef, itemId) ~= nil then
 				copy.equipped[slot] = nil
 			end
 		end
@@ -411,7 +389,6 @@ local function equipment(config: Config): API
 	end
 
 	return table.freeze({
-
 		defaultWear = defaultWear,
 		normalizeWear = normalizeWear,
 		copyWear = copyWear,

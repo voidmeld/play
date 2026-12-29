@@ -2,8 +2,10 @@
 --!native
 
 local Fields = require("../internal/fields")
+local Read = require("../internal/read")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
+local Vault = require("../bank/vault")
 
 export type Pending = { fellowshipId: string, materialId: string, count: number, startedAtSec: number }
 export type Ledger = {
@@ -13,10 +15,7 @@ export type Ledger = {
 }
 export type Limits = { maxItemCount: number, maxInventoryEntries: number }
 
-local Vault = require("../bank/vault")
-
 export type Receipt = { receiptId: string, ownerId: number, materialId: string, count: number, issuedAtSec: number? }
-type Raw = { [unknown]: unknown }
 export type ProfileInput = { inventory: unknown, guildBank: unknown }
 
 export type Config<T> = {
@@ -31,41 +30,23 @@ export type Config<T> = {
 	healRetentionSec: number,
 }
 
+local need, check = Read.need, Read.check
+local freezeDeep = SocialShape.freezeDeep
+
+local PENDING_FIELDS = Fields.set("fellowshipId", "materialId", "count", "startedAtSec")
+local LEDGER_FIELDS = Fields.set("schemaVersion", "pending", "unacked")
+
+local function withGoods(value: unknown, materialId: string, delta: number, limits: Limits): (Vault.Inventory?, string?)
+	local inventory = SocialShape.map(value, SocialShape.string, SocialShape.number)
+	if inventory == nil then
+		return nil, "profile_invalid"
+	end
+	return Vault.adjust(inventory, materialId, delta, limits.maxItemCount, limits.maxInventoryEntries)
+end
+
 local System = {}
 
 function System.guildledger<T>(config: Config<T>)
-	local PENDING_KEYS: { [string]: boolean } =
-		{ fellowshipId = true, materialId = true, count = true, startedAtSec = true }
-	local function readPending(value: unknown): Pending?
-		local raw = Value.record(value, PENDING_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local fellowshipId = SocialShape.string(raw.fellowshipId)
-		local materialId = SocialShape.string(raw.materialId)
-		local count = SocialShape.number(raw.count)
-		local startedAtSec = SocialShape.number(raw.startedAtSec)
-		if fellowshipId == nil or materialId == nil or count == nil or startedAtSec == nil then
-			return nil
-		end
-		return { fellowshipId = fellowshipId, materialId = materialId, count = count, startedAtSec = startedAtSec }
-	end
-
-	local LEDGER_KEYS: { [string]: boolean } = Fields.set("schemaVersion", "pending", "unacked")
-	local function readLedger(value: unknown): Ledger?
-		local raw = Value.record(value, LEDGER_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		local pending = SocialShape.map(raw.pending, SocialShape.string, readPending)
-		local unacked = SocialShape.map(raw.unacked, SocialShape.string, SocialShape.string)
-		if schemaVersion == nil or pending == nil or unacked == nil then
-			return nil
-		end
-		return { schemaVersion = schemaVersion, pending = pending, unacked = unacked }
-	end
-
 	local SCHEMA_VERSION = 1
 	local MAX_UNACKED = config.maxUnacked
 	local WITHDRAW_ROOM = config.withdrawRoom
@@ -75,89 +56,48 @@ function System.guildledger<T>(config: Config<T>)
 	local MAX_TIME = config.maxTime
 	local HEAL_RETENTION_SEC = config.healRetentionSec
 
-	local whole = SocialShape.whole
-	local opaque = SocialShape.opaque
-	local exact = SocialShape.exact
-	local freezeDeep = SocialShape.freezeDeep
+	local function readId(value: unknown): string?
+		return Value.opaque(value, MAX_ID)
+	end
 
-	local LEDGER_FIELDS = SocialShape.freezeDeep({ schemaVersion = true, pending = true, unacked = true })
-	local PENDING_FIELDS =
-		SocialShape.freezeDeep({ fellowshipId = true, materialId = true, count = true, startedAtSec = true })
+	local function readPending(value: unknown): Pending?
+		return Read.from(Value.record(value, PENDING_FIELDS, false, false), function(raw): Pending
+			return {
+				fellowshipId = need(readId(raw.fellowshipId)),
+				materialId = need(readId(raw.materialId)),
+				count = need(Value.whole(raw.count, 1, MAX_COUNT)),
+				startedAtSec = need(Value.whole(raw.startedAtSec, 0, MAX_TIME)),
+			}
+		end)
+	end
+
+	local function copyLedger(value: unknown): Ledger?
+		return Read.from(Value.record(value, LEDGER_FIELDS, true), function(raw): Ledger
+			check(raw.schemaVersion == SCHEMA_VERSION)
+			return {
+				schemaVersion = SCHEMA_VERSION,
+				pending = need(Read.mapOf(Value.raw(raw.pending), MAX_PENDING, readId, readPending)),
+				unacked = need(Read.mapOf(Value.raw(raw.unacked), MAX_UNACKED, readId, readId)),
+			}
+		end)
+	end
+
+	local function ledgerOf(profile: T): Ledger?
+		return copyLedger(config.readProfile(profile).guildBank)
+	end
+
+	local function updated(profile: T, inventory: Vault.Inventory?, ledger: Ledger): T
+		return config.writeProfile(profile, inventory, freezeDeep(ledger))
+	end
 
 	local GuildBankLedgerCore = {}
-
-	local function copyLedger(value: unknown): (Ledger?, number, number)
-		if not exact(value, LEDGER_FIELDS) then
-			return nil, 0, 0
-		end
-		local raw = readLedger(value)
-		if
-			raw == nil
-			or raw.schemaVersion ~= SCHEMA_VERSION
-			or type(raw.pending) ~= "table"
-			or type(raw.unacked) ~= "table"
-		then
-			return nil, 0, 0
-		end
-		local pending: { [string]: Pending } = {}
-		local pendingTotal = 0
-		local pendingCount = 0
-		for opId, entry in raw.pending do
-			if
-				not opaque(opId, MAX_ID)
-				or not exact(entry, PENDING_FIELDS)
-				or not opaque(entry.fellowshipId, MAX_ID)
-				or not opaque(entry.materialId, MAX_ID)
-				or not whole(entry.count, 1, MAX_COUNT)
-				or not whole(entry.startedAtSec, 0, MAX_TIME)
-			then
-				return nil, 0, 0
-			end
-			pendingCount += if pending[opId] == nil then 1 else 0
-			pending[opId] = table.clone(entry)
-			pendingTotal += 1
-		end
-		local unacked: { [string]: string } = {}
-		local unackedTotal = 0
-		local unackedCount = 0
-		for receiptId, fellowshipId in raw.unacked do
-			if not opaque(receiptId, MAX_ID) or not opaque(fellowshipId, MAX_ID) then
-				return nil, 0, 0
-			end
-			unackedCount += if unacked[receiptId] == nil then 1 else 0
-			unacked[receiptId] = fellowshipId
-			unackedTotal += 1
-		end
-		if pendingTotal > MAX_PENDING or unackedTotal > MAX_UNACKED then
-			return nil, 0, 0
-		end
-		return { schemaVersion = SCHEMA_VERSION, pending = pending, unacked = unacked }, pendingCount, unackedCount
-	end
 
 	function GuildBankLedgerCore.emptyLedger(): Ledger
 		return freezeDeep({ schemaVersion = SCHEMA_VERSION, pending = {}, unacked = {} })
 	end
 
 	function GuildBankLedgerCore.projectLedger(value: unknown): Ledger?
-		local ledger = copyLedger(value)
-		return if ledger == nil then nil else freezeDeep(ledger)
-	end
-
-	local function withGoods(
-		value: unknown,
-		materialId: string,
-		delta: number,
-		limits: Limits
-	): (Vault.Inventory?, string?)
-		local inventory = SocialShape.map(value, SocialShape.string, SocialShape.number)
-		if inventory == nil then
-			return nil, "profile_invalid"
-		end
-		return Vault.adjust(inventory, materialId, delta, limits.maxItemCount, limits.maxInventoryEntries)
-	end
-
-	local function updated(profile: T, inventory: Vault.Inventory?, ledger: Ledger): T
-		return config.writeProfile(profile, inventory, freezeDeep(ledger))
+		return freezeDeep(copyLedger(value))
 	end
 
 	function GuildBankLedgerCore.beginDeposit(
@@ -170,34 +110,28 @@ function System.guildledger<T>(config: Config<T>)
 		limits: Limits
 	): (T?, string?)
 		local source = config.readProfile(profile)
-		local ledger, pendingCount = copyLedger(source.guildBank)
-		if
-			ledger == nil
-			or not opaque(opId, MAX_ID)
-			or not opaque(fellowshipId, MAX_ID)
-			or not opaque(materialId, MAX_ID)
-			or not whole(count, 1, MAX_COUNT)
-			or not whole(nowSec, 0, MAX_TIME)
-		then
+		local ledger = copyLedger(source.guildBank)
+		local pending =
+			readPending({ fellowshipId = fellowshipId, materialId = materialId, count = count, startedAtSec = nowSec })
+		if ledger == nil or pending == nil or readId(opId) == nil then
 			return nil, "request_invalid"
 		end
 		if ledger.pending[opId] ~= nil then
 			return nil, "operation_conflict"
 		end
-		if pendingCount >= MAX_PENDING then
+		if Read.count(ledger.pending) >= MAX_PENDING then
 			return nil, "pending_full"
 		end
 		local inventory, reason = withGoods(source.inventory, materialId, -count, limits)
 		if inventory == nil then
 			return nil, reason
 		end
-		ledger.pending[opId] =
-			{ fellowshipId = fellowshipId, materialId = materialId, count = count, startedAtSec = nowSec }
+		ledger.pending[opId] = pending
 		return updated(profile, inventory, ledger), nil
 	end
 
 	function GuildBankLedgerCore.settle(profile: T, opId: string): (T?, string?)
-		local ledger = copyLedger((config.readProfile(profile)).guildBank)
+		local ledger = ledgerOf(profile)
 		if ledger == nil then
 			return nil, "ledger_invalid"
 		end
@@ -234,30 +168,26 @@ function System.guildledger<T>(config: Config<T>)
 		limits: Limits
 	): (T?, string?)
 		local source = config.readProfile(profile)
-		local ledger, _, unackedCount = copyLedger(source.guildBank)
+		local ledger = copyLedger(source.guildBank)
 		if ledger == nil then
 			return nil, "ledger_invalid"
 		end
-		local row = SocialShape.raw(receipt)
+		local row: Value.Raw = Value.raw(receipt) or {}
+		local receiptId, materialId = readId(row.receiptId), readId(row.materialId)
+		local count = Value.whole(row.count, 1, MAX_COUNT)
 		if
-			row == nil
-			or type(receipt) ~= "table"
+			receiptId == nil
+			or materialId == nil
+			or count == nil
 			or row.ownerId ~= ownerId
-			or not opaque(row.receiptId, MAX_ID)
-			or not opaque(row.materialId, MAX_ID)
-			or not whole(row.count, 1, MAX_COUNT)
-			or not opaque(fellowshipId, MAX_ID)
+			or readId(fellowshipId) == nil
 		then
 			return nil, "receipt_invalid"
 		end
-		local receiptId, materialId, count =
-			assert(SocialShape.string(row.receiptId)),
-			assert(SocialShape.string(row.materialId)),
-			assert(SocialShape.number(row.count))
 		if ledger.unacked[receiptId] ~= nil then
 			return profile, nil
 		end
-		if unackedCount >= MAX_UNACKED then
+		if Read.count(ledger.unacked) >= MAX_UNACKED then
 			return nil, "receipts_unacked"
 		end
 		local inventory, reason = withGoods(source.inventory, materialId, count, limits)
@@ -269,28 +199,26 @@ function System.guildledger<T>(config: Config<T>)
 	end
 
 	function GuildBankLedgerCore.acked(profile: T, receiptIds: { string }): (T?, string?)
-		local ledger = copyLedger((config.readProfile(profile)).guildBank)
+		local ledger = ledgerOf(profile)
 		if ledger == nil then
 			return nil, "ledger_invalid"
 		end
 		local changed = false
 		for _, receiptId in receiptIds do
-			if ledger.unacked[receiptId] ~= nil then
-				ledger.unacked[receiptId] = nil
-				changed = true
-			end
+			changed = changed or ledger.unacked[receiptId] ~= nil
+			ledger.unacked[receiptId] = nil
 		end
 		return if changed then updated(profile, nil, ledger) else profile, nil
 	end
 
 	function GuildBankLedgerCore.claimed(profile: T, receiptId: string): boolean
-		local ledger = copyLedger(config.readProfile(profile).guildBank)
+		local ledger = ledgerOf(profile)
 		return ledger ~= nil and ledger.unacked[receiptId] ~= nil
 	end
 
 	function GuildBankLedgerCore.canWithdraw(profile: T): boolean
-		local ledger, _, unackedCount = copyLedger(config.readProfile(profile).guildBank)
-		return ledger ~= nil and unackedCount < WITHDRAW_ROOM
+		local ledger = ledgerOf(profile)
+		return ledger ~= nil and Read.count(ledger.unacked) < WITHDRAW_ROOM
 	end
 
 	GuildBankLedgerCore.SCHEMA_VERSION = SCHEMA_VERSION
@@ -299,7 +227,7 @@ function System.guildledger<T>(config: Config<T>)
 	GuildBankLedgerCore.MAX_PENDING = MAX_PENDING
 	GuildBankLedgerCore.HEAL_RETENTION_SEC = HEAL_RETENTION_SEC
 
-	return SocialShape.freezeDeep(GuildBankLedgerCore)
+	return freezeDeep(GuildBankLedgerCore)
 end
 
 return table.freeze(System)

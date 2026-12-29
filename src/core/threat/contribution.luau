@@ -94,15 +94,21 @@ function System.create(config: Config)
 			return nil
 		end
 		local amount = math.min(observation.attemptedAmount, observation.effectiveAmount, observation.eligibleAmountCap)
-		if amount <= 0 then
-			return nil
-		end
-		return {
-			category = category,
-			amount = amount,
-			sourceActorId = observation.sourceActorId,
-			targetActorId = observation.targetActorId,
-		}
+		return if amount <= 0
+			then nil
+			else {
+				category = category,
+				amount = amount,
+				sourceActorId = observation.sourceActorId,
+				targetActorId = observation.targetActorId,
+			}
+	end
+
+	local function rowFor(encounter: Encounter, actorId: string): ActorContribution
+		local previous = encounter.actors[actorId]
+		local row: ActorContribution = if previous == nil then { activeSec = 0 } else table.clone(previous)
+		encounter.actors[actorId] = row
+		return row
 	end
 
 	function CombatContribution.asParticipant(actor: Participant): Participant
@@ -117,14 +123,12 @@ function System.create(config: Config)
 				endedAtSec = encounter.endedAtSec,
 				actors = table.clone(encounter.actors),
 			}
-		local previous = nextRecord.actors[actorId]
-		local row: ActorContribution = if previous == nil then { activeSec = 0 } else table.clone(previous)
+		local row = rowFor(nextRecord, actorId)
 		row.firstActionSec = row.firstActionSec or nowSec
 		row.lastActionSec = nowSec
 		if kind == config.interruptKind then
 			row.interruptSec = nowSec
 		end
-		nextRecord.actors[actorId] = row
 		return nextRecord
 	end
 
@@ -148,11 +152,9 @@ function System.create(config: Config)
 			then
 				continue
 			end
-			local existing = nextRecord.actors[actorId]
-			local row: ActorContribution = if existing == nil then { activeSec = 0 } else table.clone(existing)
+			local row = rowFor(nextRecord, actorId)
 			row.activeSec += dt
 			row.lastSeenSec = nowSec
-			nextRecord.actors[actorId] = row
 		end
 		for actorId, row in nextRecord.actors do
 			if nowSec - (row.lastSeenSec or row.lastActionSec or nowSec) > config.inactiveSeconds then
@@ -169,10 +171,7 @@ function System.create(config: Config)
 		participant: (Actor) -> Participant,
 		center: Point
 	): Encounter?
-		if encounter == nil then
-			return nil
-		end
-		if encounter.endedAtSec ~= nil then
+		if encounter == nil or encounter.endedAtSec ~= nil then
 			return encounter
 		end
 		local result: Encounter = table.clone(encounter)
@@ -237,10 +236,8 @@ function System.create(config: Config)
 		if row == nil or row.firstActionSec == nil or row.lastActionSec == nil then
 			return false
 		end
-		if encounter.endedAtSec - encounter.startedAtSec <= config.shortEncounterSeconds then
-			return true
-		end
-		return row.lastActionSec - row.firstActionSec >= config.actionSpanSeconds
+		return encounter.endedAtSec - encounter.startedAtSec <= config.shortEncounterSeconds
+			or row.lastActionSec - row.firstActionSec >= config.actionSpanSeconds
 			or (row.interruptSec ~= nil and row.activeSec >= config.interruptActiveSeconds)
 	end
 

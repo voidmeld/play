@@ -59,7 +59,6 @@ local function configure<R>(config: Config<R>): API<R>
 	local LeaseRecord = config.leaseRecord
 	local LeaseRepository = config.leaseStore
 	local ProfileSession = config.session
-	local ZoneRecord = { copy = config.copyRecord }
 	local ZoneRepository = config.records
 	local Coordinator = {}
 
@@ -95,10 +94,7 @@ local function configure<R>(config: Config<R>): API<R>
 		then
 			return "lease_takeover_binding_invalid"
 		end
-		local zones: { string } = dependencies.leaseZoneFamily or {}
-		if prior.zoneId ~= nil then
-			zones = { prior.zoneId }
-		end
+		local zones: { string } = if prior.zoneId ~= nil then { prior.zoneId } else dependencies.leaseZoneFamily or {}
 		if #zones == 0 then
 			return "lease_zone_family_missing"
 		end
@@ -174,12 +170,7 @@ local function configure<R>(config: Config<R>): API<R>
 	end
 
 	local function saveDenied(reason: string, lease: Lease?): SaveRefused
-		return {
-			ok = false,
-			reason = reason,
-			lease = lease,
-			zoneSnapshot = nil,
-		}
+		return { ok = false, reason = reason, lease = lease, zoneSnapshot = nil }
 	end
 
 	function Coordinator.savePayload(
@@ -198,10 +189,13 @@ local function configure<R>(config: Config<R>): API<R>
 		if not begun.ok then
 			return saveDenied(begun.reason or "session_begin_failed", nil)
 		end
+		local function abandoned(reason: string, held: Lease?): SaveRefused
+			ProfileSession.finish(session, dependencies.clock(), false)
+			return saveDenied(reason, held)
+		end
 		local lease = LeaseRecord.copy(leaseRaw)
 		if lease == nil or lease.sessionId == nil or lease.acquisitionId == nil then
-			ProfileSession.finish(session, dependencies.clock(), false)
-			return saveDenied("lease_invalid", nil)
+			return abandoned("lease_invalid", nil)
 		end
 		local renewed = LeaseRepository.renew(
 			dependencies.store,
@@ -214,8 +208,7 @@ local function configure<R>(config: Config<R>): API<R>
 			config.leaseSeconds
 		)
 		if not renewed.ok then
-			ProfileSession.finish(session, dependencies.clock(), false)
-			return saveDenied(renewed.reason or "lease_renew_failed", nil)
+			return abandoned(renewed.reason or "lease_renew_failed", nil)
 		end
 		session.leaseExpiresAt = renewed.value.expiresAt
 		if dependencies.clock() >= renewed.value.expiresAt then
@@ -224,22 +217,18 @@ local function configure<R>(config: Config<R>): API<R>
 		end
 		local snapshot = Value.raw(zoneSnapshot)
 		if snapshot == nil then
-			ProfileSession.finish(session, dependencies.clock(), false)
-			return saveDenied("snapshot_invalid", renewed.value)
+			return abandoned("snapshot_invalid", renewed.value)
 		end
-		local desired = ZoneRecord.copy(snapshot.value)
+		local desired = config.copyRecord(snapshot.value)
 		if desired == nil then
-			ProfileSession.finish(session, dependencies.clock(), false)
-			return saveDenied("snapshot_invalid", renewed.value)
+			return abandoned("snapshot_invalid", renewed.value)
 		end
 		local validated, validationReason = config.withPayload(desired, questsRaw)
 		if validated == nil then
-			ProfileSession.finish(session, dependencies.clock(), false)
-			return saveDenied(validationReason or "quests_invalid", renewed.value)
+			return abandoned(validationReason or "quests_invalid", renewed.value)
 		end
 		if config.characterId(validated) ~= lease.characterId then
-			ProfileSession.finish(session, dependencies.clock(), false)
-			return saveDenied("identity_mismatch", renewed.value)
+			return abandoned("identity_mismatch", renewed.value)
 		end
 		local persisted = ZoneRepository.update(dependencies.store, dependencies.zoneKeyFor, zoneSnapshot, validated)
 		local finished = ProfileSession.finish(session, dependencies.clock(), persisted.ok)
@@ -254,12 +243,7 @@ local function configure<R>(config: Config<R>): API<R>
 			ok = true,
 			reason = nil,
 			lease = renewed.value,
-			zoneSnapshot = {
-				ok = true,
-				value = persisted.value,
-				reason = nil,
-				found = true,
-			},
+			zoneSnapshot = { ok = true, value = persisted.value, reason = nil, found = true },
 		}
 	end
 

@@ -56,22 +56,14 @@ function Threat.prune(state: State, candidates: { [string]: Candidate }): (State
 			end
 		end
 	end
+	local wasEngaged = state.targetActorId ~= "" or next(source) ~= nil
+	local pruned: Pruned = { removed = removed, outsideLeash = outsideLeash, wasEngaged = wasEngaged }
 	if threat == nil then
-		return state,
-			{
-				removed = removed,
-				outsideLeash = outsideLeash,
-				wasEngaged = state.targetActorId ~= "" or next(source) ~= nil,
-			}
+		return state, pruned
 	end
 	table.sort(removed)
 	table.sort(outsideLeash)
-	local kept = threat
-	return { threat = kept, targetActorId = bestActorId }, {
-		removed = removed,
-		outsideLeash = outsideLeash,
-		wasEngaged = state.targetActorId ~= "" or next(source) ~= nil,
-	}
+	return { threat = threat, targetActorId = bestActorId }, pruned
 end
 
 function Threat.rules(config: Config)

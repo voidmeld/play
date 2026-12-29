@@ -105,13 +105,16 @@ function Respawn.create<P, C, H, O, S>(deps: Dependencies<P, C, H, O, S>): Host<
 	local lastAlive: { [P]: boolean } = {}
 	local plannedRefresh: { [P]: boolean } = {}
 	local refreshes: { [P]: Refresh<C> } = {}
-	local function cancelPending(player: P, why: string)
+	local function unschedule(player: P)
 		local entry = scheduled[player]
-		local held = entry ~= nil or pendingAt[player] ~= nil
 		if entry ~= nil then
 			scheduled[player] = nil
 			entry.cancel()
 		end
+	end
+	local function cancelPending(player: P, why: string)
+		local held = scheduled[player] ~= nil or pendingAt[player] ~= nil
+		unschedule(player)
 		pendingAt[player] = nil
 		deps.onCancel(player, why)
 		if held then
@@ -142,11 +145,7 @@ function Respawn.create<P, C, H, O, S>(deps: Dependencies<P, C, H, O, S>): Host<
 	end
 	local function reschedule()
 		for player in pendingAt do
-			local entry = scheduled[player]
-			if entry ~= nil then
-				scheduled[player] = nil
-				entry.cancel()
-			end
+			unschedule(player)
 			schedulePending(player)
 		end
 	end

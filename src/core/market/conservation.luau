@@ -17,58 +17,54 @@ export type Config = {
 
 local Conservation = {}
 
+local function claimedBy(wallets: { Wallet.State }): { [number]: { [string]: boolean } }
+	local claimed: { [number]: { [string]: boolean } } = {}
+	for _, wallet in wallets do
+		claimed[wallet.userId] = claimed[wallet.userId] or {}
+		for _, receiptId in wallet.claimedOrder do
+			claimed[wallet.userId][receiptId] = true
+		end
+	end
+	return claimed
+end
+
 function Conservation.conservation(config: Config)
 	local Audit = {}
 
-	local function claimedBy(wallets: { Wallet.State }): { [number]: { [string]: boolean } }
-		local claimed: { [number]: { [string]: boolean } } = {}
-		for _, wallet in wallets do
-			local set: { [string]: boolean } = claimed[wallet.userId] or {}
-			for _, receiptId in wallet.claimedOrder do
-				set[receiptId] = true
-			end
-			claimed[wallet.userId] = set
-		end
-		return claimed
-	end
-
 	function Audit.measure(walletValues: unknown, bookValues: unknown, lockerValues: unknown?): (Totals?, string?)
-		if
-			type(walletValues) ~= "table"
-			or type(bookValues) ~= "table"
-			or (lockerValues ~= nil and type(lockerValues) ~= "table")
-		then
+		local walletRows, bookRows = Value.raw(walletValues), Value.raw(bookValues)
+		local lockerRows = if lockerValues == nil then {} else Value.raw(lockerValues)
+		if walletRows == nil or bookRows == nil or lockerRows == nil then
 			return nil, "input_invalid"
 		end
 		local wallets: { Wallet.State } = {}
-		for _, value in assert(Value.raw(walletValues)) do
+		for _, value in walletRows do
 			local wallet = config.projectWallet(value)
 			if wallet == nil then
 				return nil, "wallet_invalid"
 			end
-			wallets[#wallets + 1] = wallet
+			table.insert(wallets, wallet)
 		end
 		local books: { Book.State } = {}
 		local bookByMaterial: { [string]: { Book.State } } = {}
-		for _, value in assert(Value.raw(bookValues)) do
+		for _, value in bookRows do
 			local book = config.projectBook(value)
 			if book == nil then
 				return nil, "book_invalid"
 			end
-			books[#books + 1] = book
-			local list = bookByMaterial[book.materialId] or {}
-			bookByMaterial[book.materialId] = list
-			list[#list + 1] = book
+			table.insert(books, book)
+			bookByMaterial[book.materialId] = bookByMaterial[book.materialId] or {}
+			table.insert(bookByMaterial[book.materialId], book)
 		end
 		local lockers: { Locker.State } = {}
 		local delivered: { [string]: number } = {}
 		local projectLocker = config.projectLocker
-		for _, value in if lockerValues == nil then {} else assert(Value.raw(lockerValues)) do
+		for _, value in lockerRows do
 			local locker = if projectLocker ~= nil then projectLocker(value) else nil
 			if locker == nil then
 				return nil, "locker_invalid"
 			end
-			lockers[#lockers + 1] = locker
+			table.insert(lockers, locker)
 			for bookId, serial in locker.applied do
 				delivered[locker.realmId .. "|" .. bookId .. "|" .. tostring(locker.ownerId)] = serial
 			end
@@ -80,8 +76,7 @@ function Conservation.conservation(config: Config)
 			goods[materialId] = (goods[materialId] or 0) + count
 		end
 		local function bookKnows(realmId: string, materialId: string, opId: string): boolean
-			local candidates: { Book.State } = bookByMaterial[materialId] or {}
-			for _, book in candidates do
+			for _, book in bookByMaterial[materialId] or {} do
 				if book.realmId == realmId and book.operations[opId] ~= nil then
 					return true
 				end
@@ -139,28 +134,22 @@ function Conservation.conservation(config: Config)
 		if measured == nil then
 			return { ok = false, coin = 0, goods = {}, reason = reason }
 		end
-		local totals = measured
-		if totals.coin ~= expected.coin then
-			return { ok = false, coin = totals.coin, goods = totals.goods, reason = "coin_unbalanced" }
+		local coin, goods = measured.coin, measured.goods
+		if coin ~= expected.coin then
+			return { ok = false, coin = coin, goods = goods, reason = "coin_unbalanced" }
 		end
 		local materials: { [string]: boolean } = {}
-		for materialId in totals.goods do
-			materials[materialId] = true
-		end
-		for materialId in expected.goods do
-			materials[materialId] = true
-		end
-		for materialId in materials do
-			if (totals.goods[materialId] or 0) ~= (expected.goods[materialId] or 0) then
-				return {
-					ok = false,
-					coin = totals.coin,
-					goods = totals.goods,
-					reason = "goods_unbalanced:" .. materialId,
-				}
+		for _, side in { goods, expected.goods } do
+			for materialId in side do
+				materials[materialId] = true
 			end
 		end
-		return { ok = true, coin = totals.coin, goods = totals.goods, reason = nil }
+		for materialId in materials do
+			if (goods[materialId] or 0) ~= (expected.goods[materialId] or 0) then
+				return { ok = false, coin = coin, goods = goods, reason = "goods_unbalanced:" .. materialId }
+			end
+		end
+		return { ok = true, coin = coin, goods = goods, reason = nil }
 	end
 
 	Audit.BOUNDARY = table.concat({

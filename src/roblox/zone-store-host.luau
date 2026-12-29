@@ -2,6 +2,7 @@
 
 local Atomic = require("../kernel/store")
 local Codec = require("../kernel/codec")
+local Read = require("../core/internal/read")
 local Records = require("../core/persistence/record-store")
 local Result = require("../kernel/result")
 local StoreHost = require("../core/persistence/store-host")
@@ -89,27 +90,10 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 	assert(Value.whole(config.flushesPerStep, 1, MAX_JOURNAL) ~= nil, "invalid zone flushes per step")
 	assert(Value.whole(config.maxAttempts, 1, 100) ~= nil, "invalid zone attempts")
 
-	local function copyJournal(raw: unknown): { string }?
-		local rows = Value.dense(raw, MAX_JOURNAL)
-		if rows == nil then
-			return nil
-		end
-		local ids: { string } = {}
-		local seen: { [string]: boolean } = {}
-		for _, row in rows do
-			local id = Value.opaque(row, config.idLimit)
-			if id == nil or seen[id] then
-				return nil
-			end
-			seen[id] = true
-			table.insert(ids, id)
-		end
-		return ids
-	end
-
 	local function decode(raw: Value.Raw): (Envelope<S>?, string?)
 		local zoneId, subjectId = Value.opaque(raw.zoneId, config.idLimit), Value.opaque(raw.subjectId, config.idLimit)
-		local revision, journal = Value.whole(raw.revision, 0, MAX), copyJournal(raw.journal)
+		local revision, journal =
+			Value.whole(raw.revision, 0, MAX), Read.uniqueStrings(raw.journal, MAX_JOURNAL, config.idLimit)
 		if zoneId == nil or subjectId == nil or revision == nil then
 			return nil, "record_invalid"
 		end

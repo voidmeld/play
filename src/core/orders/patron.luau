@@ -1,10 +1,11 @@
 --!strict
 --!native
 
-local SocialShape = require("../social/shape")
+local Fields = require("../internal/fields")
+local Read = require("../internal/read")
+local Receipts = require("../internal/receipts")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
-
-type Raw = { [unknown]: unknown }
 
 export type Order = {
 	orderId: string,
@@ -53,67 +54,49 @@ export type Config = {
 	realms: { [string]: boolean },
 }
 
+local SCHEMA_VERSION = 1
+local ORDER_FIELDS = Fields.set("orderId", "realmId", "itemId", "count", "payout", "label")
+local STATE_FIELDS = Fields.set("schemaVersion", "weekIndex", "paidThisWeek", "carry", "receiptOrder")
+local RECEIPT_FIELDS = Fields.set("turnInId", "payout")
+local TURN_IN_FIELDS = Fields.set("turnInId", "orderId", "realmId", "held", "atSec")
+
+local freezeDeep, need = Value.freezeDeep, Read.need
+
+local function outcome(state: State?, replayed: boolean, reason: string?, order: Order?): Result
+	local result: Result = {
+		ok = reason == nil,
+		state = state,
+		replayed = replayed,
+		reason = reason,
+		payout = if order ~= nil then order.payout else 0,
+		consume = if order ~= nil then order.count else 0,
+		itemId = if order ~= nil then order.itemId else nil,
+	}
+	return freezeDeep(result)
+end
+
+local function refused(reason: string): Result
+	return outcome(nil, false, reason, nil)
+end
+
+local function rolled(state: State, catalog: Catalog, week: number): State
+	if week <= state.weekIndex then
+		return state
+	end
+	local cap = catalog.weeklyCoinCap
+	if state.weekIndex ~= 0 or state.paidThisWeek ~= 0 or state.carry ~= 0 then
+		state.carry = if week == state.weekIndex + 1
+			then math.clamp(cap + state.carry - state.paidThisWeek, 0, cap)
+			else cap
+	end
+	state.weekIndex = week
+	state.paidThisWeek = 0
+	return state
+end
+
 local System = {}
 
 function System.patron(config: Config)
-	local ORDER_KEYS: { [string]: boolean } =
-		{ orderId = true, realmId = true, itemId = true, count = true, payout = true, label = true }
-	local function readOrder(value: unknown): Order?
-		local raw = Value.record(value, ORDER_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local orderId = SocialShape.string(raw.orderId)
-		local realmId = SocialShape.string(raw.realmId)
-		local itemId = SocialShape.string(raw.itemId)
-		local count = SocialShape.number(raw.count)
-		local payout = SocialShape.number(raw.payout)
-		local label = SocialShape.string(raw.label)
-		if orderId == nil or realmId == nil or itemId == nil or count == nil or payout == nil or label == nil then
-			return nil
-		end
-		return { orderId = orderId, realmId = realmId, itemId = itemId, count = count, payout = payout, label = label }
-	end
-
-	local RECEIPT_KEYS: { [string]: boolean } = { turnInId = true, payout = true }
-	local function readReceipt(value: unknown): Receipt?
-		local raw = Value.record(value, RECEIPT_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local turnInId = SocialShape.string(raw.turnInId)
-		local payout = SocialShape.number(raw.payout)
-		if turnInId == nil or payout == nil then
-			return nil
-		end
-		return { turnInId = turnInId, payout = payout }
-	end
-
-	local STATE_KEYS: { [string]: boolean } =
-		{ schemaVersion = true, weekIndex = true, paidThisWeek = true, carry = true, receiptOrder = true }
-	local function readState(value: unknown): State?
-		local raw = Value.record(value, STATE_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		local weekIndex = SocialShape.number(raw.weekIndex)
-		local paidThisWeek = SocialShape.number(raw.paidThisWeek)
-		local carry = SocialShape.number(raw.carry)
-		local receiptOrder = SocialShape.array(raw.receiptOrder, readReceipt)
-		if schemaVersion == nil or weekIndex == nil or paidThisWeek == nil or carry == nil or receiptOrder == nil then
-			return nil
-		end
-		return {
-			schemaVersion = schemaVersion,
-			weekIndex = weekIndex,
-			paidThisWeek = paidThisWeek,
-			carry = carry,
-			receiptOrder = receiptOrder,
-		}
-	end
-
-	local SCHEMA_VERSION = 1
 	local WEEK_SEC = config.weekSec
 	local WEEK_ANCHOR_SEC = config.weekAnchorSec
 	local RECEIPT_WINDOW = config.receiptWindow
@@ -122,134 +105,75 @@ function System.patron(config: Config)
 	local MAX_COUNT = config.maxCount
 	local MAX_COIN = config.maxCoin
 	local MAX_TIME = config.maxTime
-	local MAX_WEEK = math.floor(MAX_TIME / WEEK_SEC)
 	local REALMS = config.realms
+	local MAX_WEEK = math.floor(MAX_TIME / WEEK_SEC)
 
-	local whole = SocialShape.whole
-	local opaque = SocialShape.opaque
-	local exact = SocialShape.exact
-	local dense = SocialShape.dense
-	local freezeDeep = SocialShape.freezeDeep
-
-	local ORDER_FIELDS = SocialShape.freezeDeep({
-		orderId = true,
-		realmId = true,
-		itemId = true,
-		count = true,
-		payout = true,
-		label = true,
-	})
-	local STATE_FIELDS = SocialShape.freezeDeep({
-		schemaVersion = true,
-		weekIndex = true,
-		paidThisWeek = true,
-		carry = true,
-		receiptOrder = true,
-	})
-	local RECEIPT_FIELDS = SocialShape.freezeDeep({ turnInId = true, payout = true })
-	local TURN_IN_FIELDS =
-		SocialShape.freezeDeep({ turnInId = true, orderId = true, realmId = true, held = true, atSec = true })
-
-	local PatronOrderCore = {}
-
-	local function outcome(state: State?, replayed: boolean, reason: string?, order: Order?): Result
-		local paid = order ~= nil and not replayed
-		return freezeDeep({
-			ok = reason == nil,
-			state = state,
-			replayed = replayed,
-			reason = reason,
-			payout = if paid then assert(order).payout else 0,
-			consume = if paid then assert(order).count else 0,
-			itemId = if paid then assert(order).itemId else nil,
-		})
+	local function identity(value: unknown): string?
+		return Value.opaque(value, MAX_ID)
 	end
 
-	local function refused(reason: string): Result
-		return outcome(nil, false, reason, nil)
-	end
-
-	function PatronOrderCore.catalog(value: unknown): (Catalog?, string?)
-		if type(value) ~= "table" then
-			return nil, "catalog_invalid"
-		end
-		local raw = assert(SocialShape.raw(value))
-		if
-			not whole(raw.weeklyCoinCap, 1, MAX_COIN)
-			or dense(raw.orders, MAX_ORDERS) == nil
-			or #(assert(SocialShape.raw(raw.orders))) == 0
-		then
-			return nil, "catalog_invalid"
-		end
-		local orders: { [string]: Order } = {}
-		local ordered: { Order } = {}
-		for _, orderValue in assert(SocialShape.raw(raw.orders)) do
-			local order = readOrder(orderValue)
-			if
-				order == nil
-				or not exact(order, ORDER_FIELDS)
-				or not opaque(order.orderId, MAX_ID)
-				or REALMS[order.realmId] ~= true
-				or not opaque(order.itemId, MAX_ID)
-				or not whole(order.count, 1, MAX_COUNT)
-				or not whole(order.payout, 1, assert(SocialShape.number(raw.weeklyCoinCap)))
-				or not opaque(order.label, MAX_ID)
-				or orders[assert(SocialShape.string(order.orderId))] ~= nil
-			then
-				return nil, "order_invalid"
-			end
-			local copy = freezeDeep(order)
-			orders[assert(SocialShape.string(order.orderId))] = copy
-			ordered[#ordered + 1] = copy
-		end
-		return SocialShape.freezeDeep({
-			weeklyCoinCap = assert(SocialShape.number(raw.weeklyCoinCap)),
-			orders = SocialShape.freezeDeep(orders),
-			ordered = SocialShape.freezeDeep(ordered),
-		}),
-			nil
+	local function readReceipt(value: unknown): Receipt
+		local raw = need(Value.record(value, RECEIPT_FIELDS, false, false))
+		return {
+			turnInId = need(identity(raw.turnInId)),
+			payout = need(Value.whole(raw.payout, 1, MAX_COIN)),
+		}
 	end
 
 	local function copyState(value: unknown): State?
-		if not exact(value, STATE_FIELDS) then
-			return nil
-		end
-		local raw = readState(value)
-		if
-			raw == nil
-			or raw.schemaVersion ~= SCHEMA_VERSION
-			or not whole(raw.weekIndex, 0, MAX_WEEK)
-			or not whole(raw.paidThisWeek, 0, MAX_COIN * 2)
-			or not whole(raw.carry, 0, MAX_COIN)
-			or dense(raw.receiptOrder, RECEIPT_WINDOW) == nil
-		then
-			return nil
-		end
-		local receipts: { { turnInId: string, payout: number } } = {}
-		local seen: { [string]: boolean } = {}
-		for _, receiptValue in raw.receiptOrder do
-			local receipt = receiptValue
-			if
-				not exact(receipt, RECEIPT_FIELDS)
-				or not opaque(receipt.turnInId, MAX_ID)
-				or not whole(receipt.payout, 1, MAX_COIN)
-				or seen[assert(SocialShape.string(receipt.turnInId))]
-			then
-				return nil
-			end
-			seen[assert(SocialShape.string(receipt.turnInId))] = true
-			receipts[#receipts + 1] = {
-				turnInId = assert(SocialShape.string(receipt.turnInId)),
-				payout = assert(SocialShape.number(receipt.payout)),
+		return Read.from(Value.record(value, STATE_FIELDS), function(raw): State
+			Read.check(raw.schemaVersion == SCHEMA_VERSION)
+			return {
+				schemaVersion = SCHEMA_VERSION,
+				weekIndex = need(Value.whole(raw.weekIndex, 0, MAX_WEEK)),
+				paidThisWeek = need(Value.whole(raw.paidThisWeek, 0, MAX_COIN * 2)),
+				carry = need(Value.whole(raw.carry, 0, MAX_COIN)),
+				receiptOrder = need(
+					Read.uniqueArrayOf(
+						raw.receiptOrder,
+						RECEIPT_WINDOW,
+						readReceipt,
+						function(receipt: Receipt): unknown
+							return receipt.turnInId
+						end,
+						false
+					)
+				),
 			}
+		end)
+	end
+
+	local PatronOrderCore = {}
+
+	function PatronOrderCore.catalog(value: unknown): (Catalog?, string?)
+		local raw: Value.Raw = Value.raw(value) or {}
+		local weeklyCoinCap = Value.whole(raw.weeklyCoinCap, 1, MAX_COIN)
+		local rows = Value.dense(raw.orders, MAX_ORDERS)
+		if weeklyCoinCap == nil or rows == nil or #rows == 0 then
+			return nil, "catalog_invalid"
 		end
-		return {
-			schemaVersion = SCHEMA_VERSION,
-			weekIndex = assert(SocialShape.number(raw.weekIndex)),
-			paidThisWeek = assert(SocialShape.number(raw.paidThisWeek)),
-			carry = assert(SocialShape.number(raw.carry)),
-			receiptOrder = receipts,
-		}
+		local ordered = Read.uniqueArrayOf(raw.orders, MAX_ORDERS, function(row: unknown): Order?
+			return Read.from(Value.record(row, ORDER_FIELDS, false, false), function(order): Order
+				return {
+					orderId = need(identity(order.orderId)),
+					realmId = need(Read.known(REALMS, order.realmId)),
+					itemId = need(identity(order.itemId)),
+					count = need(Value.whole(order.count, 1, MAX_COUNT)),
+					payout = need(Value.whole(order.payout, 1, weeklyCoinCap)),
+					label = need(identity(order.label)),
+				}
+			end)
+		end, function(order: Order): unknown
+			return order.orderId
+		end)
+		if ordered == nil then
+			return nil, "order_invalid"
+		end
+		local orders: { [string]: Order } = {}
+		for _, order in ordered do
+			orders[order.orderId] = order
+		end
+		return freezeDeep({ weeklyCoinCap = weeklyCoinCap, orders = orders, ordered = ordered }), nil
 	end
 
 	function PatronOrderCore.emptyState(): State
@@ -263,34 +187,16 @@ function System.patron(config: Config)
 	end
 
 	function PatronOrderCore.projectState(value: unknown): State?
-		local state = copyState(value)
-		return if state == nil then nil else freezeDeep(state)
+		return freezeDeep(copyState(value))
 	end
 
 	function PatronOrderCore.weekOf(atSec: number): number
 		return math.max(0, math.floor((atSec - WEEK_ANCHOR_SEC) / WEEK_SEC))
 	end
 
-	local function rolled(state: State, catalog: Catalog, week: number): State
-		if week <= state.weekIndex then
-			return state
-		end
-		local cap = catalog.weeklyCoinCap
-		if state.weekIndex == 0 and state.paidThisWeek == 0 and state.carry == 0 then
-			state.carry = 0
-		elseif week == state.weekIndex + 1 then
-			state.carry = math.clamp(cap + state.carry - state.paidThisWeek, 0, cap)
-		else
-			state.carry = cap
-		end
-		state.weekIndex = week
-		state.paidThisWeek = 0
-		return state
-	end
-
 	function PatronOrderCore.allowance(value: unknown, catalogValue: Catalog, atSec: number): number?
 		local state = copyState(value)
-		if state == nil or type(catalogValue) ~= "table" or not whole(atSec, 0, MAX_TIME) then
+		if state == nil or type(catalogValue) ~= "table" or not Shape.whole(atSec, 0, MAX_TIME) then
 			return nil
 		end
 		local current = rolled(state, catalogValue, PatronOrderCore.weekOf(atSec))
@@ -302,45 +208,41 @@ function System.patron(config: Config)
 		if state == nil or type(catalog) ~= "table" then
 			return refused("state_invalid")
 		end
-		local turnIn = SocialShape.raw(turnInValue)
-		if
-			turnIn == nil
-			or not exact(turnInValue, TURN_IN_FIELDS)
-			or not opaque(turnIn.turnInId, MAX_ID)
-			or not whole(turnIn.held, 0, MAX_COIN)
-			or not whole(turnIn.atSec, 0, MAX_TIME)
-		then
+		local turnIn = Value.record(turnInValue, TURN_IN_FIELDS, true)
+		if turnIn == nil then
+			return refused("turn_in_invalid")
+		end
+		local turnInId = identity(turnIn.turnInId)
+		local held = Value.whole(turnIn.held, 0, MAX_COIN)
+		local atSec = Value.whole(turnIn.atSec, 0, MAX_TIME)
+		if turnInId == nil or held == nil or atSec == nil then
 			return refused("turn_in_invalid")
 		end
 		for _, receipt in state.receiptOrder do
-			if receipt.turnInId == turnIn.turnInId then
+			if receipt.turnInId == turnInId then
 				return outcome(state, true, nil, nil)
 			end
 		end
-		local order = catalog.orders[assert(SocialShape.string(turnIn.orderId))]
+		local order = catalog.orders[assert(Shape.string(turnIn.orderId))]
 		if order == nil then
 			return refused("order_unknown")
 		end
 		if order.realmId ~= turnIn.realmId then
 			return refused("realm_foreign")
 		end
-		if (assert(SocialShape.number(turnIn.held))) < order.count then
+		if held < order.count then
 			return refused("goods_insufficient")
 		end
-		state = rolled(state, catalog, PatronOrderCore.weekOf(assert(SocialShape.number(turnIn.atSec))))
+		rolled(state, catalog, PatronOrderCore.weekOf(atSec))
 		if state.paidThisWeek + order.payout > catalog.weeklyCoinCap + state.carry then
 			return refused("weekly_cap_reached")
 		end
 		state.paidThisWeek += order.payout
-		state.receiptOrder[#state.receiptOrder + 1] =
-			{ turnInId = assert(SocialShape.string(turnIn.turnInId)), payout = order.payout }
-		if #state.receiptOrder > RECEIPT_WINDOW then
-			table.remove(state.receiptOrder, 1)
-		end
+		Receipts.push(state.receiptOrder, { turnInId = turnInId, payout = order.payout }, RECEIPT_WINDOW)
 		return outcome(state, false, nil, order)
 	end
 
-	return SocialShape.freezeDeep(PatronOrderCore)
+	return freezeDeep(PatronOrderCore)
 end
 
 return table.freeze(System)

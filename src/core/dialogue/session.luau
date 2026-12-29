@@ -79,10 +79,7 @@ function Session.new<A, S, O>(config: Config<A, S, O>): Sessions<A, S, O>
 
 	local function reachable(actor: A): boolean
 		local entry = entries[actor]
-		if entry == nil or entry.speaker == nil then
-			return true
-		end
-		return reach(actor, entry.speaker)
+		return entry == nil or entry.speaker == nil or reach(actor, entry.speaker)
 	end
 
 	local function open(actor: A, raw: unknown, speaker: S?): Conversation?
@@ -90,8 +87,8 @@ function Session.new<A, S, O>(config: Config<A, S, O>): Sessions<A, S, O>
 		if clean == nil then
 			return nil
 		end
-		local token: Token = table.freeze({ actor = actor })
-		local entry: Entry<S, O> = { conversation = clean, speaker = speaker, offers = {}, token = token }
+		local entry: Entry<S, O> =
+			{ conversation = clean, speaker = speaker, offers = {}, token = table.freeze({ actor = actor }) }
 		entries[actor] = entry
 		publish(actor, entry, clean)
 		return if entries[actor] == entry then entry.conversation else nil
@@ -135,8 +132,7 @@ function Session.new<A, S, O>(config: Config<A, S, O>): Sessions<A, S, O>
 		local entry = entries[actor]
 		if entry == nil then
 			return false, "no_active_dialogue"
-		end
-		if entry.conversation.npcId ~= npcId then
+		elseif entry.conversation.npcId ~= npcId then
 			return false, "npc_mismatch"
 		end
 		return true, nil

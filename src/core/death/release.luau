@@ -60,10 +60,7 @@ function System.release(config: Config): Release
 	end
 
 	local function lethalForEngineDeath(hp: number, plannedRefresh: boolean?): number?
-		if not plannedRefresh and hp > 0 then
-			return hp
-		end
-		return nil
+		return if not plannedRefresh and hp > 0 then hp else nil
 	end
 
 	local function lethalForReset(hp: number): number?
@@ -87,21 +84,10 @@ function System.release(config: Config): Release
 		now: number,
 		actorDead: boolean?
 	): number?
-		if actorDead == true and not alive and currentPendingAt == nil then
+		if not alive and (prevAlive or currentPendingAt == nil and (actorDead == true or prevAlive == nil)) then
 			return now
 		end
-		if prevAlive == nil then
-			if not alive and currentPendingAt == nil then
-				return now
-			end
-			return currentPendingAt
-		end
-		if prevAlive and not alive then
-			return now
-		elseif not prevAlive and alive then
-			return nil
-		end
-		return currentPendingAt
+		return if alive and prevAlive == false then nil else currentPendingAt
 	end
 
 	local function zoneOrder(tracked: { [string]: boolean }, homeZoneId: string): { string }
@@ -133,22 +119,20 @@ function System.release(config: Config): Release
 	end
 
 	local function choose(choice: Choice, points: Points): Outcome
-		if choice == "release" then
-			return { target = copy(points.release or points.anchor), revive = false, clearsEcho = false, debt = "keep" }
-		elseif choice == "post" then
-			return { target = copy(points.post or points.anchor), revive = false, clearsEcho = false, debt = "keep" }
-		elseif choice == "bind" then
-			local bound = points.bind
-			return {
-				target = copy(bound or points.release or points.anchor),
-				revive = false,
-				clearsEcho = bound ~= nil,
-				debt = if bound ~= nil then "forgive" else "keep",
-			}
-		elseif choice == "revive" then
-			return { target = copy(points.corpse), revive = true, clearsEcho = true, debt = "restore" }
-		end
-		return { target = copy(points.anchor), revive = false, clearsEcho = false, debt = "keep" }
+		local bound = choice == "bind" and points.bind ~= nil
+		local revived = choice == "revive"
+		local target = if revived
+			then points.corpse
+			elseif choice == "post" then points.post or points.anchor
+			elseif choice == "release" then points.release or points.anchor
+			elseif choice == "bind" then points.bind or points.release or points.anchor
+			else points.anchor
+		return {
+			target = copy(target),
+			revive = revived,
+			clearsEcho = revived or bound,
+			debt = if revived then "restore" elseif bound then "forgive" else "keep",
+		}
 	end
 
 	return table.freeze({

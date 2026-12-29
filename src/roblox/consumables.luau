@@ -1,5 +1,6 @@
 --!strict
 local Consumables = require("../core/progression/consumables")
+local Value = require("../kernel/value")
 export type Actor = Consumables.ActorView & { read characterId: string? }
 export type Snapshot = { actor: Actor?, mobs: { read [string]: Consumables.Mob }?, now: number }
 export type Status = { cue: string, hpRemaining: number, manaRemaining: number, hpGained: number?, manaGained: number? }
@@ -50,18 +51,11 @@ type Request<C, B> = {
 export type UseRequest = { kind: "use", itemId: string, order: number } | { kind: "refused" }
 local Service = {}
 function Service.decodeUseRequest(item: (unknown) -> Consumables.Item?, itemId: unknown, order: unknown): UseRequest
-	if
-		type(itemId) ~= "string"
-		or item(itemId) == nil
-		or type(order) ~= "number"
-		or order ~= order
-		or order % 1 ~= 0
-		or order < 1
-		or order > 9007199254740991
-	then
+	local whole = Value.whole(order, 1, 9007199254740991)
+	if type(itemId) ~= "string" or item(itemId) == nil or whole == nil then
 		return { kind = "refused" }
 	end
-	return { kind = "use", itemId = itemId, order = order }
+	return { kind = "use", itemId = itemId, order = whole }
 end
 function Service.create<P, C, B>(deps: Dependencies<P, C, B>): Handle<P>
 	local Core = deps.core
@@ -115,6 +109,12 @@ function Service.create<P, C, B>(deps: Dependencies<P, C, B>): Handle<P>
 		if not deps.alive(player) or not deps.stationary(player) then
 			return false, "stand_still_alive_to_rest"
 		end
+		local function open(lastOrder: number): Request<C, B>
+			local opened: Request<C, B> =
+				{ context = context, character = character, lastOrder = lastOrder, busy = false }
+			requests[player] = opened
+			return opened
+		end
 		local request = requests[player]
 		if request ~= nil and request.busy then
 			return false, "use_pending"
@@ -129,24 +129,12 @@ function Service.create<P, C, B>(deps: Dependencies<P, C, B>): Handle<P>
 					and profile
 				then
 					local consumed = deps.recorded(context, request.pending.receipt)
-					requests[player] = {
-						context = context,
-						character = character,
-						lastOrder = math.max(order, request.lastOrder),
-						busy = false,
-					}
+					open(math.max(order, request.lastOrder))
 					return false, if consumed then "session_changed_consumed" else "session_changed"
 				end
 				return false, "pending_previous_character"
 			end
-			local nextRequest: Request<C, B> = {
-				context = context,
-				character = character,
-				lastOrder = if request ~= nil then request.lastOrder else 0,
-				busy = false,
-			}
-			request = nextRequest
-			requests[player] = request
+			request = open(if request ~= nil then request.lastOrder else 0)
 		end
 		if order <= request.lastOrder then
 			return false, "stale_use"

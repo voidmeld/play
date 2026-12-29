@@ -2,7 +2,9 @@
 --!native
 
 local Account = require("./account")
+local Fields = require("../internal/fields")
 local Policy = require("./policy")
+local Read = require("../internal/read")
 local Roster = require("./roster")
 local Value = require("../../kernel/value")
 
@@ -38,65 +40,49 @@ export type Kernel = {
 local SCHEMA_VERSION = 1
 local ID_LIMIT = 64
 local STATE_FIELDS: { [string]: { [string]: boolean } } = {
-	unloaded = { phase = true },
-	ready = { phase = true, projection = true },
-	selected = { phase = true, selection = true },
-	refused = { phase = true, reason = true },
+	unloaded = Fields.set("phase"),
+	ready = Fields.set("phase", "projection"),
+	selected = Fields.set("phase", "selection"),
+	refused = Fields.set("phase", "reason"),
 }
-local INTENT_FIELDS = { kind = true, accountRevision = true, characterId = true }
-local SELECTED_FIELDS = { userId = true, accountRevision = true, characterId = true }
-local PROJECTION_FIELDS = { schemaVersion = true, userId = true, accountRevision = true, realms = true }
-local STARTER_FIELDS = { characterId = true, realmId = true, level = true }
-local CARD_FIELDS = {
-	characterId = true,
-	displayName = true,
-	realmId = true,
-	peopleId = true,
-	classId = true,
-	appearancePresetId = true,
-	createdAtUnix = true,
-	lastPlayedAtUnix = true,
-	level = true,
-	lastDestinationId = true,
-}
+local INTENT_FIELDS = Fields.set("kind", "accountRevision", "characterId")
+local SELECTED_FIELDS = Fields.set("userId", "accountRevision", "characterId")
+local PROJECTION_FIELDS = Fields.set("schemaVersion", "userId", "accountRevision", "realms")
+local STARTER_FIELDS = Fields.set("characterId", "realmId", "level")
+local CARD_FIELDS = Fields.set(
+	"characterId",
+	"displayName",
+	"realmId",
+	"peopleId",
+	"classId",
+	"appearancePresetId",
+	"createdAtUnix",
+	"lastPlayedAtUnix",
+	"level",
+	"lastDestinationId"
+)
+local need = Read.need
 
-local function exact(raw: unknown, fields: { [string]: boolean }): boolean
-	return Value.record(raw, fields, true) ~= nil
-end
-
-local function frozenTable(raw: unknown): boolean
-	return type(raw) == "table" and table.isfrozen(raw)
+local function frozenRecord(raw: unknown, fields: { [string]: boolean }): Value.Raw?
+	return if type(raw) == "table" and table.isfrozen(raw) then Value.record(raw, fields, true) else nil
 end
 
 local function counted(value: unknown, low: number): number?
-	return if type(value) == "number"
-			and Value.whole(value, -math.huge, math.huge) ~= nil
-			and value >= low
-		then value
-		else nil
+	return Value.whole(value, low, math.huge)
 end
 
 local function characterId(value: unknown): string?
-	return if type(value) == "string" and #value > 0 and #value <= ID_LIMIT then value else nil
+	return Value.opaque(value, ID_LIMIT)
 end
 
 local function refuse(reason: string): State
 	return freeze({ phase = "refused", reason = reason })
 end
 
-local function card(character: CharacterIdentity): CharacterIdentity
-	return freeze({
-		characterId = character.characterId,
-		displayName = character.displayName,
-		realmId = character.realmId,
-		peopleId = character.peopleId,
-		classId = character.classId,
-		appearancePresetId = character.appearancePresetId,
-		createdAtUnix = character.createdAtUnix,
-		lastPlayedAtUnix = character.lastPlayedAtUnix,
-		level = character.level,
-		lastDestinationId = character.lastDestinationId,
-	})
+local function owns<E>(account: Account.Account<E>, chosenId: string): boolean
+	return Read.indexOf(account.roster.characters, function(character: CharacterIdentity): boolean
+		return character.characterId == chosenId
+	end) ~= nil
 end
 
 local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Kernel
@@ -116,17 +102,13 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 	local function projection(account: Account.Account<E>): Projection
 		local realms: { [string]: { CharacterIdentity } } = {}
 		for _, realmId in realmIds do
-			local cards: { CharacterIdentity } = {}
-			for index, character in roster.realmCards(account.roster, realmId) do
-				cards[index] = card(character)
-			end
-			realms[realmId] = freeze(cards)
+			realms[realmId] = roster.realmCards(account.roster, realmId)
 		end
 		return freeze({
 			schemaVersion = SCHEMA_VERSION,
 			userId = account.userId,
 			accountRevision = account.revision,
-			realms = freeze(realms),
+			realms = realms,
 		})
 	end
 
@@ -148,66 +130,34 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 	end
 
 	local function readCards(rawCards: unknown, userId: number, realmId: string): { CharacterIdentity }?
-		if type(rawCards) ~= "table" or getmetatable(rawCards) ~= nil or not table.isfrozen(rawCards) then
+		if type(rawCards) ~= "table" or not table.isfrozen(rawCards) then
 			return nil
 		end
-		local cards = assert(Value.raw(rawCards))
-		local count = 0
-		for index in cards do
-			if counted(index, 1) == nil then
-				return nil
-			end
-			count += 1
-		end
-		if count > roster.REALM_LIMIT then
-			return nil
-		end
-		local normalized: { CharacterIdentity } = {}
-		for index = 1, count do
-			local candidate = cards[index]
-			if not frozenTable(candidate) or not exact(candidate, CARD_FIELDS) then
+		return Read.arrayOf(rawCards, roster.REALM_LIMIT, function(candidate: unknown): CharacterIdentity?
+			if frozenRecord(candidate, CARD_FIELDS) == nil then
 				return nil
 			end
 			local valid, stored = pcall(
 				roster.validateStored,
 				{ schemaVersion = roster.SCHEMA_VERSION, userId = userId, characters = { candidate } }
 			)
-			if not valid or stored.characters[1].realmId ~= realmId then
-				return nil
-			end
-			normalized[index] = card(stored.characters[1])
-		end
-		return freeze(normalized)
+			return if valid and stored.characters[1].realmId == realmId then stored.characters[1] else nil
+		end)
 	end
 
 	local function readReady(value: Value.Raw): State?
-		local current = Value.raw(value.projection)
-		if current == nil or not frozenTable(value.projection) or not exact(value.projection, PROJECTION_FIELDS) then
-			return nil
-		end
-		local userId, revision = counted(current.userId, 1), counted(current.accountRevision, 0)
-		if current.schemaVersion ~= SCHEMA_VERSION or userId == nil or revision == nil then
-			return nil
-		end
-		local rawRealms = Value.raw(current.realms)
-		if rawRealms == nil or not frozenTable(current.realms) or not exact(current.realms, realmFields) then
-			return nil
-		end
-		local realms: { [string]: { CharacterIdentity } } = {}
-		for _, realmId in realmIds do
-			local cards = readCards(rawRealms[realmId], userId, realmId)
-			if cards == nil then
-				return nil
+		return Read.from(frozenRecord(value.projection, PROJECTION_FIELDS), function(current): State
+			Read.check(current.schemaVersion == SCHEMA_VERSION)
+			local userId, revision = need(counted(current.userId, 1)), need(counted(current.accountRevision, 0))
+			local rawRealms = need(frozenRecord(current.realms, realmFields))
+			local realms: { [string]: { CharacterIdentity } } = {}
+			for _, realmId in realmIds do
+				realms[realmId] = need(readCards(rawRealms[realmId], userId, realmId))
 			end
-			realms[realmId] = cards
-		end
-		local projected: Projection = {
-			schemaVersion = SCHEMA_VERSION,
-			userId = userId,
-			accountRevision = revision,
-			realms = freeze(realms),
-		}
-		return freeze({ phase = "ready", projection = freeze(projected) })
+			local projected: Projection =
+				{ schemaVersion = SCHEMA_VERSION, userId = userId, accountRevision = revision, realms = realms }
+			return freeze({ phase = "ready", projection = projected })
+		end)
 	end
 
 	local function readSelected(raw: unknown, value: Value.Raw): State?
@@ -215,27 +165,22 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 		if owned ~= nil then
 			return owned
 		end
-		local selection = Value.raw(value.selection)
-		if selection == nil or not frozenTable(value.selection) or not exact(value.selection, SELECTED_FIELDS) then
-			return nil
-		end
-		local userId, revision = counted(selection.userId, 1), counted(selection.accountRevision, 0)
-		local chosenId = characterId(selection.characterId)
-		if userId == nil or revision == nil or chosenId == nil then
-			return nil
-		end
-		local chosen: Selected = { userId = userId, accountRevision = revision, characterId = chosenId }
-		return freeze({ phase = "selected", selection = freeze(chosen) })
+		return Read.from(frozenRecord(value.selection, SELECTED_FIELDS), function(selection): State
+			local chosen: Selected = {
+				userId = need(counted(selection.userId, 1)),
+				accountRevision = need(counted(selection.accountRevision, 0)),
+				characterId = need(characterId(selection.characterId)),
+			}
+			return freeze({ phase = "selected", selection = chosen })
+		end)
 	end
 
 	local function readState(raw: unknown): State?
-		if type(raw) ~= "table" or getmetatable(raw) ~= nil or not table.isfrozen(raw) then
-			return nil
-		end
-		local value = assert(Value.raw(raw))
-		local phase = value.phase
-		local fields = if type(phase) == "string" then STATE_FIELDS[phase] else nil
-		if fields == nil or not exact(raw, fields) then
+		local source = if Value.hasMetatable(raw) then nil else Value.raw(raw)
+		local phase = if source ~= nil then source.phase else nil
+		local fields = Read.lookup(STATE_FIELDS, phase)
+		local value = if fields ~= nil then frozenRecord(raw, fields) else nil
+		if value == nil then
 			return nil
 		end
 		if phase == "unloaded" then
@@ -249,24 +194,21 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 	end
 
 	local function readIntent(raw: unknown): Intent?
-		if not frozenTable(raw) or not exact(raw, INTENT_FIELDS) then
-			return nil
-		end
-		local value = assert(Value.raw(raw))
-		local revision, chosenId = counted(value.accountRevision, 0), characterId(value.characterId)
-		if value.kind ~= "select_character" or revision == nil or chosenId == nil then
-			return nil
-		end
-		return { kind = "select_character", accountRevision = revision, characterId = chosenId }
+		return Read.from(frozenRecord(raw, INTENT_FIELDS), function(value): Intent
+			Read.check(value.kind == "select_character")
+			return {
+				kind = "select_character",
+				accountRevision = need(counted(value.accountRevision, 0)),
+				characterId = need(characterId(value.characterId)),
+			}
+		end)
 	end
 
-	local function owns(account: Account.Account<E>, chosenId: string): boolean
-		for _, character in account.roster.characters do
-			if character.characterId == chosenId then
-				return true
-			end
-		end
-		return false
+	local function contested(account: Account.Account<E>, intent: Intent): string?
+		return if intent.accountRevision ~= account.revision
+			then "intent_stale"
+			elseif not owns(account, intent.characterId) then "character_unowned"
+			else nil
 	end
 
 	local function owned(rawAccount: unknown, userId: unknown, rawId: unknown): boolean
@@ -329,11 +271,9 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 		if state.selection.userId ~= account.userId then
 			return refuse("user_mismatch")
 		end
-		if intent.accountRevision ~= account.revision then
-			return refuse("intent_stale")
-		end
-		if not owns(account, intent.characterId) then
-			return refuse("character_unowned")
+		local contest = contested(account, intent)
+		if contest ~= nil then
+			return refuse(contest)
 		end
 		return state
 	end
@@ -360,11 +300,9 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 		if state.projection.userId ~= account.userId or state.projection.accountRevision ~= account.revision then
 			return refuse("revision_stale")
 		end
-		if intent.accountRevision ~= account.revision then
-			return refuse("intent_stale")
-		end
-		if not owns(account, intent.characterId) then
-			return refuse("character_unowned")
+		local contest = contested(account, intent)
+		if contest ~= nil then
+			return refuse(contest)
 		end
 		local selected: Chosen = freeze({
 			phase = "selected",
@@ -385,14 +323,8 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 		rawStarter: unknown
 	): StarterProfile?
 		local state = readState(raw)
-		local starter = Value.raw(rawStarter)
-		if
-			state == nil
-			or state.phase ~= "selected"
-			or starter == nil
-			or not frozenTable(rawStarter)
-			or not exact(rawStarter, STARTER_FIELDS)
-		then
+		local starter = frozenRecord(rawStarter, STARTER_FIELDS)
+		if state == nil or state.phase ~= "selected" or starter == nil then
 			return nil
 		end
 		local account = settled(rawAccount, userId)

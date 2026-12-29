@@ -106,8 +106,7 @@ function Engagement.assignTargets(
 					score < bestScore - EPSILON
 					or (math.abs(score - bestScore) <= EPSILON and best ~= nil and rival.id < best.id)
 				then
-					best = rival
-					bestScore = score
+					best, bestScore = rival, score
 				end
 			end
 		end

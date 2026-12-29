@@ -20,50 +20,36 @@ local function create(policy: Policy.Policy)
 	local KNOWN_FIELDS: { [string]: boolean } =
 		Fields.set("displayName", "userId", "characterId", "claimedAtUnix", "schemaVersion")
 
-	local function whole(value: unknown): boolean
-		return type(value) == "number"
-			and value == value
-			and value == math.floor(value)
-			and math.abs(value) ~= math.huge
+	local function check(accepted: boolean, message: string)
+		if not accepted then
+			error("NameRegistryKernel: " .. message, 3)
+		end
 	end
 
-	local function copyClaim(claim: Claim): Claim
-		return {
-			displayName = claim.displayName,
-			userId = claim.userId,
-			characterId = claim.characterId,
-			claimedAtUnix = claim.claimedAtUnix,
-			schemaVersion = claim.schemaVersion,
-		}
+	local function expect<T>(value: T?, message: string): T
+		if value == nil then
+			error("NameRegistryKernel: " .. message, 3)
+		end
+		return value
 	end
 
 	local function validate(candidate: unknown): Claim
-		if type(candidate) ~= "table" then
-			error("NameRegistryKernel: " .. "claim must be a table", 2)
-		end
-		local raw = assert(Value.raw(candidate))
+		local raw = expect(Value.raw(candidate), "claim must be a table")
 		for key in raw do
 			if type(key) ~= "string" or not KNOWN_FIELDS[key] then
-				error("NameRegistryKernel: " .. ("unknown claim field " .. tostring(key)), 2)
+				error("NameRegistryKernel: unknown claim field " .. tostring(key), 2)
 			end
 		end
-		if raw.schemaVersion ~= SCHEMA_VERSION then
-			error("NameRegistryKernel: " .. "unsupported schemaVersion", 2)
-		end
+		check(raw.schemaVersion == SCHEMA_VERSION, "unsupported schemaVersion")
 		local nameOk, displayName = policy.validateName(raw.displayName)
 		if not nameOk or type(displayName) ~= "string" or displayName ~= raw.displayName then
-			error("NameRegistryKernel: " .. "displayName is invalid or noncanonical", 2)
+			error("NameRegistryKernel: displayName is invalid or noncanonical", 2)
 		end
-		local userId, characterId, at = raw.userId, raw.characterId, raw.claimedAtUnix
-		if type(userId) ~= "number" or not whole(userId) or userId <= 0 then
-			error("NameRegistryKernel: " .. "userId must be a positive whole number", 2)
-		end
-		if type(characterId) ~= "string" or #characterId == 0 or #characterId > 64 then
-			error("NameRegistryKernel: " .. "characterId must be a non-empty string of at most 64 bytes", 2)
-		end
-		if type(at) ~= "number" or not whole(at) or at < 0 then
-			error("NameRegistryKernel: " .. "claimedAtUnix must be a non-negative whole number", 2)
-		end
+		local userId = expect(Value.whole(raw.userId, 1, math.huge), "userId must be a positive whole number")
+		local characterId =
+			expect(Value.opaque(raw.characterId, 64), "characterId must be a non-empty string of at most 64 bytes")
+		local at =
+			expect(Value.whole(raw.claimedAtUnix, 0, math.huge), "claimedAtUnix must be a non-negative whole number")
 		return {
 			schemaVersion = SCHEMA_VERSION,
 			displayName = displayName,
@@ -76,18 +62,17 @@ local function create(policy: Policy.Policy)
 	local function claim(current: unknown, requested: unknown): (Claim, ClaimStatus)
 		local nextClaim = validate(requested)
 		if current == nil then
-			return copyClaim(nextClaim), "claimed"
+			return nextClaim, "claimed"
 		end
 		local existing = validate(current)
-		local existingKey = policy.registryKey(existing.displayName)
-		local requestedKey = policy.registryKey(nextClaim.displayName)
-		if existingKey ~= requestedKey then
-			error("NameRegistryKernel: " .. "current and requested claims belong to different registry keys", 2)
-		end
+		check(
+			policy.registryKey(existing.displayName) == policy.registryKey(nextClaim.displayName),
+			"current and requested claims belong to different registry keys"
+		)
 		if existing.userId == nextClaim.userId and existing.characterId == nextClaim.characterId then
-			return copyClaim(existing), "owned"
+			return existing, "owned"
 		end
-		return copyClaim(existing), "taken"
+		return existing, "taken"
 	end
 
 	local function release(current: unknown, userId: unknown, characterId: unknown): (Claim?, ReleaseStatus)
@@ -95,17 +80,9 @@ local function create(policy: Policy.Policy)
 			return nil, "absent"
 		end
 		local existing = validate(current)
-		if
-			type(userId) ~= "number"
-			or not whole(userId)
-			or userId <= 0
-			or type(characterId) ~= "string"
-			or #characterId == 0
-		then
-			error("NameRegistryKernel: " .. "release identity is invalid", 2)
-		end
+		check(Value.whole(userId, 1, math.huge) ~= nil and Value.nonempty(characterId), "release identity is invalid")
 		if existing.userId ~= userId or existing.characterId ~= characterId then
-			return copyClaim(existing), "mismatch"
+			return existing, "mismatch"
 		end
 		return nil, "released"
 	end

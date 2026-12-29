@@ -48,25 +48,16 @@ function System.rules(config: Config): Rules
 	end
 
 	local function reach(base: number): number
-		if not finite(base) or base <= 0 then
-			return 0
-		end
-		return base * maxFraction * (1 + 1e-9) + 1e-9
+		return if finite(base) and base > 0 then base * maxFraction * (1 + 1e-9) + 1e-9 else 0
 	end
 
 	local function alertSec(authored: unknown): number
-		if type(authored) ~= "number" or not finite(authored) or authored <= 0 then
-			return 0
-		end
-		return authored
+		return if type(authored) == "number" and finite(authored) and authored > 0 then authored else 0
 	end
 
 	local function alert(actorId: string, authored: unknown): Alert?
 		local seconds = alertSec(authored)
-		if seconds <= 0 then
-			return nil
-		end
-		return { actorId = actorId, remainingSec = seconds, totalSec = seconds }
+		return if seconds <= 0 then nil else { actorId = actorId, remainingSec = seconds, totalSec = seconds }
 	end
 
 	local function advance(current: Alert, dt: number): (Alert?, boolean)
@@ -91,8 +82,7 @@ function System.rules(config: Config): Rules
 			local candidate = members[key]
 			local candidateId, candidatePack, candidatePosition, available = view(candidate)
 			if candidateId ~= id and available and candidatePack == pack then
-				local dx = candidatePosition.x - position.x
-				local dz = candidatePosition.z - position.z
+				local dx, dz = candidatePosition.x - position.x, candidatePosition.z - position.z
 				if math.sqrt(dx * dx + dz * dz) <= within then
 					return candidate
 				end

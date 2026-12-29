@@ -23,6 +23,10 @@ export type API<R> = {
 	read update: (Store, (string, string) -> string, unknown, unknown) -> Outcome<R>,
 }
 
+local function refused(reason: string?, found: boolean?): Refused
+	return { ok = false, value = nil, reason = reason, found = found }
+end
+
 local function configure<R>(config: Config<R>): API<R>
 	config = table.freeze(table.clone(config))
 	assert(Value.whole(config.maxRevision, 1, 9007199254740991) ~= nil, "invalid record revision limit")
@@ -35,7 +39,7 @@ local function configure<R>(config: Config<R>): API<R>
 	): Outcome<R>
 		local got = store.read(keyFor(partitionId, subjectId))
 		if not got.ok then
-			return { ok = false, value = nil, reason = got.reason }
+			return refused(got.reason)
 		end
 		local found = got.value ~= nil
 		local value: R?
@@ -46,11 +50,11 @@ local function configure<R>(config: Config<R>): API<R>
 			value, reason = config.empty(partitionId, subjectId)
 		end
 		if value == nil then
-			return { ok = false, value = nil, reason = reason, found = found }
+			return refused(reason, found)
 		end
 		local view = config.view(assert(value))
 		if view.partitionId ~= partitionId or view.subjectId ~= subjectId then
-			return { ok = false, value = nil, reason = "identity_mismatch", found = found }
+			return refused("identity_mismatch", found)
 		end
 		return { ok = true, value = value, reason = reason, found = found }
 	end
@@ -63,19 +67,19 @@ local function configure<R>(config: Config<R>): API<R>
 	): Outcome<R>
 		local wanted, reason = codec.copy(desired)
 		if wanted == nil then
-			return { ok = false, value = nil, reason = reason }
+			return refused(reason)
 		end
 		local view = config.view(wanted)
 		if view.revision >= config.maxRevision then
-			return { ok = false, value = nil, reason = "revision_max" }
+			return refused("revision_max")
 		end
 		local state = Value.raw(snapshot)
 		if state == nil or state.ok ~= true or type(state.found) ~= "boolean" then
-			return { ok = false, value = nil, reason = "snapshot_invalid" }
+			return refused("snapshot_invalid")
 		end
 		local base = codec.copy(state.value)
 		if base == nil then
-			return { ok = false, value = nil, reason = "snapshot_invalid" }
+			return refused("snapshot_invalid")
 		end
 		local priorView = config.view(base)
 		if
@@ -84,7 +88,7 @@ local function configure<R>(config: Config<R>): API<R>
 			or priorView.revision ~= view.revision
 			or (not state.found and priorView.revision ~= 0)
 		then
-			return { ok = false, value = nil, reason = "expected_mismatch" }
+			return refused("expected_mismatch")
 		end
 		local nextValue = config.withRevision(wanted, view.revision + 1)
 		local result = store.update(
@@ -92,15 +96,11 @@ local function configure<R>(config: Config<R>): API<R>
 			Atomic.compareAndSwap(state.found, base, nextValue, codec)
 		)
 		if not result.ok then
-			return {
-				ok = false,
-				value = nil,
-				reason = if result.reason == "callback_cancelled" then "readback_conflict" else result.reason,
-			}
+			return refused(if result.reason == "callback_cancelled" then "readback_conflict" else result.reason)
 		end
 		local committed = Atomic.committed(result.value, nextValue, codec)
 		if not committed.ok then
-			return { ok = false, value = nil, reason = "readback_conflict" }
+			return refused("readback_conflict")
 		end
 		return { ok = true, value = committed.value }
 	end

@@ -3,9 +3,11 @@
 local Craft = require("../core/professions/crafting")
 local Fish = require("../core/professions/fishing")
 local Harvest = require("../core/professions/harvest")
+local Read = require("../core/internal/read")
 local Sessions = require("../core/professions/session")
 local Skills = require("../core/professions/skills")
 local Types = require("../core/professions/types")
+local Value = require("../kernel/value")
 
 type State = Skills.State
 type Profession = Skills.Profession
@@ -15,7 +17,7 @@ type Sample = Sessions.Sample
 type FishingLine = Fish.Line
 type Stock = { slot: number, remaining: number }
 type FishingEntry = { line: FishingLine, notified: boolean, origin: ActionSession, trackReceipt: string }
-type CraftOutcome = Craft.Outcome
+type Gain = { read state: State, read skillUp: boolean, read skill: number, read color: string? }
 export type Fields = {
 	inventory: { [string]: number },
 	gold: number,
@@ -55,10 +57,6 @@ export type GatherEntry = WorkMetadata & { kind: "gather", payload: GatherPayloa
 export type SkinEntry = WorkMetadata & { kind: "skin", payload: SkinPayload }
 export type CraftEntry = WorkMetadata & { kind: "craft", payload: CraftPayload }
 export type WorkEntry = GatherEntry | SkinEntry | CraftEntry
-type WorkRequest =
-	{ kind: "gather", payload: GatherPayload }
-	| { kind: "skin", payload: SkinPayload }
-	| { kind: "craft", payload: CraftPayload }
 export type RecipeView = {
 	id: string,
 	name: string,
@@ -263,8 +261,20 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 	local Nodes, Recipes, Session, Trainers = policy.nodes, policy.recipes, policy.session, policy.trainers
 	local InventoryRules = policy.inventory
 	local MAX_ITEM_COUNT, MAX_ID_LENGTH, VENDOR_WINDOW_SEC = policy.maxStack, policy.maxIdLength, policy.vendorWindow
-	local function validId(value: unknown): boolean
-		return type(value) == "string" and #value > 0 and #value <= MAX_ID_LENGTH
+	local active: { [P]: WorkEntry } = {}
+	local lines: { [P]: FishingEntry } = {}
+	local harvested: { [string]: number } = {}
+	local skinned: { [string]: boolean } = {}
+	local vendorStock: { [string]: Stock } = {}
+	local repairs: { [P]: { context: Context, id: string, price: number, pending: boolean } } = {}
+	local pending: { [P]: Context } = {}
+	local saving: { [P]: boolean } = {}
+
+	local function replaceContents(inventory: { [string]: number }, after: { [string]: number })
+		table.clear(inventory)
+		for id, count in after do
+			inventory[id] = count
+		end
 	end
 
 	local function addToInventory(
@@ -275,11 +285,7 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 	): boolean
 		local held = inventory[itemId]
 		if held == nil then
-			local entries = 0
-			for _ in inventory do
-				entries += 1
-			end
-			if entries >= InventoryRules.capacity(bagItem) then
+			if Read.count(inventory) >= InventoryRules.capacity(bagItem) then
 				return false
 			end
 			held = 0
@@ -291,67 +297,21 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 		if after[itemId] ~= held + quantity then
 			return false
 		end
-		table.clear(inventory)
-		for id, count in after do
-			inventory[id] = count
-		end
+		replaceContents(inventory, after)
 		return true
 	end
-
-	local function removeFromInventory(inventory: { [string]: number }, itemId: string, quantity: number): boolean
-		local after, removed = InventoryRules.removeFromBag(inventory, itemId, quantity)
-		if not removed then
-			return false
-		end
-		table.clear(inventory)
-		for id, count in after do
-			inventory[id] = count
-		end
-		return true
-	end
-
-	local active: { [P]: WorkEntry } = {}
-	local lines: { [P]: FishingEntry } = {}
-	local harvested: { [string]: number } = {}
-	local skinned: { [string]: boolean } = {}
-	local vendorStock: { [string]: Stock } = {}
-	local repairs: { [P]: { context: Context, id: string, price: number, pending: boolean } } = {}
-	local pending: { [P]: Context } = {}
-	local saving: { [P]: boolean } = {}
 
 	local function trackReceipt(): string
 		return "profession:" .. deps.eventId()
 	end
 
-	local function recordProgress(updated: Profile, kind: string, receipt: string, color: string?): number
-		return policy.recordProgress(updated, kind, receipt, color)
+	local function fail(player: P, action: string, reason: string?)
+		deps.send(player, { kind = "result", action = action, ok = false, reason = reason })
 	end
 
-	local function now(): number
-		return deps.clock()
-	end
-
-	local function say(player: P, payload: Message<X>)
-		deps.send(player, payload)
-	end
-
-	local function result(player: P, action: string, ok: boolean, reason: string?, extra: ResultExtras?)
-		local payload: ResultMessage = { kind = "result", action = action, ok = ok, reason = reason }
-		if extra ~= nil then
-			payload.yields = extra.yields
-			payload.produced = extra.produced
-			payload.quality = extra.quality
-			payload.skillUp = extra.skillUp
-			payload.skill = extra.skill
-			payload.profession = extra.profession
-			payload.color = extra.color
-			payload.chapterProgressAwarded = extra.chapterProgressAwarded
-			payload.nodeId = extra.nodeId
-			payload.recipeId = extra.recipeId
-			payload.itemId = extra.itemId
-			payload.price = extra.price
-		end
-		say(player, payload)
+	local function abandonLine(player: P, reason: string?)
+		lines[player] = nil
+		fail(player, "fish", reason)
 	end
 
 	local function resolve(player: P): (Context?, Profile?)
@@ -398,8 +358,7 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 		receipt: string,
 		effect: (Profile) -> (Profile?, string?)
 	): CommitResult
-		local save = deps.profiles.saveProfile
-		if save == nil then
+		if deps.profiles.saveProfile == nil then
 			return { ok = false, outcome = "rejected", reason = "unavailable" }
 		end
 		saving[player] = true
@@ -418,6 +377,13 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 			pending[player] = nil
 		end
 		return outcome
+	end
+
+	local function settled(player: P, action: string, stored: CommitResult): boolean
+		if not stored.ok then
+			fail(player, action, if stored.outcome == "not_durable" then "not_saved" else stored.reason)
+		end
+		return stored.ok
 	end
 
 	local function stations(player: P): { [string]: boolean }
@@ -466,7 +432,6 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 	end
 
 	local function recipeRow(
-		profile: Profile,
 		state: State,
 		recipe: Recipe,
 		held: { [string]: number },
@@ -496,130 +461,127 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 			table.insert(inputs, ("%dx %s"):format(reagent.quantity, policy.itemName(reagent.itemId)))
 		end
 		local station = recipe.station
-		local tool = if station ~= nil
-			then string.upper(string.sub(station, 1, 1)) .. string.sub(station, 2)
-			else "No station"
 		local profession = Core.profession(recipe.profession)
 		return ("%s %d | %s | %s -> %dx %s"):format(
 			if profession ~= nil then profession.name else recipe.profession,
 			recipe.requiredSkill,
-			tool,
+			if station ~= nil then string.upper(string.sub(station, 1, 1)) .. string.sub(station, 2) else "No station",
 			table.concat(inputs, ", "),
 			recipe.output.quantity,
 			recipe.name
 		)
 	end
 
-	local function book(player: P, profile: Profile): Book<X>
-		local state = stateOf(profile)
+	local function professionViews(profile: Profile, state: State, near: { [string]: boolean }): { ProfessionView }
 		local held = profile.inventory or {}
-		local near = stations(player)
 		local professions: { ProfessionView } = {}
 		for _, row in Core.catalogue do
 			local skill = state.skills[row.id]
-			if skill ~= nil then
-				local recipes: { RecipeView } = {}
-				local recipeItems: { RecipeItemView } = {}
-				for _, recipe in Recipes.forProfession(row.id) do
+			if skill == nil then
+				continue
+			end
+			local recipes: { RecipeView } = {}
+			local recipeItems: { RecipeItemView } = {}
+			for _, recipe in Recipes.forProfession(row.id) do
+				if not policy.recipeAllowed(profile, recipe) then
+					continue
+				end
+				local itemId = recipe.recipeItemId
+				if state.recipes[recipe.id] == true then
+					table.insert(recipes, recipeRow(state, recipe, held, near))
+				elseif itemId ~= nil and (held[itemId] or 0) > 0 then
+					local learned, reason = Core.learnFromItem(state, itemId)
+					table.insert(
+						recipeItems,
+						{ itemId = itemId, name = recipe.name, canLearn = learned ~= nil, reason = reason }
+					)
+				end
+			end
+			table.insert(professions, {
+				id = row.id,
+				name = row.name,
+				kind = row.kind,
+				skill = skill,
+				cap = Core.SKILL_CAP,
+				recipes = recipes,
+				recipeItems = recipeItems,
+			})
+		end
+		return professions
+	end
+
+	local function trainerBook(profile: Profile, state: State, group: string): TrainerBook
+		local groupRow = Trainers.group(group)
+		local teachable: { ProfessionLesson } = {}
+		local roster: { RecipeLesson } = {}
+		local supplies: { SupplyView } = {}
+		local function offer(itemId: string, price: number, stock: number?)
+			local capacity = addToInventory(table.clone(profile.inventory or {}), itemId, 1, profile.bagItem)
+			local reason = if stock ~= nil and stock <= 0
+				then "sold_out"
+				elseif (profile.gold or 0) < price then "cannot_afford"
+				elseif not capacity then "inventory_full"
+				else nil
+			table.insert(
+				supplies,
+				{ itemId = itemId, price = price, stock = stock, canBuy = reason == nil, reason = reason }
+			)
+		end
+		if groupRow ~= nil then
+			for _, supply in groupRow.supplies do
+				offer(supply.itemId, supply.price, nil)
+			end
+			for _, professionId in groupRow.professions do
+				local profession = Core.profession(professionId)
+				if profession == nil then
+					continue
+				end
+				local canLearn, reason = Core.canLearn(state, professionId)
+				if canLearn and profile.gold < Trainers.LEARN_COST then
+					canLearn, reason = false, "cannot_afford"
+				end
+				local known = state.skills[professionId] ~= nil
+				table.insert(teachable, {
+					id = professionId,
+					name = profession.name,
+					known = known,
+					canLearn = canLearn,
+					reason = reason,
+					cost = Trainers.LEARN_COST,
+				})
+				for _, entry in if known then Core.trainerRoster(state, professionId) else {} do
+					local recipe = entry.recipe
 					if not policy.recipeAllowed(profile, recipe) then
 						continue
 					end
-					if state.recipes[recipe.id] == true then
-						table.insert(recipes, recipeRow(profile, state, recipe, held, near))
-					elseif recipe.recipeItemId ~= nil and (held[recipe.recipeItemId] or 0) > 0 then
-						local learned, reason = Core.learnFromItem(state, recipe.recipeItemId)
-						table.insert(recipeItems, {
-							itemId = recipe.recipeItemId,
-							name = recipe.name,
-							canLearn = learned ~= nil,
-							reason = reason,
-						})
-					end
+					local broke = entry.status == "learnable" and profile.gold < entry.cost
+					table.insert(roster, {
+						id = recipe.id,
+						name = recipe.name,
+						profession = professionId,
+						status = if broke then "cannot_afford" else entry.status,
+						cost = entry.cost,
+						requiredSkill = recipe.requiredSkill,
+						preview = lessonPreview(recipe),
+					})
 				end
-				table.insert(professions, {
-					id = row.id,
-					name = row.name,
-					kind = row.kind,
-					skill = skill,
-					cap = Core.SKILL_CAP,
-					recipes = recipes,
-					recipeItems = recipeItems,
-				})
 			end
 		end
+		for _, recipe in Recipes.all do
+			local vendor, itemId = recipe.vendor, recipe.recipeItemId
+			if vendor ~= nil and itemId ~= nil and Trainers.groupOfProfession(recipe.profession) == group then
+				offer(itemId, vendor.price, stockFor(itemId, deps.clock()).remaining)
+			end
+		end
+		return { group = group, professions = teachable, recipes = roster, supplies = supplies }
+	end
+
+	local function book(player: P, profile: Profile): Book<X>
+		local state = stateOf(profile)
+		local near = stations(player)
+		local professions = professionViews(profile, state, near)
 		local group = nearestGroup(player)
-		local trainer: TrainerBook? = nil
-		if group ~= nil then
-			local groupRow = Trainers.group(group)
-			local teachable: { ProfessionLesson } = {}
-			local roster: { RecipeLesson } = {}
-			local supplies: { SupplyView } = {}
-			local function offer(itemId: string, price: number, stock: number?)
-				local capacity = addToInventory(table.clone(held), itemId, 1, profile.bagItem)
-				local reason = if stock ~= nil and stock <= 0
-					then "sold_out"
-					elseif (profile.gold or 0) < price then "cannot_afford"
-					elseif not capacity then "inventory_full"
-					else nil
-				table.insert(supplies, {
-					itemId = itemId,
-					price = price,
-					stock = stock,
-					canBuy = reason == nil,
-					reason = reason,
-				})
-			end
-			if groupRow ~= nil then
-				for _, supply in groupRow.supplies do
-					offer(supply.itemId, supply.price, nil)
-				end
-				for _, professionId in groupRow.professions do
-					local profession = Core.profession(professionId)
-					if profession ~= nil then
-						local canLearn, reason = Core.canLearn(state, professionId)
-						if canLearn and profile.gold < Trainers.LEARN_COST then
-							canLearn, reason = false, "cannot_afford"
-						end
-						table.insert(teachable, {
-							id = professionId,
-							name = profession.name,
-							known = state.skills[professionId] ~= nil,
-							canLearn = canLearn,
-							reason = reason,
-							cost = Trainers.LEARN_COST,
-						})
-						if state.skills[professionId] ~= nil then
-							for _, entry in Core.trainerRoster(state, professionId) do
-								if not policy.recipeAllowed(profile, entry.recipe) then
-									continue
-								end
-								table.insert(roster, {
-									id = entry.recipe.id,
-									name = entry.recipe.name,
-									profession = professionId,
-									status = (if entry.status == "learnable" and profile.gold < entry.cost
-										then "cannot_afford"
-										else entry.status),
-									cost = entry.cost,
-									requiredSkill = entry.recipe.requiredSkill,
-									preview = lessonPreview(entry.recipe),
-								})
-							end
-						end
-					end
-				end
-			end
-			for _, recipe in Recipes.all do
-				if
-					recipe.vendor ~= nil
-					and recipe.recipeItemId ~= nil
-					and Trainers.groupOfProfession(recipe.profession) == group
-				then
-					offer(recipe.recipeItemId, recipe.vendor.price, stockFor(recipe.recipeItemId, now()).remaining)
-				end
-			end
-			trainer = { group = group, professions = teachable, recipes = roster, supplies = supplies }
-		end
+		local trainer = if group ~= nil then trainerBook(profile, state, group) else nil
 		local repair = nil
 		local context = deps.context(player)
 		if group == policy.repairGroup and context ~= nil then
@@ -646,171 +608,140 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 		}
 	end
 
-	local function publish(player: P, profile: Profile)
-		say(player, { kind = "book", book = book(player, profile) })
+	local function publish(player: P, open: boolean?)
+		local _, profile = resolve(player)
+		if profile ~= nil then
+			deps.send(player, { kind = "book", book = book(player, profile), open = open })
+		end
 	end
 
-	local function endSession(player: P)
-		active[player] = nil
+	local function succeed(player: P, message: ResultMessage)
+		deps.send(player, message)
+		publish(player)
 	end
 
-	local function sampleOf(player: P): Sample?
-		return deps.world.sample(player)
-	end
-
-	local function distanceTo(sample: Sample, x: number, z: number): number
-		local dx = sample.x - x
-		local dz = sample.z - z
-		return math.sqrt(dx * dx + dz * dz)
-	end
-
-	local function cancelFishing(player: P)
-		lines[player] = nil
-	end
-
-	local function begin(player: P, work: WorkRequest, key: string, duration: number): boolean
-		local kind = work.kind
-		local sample = sampleOf(player)
+	local function tooFar(sample: Sample?, x: number, z: number, range: number): boolean
 		if sample == nil then
-			result(player, kind, false, "unavailable", nil)
-			return false
+			return true
+		end
+		local dx, dz = sample.x - x, sample.z - z
+		return math.sqrt(dx * dx + dz * dz) > range
+	end
+
+	local function begin(
+		player: P,
+		kind: WorkKind,
+		key: string,
+		duration: number,
+		entryFor: (ActionSession, string) -> WorkEntry
+	)
+		local sample = deps.world.sample(player)
+		if sample == nil then
+			return fail(player, kind, "unavailable")
 		end
 		local session, reason = Session.begin(kind, key, duration, sample)
 		if session == nil then
-			result(player, kind, false, reason, nil)
-			return false
+			return fail(player, kind, reason)
 		end
-		cancelFishing(player)
-		local receipt = trackReceipt()
-		if work.kind == "gather" then
-			local entry: GatherEntry =
-				{ session = session, kind = "gather", payload = work.payload, trackReceipt = receipt }
-			active[player] = entry
-		elseif work.kind == "skin" then
-			local entry: SkinEntry =
-				{ session = session, kind = "skin", payload = work.payload, trackReceipt = receipt }
-			active[player] = entry
-		else
-			local entry: CraftEntry =
-				{ session = session, kind = "craft", payload = work.payload, trackReceipt = receipt }
-			active[player] = entry
+		lines[player] = nil
+		active[player] = entryFor(session, trackReceipt())
+		deps.send(player, { kind = "cast", action = kind, key = key, duration = duration, endsAt = session.endsAt })
+	end
+
+	local function gain(
+		player: P,
+		context: Context,
+		receipt: string,
+		outcome: Gain,
+		yields: { Harvest.Yield },
+		message: ResultMessage,
+		claim: (() -> ())?
+	)
+		local stored = mutate(player, context, function(updated): boolean
+			for _, yield in yields do
+				if not addToInventory(updated.inventory, yield.itemId, yield.quantity, updated.bagItem) then
+					return false
+				end
+			end
+			updated.professions = outcome.state
+			message.chapterProgressAwarded = policy.recordProgress(updated, "gather", receipt, outcome.color)
+			return true
+		end)
+		if not stored then
+			return fail(player, message.action, "inventory_full")
 		end
-		say(player, { kind = "cast", action = kind, key = key, duration = duration, endsAt = session.endsAt })
-		return true
+		if claim ~= nil then
+			claim()
+		end
+		message.yields = yields
+		message.skillUp, message.skill, message.color = outcome.skillUp, outcome.skill, outcome.color
+		succeed(player, message)
 	end
 
 	local function finishGather(player: P, entry: GatherEntry)
-		local context, loadedProfile = resolve(player)
-		if context == nil or loadedProfile == nil then
+		local context, profile = resolve(player)
+		if context == nil or profile == nil then
 			return
 		end
-		local profile = loadedProfile
-		local nodeKind = entry.payload.nodeKind
-		local nodeId = entry.payload.nodeId
-		local at = now()
+		local nodeKind, nodeId = entry.payload.nodeKind, entry.payload.nodeId
+		local at = deps.clock()
 		if not Nodes.available(harvested, nodeId, at, nodeKind.respawnSec) then
-			result(player, "gather", false, "already_harvested", nil)
-			return
+			return fail(player, "gather", "already_harvested")
 		end
 		local outcome = Gather.harvestNode(stateOf(profile), nodeKind, deps.rng)
 		if not outcome.ok then
-			result(player, "gather", false, outcome.reason, nil)
-			return
+			return fail(player, "gather", outcome.reason)
 		end
-		local awarded = 0
-		local stored = mutate(player, context, function(updated): boolean
-			for _, yield in outcome.yields do
-				if not addToInventory(updated.inventory, yield.itemId, yield.quantity, updated.bagItem) then
-					return false
-				end
-			end
-			updated.professions = outcome.state
-			awarded = recordProgress(updated, "gather", entry.trackReceipt, outcome.color)
-			return true
-		end)
-		if not stored then
-			result(player, "gather", false, "inventory_full", nil)
-			return
-		end
-		harvested[nodeId] = Nodes.slotAt(at, nodeKind.respawnSec)
-		result(player, "gather", true, nil, {
-			yields = outcome.yields,
-			skillUp = outcome.skillUp,
-			skill = outcome.skill,
+		gain(player, context, entry.trackReceipt, outcome, outcome.yields, {
+			kind = "result",
+			action = "gather",
+			ok = true,
 			profession = nodeKind.profession,
-			color = outcome.color,
-			chapterProgressAwarded = awarded,
 			nodeId = nodeId,
-		})
-		local _, fresh = resolve(player)
-		if fresh ~= nil then
-			publish(player, fresh)
-		end
+		}, function()
+			harvested[nodeId] = Nodes.slotAt(at, nodeKind.respawnSec)
+		end)
 	end
 
 	local function finishSkin(player: P, entry: SkinEntry)
-		local context, loadedProfile = resolve(player)
-		if context == nil or loadedProfile == nil then
+		local context, profile = resolve(player)
+		if context == nil or profile == nil then
 			return
 		end
-		local profile = loadedProfile
 		local key = entry.payload.corpseKey
 		if skinned[key] == true then
-			result(player, "skin", false, "already_skinned", nil)
-			return
+			return fail(player, "skin", "already_skinned")
 		end
 		local outcome = Gather.skinCorpse(stateOf(profile), entry.payload.skinRow, deps.rng)
 		if not outcome.ok then
-			result(player, "skin", false, outcome.reason, nil)
-			return
+			return fail(player, "skin", outcome.reason)
 		end
-		local awarded = 0
-		local stored = mutate(player, context, function(updated): boolean
-			for _, yield in outcome.yields do
-				if not addToInventory(updated.inventory, yield.itemId, yield.quantity, updated.bagItem) then
-					return false
-				end
-			end
-			updated.professions = outcome.state
-			awarded = recordProgress(updated, "gather", entry.trackReceipt, outcome.color)
-			return true
-		end)
-		if not stored then
-			result(player, "skin", false, "inventory_full", nil)
-			return
-		end
-		skinned[key] = true
-		result(player, "skin", true, nil, {
-			yields = outcome.yields,
-			skillUp = outcome.skillUp,
-			skill = outcome.skill,
+		gain(player, context, entry.trackReceipt, outcome, outcome.yields, {
+			kind = "result",
+			action = "skin",
+			ok = true,
 			profession = policy.skinningId,
-			color = outcome.color,
-			chapterProgressAwarded = awarded,
-		})
-		local _, fresh = resolve(player)
-		if fresh ~= nil then
-			publish(player, fresh)
-		end
+		}, function()
+			skinned[key] = true
+		end)
 	end
 
 	local function finishCraft(player: P, entry: CraftEntry)
-		local context, loadedProfile = resolve(player)
-		if context == nil or loadedProfile == nil then
+		local context, profile = resolve(player)
+		if context == nil or profile == nil then
 			return
 		end
-		local profile = loadedProfile
-		local recipe = Recipes.get(entry.payload.recipeId)
+		local recipeId = entry.payload.recipeId
+		local recipe = Recipes.get(recipeId)
 		if recipe ~= nil and not policy.recipeAllowed(profile, recipe) then
-			return result(player, "craft", false, "wrong_realm", nil)
+			return fail(player, "craft", "wrong_realm")
 		end
 		local skillRoll, qualityRoll = deps.rng(), deps.rng()
-		local outcome: CraftOutcome? = nil
-		local awarded = 0
+		local message: ResultMessage? = nil
 		local stored = commit(player, context, entry.trackReceipt, function(source: Profile): (Profile?, string?)
 			local crafted = Crafting.craft(
 				stateOf(source),
-				entry.payload.recipeId,
+				recipeId,
 				source.inventory,
 				stations(player),
 				skillRoll,
@@ -823,212 +754,68 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 			local updated = table.clone(source)
 			updated.inventory = crafted.inventory
 			updated.professions = crafted.state
-			awarded = recordProgress(updated, "craft", entry.trackReceipt, crafted.color)
-			outcome = crafted
+			message = {
+				kind = "result",
+				action = "craft",
+				ok = true,
+				produced = crafted.produced,
+				quality = crafted.quality,
+				skillUp = crafted.skillUp,
+				skill = crafted.skill,
+				color = crafted.color,
+				chapterProgressAwarded = policy.recordProgress(updated, "craft", entry.trackReceipt, crafted.color),
+				recipeId = recipeId,
+			}
 			return updated, nil
 		end)
-		if not stored.ok then
-			result(player, "craft", false, if stored.outcome == "not_durable" then "not_saved" else stored.reason, nil)
-			return
-		end
-		if outcome == nil then
-			return
-		end
-		result(player, "craft", true, nil, {
-			produced = outcome.produced,
-			quality = outcome.quality,
-			skillUp = outcome.skillUp,
-			skill = outcome.skill,
-			color = outcome.color,
-			chapterProgressAwarded = awarded,
-			recipeId = entry.payload.recipeId,
-		})
-		local _, fresh = resolve(player)
-		if fresh ~= nil then
-			publish(player, fresh)
+		if settled(player, "craft", stored) and message ~= nil then
+			succeed(player, message)
 		end
 	end
 
-	local function finishFishingMiss(player: P)
-		cancelFishing(player)
-		result(player, "fish", false, "got_away", nil)
-	end
-
-	local handlers: { [string]: (P, unknown, unknown) -> () } = {}
-	handlers.repair = function(player: P, rawId: unknown, _extra: unknown)
-		local context, profile = resolve(player)
-		local request = repairs[player]
-		local save = deps.profiles.saveProfile
-		if context == nil or profile == nil or save == nil then
-			return result(player, "repair", false, "unavailable", nil)
-		end
-		if nearestGroup(player) ~= policy.repairGroup then
-			return result(player, "repair", false, "seek_trainer", nil)
-		end
-		local sample = sampleOf(player)
-		if sample == nil or not sample.alive or sample.inCombat then
-			return result(
-				player,
-				"repair",
-				false,
-				if sample ~= nil and sample.inCombat then "in_combat" else "dead",
-				nil
-			)
-		end
-		if request == nil or request.context ~= context or request.id ~= rawId then
-			return result(player, "repair", false, "quote_changed", nil)
-		end
-		local outcome = commit(player, context, "repair:" .. request.id, function(source: Profile): (Profile?, string?)
-			if deps.context(player) ~= context or nearestGroup(player) ~= policy.repairGroup then
-				return nil, "seek_trainer"
+	local function onId(
+		action: string,
+		run: (P, string, Context, Profile) -> (),
+		confirmed: boolean?
+	): (P, unknown, unknown) -> ()
+		return function(player: P, rawId: unknown, extra: unknown)
+			local id = Value.opaque(rawId, MAX_ID_LENGTH)
+			if id == nil then
+				return fail(player, action, "invalid_request")
 			end
-			local repaired, reason = policy.repair(source, request.price)
-			return if reason == nil then repaired else nil, reason
-		end)
-		request.pending = outcome.outcome == "not_durable"
-		result(player, "repair", outcome.ok, if request.pending then "not_saved" else outcome.reason, nil)
-		local _, current = resolve(player)
-		if current ~= nil then
-			publish(player, current)
+			if confirmed and extra ~= "confirm" then
+				return fail(player, action, "confirm_required")
+			end
+			local context, profile = resolve(player)
+			if context == nil or profile == nil then
+				return fail(player, action, "session_absent")
+			end
+			run(player, id, context, profile)
 		end
 	end
 
-	handlers.open = function(player: P, _arg: unknown, _extra: unknown)
-		local _, profile = resolve(player)
-		if profile ~= nil then
-			say(player, { kind = "book", book = book(player, profile), open = true })
-		end
-	end
-
-	handlers.cancel = function(player: P, _arg: unknown, _extra: unknown)
-		if active[player] ~= nil then
-			endSession(player)
-			result(player, "cancel", true, "cancelled", nil)
-		end
-		if lines[player] ~= nil then
-			cancelFishing(player)
-			result(player, "fish", false, "reeled_in", nil)
-		end
-	end
-
-	handlers.learn = function(player: P, rawId: unknown, _extra: unknown)
-		if not (type(rawId) == "string" and validId(rawId)) then
-			return result(player, "learn", false, "invalid_request", nil)
-		end
-		local professionId = rawId
-		local context, loadedProfile = resolve(player)
-		if context == nil or loadedProfile == nil then
-			return result(player, "learn", false, "session_absent", nil)
-		end
-		local profile = loadedProfile
+	local function teach(
+		player: P,
+		context: Context,
+		profile: Profile,
+		profession: string,
+		cost: number,
+		learn: (State) -> (State?, string?),
+		message: ResultMessage
+	)
 		local group = nearestGroup(player)
-		if group == nil or Trainers.groupOfProfession(professionId) ~= group then
-			return result(player, "learn", false, "seek_trainer", nil)
+		if group == nil or Trainers.groupOfProfession(profession) ~= group then
+			return fail(player, message.action, "seek_trainer")
 		end
-		local nextState, reason = Core.learn(stateOf(profile), professionId)
+		local nextState, reason = learn(stateOf(profile))
 		if nextState == nil then
-			return result(player, "learn", false, reason, nil)
+			return fail(player, message.action, reason)
 		end
 		local stored = commit(player, context, trackReceipt(), function(source: Profile): (Profile?, string?)
 			if nearestGroup(player) ~= group then
 				return nil, "seek_trainer"
 			end
-			local fresh, freshReason = Core.learn(stateOf(source), professionId)
-			if fresh == nil then
-				return nil, freshReason
-			end
-			if source.gold < Trainers.LEARN_COST then
-				return nil, "cannot_afford"
-			end
-			local updated: Profile = table.clone(source)
-			updated.gold = source.gold - Trainers.LEARN_COST
-			updated.professions = fresh
-			return updated, nil
-		end)
-		if not stored.ok then
-			return result(
-				player,
-				"learn",
-				false,
-				if stored.outcome == "not_durable" then "not_saved" else stored.reason,
-				nil
-			)
-		end
-		result(player, "learn", true, nil, { profession = professionId })
-		local _, fresh = resolve(player)
-		if fresh ~= nil then
-			publish(player, fresh)
-		end
-	end
-
-	handlers.unlearn = function(player: P, rawId: unknown, confirm: unknown)
-		if not (type(rawId) == "string" and validId(rawId)) then
-			return result(player, "unlearn", false, "invalid_request", nil)
-		end
-		local professionId = rawId
-		if confirm ~= "confirm" then
-			return result(player, "unlearn", false, "confirm_required", nil)
-		end
-		local context, loadedProfile = resolve(player)
-		if context == nil or loadedProfile == nil then
-			return result(player, "unlearn", false, "session_absent", nil)
-		end
-		local profile = loadedProfile
-		local nextState, reason = Core.unlearn(stateOf(profile), professionId)
-		if nextState == nil then
-			return result(player, "unlearn", false, reason, nil)
-		end
-		local stored = mutate(player, context, function(updated): boolean
-			local fresh = Core.unlearn(Core.normalize(updated.professions), professionId)
-			if fresh == nil then
-				return false
-			end
-			updated.professions = fresh
-			return true
-		end)
-		if not stored then
-			return result(player, "unlearn", false, "not_saved", nil)
-		end
-		endSession(player)
-		cancelFishing(player)
-		result(player, "unlearn", true, nil, { profession = professionId })
-		local _, fresh = resolve(player)
-		if fresh ~= nil then
-			publish(player, fresh)
-		end
-	end
-
-	handlers.train = function(player: P, rawId: unknown, _extra: unknown)
-		if not (type(rawId) == "string" and validId(rawId)) then
-			return result(player, "train", false, "invalid_request", nil)
-		end
-		local recipeId = rawId
-		local context, loadedProfile = resolve(player)
-		if context == nil or loadedProfile == nil then
-			return result(player, "train", false, "session_absent", nil)
-		end
-		local profile = loadedProfile
-		local recipe = Recipes.get(recipeId)
-		if recipe == nil then
-			return result(player, "train", false, "unknown_recipe", nil)
-		end
-		if not policy.recipeAllowed(profile, recipe) then
-			return result(player, "train", false, "wrong_realm", nil)
-		end
-		local group = nearestGroup(player)
-		if group == nil or Trainers.groupOfProfession(recipe.profession) ~= group then
-			return result(player, "train", false, "seek_trainer", nil)
-		end
-		local nextState, reason = Core.learnRecipe(stateOf(profile), recipeId, "trainer")
-		if nextState == nil then
-			return result(player, "train", false, reason, nil)
-		end
-		local cost = recipe.trainerCost or 0
-		local stored = commit(player, context, trackReceipt(), function(source: Profile): (Profile?, string?)
-			if nearestGroup(player) ~= group then
-				return nil, "seek_trainer"
-			end
-			local fresh, freshReason = Core.learnRecipe(stateOf(source), recipeId, "trainer")
+			local fresh, freshReason = learn(stateOf(source))
 			if fresh == nil then
 				return nil, freshReason
 			end
@@ -1040,69 +827,138 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 			updated.professions = fresh
 			return updated, nil
 		end)
-		if not stored.ok then
-			return result(
-				player,
-				"train",
-				false,
-				if stored.outcome == "not_durable" then "not_saved" else stored.reason,
-				nil
-			)
-		end
-		result(player, "train", true, nil, { recipeId = recipeId })
-		local _, fresh = resolve(player)
-		if fresh ~= nil then
-			publish(player, fresh)
+		if settled(player, message.action, stored) then
+			succeed(player, message)
 		end
 	end
 
-	handlers.recipe_item = function(player: P, rawId: unknown, _extra: unknown)
-		if not (type(rawId) == "string" and validId(rawId)) then
-			return result(player, "recipe_item", false, "invalid_request", nil)
+	local handlers: { [string]: (P, unknown, unknown) -> () } = {}
+	handlers.repair = function(player: P, rawId: unknown)
+		local context, profile = resolve(player)
+		local request = repairs[player]
+		if context == nil or profile == nil or deps.profiles.saveProfile == nil then
+			return fail(player, "repair", "unavailable")
 		end
-		local itemId = rawId
-		local context, loadedProfile = resolve(player)
-		if context == nil or loadedProfile == nil then
-			return result(player, "recipe_item", false, "session_absent", nil)
+		if nearestGroup(player) ~= policy.repairGroup then
+			return fail(player, "repair", "seek_trainer")
 		end
-		local profile = loadedProfile
-		if (profile.inventory or {})[itemId] == nil then
-			return result(player, "recipe_item", false, "not_owned", nil)
+		local sample = deps.world.sample(player)
+		if sample == nil or not sample.alive or sample.inCombat then
+			return fail(player, "repair", if sample ~= nil and sample.inCombat then "in_combat" else "dead")
 		end
-		local nextState, reason, recipe = Core.learnFromItem(stateOf(profile), itemId)
-		if nextState == nil or recipe == nil then
-			return result(player, "recipe_item", false, reason, nil)
+		if request == nil or request.context ~= context or request.id ~= rawId then
+			return fail(player, "repair", "quote_changed")
+		end
+		local outcome = commit(player, context, "repair:" .. request.id, function(source: Profile): (Profile?, string?)
+			if deps.context(player) ~= context or nearestGroup(player) ~= policy.repairGroup then
+				return nil, "seek_trainer"
+			end
+			local repaired, reason = policy.repair(source, request.price)
+			return if reason == nil then repaired else nil, reason
+		end)
+		request.pending = outcome.outcome == "not_durable"
+		succeed(player, {
+			kind = "result",
+			action = "repair",
+			ok = outcome.ok,
+			reason = if request.pending then "not_saved" else outcome.reason,
+		})
+	end
+
+	handlers.open = function(player: P)
+		publish(player, true)
+	end
+
+	handlers.cancel = function(player: P)
+		if active[player] ~= nil then
+			active[player] = nil
+			deps.send(player, { kind = "result", action = "cancel", ok = true, reason = "cancelled" })
+		end
+		if lines[player] ~= nil then
+			abandonLine(player, "reeled_in")
+		end
+	end
+
+	handlers.learn = onId("learn", function(player, professionId, context, profile)
+		teach(player, context, profile, professionId, Trainers.LEARN_COST, function(state: State): (State?, string?)
+			return Core.learn(state, professionId)
+		end, { kind = "result", action = "learn", ok = true, profession = professionId })
+	end)
+
+	handlers.unlearn = onId("unlearn", function(player, professionId, context, profile)
+		local nextState, reason = Core.unlearn(stateOf(profile), professionId)
+		if nextState == nil then
+			return fail(player, "unlearn", reason)
 		end
 		local stored = mutate(player, context, function(updated): boolean
-			local fresh = Core.learnFromItem(Core.normalize(updated.professions), itemId)
-			if fresh == nil or not removeFromInventory(updated.inventory, itemId, 1) then
+			local fresh = Core.unlearn(stateOf(updated), professionId)
+			if fresh == nil then
 				return false
 			end
 			updated.professions = fresh
 			return true
 		end)
 		if not stored then
-			return result(player, "recipe_item", false, "not_saved", nil)
+			return fail(player, "unlearn", "not_saved")
 		end
-		result(player, "recipe_item", true, nil, { recipeId = (recipe).id })
-		local _, fresh = resolve(player)
-		if fresh ~= nil then
-			publish(player, fresh)
-		end
-	end
+		active[player] = nil
+		lines[player] = nil
+		succeed(player, { kind = "result", action = "unlearn", ok = true, profession = professionId })
+	end, true)
 
-	handlers.buy = function(player: P, rawId: unknown, _extra: unknown)
-		if not (type(rawId) == "string" and validId(rawId)) then
-			return result(player, "buy", false, "invalid_request", nil)
+	handlers.train = onId("train", function(player, recipeId, context, profile)
+		local recipe = Recipes.get(recipeId)
+		if recipe == nil then
+			return fail(player, "train", "unknown_recipe")
 		end
-		local itemId = rawId
-		local context = resolve(player)
-		if context == nil then
-			return result(player, "buy", false, "session_absent", nil)
+		if not policy.recipeAllowed(profile, recipe) then
+			return fail(player, "train", "wrong_realm")
 		end
+		local function learn(state: State): (State?, string?)
+			return Core.learnRecipe(state, recipeId, "trainer")
+		end
+		teach(
+			player,
+			context,
+			profile,
+			recipe.profession,
+			recipe.trainerCost or 0,
+			learn,
+			{ kind = "result", action = "train", ok = true, recipeId = recipeId }
+		)
+	end)
+
+	handlers.recipe_item = onId("recipe_item", function(player, itemId, context, profile)
+		if (profile.inventory or {})[itemId] == nil then
+			return fail(player, "recipe_item", "not_owned")
+		end
+		local nextState, reason, recipe = Core.learnFromItem(stateOf(profile), itemId)
+		if nextState == nil or recipe == nil then
+			return fail(player, "recipe_item", reason)
+		end
+		local stored = mutate(player, context, function(updated): boolean
+			local fresh = Core.learnFromItem(stateOf(updated), itemId)
+			if fresh == nil then
+				return false
+			end
+			local after, removed = InventoryRules.removeFromBag(updated.inventory, itemId, 1)
+			if not removed then
+				return false
+			end
+			replaceContents(updated.inventory, after)
+			updated.professions = fresh
+			return true
+		end)
+		if not stored then
+			return fail(player, "recipe_item", "not_saved")
+		end
+		succeed(player, { kind = "result", action = "recipe_item", ok = true, recipeId = recipe.id })
+	end)
+
+	handlers.buy = onId("buy", function(player, itemId, context, _profile)
 		local group = nearestGroup(player)
 		if group == nil then
-			return result(player, "buy", false, "seek_trainer", nil)
+			return fail(player, "buy", "seek_trainer")
 		end
 		local price = Trainers.supplyPrice(group, itemId)
 		local stock: Stock? = nil
@@ -1110,14 +966,15 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 			local recipe = Recipes.forRecipeItem(itemId)
 			if recipe ~= nil and recipe.vendor ~= nil and Trainers.groupOfProfession(recipe.profession) == group then
 				price = recipe.vendor.price
-				stock = stockFor(itemId, now())
-				if (stock).remaining <= 0 then
-					return result(player, "buy", false, "sold_out", nil)
+				local row = stockFor(itemId, deps.clock())
+				if row.remaining <= 0 then
+					return fail(player, "buy", "sold_out")
 				end
+				stock = row
 			end
 		end
 		if price == nil then
-			return result(player, "buy", false, "not_sold_here", nil)
+			return fail(player, "buy", "not_sold_here")
 		end
 		local cost: number = price
 		local receipt = trackReceipt()
@@ -1143,196 +1000,140 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 		if stock and (outcome.outcome == "rejected" or outcome.outcome == "replayed") then
 			stock.remaining += 1
 		end
-		if not outcome.ok then
-			return result(
-				player,
-				"buy",
-				false,
-				if outcome.outcome == "not_durable" then "not_saved" else outcome.reason,
-				nil
-			)
+		if settled(player, "buy", outcome) then
+			succeed(player, { kind = "result", action = "buy", ok = true, itemId = itemId, price = price })
 		end
-		result(player, "buy", true, nil, { itemId = itemId, price = price })
-		local _, fresh = resolve(player)
-		if fresh ~= nil then
-			publish(player, fresh)
-		end
-	end
+	end)
 
-	handlers.gather = function(player: P, rawId: unknown, _extra: unknown)
-		if not (type(rawId) == "string" and validId(rawId)) then
-			return result(player, "gather", false, "invalid_request", nil)
-		end
-		local nodeId = rawId
-		local context, loadedProfile = resolve(player)
-		if context == nil or loadedProfile == nil then
-			return result(player, "gather", false, "session_absent", nil)
-		end
-		local profile = loadedProfile
+	handlers.gather = onId("gather", function(player, nodeId, _context, profile)
 		local node = deps.world.node(nodeId)
 		local nodeKind = if node ~= nil then Nodes.kind(node.kindId) else nil
 		if node == nil or nodeKind == nil then
-			return result(player, "gather", false, "unknown_node", nil)
+			return fail(player, "gather", "unknown_node")
 		end
-		local sample = sampleOf(player)
-		if sample == nil or distanceTo(sample, node.x, node.z) > Nodes.GATHER_RANGE_STUDS then
-			return result(player, "gather", false, "too_far", nil)
+		if tooFar(deps.world.sample(player), node.x, node.z, Nodes.GATHER_RANGE_STUDS) then
+			return fail(player, "gather", "too_far")
 		end
-		if not Nodes.available(harvested, nodeId, now(), nodeKind.respawnSec) then
-			return result(player, "gather", false, "already_harvested", nil)
+		if not Nodes.available(harvested, nodeId, deps.clock(), nodeKind.respawnSec) then
+			return fail(player, "gather", "already_harvested")
 		end
 		local ok, reason = Gather.canAttempt(stateOf(profile), nodeKind.profession, nodeKind)
 		if not ok then
-			return result(player, "gather", false, reason, nil)
+			return fail(player, "gather", reason)
 		end
-		begin(
-			player,
-			{ kind = "gather", payload = { nodeId = nodeId, nodeKind = nodeKind } },
-			nodeId,
-			nodeKind.gatherSec
-		)
-	end
+		begin(player, "gather", nodeId, nodeKind.gatherSec, function(session, receipt): GatherEntry
+			local payload = { nodeId = nodeId, nodeKind = nodeKind }
+			return { session = session, kind = "gather", payload = payload, trackReceipt = receipt }
+		end)
+	end)
 
-	handlers.skin = function(player: P, _arg: unknown, _extra: unknown)
+	handlers.skin = function(player: P)
 		local _, profile = resolve(player)
 		if profile == nil then
-			return result(player, "skin", false, "session_absent", nil)
+			return fail(player, "skin", "session_absent")
 		end
 		local corpse = deps.world.corpse(player)
 		if corpse == nil then
-			return result(player, "skin", false, "no_corpse", nil)
+			return fail(player, "skin", "no_corpse")
 		end
+		local key = corpse.key
 		local skinRow = Nodes.skinFor(corpse.mobId)
 		if skinRow == nil then
-			return result(player, "skin", false, "not_skinnable", nil)
+			return fail(player, "skin", "not_skinnable")
 		end
-		if skinned[corpse.key] == true then
-			return result(player, "skin", false, "already_skinned", nil)
+		if skinned[key] == true then
+			return fail(player, "skin", "already_skinned")
 		end
-		local sample = sampleOf(player)
-		if sample == nil or distanceTo(sample, corpse.x, corpse.z) > Nodes.CORPSE_RANGE_STUDS then
-			return result(player, "skin", false, "too_far", nil)
+		if tooFar(deps.world.sample(player), corpse.x, corpse.z, Nodes.CORPSE_RANGE_STUDS) then
+			return fail(player, "skin", "too_far")
 		end
 		local ok, reason = Gather.canAttempt(stateOf(profile), policy.skinningId, skinRow)
 		if not ok then
-			return result(player, "skin", false, reason, nil)
+			return fail(player, "skin", reason)
 		end
-		begin(
-			player,
-			{ kind = "skin", payload = { corpseKey = corpse.key, skinRow = skinRow } },
-			corpse.key,
-			skinRow.skinSec
-		)
+		begin(player, "skin", key, skinRow.skinSec, function(session, receipt): SkinEntry
+			local payload = { corpseKey = key, skinRow = skinRow }
+			return { session = session, kind = "skin", payload = payload, trackReceipt = receipt }
+		end)
 	end
 
-	handlers.craft = function(player: P, rawId: unknown, _extra: unknown)
-		if not (type(rawId) == "string" and validId(rawId)) then
-			return result(player, "craft", false, "invalid_request", nil)
-		end
-		local recipeId = rawId
-		local _, profile = resolve(player)
-		if profile == nil then
-			return result(player, "craft", false, "session_absent", nil)
-		end
+	handlers.craft = onId("craft", function(player, recipeId, _context, profile)
 		local plan = Crafting.plan(stateOf(profile), recipeId, profile.inventory or {}, stations(player))
 		if plan.recipe ~= nil and not policy.recipeAllowed(profile, plan.recipe) then
-			return result(player, "craft", false, "wrong_realm", nil)
+			return fail(player, "craft", "wrong_realm")
 		end
 		if not plan.ok then
-			return result(player, "craft", false, plan.reason, nil)
+			return fail(player, "craft", plan.reason)
 		end
-		begin(player, { kind = "craft", payload = { recipeId = recipeId } }, recipeId, Nodes.CRAFT_SEC)
-	end
+		begin(player, "craft", recipeId, Nodes.CRAFT_SEC, function(session, receipt): CraftEntry
+			return { session = session, kind = "craft", payload = { recipeId = recipeId }, trackReceipt = receipt }
+		end)
+	end)
 
-	handlers.cast = function(player: P, _arg: unknown, _extra: unknown)
+	handlers.cast = function(player: P)
 		local _, profile = resolve(player)
 		if profile == nil then
-			return result(player, "fish", false, "session_absent", nil)
+			return fail(player, "fish", "session_absent")
 		end
 		if (profile.inventory or {})[policy.fishingTool] == nil then
-			return result(player, "fish", false, "needs_rod", nil)
+			return fail(player, "fish", "needs_rod")
 		end
 		if not deps.world.nearWater(player) then
-			return result(player, "fish", false, "no_water", nil)
+			return fail(player, "fish", "no_water")
 		end
-		local sample = sampleOf(player)
+		local sample = deps.world.sample(player)
 		if sample == nil or not sample.alive or sample.inCombat then
-			return result(player, "fish", false, "cannot_fish_now", nil)
+			return fail(player, "fish", "cannot_fish_now")
 		end
 		local existing = lines[player]
 		local line = if existing ~= nil then existing.line else Fishing.idle()
-		local cast, reason = Fishing.cast(line, stateOf(profile), now(), deps.rng())
+		local cast, reason = Fishing.cast(line, stateOf(profile), deps.clock(), deps.rng())
 		if cast == nil then
-			return result(player, "fish", false, reason, nil)
+			return fail(player, "fish", reason)
 		end
-		endSession(player)
-		local fishSession, fishReason = Session.begin("fish", "line", cast.missAt - cast.castAt, sample)
+		active[player] = nil
+		local duration = cast.missAt - cast.castAt
+		local fishSession, fishReason = Session.begin("fish", "line", duration, sample)
 		if fishSession == nil then
-			return result(player, "fish", false, fishReason, nil)
+			return fail(player, "fish", fishReason)
 		end
 		lines[player] = { line = cast, notified = false, origin = fishSession, trackReceipt = trackReceipt() }
-		say(
-			player,
-			{ kind = "cast", action = "fish", key = "line", duration = cast.missAt - cast.castAt, endsAt = cast.missAt }
-		)
+		deps.send(player, { kind = "cast", action = "fish", key = "line", duration = duration, endsAt = cast.missAt })
 	end
 
-	handlers.hook = function(player: P, _arg: unknown, _extra: unknown)
+	handlers.hook = function(player: P)
 		local entry = lines[player]
 		if entry == nil then
 			return
 		end
-		local sample = sampleOf(player)
+		local sample = deps.world.sample(player)
 		if sample == nil then
-			cancelFishing(player)
-			return result(player, "fish", false, "session_absent", nil)
+			return abandonLine(player, "session_absent")
 		end
 		local verdict, interruption = Session.check(entry.origin, sample)
 		if verdict == "interrupt" then
-			cancelFishing(player)
-			return result(player, "fish", false, interruption, nil)
+			return abandonLine(player, interruption)
 		end
-		local at = now()
-		local ok, reason = Fishing.hook(entry.line, at)
+		local ok, reason = Fishing.hook(entry.line, deps.clock())
 		if not ok then
-			cancelFishing(player)
-			return result(player, "fish", false, reason, nil)
+			return abandonLine(player, reason)
 		end
 		local context, profile = resolve(player)
 		if context == nil or profile == nil then
-			cancelFishing(player)
+			lines[player] = nil
 			return
 		end
 		local outcome = Fishing.reel(stateOf(profile), deps.zoneId, deps.rng)
-		cancelFishing(player)
 		if not outcome.ok or outcome.itemId == nil then
-			return result(player, "fish", false, outcome.reason, nil)
+			return abandonLine(player, outcome.reason)
 		end
-		local itemId = outcome.itemId
-		local awarded = 0
-		local stored = mutate(player, context, function(updated): boolean
-			if not addToInventory(updated.inventory, itemId, 1, updated.bagItem) then
-				return false
-			end
-			updated.professions = outcome.state
-			awarded = recordProgress(updated, "gather", entry.trackReceipt, outcome.color)
-			return true
-		end)
-		if not stored then
-			return result(player, "fish", false, "inventory_full", nil)
-		end
-		result(player, "fish", true, nil, {
-			yields = { { itemId = itemId, quantity = 1 } },
-			skillUp = outcome.skillUp,
-			skill = outcome.skill,
+		lines[player] = nil
+		gain(player, context, entry.trackReceipt, outcome, { { itemId = outcome.itemId, quantity = 1 } }, {
+			kind = "result",
+			action = "fish",
+			ok = true,
 			profession = policy.fishingId,
-			color = outcome.color,
-			chapterProgressAwarded = awarded,
 		})
-		local _, fresh = resolve(player)
-		if fresh ~= nil then
-			publish(player, fresh)
-		end
 	end
 
 	local service = {}
@@ -1346,7 +1147,7 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 			return
 		end
 		if saving[player] then
-			return result(player, action, false, "busy", nil)
+			return fail(player, action, "busy")
 		end
 		local unsettled = pending[player]
 		if unsettled ~= nil then
@@ -1358,29 +1159,28 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 				end)
 				saving[player] = nil
 				if not ok or not saved then
-					return result(player, action, false, "not_saved", nil)
+					return fail(player, action, "not_saved")
 				end
 			end
 			pending[player] = nil
 		end
 		if not earnQuestInputs(player) then
-			return result(player, action, false, "unavailable", nil)
+			return fail(player, action, "unavailable")
 		end
 		if active[player] ~= nil and action ~= "cancel" and action ~= "open" then
-			return result(player, action, false, "busy", nil)
+			return fail(player, action, "busy")
 		end
 		handler(player, arg, extra)
 	end
 
 	function service.interrupt(player: P, reason: string)
-		if active[player] ~= nil then
-			local kind = active[player].kind
-			endSession(player)
-			result(player, kind, false, reason, nil)
+		local entry = active[player]
+		if entry ~= nil then
+			active[player] = nil
+			fail(player, entry.kind, reason)
 		end
 		if lines[player] ~= nil then
-			cancelFishing(player)
-			result(player, "fish", false, reason, nil)
+			abandonLine(player, reason)
 		end
 	end
 
@@ -1391,26 +1191,26 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 			if active[player] ~= entry then
 				continue
 			end
-			local sample = sampleOf(player)
+			local sample = deps.world.sample(player)
 			if active[player] ~= entry then
 				continue
 			end
 			if sample == nil then
-				endSession(player)
-			else
-				local verdict, reason = Session.check(entry.session, sample)
-				if verdict == "interrupt" then
-					endSession(player)
-					result(player, entry.kind, false, reason, nil)
-				elseif verdict == "complete" then
-					endSession(player)
-					if entry.kind == "gather" then
-						finishGather(player, entry)
-					elseif entry.kind == "skin" then
-						finishSkin(player, entry)
-					elseif entry.kind == "craft" then
-						finishCraft(player, entry)
-					end
+				active[player] = nil
+				continue
+			end
+			local verdict, reason = Session.check(entry.session, sample)
+			if verdict == "interrupt" then
+				active[player] = nil
+				fail(player, entry.kind, reason)
+			elseif verdict == "complete" then
+				active[player] = nil
+				if entry.kind == "gather" then
+					finishGather(player, entry)
+				elseif entry.kind == "skin" then
+					finishSkin(player, entry)
+				else
+					finishCraft(player, entry)
 				end
 			end
 		end
@@ -1418,26 +1218,25 @@ function Service.new<P, C, F, X>(deps: Deps<P, C, F & Fields, X>, policy: Policy
 			if lines[player] ~= entry then
 				continue
 			end
-			local sample = sampleOf(player)
+			local sample = deps.world.sample(player)
 			if lines[player] ~= entry then
 				continue
 			end
 			if sample == nil or not sample.alive or sample.inCombat then
-				cancelFishing(player)
-			else
-				local verdict, interruption = Session.check(entry.origin, sample)
-				if verdict == "interrupt" then
-					cancelFishing(player)
-					result(player, "fish", false, interruption, nil)
-				else
-					local seen = Fishing.observe(entry.line, now())
-					if seen.phase == "idle" then
-						finishFishingMiss(player)
-					elseif seen.phase == "bite" and not entry.notified then
-						entry.notified = true
-						say(player, { kind = "bite" })
-					end
-				end
+				lines[player] = nil
+				continue
+			end
+			local verdict, interruption = Session.check(entry.origin, sample)
+			if verdict == "interrupt" then
+				abandonLine(player, interruption)
+				continue
+			end
+			local seen = Fishing.observe(entry.line, deps.clock())
+			if seen.phase == "idle" then
+				abandonLine(player, "got_away")
+			elseif seen.phase == "bite" and not entry.notified then
+				entry.notified = true
+				deps.send(player, { kind = "bite" })
 			end
 		end
 	end

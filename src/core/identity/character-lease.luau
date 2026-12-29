@@ -4,6 +4,7 @@
 local Codec = require("../../kernel/codec")
 local Fields = require("../internal/fields")
 local Kernel = require("../../kernel/lease")
+local Read = require("../internal/read")
 local Value = require("../../kernel/value")
 
 export type Record = CharacterLeaseRecord
@@ -140,83 +141,46 @@ local function create(config: Config): API
 		return Value.record(value, fields, false, false)
 	end
 
-	local function whole(value: unknown, maximum: number): number?
-		return Value.whole(value, 0, maximum)
+	local need, text = Read.need, Value.opaque
+
+	local function fenceOf(value: unknown): number
+		return need(Value.whole(value, 1, Record.MAX_FENCE))
 	end
 
-	local function positiveFence(value: unknown): number?
-		local fence = whole(value, Record.MAX_FENCE)
-		if fence == nil or fence < 1 then
-			return nil
-		end
-		return fence
+	local function timeOf(value: unknown): number
+		local time = need(Read.finite(value))
+		Read.check(time >= 0 and time <= Record.MAX_TIME)
+		return time
 	end
 
-	local function finiteTime(value: unknown): number?
-		return if type(value) == "number"
-				and Value.finite(value)
-				and value >= 0
-				and value <= Record.MAX_TIME
-			then value
-			else nil
+	local function copyRetirement(value: unknown): Retirement?
+		return Read.from(exact(value, RETIREMENT_FIELDS), function(raw): Retirement
+			return {
+				operationId = need(text(raw.operationId, config.operationIdLimit)),
+				fingerprint = need(text(raw.fingerprint, config.fingerprintLimit)),
+				fence = fenceOf(raw.fence),
+				retiredAtUnix = timeOf(raw.retiredAtUnix),
+			}
+		end)
 	end
 
-	local text = Value.opaque
-
-	local function copyRetirement(raw: unknown): Retirement?
-		local source = exact(raw, RETIREMENT_FIELDS)
-		if source == nil then
-			return nil
-		end
-		local operationId = text(source.operationId, config.operationIdLimit)
-		local fingerprint = text(source.fingerprint, config.fingerprintLimit)
-		local fence = positiveFence(source.fence)
-		local retiredAtUnix = finiteTime(source.retiredAtUnix)
-		if operationId == nil or fingerprint == nil or fence == nil or retiredAtUnix == nil then
-			return nil
-		end
-		return {
-			operationId = operationId,
-			fingerprint = fingerprint,
-			fence = fence,
-			retiredAtUnix = retiredAtUnix,
-		}
-	end
-
-	local function copyArrival(raw: unknown): Arrival?
-		local source = exact(raw, ARRIVAL_FIELDS)
-		if source == nil then
-			return nil
-		end
-		local sessionId = text(source.sessionId, config.sessionIdLimit)
-		local acquisitionId = text(source.acquisitionId, config.acquisitionIdLimit)
-		local fence = positiveFence(source.fence)
-		local arrivedAtUnix = finiteTime(source.arrivedAtUnix)
-		if sessionId == nil or acquisitionId == nil or fence == nil or arrivedAtUnix == nil then
-			return nil
-		end
-		return {
-			sessionId = sessionId,
-			acquisitionId = acquisitionId,
-			fence = fence,
-			arrivedAtUnix = arrivedAtUnix,
-		}
-	end
-
-	local function retirementOf(record: CharacterLeaseRecord): Retirement?
-		return if record.retirement == false then nil else record.retirement
-	end
-
-	local function arrivalOf(record: CharacterLeaseRecord): Arrival?
-		return if record.arrival == false then nil else record.arrival
+	local function copyArrival(value: unknown): Arrival?
+		return Read.from(exact(value, ARRIVAL_FIELDS), function(raw): Arrival
+			return {
+				sessionId = need(text(raw.sessionId, config.sessionIdLimit)),
+				acquisitionId = need(text(raw.acquisitionId, config.acquisitionIdLimit)),
+				fence = fenceOf(raw.fence),
+				arrivedAtUnix = timeOf(raw.arrivedAtUnix),
+			}
+		end)
 	end
 
 	function Record.retirementOf(record: CharacterLeaseRecord): Retirement?
-		return retirementOf(record)
+		return if record.retirement == false then nil else record.retirement
 	end
 
 	function Record.arrivalOf(record: CharacterLeaseRecord): Arrival?
-		return arrivalOf(record)
+		return if record.arrival == false then nil else record.arrival
 	end
 
 	local copyRecord = Codec.versioned({
@@ -224,13 +188,10 @@ local function create(config: Config): API
 		fields = RECORD_FIELDS,
 		migrate = config.migrate,
 		decode = function(source: Value.Raw): (CharacterLeaseRecord?, string?)
-			local revision = whole(source.revision, Record.MAX_REVISION)
+			local revision = Value.whole(source.revision, 0, Record.MAX_REVISION)
 			local characterId = text(source.characterId, config.characterIdLimit)
-			if revision == nil or characterId == nil then
-				return nil, "record_invalid"
-			end
 			local zoneId = text(source.zoneId, config.zoneIdLimit)
-			if source.zoneId ~= nil and zoneId == nil then
+			if revision == nil or characterId == nil or (source.zoneId ~= nil and zoneId == nil) then
 				return nil, "record_invalid"
 			end
 			local lease = kernel.copy(source)
@@ -240,24 +201,18 @@ local function create(config: Config): API
 			if source.retirement == nil then
 				return nil, "retirement_absent"
 			end
-			local retirement: Retirement | false = false
-			if source.retirement ~= false then
-				local copied = copyRetirement(source.retirement)
-				if copied == nil then
-					return nil, "retirement_invalid"
-				end
-				retirement = copied
+			local retirement: (Retirement | false)? = if source.retirement == false
+				then false
+				else copyRetirement(source.retirement)
+			if retirement == nil then
+				return nil, "retirement_invalid"
 			end
 			if source.arrival == nil then
 				return nil, "arrival_absent"
 			end
-			local arrival: Arrival | false = false
-			if source.arrival ~= false then
-				local copied = copyArrival(source.arrival)
-				if copied == nil then
-					return nil, "arrival_invalid"
-				end
-				arrival = copied
+			local arrival: (Arrival | false)? = if source.arrival == false then false else copyArrival(source.arrival)
+			if arrival == nil then
+				return nil, "arrival_invalid"
 			end
 			return {
 				schemaVersion = Record.SCHEMA_VERSION,
@@ -298,73 +253,48 @@ local function create(config: Config): API
 	end
 
 	function Record.witness(raw: unknown): (Witness?, string?)
-		local source = exact(raw, WITNESS_FIELDS)
-		if source == nil then
-			return nil, "witness_invalid"
-		end
-		local characterId = text(source.characterId, config.characterIdLimit)
-		local operationId = text(source.operationId, config.operationIdLimit)
-		local fingerprint = text(source.fingerprint, config.fingerprintLimit)
-		local fence = positiveFence(source.fence)
-		local atUnix = finiteTime(source.atUnix)
-		if characterId == nil or operationId == nil or fingerprint == nil or fence == nil or atUnix == nil then
-			return nil, "witness_invalid"
-		end
-		return {
-			characterId = characterId,
-			operationId = operationId,
-			fingerprint = fingerprint,
-			fence = fence,
-			atUnix = atUnix,
-		},
-			nil
+		local witness = Read.from(exact(raw, WITNESS_FIELDS), function(source): Witness
+			return {
+				characterId = need(text(source.characterId, config.characterIdLimit)),
+				operationId = need(text(source.operationId, config.operationIdLimit)),
+				fingerprint = need(text(source.fingerprint, config.fingerprintLimit)),
+				fence = fenceOf(source.fence),
+				atUnix = timeOf(source.atUnix),
+			}
+		end)
+		return witness, if witness == nil then "witness_invalid" else nil
 	end
 
 	function Record.claim(raw: unknown): (Claim?, string?)
-		local source = exact(raw, CLAIM_FIELDS)
-		if source == nil then
-			return nil, "claim_invalid"
-		end
-		local characterId = text(source.characterId, config.characterIdLimit)
-		local sessionId = text(source.sessionId, config.sessionIdLimit)
-		local acquisitionId = text(source.acquisitionId, config.acquisitionIdLimit)
-		local revision = whole(source.revision, Record.MAX_REVISION)
-		local fence = positiveFence(source.fence)
-		local atUnix = finiteTime(source.atUnix)
-		if
-			characterId == nil
-			or sessionId == nil
-			or acquisitionId == nil
-			or revision == nil
-			or revision < 1
-			or fence == nil
-			or atUnix == nil
-		then
-			return nil, "claim_invalid"
-		end
-		return {
-			characterId = characterId,
-			sessionId = sessionId,
-			acquisitionId = acquisitionId,
-			revision = revision,
-			fence = fence,
-			atUnix = atUnix,
-		},
-			nil
+		local claim = Read.from(exact(raw, CLAIM_FIELDS), function(source): Claim
+			return {
+				characterId = need(text(source.characterId, config.characterIdLimit)),
+				sessionId = need(text(source.sessionId, config.sessionIdLimit)),
+				acquisitionId = need(text(source.acquisitionId, config.acquisitionIdLimit)),
+				revision = need(Value.whole(source.revision, 1, Record.MAX_REVISION)),
+				fence = fenceOf(source.fence),
+				atUnix = timeOf(source.atUnix),
+			}
+		end)
+		return claim, if claim == nil then "claim_invalid" else nil
 	end
 
-	local function subject(raw: unknown, identity: { characterId: string }): (CharacterLeaseRecord?, string?)
+	local function subject(raw: unknown, characterId: string): (CharacterLeaseRecord?, string)
+		local record, reason
 		if raw == nil then
-			return Record.create(identity.characterId)
+			record, reason = Record.create(characterId)
+		else
+			record, reason = Record.copy(raw)
 		end
-		local record, reason = Record.copy(raw)
-		if record == nil then
-			return nil, reason or "record_invalid"
-		end
-		if record.characterId ~= identity.characterId then
+		if record ~= nil and record.characterId ~= characterId then
 			return nil, "identity_mismatch"
 		end
-		return record, nil
+		return record, reason or "record_invalid"
+	end
+
+	local function settle(record: CharacterLeaseRecord, status: string): (CharacterLeaseRecord?, string)
+		local settled, reason = Record.copy(record)
+		return settled, if settled == nil then reason or "record_invalid" else status
 	end
 
 	function Record.retire(raw: unknown, rawWitness: unknown): (CharacterLeaseRecord?, string)
@@ -372,26 +302,22 @@ local function create(config: Config): API
 		if witness == nil then
 			return nil, witnessReason or "witness_invalid"
 		end
-		local record, reason = subject(raw, witness)
+		local record, reason = subject(raw, witness.characterId)
 		if record == nil then
-			return nil, reason or "record_invalid"
+			return nil, reason
 		end
-		local current = retirementOf(record)
+		local current = Record.retirementOf(record)
 		if current ~= nil then
 			if current.operationId ~= witness.operationId then
 				if witness.fence <= current.fence then
 					return nil, "stale_fence"
 				end
-			else
-				if current.fingerprint ~= witness.fingerprint then
-					return nil, "receipt_conflict"
-				end
-				if witness.fence < current.fence then
-					return nil, "stale_fence"
-				end
-				if witness.fence == current.fence then
-					return record, "replayed"
-				end
+			elseif current.fingerprint ~= witness.fingerprint then
+				return nil, "receipt_conflict"
+			elseif witness.fence < current.fence then
+				return nil, "stale_fence"
+			elseif witness.fence == current.fence then
+				return record, "replayed"
 			end
 		end
 		record.retirement = {
@@ -400,11 +326,7 @@ local function create(config: Config): API
 			fence = witness.fence,
 			retiredAtUnix = witness.atUnix,
 		}
-		local retired, retiredReason = Record.copy(record)
-		if retired == nil then
-			return nil, retiredReason or "record_invalid"
-		end
-		return retired, "retired"
+		return settle(record, "retired")
 	end
 
 	function Record.restore(raw: unknown, rawWitness: unknown): (CharacterLeaseRecord?, string)
@@ -412,11 +334,11 @@ local function create(config: Config): API
 		if witness == nil then
 			return nil, witnessReason or "witness_invalid"
 		end
-		local record, reason = subject(raw, witness)
+		local record, reason = subject(raw, witness.characterId)
 		if record == nil then
-			return nil, reason or "record_invalid"
+			return nil, reason
 		end
-		local current = retirementOf(record)
+		local current = Record.retirementOf(record)
 		if current == nil then
 			return record, "replayed"
 		end
@@ -430,11 +352,7 @@ local function create(config: Config): API
 			return nil, "stale_fence"
 		end
 		record.retirement = false
-		local restored, restoredReason = Record.copy(record)
-		if restored == nil then
-			return nil, restoredReason or "record_invalid"
-		end
-		return restored, "restored"
+		return settle(record, "restored")
 	end
 
 	function Record.arrive(raw: unknown, rawClaim: unknown): (CharacterLeaseRecord?, string)
@@ -442,9 +360,9 @@ local function create(config: Config): API
 		if claim == nil then
 			return nil, claimReason or "claim_invalid"
 		end
-		local record, reason = subject(raw, claim)
+		local record, reason = subject(raw, claim.characterId)
 		if record == nil then
-			return nil, reason or "record_invalid"
+			return nil, reason
 		end
 		if record.retirement ~= false then
 			return nil, "character_retired"
@@ -458,7 +376,7 @@ local function create(config: Config): API
 		if claim.fence >= record.revision then
 			return nil, "fence_unacquired"
 		end
-		local current = arrivalOf(record)
+		local current = Record.arrivalOf(record)
 		if current ~= nil then
 			if
 				current.sessionId == claim.sessionId
@@ -477,11 +395,7 @@ local function create(config: Config): API
 			fence = claim.fence,
 			arrivedAtUnix = claim.atUnix,
 		}
-		local arrived, arrivedReason = Record.copy(record)
-		if arrived == nil then
-			return nil, arrivedReason or "record_invalid"
-		end
-		return arrived, "arrived"
+		return settle(record, "arrived")
 	end
 
 	function Record.retired(raw: unknown): boolean

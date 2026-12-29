@@ -2,8 +2,10 @@
 
 local Codec = require("../kernel/codec")
 local Fellowship = require("../core/social/fellowship")
+local Fields = require("../core/internal/fields")
 local Formation = require("../core/social/formation")
 local Notes = require("../core/social/notes")
+local Ops = require("./internal/social-ops")
 local ResultEnvelope = require("../kernel/result")
 local StorePort = require("../kernel/store")
 local Value = require("../kernel/value")
@@ -158,10 +160,12 @@ export type Service = {
 
 type MembershipValue = { schemaVersion: number, fellowshipId: string | false, pending: boolean, revision: number }
 type MembershipDecision = (Membership?, number) -> (string?, MembershipValue?)
+type Pointer = { id: string?, pending: boolean, revision: number }
 type CoreResult<S> = { ok: boolean, state: S?, replayed: boolean, reason: string? }
 type Kind<S> = {
 	absent: string,
 	exists: string,
+	keyFor: (string) -> string,
 	project: (unknown) -> S?,
 	identity: (S) -> string,
 	clockOf: (S) -> number,
@@ -170,42 +174,54 @@ type Kind<S> = {
 
 local MEMBERSHIP_SCHEMA_VERSION = 1
 local MAX_ID = 128
-local DEPENDENCY_FIELDS = {
-	store = true,
-	keyFor = true,
-	memberKeyFor = true,
-	formationKeyFor = true,
-	warbandKeyFor = true,
-	clock = true,
-	fellowship = true,
-	formation = true,
-	warband = true,
-}
+local DEPENDENCY_FIELDS = Fields.set(
+	"store",
+	"keyFor",
+	"memberKeyFor",
+	"formationKeyFor",
+	"warbandKeyFor",
+	"clock",
+	"fellowship",
+	"formation",
+	"warband"
+)
+local LEDGER_FIELDS = Fields.set("store", "keyFor", "clock", "core")
+local INBOX_FIELDS = Fields.set("store", "keyFor", "clock", "guid", "core", "invalid")
+local KEYED_FIELDS = Fields.set("store", "keyFor", "project", "wire", "idOf", "prefix", "invalid")
+local INDEX_FIELDS = Fields.set("store", "keyFor", "read", "idOf", "owns", "same", "limit")
 
-local function projectMembership(value: unknown): (boolean, Membership?, number)
+local function pointer(value: unknown, field: string, accepts: (Value.Raw) -> boolean): Pointer?
 	if value == nil then
-		return true, nil, 0
+		return { id = nil, pending = false, revision = 0 }
 	end
 	local raw = Value.raw(value)
+	if raw == nil or not accepts(raw) then
+		return nil
+	end
+	local pending, revision, held = raw.pending, raw.revision, raw[field]
+	local id = Value.opaque(held, MAX_ID)
 	if
-		raw == nil
-		or raw.schemaVersion ~= MEMBERSHIP_SCHEMA_VERSION
-		or type(raw.pending) ~= "boolean"
-		or type(raw.revision) ~= "number"
-		or raw.revision ~= math.floor(raw.revision)
-		or raw.revision < 1
+		type(pending) ~= "boolean"
+		or type(revision) ~= "number"
+		or revision ~= math.floor(revision)
+		or revision < 1
+		or (id == nil and held ~= false)
 	then
-		return false, nil, 0
+		return nil
 	end
-	if raw.fellowshipId == false then
-		return true, nil, raw.revision
-	end
-	if type(raw.fellowshipId) ~= "string" or #raw.fellowshipId == 0 or #raw.fellowshipId > MAX_ID then
-		return false, nil, 0
+	return { id = id, pending = pending, revision = revision }
+end
+
+local function projectMembership(value: unknown): (boolean, Membership?, number)
+	local held = pointer(value, "fellowshipId", function(raw: Value.Raw): boolean
+		return raw.schemaVersion == MEMBERSHIP_SCHEMA_VERSION
+	end)
+	if held == nil or held.id == nil then
+		return held ~= nil, nil, if held ~= nil then held.revision else 0
 	end
 	return true,
-		table.freeze({ fellowshipId = raw.fellowshipId, pending = raw.pending, revision = raw.revision }),
-		raw.revision
+		table.freeze({ fellowshipId = held.id, pending = held.pending, revision = held.revision }),
+		held.revision
 end
 
 local function membershipValue(fellowshipId: string | false, pending: boolean, revision: number): MembershipValue
@@ -218,7 +234,7 @@ local function membershipValue(fellowshipId: string | false, pending: boolean, r
 end
 
 local function refused(reason: string?): Refusal
-	return { ok = false, state = nil, replayed = false, reason = reason or "not_durable" }
+	return Ops.refused(reason or "not_durable")
 end
 
 local function accepted<S>(state: S, replayed: boolean): RecordResult<S>
@@ -226,41 +242,20 @@ local function accepted<S>(state: S, replayed: boolean): RecordResult<S>
 end
 
 local function warbandMembership(value: unknown, partyId: string): (boolean, WarbandMembership?, number)
-	if value == nil then
-		return true, nil, 0
+	local held = pointer(value, "warbandId", function(raw: Value.Raw): boolean
+		return raw.partyId == partyId and raw.revision ~= math.huge
+	end)
+	if held == nil or held.id == nil then
+		return held ~= nil, nil, if held ~= nil then held.revision else 0
 	end
-	local raw = Value.raw(value)
-	if
-		raw == nil
-		or raw.partyId ~= partyId
-		or type(raw.revision) ~= "number"
-		or raw.revision < 1
-		or raw.revision % 1 ~= 0
-		or type(raw.pending) ~= "boolean"
-	then
-		return false, nil, 0
-	end
-	if raw.warbandId == false then
-		return true, nil, raw.revision
-	end
-	if type(raw.warbandId) ~= "string" or #raw.warbandId == 0 or #raw.warbandId > MAX_ID then
-		return false, nil, 0
-	end
-	return true, { warbandId = raw.warbandId, revision = raw.revision, pending = raw.pending }, raw.revision
+	return true, { warbandId = held.id, revision = held.revision, pending = held.pending }, held.revision
 end
 
 local function validDependencies(raw: unknown): boolean
 	local value = Value.record(raw, DEPENDENCY_FIELDS, false)
-	if value == nil then
-		return false
-	end
-	local store = Value.raw(value.store)
-	return store ~= nil
-		and type(store.read) == "function"
-		and type(store.update) == "function"
-		and type(value.keyFor) == "function"
-		and type(value.memberKeyFor) == "function"
-		and type(value.clock) == "function"
+	return value ~= nil
+		and Ops.storable(value.store)
+		and Ops.callable(value, "keyFor", "memberKeyFor", "clock")
 		and Value.raw(value.fellowship) ~= nil
 		and Value.raw(value.formation) ~= nil
 		and Value.raw(value.warband) ~= nil
@@ -282,6 +277,9 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 	local fellowshipKind: Kind<Fellowship.State> = {
 		absent = "fellowship_unknown",
 		exists = "fellowship_exists",
+		keyFor = function(id: string): string
+			return deps.keyFor(id)
+		end,
 		project = deps.fellowship.projectState,
 		identity = function(state: Fellowship.State): string
 			return state.fellowshipId
@@ -294,6 +292,7 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 	local formationKind: Kind<Formation.State> = {
 		absent = "formation_unknown",
 		exists = "formation_exists",
+		keyFor = formationKey,
 		project = deps.formation.projectState,
 		identity = function(state: Formation.State): string
 			return state.formationId
@@ -309,8 +308,8 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 		return if state ~= nil and kind.identity(state) == id then state else nil
 	end
 
-	local function readRecord<S>(kind: Kind<S>, key: string, id: string): RecordResult<S>
-		local outcome = store.read(key)
+	local function readRecord<S>(kind: Kind<S>, id: string): RecordResult<S>
+		local outcome = store.read(kind.keyFor(id))
 		if not outcome.ok then
 			return refused(ResultEnvelope.reason(outcome))
 		end
@@ -318,149 +317,119 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 			return refused(kind.absent)
 		end
 		local state = recordState(kind, outcome.value, id)
-		if state == nil then
-			return refused("record_invalid")
-		end
-		return accepted(state, false)
+		return if state == nil then refused("record_invalid") else accepted(state, false)
 	end
 
-	local function createRecord<S>(
-		kind: Kind<S>,
-		key: string,
-		id: string,
-		build: (number) -> CoreResult<S>
-	): RecordResult<S>
-		local refusal: string? = nil
-		local created: S? = nil
-		local outcome = store.update(key, function(current: unknown): unknown
-			refusal = nil
-			created = nil
+	local function createRecord<S>(kind: Kind<S>, id: string, build: (number) -> CoreResult<S>): RecordResult<S>
+		local created = false
+		local settled = Ops.transact(store, kind.keyFor, id, function(current: unknown): Ops.Decision<S>
+			created = false
 			if current ~= nil then
-				refusal = kind.exists
-				return nil
+				return { write = nil, refusal = kind.exists }
 			end
 			local result = build(clock())
 			if not result.ok then
-				refusal = result.reason
-				return nil
+				return { write = nil, refusal = result.reason }
 			end
-			created = result.state
-			return result.state
+			created = result.state ~= nil
+			return { write = result.state }
 		end)
-		if not outcome.ok or created == nil then
-			return refused(refusal or ResultEnvelope.reason(outcome))
+		if not settled.ok or not created then
+			return refused(settled.reason)
 		end
-		local record = recordState(kind, outcome.value, id)
-		if record == nil then
-			return refused("readback_mismatch")
-		end
-		return accepted(record, false)
+		local record = recordState(kind, settled.value, id)
+		return if record == nil then refused("readback_mismatch") else accepted(record, false)
 	end
 
-	local function applyRecord<S>(kind: Kind<S>, key: string, id: string, event: unknown): RecordResult<S>
-		local refusal: string? = nil
-		local replayedState: S? = nil
-		local expected: ResultEnvelope.Result<unknown> = ResultEnvelope.ok(nil)
-		local outcome = store.update(key, function(current: unknown): unknown
-			refusal = nil
-			replayedState = nil
-			local state = recordState(kind, current, id)
-			if state == nil then
-				refusal = if current == nil then kind.absent else "record_invalid"
-				return nil
+	local function applyRecord<S>(kind: Kind<S>, id: string, event: unknown): RecordResult<S>
+		local key = kind.keyFor(id)
+		local settled = Ops.transact(
+			store,
+			function(_id: string): string
+				return key
+			end,
+			id,
+			function(current: unknown): Ops.Decision<S>
+				local state = recordState(kind, current, id)
+				if state == nil then
+					return { write = nil, refusal = if current == nil then kind.absent else "record_invalid" }
+				end
+				local result = kind.transition(state, event, math.max(clock(), kind.clockOf(state)))
+				if not result.ok then
+					return { write = nil, refusal = result.reason }
+				end
+				if result.replayed then
+					return { write = nil, keep = result.state ~= nil, held = result.state }
+				end
+				return { write = result.state }
 			end
-			local result = kind.transition(state, event, math.max(clock(), kind.clockOf(state)))
-			if not result.ok then
-				refusal = result.reason
-				return nil
-			end
-			if result.replayed then
-				replayedState = result.state
-				expected = Codec.copyData(current)
-				return nil
-			end
-			return result.state
-		end)
-		if replayedState ~= nil then
-			local observed = StorePort.confirm(store, key, expected)
-			return if observed.ok then accepted(replayedState, true) else refused(ResultEnvelope.reason(observed))
+		)
+		if not settled.ok then
+			return refused(settled.reason)
 		end
-		if not outcome.ok then
-			return refused(refusal or ResultEnvelope.reason(outcome))
-		end
-		local state = recordState(kind, outcome.value, id)
-		if state == nil then
-			return refused("record_invalid")
-		end
-		return accepted(state, false)
+		local state = if settled.kept then settled.held else recordState(kind, settled.value, id)
+		return if state == nil then refused("record_invalid") else accepted(state, settled.kept)
 	end
 
 	local function read(fellowshipId: string): Result
-		return readRecord(fellowshipKind, deps.keyFor(fellowshipId), fellowshipId)
+		return readRecord(fellowshipKind, fellowshipId)
 	end
 
 	local function found(request: Fellowship.FoundRequest): Result
-		return createRecord(
-			fellowshipKind,
-			deps.keyFor(request.fellowshipId),
-			request.fellowshipId,
-			function(now: number): Fellowship.Result
-				return deps.fellowship.create(request, now)
-			end
-		)
+		return createRecord(fellowshipKind, request.fellowshipId, function(now: number): Fellowship.Result
+			return deps.fellowship.create(request, now)
+		end)
 	end
 
 	local function apply(fellowshipId: string, event: unknown): Result
-		return applyRecord(fellowshipKind, deps.keyFor(fellowshipId), fellowshipId, event)
+		return applyRecord(fellowshipKind, fellowshipId, event)
 	end
 
 	local function readFormation(formationId: string): FormationResult
-		return readRecord(formationKind, formationKey(formationId), formationId)
+		return readRecord(formationKind, formationId)
 	end
 
 	local function startFormation(request: Formation.StartRequest): FormationResult
-		return createRecord(
-			formationKind,
-			formationKey(request.formationId),
-			request.formationId,
-			function(now: number): Formation.Result
-				return deps.formation.start(request, now)
-			end
-		)
+		return createRecord(formationKind, request.formationId, function(now: number): Formation.Result
+			return deps.formation.start(request, now)
+		end)
 	end
 
 	local function applyFormation(formationId: string, event: unknown): FormationResult
-		return applyRecord(formationKind, formationKey(formationId), formationId, event)
+		return applyRecord(formationKind, formationId, event)
 	end
 
 	local function foundFromFormation(state: Formation.State): Result
-		return createRecord(
-			fellowshipKind,
-			deps.keyFor(state.fellowshipId),
-			state.fellowshipId,
-			function(now: number): Fellowship.Result
-				return deps.fellowship.createFromFormation({
-					fellowshipId = state.fellowshipId,
-					nameId = state.nameId,
-					realmId = state.realmId,
-					homeSlotId = state.homeSlotId,
-					founders = state.founders,
-				}, now)
-			end
-		)
+		return createRecord(fellowshipKind, state.fellowshipId, function(now: number): Fellowship.Result
+			return deps.fellowship.createFromFormation({
+				fellowshipId = state.fellowshipId,
+				nameId = state.nameId,
+				realmId = state.realmId,
+				homeSlotId = state.homeSlotId,
+				founders = state.founders,
+			}, now)
+		end)
+	end
+
+	local function proposerKey(userId: number): string
+		return formationKey("by:" .. tostring(userId))
+	end
+
+	local function pointsTo(current: unknown, formationId: string): boolean
+		local held = Value.raw(current)
+		return held ~= nil and held.formationId == formationId
 	end
 
 	local function readProposerFormation(userId: number): ProposerResult
-		local outcome = store.read(formationKey("by:" .. tostring(userId)))
+		local outcome = store.read(proposerKey(userId))
 		if not outcome.ok then
 			return { ok = false, formationId = nil, reason = ResultEnvelope.reason(outcome) or "not_durable" }
 		end
-		local value = outcome.value
-		if value == nil or value == false then
+		if outcome.value == nil or outcome.value == false then
 			return { ok = true, formationId = nil, reason = nil }
 		end
-		local pointer = Value.raw(value)
-		local formationId = if pointer ~= nil then pointer.formationId else nil
+		local held = Value.raw(outcome.value)
+		local formationId = if held ~= nil then held.formationId else nil
 		if type(formationId) ~= "string" or #formationId == 0 then
 			return { ok = false, formationId = nil, reason = "pointer_invalid" }
 		end
@@ -468,34 +437,20 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 	end
 
 	local function setProposerFormation(userId: number, formationId: string): Status
-		local refusal: string? = nil
-		local expected: ResultEnvelope.Result<unknown> = ResultEnvelope.ok(nil)
-		local outcome = store.update(formationKey("by:" .. tostring(userId)), function(current: unknown): unknown
-			refusal = nil
-			if current ~= nil and current ~= false then
-				local pointer = Value.raw(current)
-				refusal = if pointer ~= nil and pointer.formationId == formationId
-					then "pointer_exists_same"
-					else "pointer_exists"
-				expected = Codec.copyData(current)
-				return nil
+		local settled = Ops.transact(store, proposerKey, userId, function(current: unknown): Ops.Decision<nil>
+			if current == nil or current == false then
+				return { write = { formationId = formationId } }
 			end
-			return { formationId = formationId }
+			return if pointsTo(current, formationId)
+				then { write = nil, keep = true }
+				else { write = nil, refusal = "pointer_exists" }
 		end)
-		if refusal == "pointer_exists_same" then
-			local observed = StorePort.confirm(store, formationKey("by:" .. tostring(userId)), expected)
-			return { ok = observed.ok, reason = ResultEnvelope.reason(observed) }
-		end
-		return { ok = outcome.ok, reason = refusal or ResultEnvelope.reason(outcome) }
+		return { ok = settled.ok, reason = settled.reason }
 	end
 
 	local function clearProposerFormation(userId: number, formationId: string): Status
-		local outcome = store.update(formationKey("by:" .. tostring(userId)), function(current: unknown): unknown
-			local pointer = Value.raw(current)
-			if pointer ~= nil and pointer.formationId == formationId then
-				return false
-			end
-			return nil
+		local outcome = store.update(proposerKey(userId), function(current: unknown): unknown
+			return if pointsTo(current, formationId) then false else nil
 		end)
 		return { ok = outcome.ok, reason = ResultEnvelope.reason(outcome) }
 	end
@@ -513,44 +468,28 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 	end
 
 	local function writeMembership(userId: number, decide: MembershipDecision): MembershipResult
-		local refusal: string? = nil
-		local kept: Membership? = nil
-		local keep = false
-		local expected: ResultEnvelope.Result<unknown> = ResultEnvelope.ok(nil)
-		local outcome = store.update(deps.memberKeyFor(userId), function(current: unknown): unknown
-			refusal = nil
-			keep = false
-			kept = nil
-			local valid, membership, revision = projectMembership(current)
-			if not valid then
-				refusal = "membership_invalid"
-				return nil
+		local settled = Ops.transact(
+			store,
+			deps.memberKeyFor,
+			userId,
+			function(current: unknown): Ops.Decision<Membership>
+				local valid, membership, revision = projectMembership(current)
+				if not valid then
+					return { write = nil, refusal = "membership_invalid" }
+				end
+				local reason, nextValue = decide(membership, revision)
+				return {
+					write = nextValue,
+					refusal = reason,
+					keep = reason == nil and nextValue == nil,
+					held = membership,
+				}
 			end
-			local reason, nextValue = decide(membership, revision)
-			if reason ~= nil then
-				refusal = reason
-				return nil
-			end
-			if nextValue == nil then
-				keep = true
-				kept = membership
-				expected = Codec.copyData(current)
-				return nil
-			end
-			return nextValue
-		end)
-		if keep then
-			local observed = StorePort.confirm(store, deps.memberKeyFor(userId), expected)
-			return {
-				ok = observed.ok,
-				membership = if observed.ok then kept else nil,
-				reason = ResultEnvelope.reason(observed),
-			}
+		)
+		if settled.kept or not settled.ok then
+			return { ok = settled.ok, membership = settled.held, reason = settled.reason }
 		end
-		if not outcome.ok then
-			return { ok = false, membership = nil, reason = refusal or ResultEnvelope.reason(outcome) or "not_durable" }
-		end
-		local _, membership = projectMembership(outcome.value)
+		local _, membership = projectMembership(settled.value)
 		return { ok = true, membership = membership, reason = nil }
 	end
 
@@ -559,10 +498,7 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 			if current == nil then
 				return nil, membershipValue(fellowshipId, true, revision + 1)
 			end
-			if current.fellowshipId == fellowshipId then
-				return nil, nil
-			end
-			return "membership_held", nil
+			return if current.fellowshipId == fellowshipId then nil else "membership_held", nil
 		end)
 	end
 
@@ -571,10 +507,7 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 			if current == nil or current.fellowshipId ~= fellowshipId then
 				return "membership_moved", nil
 			end
-			if not current.pending then
-				return nil, nil
-			end
-			return nil, membershipValue(fellowshipId, false, revision + 1)
+			return nil, if current.pending then membershipValue(fellowshipId, false, revision + 1) else nil
 		end)
 	end
 
@@ -605,6 +538,16 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 		return { ok = true, state = state }
 	end
 
+	local function warbandLanded(id: string, result: Warband.Result, outcome: Outcome): Warband.Result
+		if outcome.ok then
+			return readWarband(id)
+		end
+		return {
+			ok = false,
+			reason = if result.ok then ResultEnvelope.reason(outcome) or "not_durable" else result.reason,
+		}
+	end
+
 	local function foundWarband(id: string, partyId: string, party: Warband.Party, revision: number): Warband.Result
 		local result: Warband.Result = { ok = false, reason = "not_durable" }
 		local outcome = store.update(warbandKey("record", id), function(current: unknown): unknown
@@ -615,13 +558,7 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 			result = deps.warband.found(id, partyId, party, revision, clock())
 			return if result.ok then result.state else nil
 		end)
-		if not outcome.ok then
-			return {
-				ok = false,
-				reason = if result.ok then ResultEnvelope.reason(outcome) or "not_durable" else result.reason,
-			}
-		end
-		return readWarband(id)
+		return warbandLanded(id, result, outcome)
 	end
 
 	local function applyWarband(id: string, event: Warband.Event, parties: Warband.Parties): Warband.Result
@@ -647,13 +584,7 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 			local observed = StorePort.confirm(store, warbandKey("record", id), expected)
 			return if observed.ok then result else { ok = false, reason = ResultEnvelope.reason(observed) }
 		end
-		if not outcome.ok then
-			return {
-				ok = false,
-				reason = if result.ok then ResultEnvelope.reason(outcome) or "not_durable" else result.reason,
-			}
-		end
-		return readWarband(id)
+		return warbandLanded(id, result, outcome)
 	end
 
 	local function readWarbandMembership(partyId: string): WarbandMembershipResult
@@ -672,55 +603,50 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 		kind: string,
 		seen: WarbandMembership
 	): WarbandMembershipResult
-		local refusal: string? = nil
-		local kept: WarbandMembership? = nil
-		local keep = false
-		local expected: ResultEnvelope.Result<unknown> = ResultEnvelope.ok(nil)
-		local outcome = store.update(warbandKey("member", partyId), function(value: unknown): unknown
-			refusal = nil
-			keep = false
-			kept = nil
-			local valid, current, revision = warbandMembership(value, partyId)
-			if not valid then
-				refusal = "warband_membership_invalid"
-				return nil
-			end
-			if kind == "claim" then
-				if current ~= nil then
-					if current.warbandId ~= seen.warbandId then
-						refusal = "warband_membership_held"
-						return nil
-					end
-					keep = true
-					kept = current
-					expected = Codec.copyData(value)
-					return nil
+		local function memberKey(id: string): string
+			return warbandKey("member", id)
+		end
+		local settled = Ops.transact(
+			store,
+			memberKey,
+			partyId,
+			function(value: unknown): Ops.Decision<WarbandMembership>
+				local valid, current, revision = warbandMembership(value, partyId)
+				if not valid then
+					return { write = nil, refusal = "warband_membership_invalid" }
 				end
-				return { partyId = partyId, warbandId = seen.warbandId, revision = revision + 1, pending = true }
+				if kind == "claim" then
+					if current == nil then
+						return {
+							write = {
+								partyId = partyId,
+								warbandId = seen.warbandId,
+								revision = revision + 1,
+								pending = true,
+							},
+						}
+					end
+					return if current.warbandId == seen.warbandId
+						then { write = nil, keep = true, held = current }
+						else { write = nil, refusal = "warband_membership_held" }
+				end
+				if current == nil or current.warbandId ~= seen.warbandId or current.revision ~= seen.revision then
+					return { write = nil, refusal = "warband_membership_moved" }
+				end
+				local release = kind == "release"
+				return {
+					write = {
+						partyId = partyId,
+						warbandId = if release then false else current.warbandId,
+						revision = if release then revision + 1 else revision,
+						pending = false,
+					},
+				}
 			end
-			if current == nil or current.warbandId ~= seen.warbandId or current.revision ~= seen.revision then
-				refusal = "warband_membership_moved"
-				return nil
-			end
-			return {
-				partyId = partyId,
-				warbandId = if kind == "release" then false else current.warbandId,
-				revision = if kind == "release" then revision + 1 else revision,
-				pending = false,
-			}
-		end)
-		if keep then
-			local observed = StorePort.confirm(store, warbandKey("member", partyId), expected)
-			return {
-				ok = observed.ok,
-				membership = if observed.ok then kept else nil,
-				reason = ResultEnvelope.reason(observed),
-			}
-		end
-		if not outcome.ok then
-			return { ok = false, reason = refusal or ResultEnvelope.reason(outcome) or "not_durable" }
-		end
-		return readWarbandMembership(partyId)
+		)
+		return if settled.kept or not settled.ok
+			then { ok = settled.ok, membership = settled.held, reason = settled.reason }
+			else readWarbandMembership(partyId)
 	end
 
 	local service: Service = {
@@ -755,32 +681,6 @@ function SocialRecords.create(dependencies: Dependencies): (Service?, string?)
 	return table.freeze(service), nil
 end
 
-local LEDGER_FIELDS = { store = true, keyFor = true, clock = true, core = true }
-local INBOX_FIELDS = { store = true, keyFor = true, clock = true, guid = true, core = true, invalid = true }
-local KEYED_FIELDS = {
-	store = true,
-	keyFor = true,
-	project = true,
-	wire = true,
-	idOf = true,
-	prefix = true,
-	invalid = true,
-}
-local INDEX_FIELDS = {
-	store = true,
-	keyFor = true,
-	read = true,
-	idOf = true,
-	owns = true,
-	same = true,
-	limit = true,
-}
-
-local function validStore(raw: unknown): boolean
-	local store = Value.raw(raw)
-	return store ~= nil and type(store.read) == "function" and type(store.update) == "function"
-end
-
 local function ledgerFailure<State, Receipt>(reason: string?, ambiguous: boolean): Settled<State, Receipt>
 	return {
 		ok = false,
@@ -793,15 +693,31 @@ local function ledgerFailure<State, Receipt>(reason: string?, ambiguous: boolean
 	}
 end
 
+local function ledgerSettled<State, Receipt>(
+	state: State?,
+	replayed: boolean,
+	receipts: { Receipt }?,
+	fence: string?
+): Settled<State, Receipt>
+	return {
+		ok = true,
+		state = state,
+		replayed = replayed,
+		reason = nil,
+		receipts = receipts,
+		ambiguous = false,
+		fence = fence,
+	}
+end
+
 function SocialRecords.ledger<Subject, State, Receipt>(
 	dependencies: LedgerDependencies<Subject, State, Receipt>
 ): (Ledger<Subject, State, Receipt>?, string?)
 	local fields = Value.record(dependencies, LEDGER_FIELDS, true)
 	if
 		fields == nil
-		or not validStore(fields.store)
-		or type(fields.keyFor) ~= "function"
-		or type(fields.clock) ~= "function"
+		or not Ops.storable(fields.store)
+		or not Ops.callable(fields, "keyFor", "clock")
 		or Value.raw(fields.core) == nil
 	then
 		return nil, "dependencies_invalid"
@@ -822,15 +738,7 @@ function SocialRecords.ledger<Subject, State, Receipt>(
 		if state == nil then
 			return ledgerFailure(core.invalid, false)
 		end
-		return {
-			ok = true,
-			state = state,
-			replayed = false,
-			reason = nil,
-			receipts = {},
-			ambiguous = false,
-			fence = nil,
-		}
+		return ledgerSettled(state, false, {}, nil)
 	end
 
 	local function apply(subject: Subject, command: unknown): Settled<State, Receipt>
@@ -859,15 +767,7 @@ function SocialRecords.ledger<Subject, State, Receipt>(
 			if not observed.ok then
 				return ledgerFailure(ResultEnvelope.reason(observed), true)
 			end
-			return {
-				ok = true,
-				state = verdict.state,
-				replayed = true,
-				reason = nil,
-				receipts = {},
-				ambiguous = false,
-				fence = verdict.fence,
-			}
+			return ledgerSettled(verdict.state, true, {}, verdict.fence)
 		end
 		if verdict ~= nil and not verdict.ok then
 			return ledgerFailure(verdict.reason, produced)
@@ -879,15 +779,7 @@ function SocialRecords.ledger<Subject, State, Receipt>(
 		if committed == nil then
 			return ledgerFailure(core.invalid, true)
 		end
-		return {
-			ok = true,
-			state = committed,
-			replayed = false,
-			reason = nil,
-			receipts = verdict.receipts,
-			ambiguous = false,
-			fence = verdict.fence,
-		}
+		return ledgerSettled(committed, false, verdict.receipts, verdict.fence)
 	end
 
 	return table.freeze({ read = read, apply = apply }), nil
@@ -901,10 +793,8 @@ function SocialRecords.inbox(dependencies: InboxDependencies): (Inbox?, string?)
 	local fields = Value.record(dependencies, INBOX_FIELDS, true)
 	if
 		fields == nil
-		or not validStore(fields.store)
-		or type(fields.keyFor) ~= "function"
-		or type(fields.clock) ~= "function"
-		or type(fields.guid) ~= "function"
+		or not Ops.storable(fields.store)
+		or not Ops.callable(fields, "keyFor", "clock", "guid")
 		or type(fields.invalid) ~= "string"
 		or Value.raw(fields.core) == nil
 	then
@@ -917,43 +807,33 @@ function SocialRecords.inbox(dependencies: InboxDependencies): (Inbox?, string?)
 		return if current == nil then core.emptyState(userId) else core.projectState(current)
 	end
 
-	local function update(userId: number, step: (Notes.State) -> Notes.Result): InboxResult
-		local refusal: string? = nil
-		local unchanged: Notes.State? = nil
-		local expected: ResultEnvelope.Result<unknown> = ResultEnvelope.ok(nil)
-		local outcome = deps.store.update(deps.keyFor(userId), function(current: unknown): unknown
-			refusal = nil
-			unchanged = nil
-			local state = stateOf(current, userId)
-			if state == nil then
-				refusal = deps.invalid
-				return nil
-			end
-			local stepped = step(state)
-			if not stepped.ok then
-				refusal = stepped.reason
-				return nil
-			end
-			if not stepped.changed then
-				unchanged = stepped.state
-				expected = Codec.copyData(current)
-				return nil
-			end
-			return stepped.state
-		end)
-		local kept = unchanged
-		if kept ~= nil then
-			local observed = StorePort.confirm(deps.store, deps.keyFor(userId), expected)
-			if not observed.ok then
-				return inboxFailure(observed.reason)
-			end
-			return { ok = true, notes = kept.notes, reason = nil }
-		end
-		if not outcome.ok then
-			return inboxFailure(refusal or ResultEnvelope.reason(outcome) or "not_durable")
-		end
-		local state = core.projectState(outcome.value)
+	local function projected(state: Notes.State?): InboxResult
 		return if state == nil then inboxFailure(deps.invalid) else { ok = true, notes = state.notes, reason = nil }
+	end
+
+	local function update(userId: number, step: (Notes.State) -> Notes.Result): InboxResult
+		local settled = Ops.transact(
+			deps.store,
+			deps.keyFor,
+			userId,
+			function(current: unknown): Ops.Decision<Notes.State>
+				local state = stateOf(current, userId)
+				if state == nil then
+					return { write = nil, refusal = deps.invalid }
+				end
+				local stepped = step(state)
+				if not stepped.ok then
+					return { write = nil, refusal = stepped.reason }
+				end
+				return if stepped.changed
+					then { write = stepped.state }
+					else { write = nil, keep = stepped.state ~= nil, held = stepped.state }
+			end
+		)
+		if not settled.ok then
+			return inboxFailure(settled.reason or "not_durable")
+		end
+		return projected(if settled.kept then settled.held else core.projectState(settled.value))
 	end
 
 	local function inbox(userId: number): InboxResult
@@ -961,8 +841,7 @@ function SocialRecords.inbox(dependencies: InboxDependencies): (Inbox?, string?)
 		if not outcome.ok then
 			return inboxFailure(ResultEnvelope.reason(outcome) or "not_durable")
 		end
-		local state = stateOf(outcome.value, userId)
-		return if state == nil then inboxFailure(deps.invalid) else { ok = true, notes = state.notes, reason = nil }
+		return projected(stateOf(outcome.value, userId))
 	end
 
 	local function deliver(fromUserId: number, fromName: string, toUserId: number, phraseId: string): InboxResult
@@ -994,11 +873,8 @@ function SocialRecords.keyed<Item>(dependencies: KeyedDependencies<Item>): (Keye
 	local fields = Value.record(dependencies, KEYED_FIELDS, true)
 	if
 		fields == nil
-		or not validStore(fields.store)
-		or type(fields.keyFor) ~= "function"
-		or type(fields.project) ~= "function"
-		or type(fields.wire) ~= "function"
-		or type(fields.idOf) ~= "function"
+		or not Ops.storable(fields.store)
+		or not Ops.callable(fields, "keyFor", "project", "wire", "idOf")
 		or type(fields.prefix) ~= "string"
 		or type(fields.invalid) ~= "string"
 	then
@@ -1050,12 +926,8 @@ function SocialRecords.index<Entry>(dependencies: IndexDependencies<Entry>): (In
 	local fields = Value.record(dependencies, INDEX_FIELDS, true)
 	if
 		fields == nil
-		or not validStore(fields.store)
-		or type(fields.keyFor) ~= "function"
-		or type(fields.read) ~= "function"
-		or type(fields.idOf) ~= "function"
-		or type(fields.owns) ~= "function"
-		or type(fields.same) ~= "function"
+		or not Ops.storable(fields.store)
+		or not Ops.callable(fields, "keyFor", "read", "idOf", "owns", "same")
 		or type(fields.limit) ~= "number"
 	then
 		return nil, "dependencies_invalid"

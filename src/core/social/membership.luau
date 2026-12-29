@@ -1,6 +1,8 @@
 --!strict
 --!native
+local Codec = require("../../kernel/codec")
 local Fields = require("../internal/fields")
+local Read = require("../internal/read")
 local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 
@@ -52,6 +54,100 @@ export type Config = {
 	realms: { [string]: boolean },
 	defaultLootMode: LootMode,
 }
+type Need = Codec.RequireField
+type Change = {
+	read members: { Member }?,
+	read invites: { Invite }?,
+	read leaderId: string?,
+	read lootMode: LootMode?,
+	read disbandedAt: number?,
+}
+
+local demand = Read.demand
+
+local LOOT_MODES: { [string]: LootMode } = { round_robin = "round_robin", need_greed = "need_greed" }
+local STATE_FIELDS = Fields.set(
+	"partyId",
+	"realmId",
+	"leaderId",
+	"leaderTransfer",
+	"members",
+	"invites",
+	"lootMode",
+	"lootCursor",
+	"createdAt",
+	"lastAt",
+	"disbandedAt"
+)
+local MEMBER_FIELDS = Fields.set("accountId", "characterId", "joinedAt", "absentSince")
+local INVITE_FIELDS = Fields.set("accountId", "invitedBy", "at")
+local OPEN_FIELDS = Fields.set("partyId", "realmId", "founderId", "founderCharacterId", "lootMode", "at")
+local INVITE_REQUEST_FIELDS = Fields.set("accountId", "invitedBy", "targetRealmId", "targetGrouped", "at")
+local ACCEPT_FIELDS = Fields.set("accountId", "characterId", "accepterGrouped", "at")
+local PRESENT_FIELDS = Fields.set("accountId", "characterId", "at")
+local ACCOUNT_FIELDS = Fields.set("accountId", "at")
+local TARGET_FIELDS = Fields.set("accountId", "by", "at")
+local DISBAND_FIELDS = Fields.set("by", "at")
+local LOOT_MODE_FIELDS = Fields.set("by", "lootMode", "at")
+local SWEEP_FIELDS = Fields.set("at")
+
+local function indexOf(rows: { read [number]: { read accountId: string } }, accountId: string): number?
+	for index, row in rows do
+		if row.accountId == accountId then
+			return index
+		end
+	end
+	return nil
+end
+
+local function without<T>(rows: { T }, index: number): { T }
+	local kept = table.clone(rows)
+	table.remove(kept, index)
+	return kept
+end
+
+local function replaced<T>(rows: { T }, index: number, row: T): { T }
+	local changed = table.clone(rows)
+	changed[index] = row
+	return changed
+end
+
+local function earlier(member: Member, prior: Member?): boolean
+	if prior == nil or member.joinedAt ~= prior.joinedAt then
+		return prior == nil or member.joinedAt < prior.joinedAt
+	end
+	local id, priorId = member.characterId or member.accountId, prior.characterId or prior.accountId
+	return id < priorId or (id == priorId and member.accountId < prior.accountId)
+end
+
+local function successor(members: { Member }, leaderId: string): string
+	local connected: Member? = nil
+	local remaining: Member? = nil
+	for _, member in members do
+		if earlier(member, remaining) then
+			remaining = member
+		end
+		if member.absentSince == nil and earlier(member, connected) then
+			connected = member
+		end
+	end
+	local chosen = connected or remaining
+	return if chosen ~= nil then chosen.accountId else leaderId
+end
+
+local function present(members: { Member }, accountId: string): boolean
+	local index = indexOf(members, accountId)
+	return index ~= nil and members[index].absentSince == nil
+end
+
+local function unchanged(state: State): Result
+	return Value.freezeDeep({ state = state, replayed = true })
+end
+
+local function advanced(state: State): Result
+	return Value.freezeDeep({ state = state, replayed = false })
+end
+
 local System = {}
 function System.membership(config: Config)
 	local MAX_MEMBERS = config.maxMembers
@@ -64,378 +160,146 @@ function System.membership(config: Config)
 	local MAX_AT = config.maxAt
 	local REALMS = config.realms
 	local DEFAULT_LOOT_MODE = config.defaultLootMode
-	local LEADER_TRANSFER_FIELDS: { [string]: boolean } = Fields.set("accountId", "by", "at")
 
-	local STATE_FIELDS: { [string]: boolean } = Fields.set(
-		"partyId",
-		"realmId",
-		"leaderId",
-		"leaderTransfer",
-		"members",
-		"invites",
-		"lootMode",
-		"lootCursor",
-		"createdAt",
-		"lastAt",
-		"disbandedAt"
-	)
-
-	local MEMBER_FIELDS: { [string]: boolean } = Fields.set("accountId", "characterId", "joinedAt", "absentSince")
-
-	local INVITE_FIELDS: { [string]: boolean } = Fields.set("accountId", "invitedBy", "at")
-
-	local OPEN_REQUEST_FIELDS: { [string]: boolean } =
-		Fields.set("partyId", "realmId", "founderId", "founderCharacterId", "lootMode", "at")
-
-	local INVITE_REQUEST_FIELDS: { [string]: boolean } =
-		Fields.set("accountId", "invitedBy", "targetRealmId", "targetGrouped", "at")
-
-	local ACCEPT_REQUEST_FIELDS: { [string]: boolean } = Fields.set("accountId", "characterId", "accepterGrouped", "at")
-
-	local PRESENT_REQUEST_FIELDS: { [string]: boolean } = Fields.set("accountId", "characterId", "at")
-
-	local ACCOUNT_REQUEST_FIELDS: { [string]: boolean } = {
-		accountId = true,
-		at = true,
-	}
-
-	local KICK_REQUEST_FIELDS: { [string]: boolean } = Fields.set("accountId", "by", "at")
-
-	local TRANSFER_LEADER_REQUEST_FIELDS: { [string]: boolean } = Fields.set("accountId", "by", "at")
-
-	local DISBAND_REQUEST_FIELDS: { [string]: boolean } = {
-		by = true,
-		at = true,
-	}
-
-	local LOOT_MODE_REQUEST_FIELDS: { [string]: boolean } = Fields.set("by", "lootMode", "at")
-
-	local SWEEP_REQUEST_FIELDS: { [string]: boolean } = {
-		at = true,
-	}
-
-	local finite = Value.finite
-
-	local function text(value: unknown): boolean
-		return type(value) == "string" and #value > 0 and #value <= MAX_TEXT
+	local function account(value: unknown, need: Need): string
+		return need(Value.opaque(value, MAX_TEXT), "account_invalid")
 	end
 
-	local function timestamp(value: unknown): boolean
-		return (type(value) == "number" and finite(value)) and value >= 0 and value <= MAX_AT
+	local function optionalAccount(value: unknown, need: Need): string?
+		return if value == nil then nil else account(value, need)
 	end
 
-	local hasOnlyFields = Shape.onlyFields
-
-	local function denseLength(value: unknown): number?
-		local rows = Value.dense(value, math.huge, false)
-		return if rows == nil then nil else #rows
+	local function timestamp(value: unknown): number?
+		return if type(value) == "number" and value >= 0 and value <= MAX_AT and Value.finite(value) then value else nil
 	end
 
-	local function frozenMember(member: Member): Member
-		return Value.freezeDeep(member)
-	end
-	local function projectMember(value: unknown): (Member?, string?)
-		if not hasOnlyFields(value, MEMBER_FIELDS) then
-			return nil, "member_shape_invalid"
-		end
-		local source = assert(Value.raw(value))
-		if
-			not (type(source.accountId) == "string" and text(source.accountId))
-			or source.characterId ~= nil and not (type(source.characterId) == "string" and text(source.characterId))
-		then
-			return nil, "account_invalid"
-		end
-		if
-			not (type(source.joinedAt) == "number" and timestamp(source.joinedAt))
-			or source.absentSince ~= nil
-				and not (type(source.absentSince) == "number" and timestamp(source.absentSince))
-		then
-			return nil, "time_invalid"
-		end
-		return frozenMember({
-			accountId = source.accountId,
-			characterId = source.characterId,
-			joinedAt = source.joinedAt,
-			absentSince = source.absentSince,
-		}),
-			nil
+	local function realm(value: unknown, need: Need): string
+		return need(Read.known(REALMS, value), "realm_unknown")
 	end
 
-	local function projectInvite(value: unknown): (Invite?, string?)
-		if not hasOnlyFields(value, INVITE_FIELDS) then
-			return nil, "invite_shape_invalid"
-		end
-		local source = assert(Value.raw(value))
-		if
-			not (type(source.accountId) == "string" and text(source.accountId))
-			or not (type(source.invitedBy) == "string" and text(source.invitedBy))
-		then
-			return nil, "account_invalid"
-		end
-		if not (type(source.at) == "number" and timestamp(source.at)) then
-			return nil, "time_invalid"
-		end
-		return Value.freezeDeep({
-			accountId = source.accountId,
-			invitedBy = source.invitedBy,
-			at = source.at,
-		}),
-			nil
+	local function projectMember(value: unknown, need: Need): Member
+		local raw = need(Value.record(value, MEMBER_FIELDS, false, false), "member_shape_invalid")
+		local accountId, characterId = account(raw.accountId, need), optionalAccount(raw.characterId, need)
+		return {
+			accountId = accountId,
+			characterId = characterId,
+			joinedAt = need(timestamp(raw.joinedAt), "time_invalid"),
+			absentSince = if raw.absentSince == nil then nil else need(timestamp(raw.absentSince), "time_invalid"),
+		}
 	end
 
-	local function projectState(value: unknown): (State?, string?)
-		if not hasOnlyFields(value, STATE_FIELDS) then
-			return nil, "state_shape_invalid"
-		end
-		local source = assert(Value.raw(value))
-		if not (type(source.partyId) == "string" and text(source.partyId)) then
-			return nil, "party_id_invalid"
-		end
-		if type(source.realmId) ~= "string" or REALMS[source.realmId] ~= true then
-			return nil, "realm_unknown"
-		end
-		if not (type(source.leaderId) == "string" and text(source.leaderId)) then
-			return nil, "account_invalid"
-		end
-		if source.lootMode ~= "round_robin" and source.lootMode ~= "need_greed" then
-			return nil, "loot_mode_invalid"
-		end
-		if source.lootCursor ~= nil and not (type(source.lootCursor) == "string" and text(source.lootCursor)) then
-			return nil, "account_invalid"
-		end
-		if
-			not (type(source.createdAt) == "number" and timestamp(source.createdAt))
-			or not (type(source.lastAt) == "number" and timestamp(source.lastAt))
-		then
-			return nil, "time_invalid"
-		end
-		if source.lastAt < source.createdAt then
-			return nil, "time_regressed"
-		end
-		if
-			source.disbandedAt ~= nil and not (type(source.disbandedAt) == "number" and timestamp(source.disbandedAt))
-		then
-			return nil, "time_invalid"
-		end
+	local function projectInvite(value: unknown, need: Need): Invite
+		local raw = need(Value.record(value, INVITE_FIELDS, false, false), "invite_shape_invalid")
+		local accountId, invitedBy = account(raw.accountId, need), account(raw.invitedBy, need)
+		return { accountId = accountId, invitedBy = invitedBy, at = need(timestamp(raw.at), "time_invalid") }
+	end
 
-		local memberCount = denseLength(source.members)
-		if memberCount == nil then
-			return nil, "state_shape_invalid"
-		end
+	local function projectTransfer(value: unknown): LeaderTransfer?
+		return Read.from(Value.record(value, TARGET_FIELDS, false, false), function(raw): LeaderTransfer
+			return {
+				accountId = Read.need(Value.opaque(raw.accountId, MAX_TEXT)),
+				by = Read.need(Value.opaque(raw.by, MAX_TEXT)),
+				at = Read.need(timestamp(raw.at)),
+			}
+		end)
+	end
+
+	local function buildState(raw: Value.Raw, need: Need): State
+		local partyId = need(Value.opaque(raw.partyId, MAX_TEXT), "party_id_invalid")
+		local realmId, leaderId = realm(raw.realmId, need), account(raw.leaderId, need)
+		local lootMode = need(Read.lookup(LOOT_MODES, raw.lootMode), "loot_mode_invalid")
+		local lootCursor = optionalAccount(raw.lootCursor, need)
+		local createdAt = need(timestamp(raw.createdAt), "time_invalid")
+		local lastAt = need(timestamp(raw.lastAt), "time_invalid")
+		demand(need, lastAt >= createdAt, "time_regressed")
+		local disbandedAt = if raw.disbandedAt == nil then nil else need(timestamp(raw.disbandedAt), "time_invalid")
+
 		local members: { Member } = {}
 		local seen: { [string]: boolean } = {}
-		for index = 1, memberCount do
-			local row, reason = projectMember(assert(Value.dense(source.members, math.huge, false))[index])
-			if row == nil then
-				return nil, reason
-			end
-			local member = row
-			if seen[member.accountId] then
-				return nil, "member_duplicate"
-			end
-			seen[member.accountId] = true
-			members[index] = member
-		end
-
-		local inviteCount = denseLength(source.invites)
-		if inviteCount == nil then
-			return nil, "state_shape_invalid"
+		for index, row in need(Value.dense(raw.members, math.huge, false), "state_shape_invalid") do
+			local member = projectMember(row, need)
+			demand(need, not seen[member.accountId], "member_duplicate")
+			seen[member.accountId], members[index] = true, member
 		end
 		local invites: { Invite } = {}
 		local invited: { [string]: boolean } = {}
-		for index = 1, inviteCount do
-			local row, reason = projectInvite(assert(Value.dense(source.invites, math.huge, false))[index])
-			if row == nil then
-				return nil, reason
-			end
-			local invite = row
-			if invited[invite.accountId] then
-				return nil, "invite_duplicate"
-			end
-			if seen[invite.accountId] then
-				return nil, "invite_targets_member"
-			end
-			invited[invite.accountId] = true
-			invites[index] = invite
+		for index, row in need(Value.dense(raw.invites, math.huge, false), "state_shape_invalid") do
+			local invite = projectInvite(row, need)
+			demand(need, not invited[invite.accountId], "invite_duplicate")
+			demand(need, not seen[invite.accountId], "invite_targets_member")
+			invited[invite.accountId], invites[index] = true, invite
 		end
-
-		if source.disbandedAt ~= nil then
-			if memberCount ~= 0 or inviteCount ~= 0 then
-				return nil, "state_invalid"
-			end
+		if disbandedAt ~= nil then
+			demand(need, #members + #invites == 0, "state_invalid")
 		else
-			if memberCount < 1 then
-				return nil, "members_empty"
-			end
-			if memberCount + inviteCount > MAX_MEMBERS then
-				return nil, "members_overfull"
-			end
-			if not seen[source.leaderId] then
-				return nil, "leader_not_member"
-			end
+			demand(need, #members >= 1, "members_empty")
+			demand(need, #members + #invites <= MAX_MEMBERS, "members_overfull")
+			need(seen[leaderId], "leader_not_member")
 		end
 
 		local transfer: LeaderTransfer? = nil
-		if source.leaderTransfer ~= nil then
-			local row = Value.raw(source.leaderTransfer)
-			if
-				row == nil
-				or not hasOnlyFields(row, LEADER_TRANSFER_FIELDS)
-				or not (type(row.accountId) == "string" and text(row.accountId))
-				or not (type(row.by) == "string" and text(row.by))
-				or not (type(row.at) == "number" and timestamp(row.at))
-				or row.at > source.lastAt
-				or row.by ~= source.leaderId
-				or row.accountId == row.by
-				or not seen[row.accountId]
-				or source.disbandedAt ~= nil
-			then
-				return nil, "leader_transfer_invalid"
-			end
-			transfer = Value.freezeDeep({ accountId = row.accountId, by = row.by, at = row.at })
+		if raw.leaderTransfer ~= nil then
+			transfer = need(projectTransfer(raw.leaderTransfer), "leader_transfer_invalid")
+			demand(
+				need,
+				transfer.at <= lastAt
+					and transfer.by == leaderId
+					and transfer.accountId ~= leaderId
+					and seen[transfer.accountId]
+					and disbandedAt == nil,
+				"leader_transfer_invalid"
+			)
 		end
-
 		return Value.freezeDeep({
-			partyId = source.partyId,
-			realmId = source.realmId,
-			leaderId = source.leaderId,
-			leaderTransfer = transfer,
-			members = Value.freezeDeep(members),
-			invites = Value.freezeDeep(invites),
-			lootMode = source.lootMode,
-			lootCursor = source.lootCursor,
-			createdAt = source.createdAt,
-			lastAt = source.lastAt,
-			disbandedAt = source.disbandedAt,
-		}),
-			nil
-	end
-
-	local function memberIndex(state: State, accountId: string): number?
-		for index, member in state.members do
-			if member.accountId == accountId then
-				return index
-			end
-		end
-		return nil
-	end
-
-	local function inviteIndex(state: State, accountId: string): number?
-		for index, invite in state.invites do
-			if invite.accountId == accountId then
-				return index
-			end
-		end
-		return nil
-	end
-
-	local function copyMembers(members: { Member }): { Member }
-		local rows: { Member } = {}
-		for index, member in members do
-			rows[index] = member
-		end
-		return rows
-	end
-
-	local function copyInvites(invites: { Invite }): { Invite }
-		local rows: { Invite } = {}
-		for index, invite in invites do
-			rows[index] = invite
-		end
-		return rows
-	end
-
-	local function rebuild(
-		state: State,
-		members: { Member },
-		invites: { Invite },
-		leaderId: string,
-		lootMode: LootMode,
-		lootCursor: string?,
-		at: number,
-		disbandedAt: number?
-	): State
-		local transfer = state.leaderTransfer
-		if transfer ~= nil then
-			local sourcePresent, targetPresent = false, false
-			for _, member in members do
-				if member.absentSince == nil then
-					sourcePresent = sourcePresent or member.accountId == transfer.by
-					targetPresent = targetPresent or member.accountId == transfer.accountId
-				end
-			end
-			if
-				disbandedAt ~= nil
-				or leaderId ~= transfer.by
-				or at - transfer.at >= LEADER_TRANSFER_TTL_SEC
-				or not sourcePresent
-				or not targetPresent
-			then
-				transfer = nil
-			end
-		end
-
-		return Value.freezeDeep({
-			partyId = state.partyId,
-			realmId = state.realmId,
+			partyId = partyId,
+			realmId = realmId,
 			leaderId = leaderId,
 			leaderTransfer = transfer,
-			members = Value.freezeDeep(members),
-			invites = Value.freezeDeep(invites),
+			members = members,
+			invites = invites,
 			lootMode = lootMode,
 			lootCursor = lootCursor,
-			createdAt = state.createdAt,
-			lastAt = at,
+			createdAt = createdAt,
+			lastAt = lastAt,
 			disbandedAt = disbandedAt,
 		})
 	end
 
-	local function unchanged(state: State): Result
-		return Value.freezeDeep({ state = state, replayed = true })
-	end
-
-	local function advanced(state: State): Result
-		return Value.freezeDeep({ state = state, replayed = false })
-	end
-
-	local function successor(members: { Member }, leaderId: string): string
-		local connected: Member? = nil
-		local remaining: Member? = nil
-		local function earlier(member: Member, prior: Member?): boolean
-			if prior == nil or member.joinedAt < prior.joinedAt then
-				return true
-			end
-			if member.joinedAt ~= prior.joinedAt then
-				return false
-			end
-			local id = member.characterId or member.accountId
-			local priorId = prior.characterId or prior.accountId
-			return id < priorId or (id == priorId and member.accountId < prior.accountId)
+	local function amended(state: State, at: number, change: Change): State
+		local changed = table.clone(state)
+		changed.members = change.members or state.members
+		changed.invites = change.invites or state.invites
+		changed.leaderId = change.leaderId or state.leaderId
+		changed.lootMode = change.lootMode or state.lootMode
+		changed.lastAt = at
+		changed.disbandedAt = change.disbandedAt
+		local transfer = state.leaderTransfer
+		if
+			transfer ~= nil
+			and (
+				changed.disbandedAt ~= nil
+				or changed.leaderId ~= transfer.by
+				or at - transfer.at >= LEADER_TRANSFER_TTL_SEC
+				or not present(changed.members, transfer.by)
+				or not present(changed.members, transfer.accountId)
+			)
+		then
+			changed.leaderTransfer = nil
 		end
-		for _, member in members do
-			if earlier(member, remaining) then
-				remaining = member
-			end
-			if member.absentSince == nil and earlier(member, connected) then
-				connected = member
-			end
-		end
-		local chosen = connected or remaining
-		return if chosen ~= nil then chosen.accountId else leaderId
+		return Value.freezeDeep(changed)
 	end
 
-	local function settleLifecycle(state: State, at: number): (State, boolean)
+	local function settle(state: State, at: number): (State, boolean)
 		local members: { Member } = {}
-		local leaderAbsent = false
-		local leaderGone = true
+		local leaderLost = true
 		for _, member in state.members do
-			if member.absentSince ~= nil and at - member.absentSince >= DISCONNECT_GRACE_SEC then
+			local absentSec = if member.absentSince == nil then -1 else at - member.absentSince
+			if member.absentSince ~= nil and absentSec >= DISCONNECT_GRACE_SEC then
 				continue
 			end
 			table.insert(members, member)
 			if member.accountId == state.leaderId then
-				leaderGone = false
-				leaderAbsent = member.absentSince ~= nil and at - member.absentSince >= LEADER_SUCCESSION_SEC
+				leaderLost = member.absentSince ~= nil and absentSec >= LEADER_SUCCESSION_SEC
 			end
 		end
 		local invites: { Invite } = {}
@@ -444,469 +308,217 @@ function System.membership(config: Config)
 				table.insert(invites, invite)
 			end
 		end
-		local leaderId = if leaderGone or leaderAbsent then successor(members, state.leaderId) else state.leaderId
-		local nextState = rebuild(
-			state,
-			members,
-			invites,
-			leaderId,
-			state.lootMode,
-			state.lootCursor,
-			at,
-			if #members == 0 then at else nil
-		)
+		local settled = amended(state, at, {
+			members = members,
+			invites = invites,
+			leaderId = if leaderLost then successor(members, state.leaderId) else nil,
+			disbandedAt = if #members == 0 then at else nil,
+		})
 		local changed = #members ~= #state.members
 			or #invites ~= #state.invites
-			or leaderId ~= state.leaderId
-			or nextState.leaderTransfer ~= state.leaderTransfer
-		return if changed then nextState else state, changed
-	end
-
-	local function openState(stateValue: unknown, at: unknown, allowExpired: boolean?): (State?, string?, boolean?)
-		local state, reason = projectState(stateValue)
-		if state == nil then
-			return nil, reason, false
-		end
-		local live = state
-		if live.disbandedAt ~= nil then
-			return nil, "party_disbanded", false
-		end
-		if not (type(at) == "number" and timestamp(at)) then
-			return nil, "time_invalid", false
-		end
-		if at < live.lastAt then
-			return nil, "time_regressed", false
-		end
-		local settled, changed = settleLifecycle(live, at)
-		if settled.disbandedAt ~= nil and not allowExpired then
-			return nil, "party_disbanded", changed
-		end
-		return settled, nil, changed
-	end
-
-	local function openRequest(
-		stateValue: unknown,
-		requestValue: unknown,
-		fields: { [string]: boolean }
-	): (State?, Value.Raw, number, string?)
-		local request = Value.raw(requestValue)
-		if request == nil or not hasOnlyFields(requestValue, fields) then
-			return nil, {}, 0, "request_shape_invalid"
-		end
-		local at = request.at
-		local state, reason = openState(stateValue, at)
-		if state == nil or type(at) ~= "number" then
-			return nil, request, 0, reason or "time_invalid"
-		end
-		return state, request, at, nil
-	end
-
-	type Change = {
-		read members: { Member }?,
-		read invites: { Invite }?,
-		read leaderId: string?,
-		read lootMode: LootMode?,
-	}
-
-	local function amended(state: State, at: number, change: Change): State
-		return rebuild(
-			state,
-			change.members or copyMembers(state.members),
-			change.invites or copyInvites(state.invites),
-			change.leaderId or state.leaderId,
-			change.lootMode or state.lootMode,
-			state.lootCursor,
-			at,
-			nil
-		)
-	end
-
-	local function disbanded(state: State, at: number): State
-		return rebuild(state, {}, {}, state.leaderId, state.lootMode, state.lootCursor, at, at)
-	end
-
-	local function succeed(members: { Member }, departedLeader: boolean, leaderId: string): string
-		return if departedLeader then successor(members, leaderId) else leaderId
+			or settled.leaderId ~= state.leaderId
+			or settled.leaderTransfer ~= state.leaderTransfer
+		return if changed then settled else state, changed
 	end
 
 	local PartyCore = {}
 
 	function PartyCore.projectState(value: unknown): (State?, string?)
-		return projectState(value)
+		return Codec.project(Value.record(value, STATE_FIELDS, false, false), "state_shape_invalid", buildState)
+	end
+
+	local function command(
+		stateValue: unknown,
+		requestValue: unknown,
+		fields: { [string]: boolean },
+		run: (State, Value.Raw, number, Need, boolean) -> Result
+	): (Result?, string?)
+		local source = Value.record(requestValue, fields, false, false)
+		return Codec.project(source, "request_shape_invalid", function(request, need): Result
+			local raw = need(Value.record(stateValue, STATE_FIELDS, false, false), "state_shape_invalid")
+			local state = buildState(raw, need)
+			demand(need, state.disbandedAt == nil, "party_disbanded")
+			local at = need(timestamp(request.at), "time_invalid")
+			demand(need, at >= state.lastAt, "time_regressed")
+			local settled, changed = settle(state, at)
+			demand(need, settled.disbandedAt == nil or fields == SWEEP_FIELDS, "party_disbanded")
+			return run(settled, request, at, need, changed)
+		end)
+	end
+
+	local function readLeader(live: State, value: unknown, need: Need)
+		demand(need, account(value, need) == live.leaderId, "not_leader")
+	end
+
+	local function readTarget(live: State, request: Value.Raw, actor: unknown, need: Need): string
+		local accountId = account(request.accountId, need)
+		readLeader(live, actor, need)
+		demand(need, accountId ~= live.leaderId, "self_target")
+		return accountId
+	end
+
+	local function readCharacter(request: Value.Raw, member: Member, need: Need): string?
+		local characterId = optionalAccount(request.characterId, need)
+		demand(
+			need,
+			characterId == nil or member.characterId == nil or characterId == member.characterId,
+			"character_mismatch"
+		)
+		return characterId
 	end
 
 	function PartyCore.open(requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, OPEN_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
-		end
-		local request = assert(Value.raw(requestValue))
-		if not (type(request.partyId) == "string" and text(request.partyId)) then
-			return nil, "party_id_invalid"
-		end
-		if type(request.realmId) ~= "string" or REALMS[request.realmId] ~= true then
-			return nil, "realm_unknown"
-		end
-		if
-			request.founderCharacterId ~= nil
-				and not (type(request.founderCharacterId) == "string" and text(request.founderCharacterId))
-			or not (type(request.founderId) == "string" and text(request.founderId))
-		then
-			return nil, "account_invalid"
-		end
-		local lootMode = request.lootMode
-		if lootMode == nil then
-			lootMode = DEFAULT_LOOT_MODE
-		end
-		if lootMode ~= "round_robin" and lootMode ~= "need_greed" then
-			return nil, "loot_mode_invalid"
-		end
-		if not (type(request.at) == "number" and timestamp(request.at)) then
-			return nil, "time_invalid"
-		end
-		local state, reason = projectState({
-			partyId = request.partyId,
-			realmId = request.realmId,
-			leaderId = request.founderId,
-			members = {
-				{ accountId = request.founderId, characterId = request.founderCharacterId, joinedAt = request.at },
-			},
-			invites = {},
-			lootMode = lootMode,
-			lootCursor = nil,
-			createdAt = request.at,
-			lastAt = request.at,
-			disbandedAt = nil,
-		})
-		if state == nil then
-			return nil, reason
-		end
-		return advanced(state), nil
+		local source = Value.record(requestValue, OPEN_FIELDS, false, false)
+		return Codec.project(source, "request_shape_invalid", function(request, need): Result
+			local partyId = need(Value.opaque(request.partyId, MAX_TEXT), "party_id_invalid")
+			local realmId = realm(request.realmId, need)
+			local characterId = optionalAccount(request.founderCharacterId, need)
+			return advanced(buildState({
+				partyId = partyId,
+				realmId = realmId,
+				leaderId = request.founderId,
+				members = {
+					{ accountId = request.founderId, characterId = characterId, joinedAt = request.at },
+				},
+				invites = {},
+				lootMode = if request.lootMode == nil then DEFAULT_LOOT_MODE else request.lootMode,
+				createdAt = request.at,
+				lastAt = request.at,
+			}, need))
+		end)
 	end
 
 	function PartyCore.invite(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		local live, request, at, reason = openRequest(stateValue, requestValue, INVITE_REQUEST_FIELDS)
-		if live == nil then
-			return nil, reason
-		end
-		if
-			not (type(request.accountId) == "string" and text(request.accountId))
-			or not (type(request.invitedBy) == "string" and text(request.invitedBy))
-		then
-			return nil, "account_invalid"
-		end
-		local accountId = request.accountId
-		local invitedBy = request.invitedBy
-		if invitedBy ~= live.leaderId then
-			return nil, "not_leader"
-		end
-		if accountId == invitedBy then
-			return nil, "self_target"
-		end
-		if type(request.targetGrouped) ~= "boolean" then
-			return nil, "grouped_flag_invalid"
-		end
-		if type(request.targetRealmId) ~= "string" or REALMS[request.targetRealmId] ~= true then
-			return nil, "realm_unknown"
-		end
-		if request.targetRealmId ~= live.realmId then
-			return nil, "realm_mismatch"
-		end
-		if memberIndex(live, accountId) ~= nil then
-			return nil, "already_member"
-		end
-		if request.targetGrouped then
-			return nil, "already_grouped"
-		end
-		if inviteIndex(live, accountId) ~= nil then
-			return unchanged(live), nil
-		end
-		if #live.members + #live.invites >= MAX_MEMBERS then
-			return nil, "party_full"
-		end
-		local invites = copyInvites(live.invites)
-		table.insert(invites, Value.freezeDeep({ accountId = accountId, invitedBy = invitedBy, at = at }))
-		return advanced(amended(live, at, { invites = invites })), nil
+		return command(stateValue, requestValue, INVITE_REQUEST_FIELDS, function(live, request, at, need): Result
+			local accountId = readTarget(live, request, request.invitedBy, need)
+			local grouped = need(Shape.boolean(request.targetGrouped), "grouped_flag_invalid")
+			demand(need, realm(request.targetRealmId, need) == live.realmId, "realm_mismatch")
+			demand(need, indexOf(live.members, accountId) == nil, "already_member")
+			demand(need, not grouped, "already_grouped")
+			if indexOf(live.invites, accountId) ~= nil then
+				return unchanged(live)
+			end
+			demand(need, #live.members + #live.invites < MAX_MEMBERS, "party_full")
+			local invites = table.clone(live.invites)
+			table.insert(invites, { accountId = accountId, invitedBy = live.leaderId, at = at })
+			return advanced(amended(live, at, { invites = invites }))
+		end)
 	end
 
 	function PartyCore.accept(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		local live, request, at, reason = openRequest(stateValue, requestValue, ACCEPT_REQUEST_FIELDS)
-		if live == nil then
-			return nil, reason
-		end
-		if
-			request.characterId ~= nil and not (type(request.characterId) == "string" and text(request.characterId))
-			or not (type(request.accountId) == "string" and text(request.accountId))
-		then
-			return nil, "account_invalid"
-		end
-		local accountId = request.accountId
-		if type(request.accepterGrouped) ~= "boolean" then
-			return nil, "grouped_flag_invalid"
-		end
-		if memberIndex(live, accountId) ~= nil then
-			return nil, "already_member"
-		end
-		local pending = inviteIndex(live, accountId)
-		if pending == nil then
-			return nil, "invite_unknown"
-		end
-		if request.accepterGrouped then
-			return nil, "already_grouped"
-		end
-		if #live.members >= MAX_MEMBERS then
-			return nil, "party_full"
-		end
-		local invites = copyInvites(live.invites)
-		table.remove(invites, pending)
-		local members = copyMembers(live.members)
-		table.insert(
-			members,
-			frozenMember({
-				accountId = accountId,
-				characterId = request.characterId,
-				joinedAt = at,
-			})
-		)
-		return advanced(amended(live, at, { members = members, invites = invites })), nil
+		return command(stateValue, requestValue, ACCEPT_FIELDS, function(live, request, at, need): Result
+			local accountId = account(request.accountId, need)
+			local characterId = optionalAccount(request.characterId, need)
+			local grouped = need(Shape.boolean(request.accepterGrouped), "grouped_flag_invalid")
+			demand(need, indexOf(live.members, accountId) == nil, "already_member")
+			local pending = need(indexOf(live.invites, accountId), "invite_unknown")
+			demand(need, not grouped, "already_grouped")
+			demand(need, #live.members < MAX_MEMBERS, "party_full")
+			local members = table.clone(live.members)
+			table.insert(members, { accountId = accountId, characterId = characterId, joinedAt = at })
+			return advanced(amended(live, at, { members = members, invites = without(live.invites, pending) }))
+		end)
 	end
 
 	function PartyCore.decline(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		local live, request, at, reason = openRequest(stateValue, requestValue, ACCOUNT_REQUEST_FIELDS)
-		if live == nil then
-			return nil, reason
-		end
-		if not (type(request.accountId) == "string" and text(request.accountId)) then
-			return nil, "account_invalid"
-		end
-		local accountId = request.accountId
-		local pending = inviteIndex(live, accountId)
-		if pending == nil then
-			return unchanged(live), nil
-		end
-		local invites = copyInvites(live.invites)
-		table.remove(invites, pending)
-		return advanced(amended(live, at, { invites = invites })), nil
+		return command(stateValue, requestValue, ACCOUNT_FIELDS, function(live, request, at, need): Result
+			local pending = indexOf(live.invites, account(request.accountId, need))
+			return if pending == nil
+				then unchanged(live)
+				else advanced(amended(live, at, { invites = without(live.invites, pending) }))
+		end)
 	end
 
 	function PartyCore.leave(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		local live, request, at, reason = openRequest(stateValue, requestValue, ACCOUNT_REQUEST_FIELDS)
-		if live == nil then
-			return nil, reason
-		end
-		if not (type(request.accountId) == "string" and text(request.accountId)) then
-			return nil, "account_invalid"
-		end
-		local accountId = request.accountId
-		local index = memberIndex(live, accountId)
-		if index == nil then
-			return nil, "not_member"
-		end
-		local members = copyMembers(live.members)
-		table.remove(members, index)
-		if #members < MINIMUM_PARTY_MEMBERS then
-			return advanced(disbanded(live, at)), nil
-		end
-		local leaderId = succeed(members, accountId == live.leaderId, live.leaderId)
-		return advanced(amended(live, at, { members = members, leaderId = leaderId })), nil
+		return command(stateValue, requestValue, ACCOUNT_FIELDS, function(live, request, at, need): Result
+			local accountId = account(request.accountId, need)
+			local members = without(live.members, need(indexOf(live.members, accountId), "not_member"))
+			if #members < MINIMUM_PARTY_MEMBERS then
+				return advanced(amended(live, at, { members = {}, invites = {}, disbandedAt = at }))
+			end
+			local leaderId = if accountId == live.leaderId then successor(members, live.leaderId) else nil
+			return advanced(amended(live, at, { members = members, leaderId = leaderId }))
+		end)
 	end
 
 	function PartyCore.kick(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		local live, request, at, reason = openRequest(stateValue, requestValue, KICK_REQUEST_FIELDS)
-		if live == nil then
-			return nil, reason
-		end
-		if
-			not (type(request.accountId) == "string" and text(request.accountId))
-			or not (type(request.by) == "string" and text(request.by))
-		then
-			return nil, "account_invalid"
-		end
-		local accountId = request.accountId
-		local by = request.by
-		if by ~= live.leaderId then
-			return nil, "not_leader"
-		end
-		if accountId == by then
-			return nil, "self_target"
-		end
-		local index = memberIndex(live, accountId)
-		if index == nil then
-			return nil, "not_member"
-		end
-		local members = copyMembers(live.members)
-		table.remove(members, index)
-		return advanced(amended(live, at, { members = members })), nil
+		return command(stateValue, requestValue, TARGET_FIELDS, function(live, request, at, need): Result
+			local index = need(indexOf(live.members, readTarget(live, request, request.by, need)), "not_member")
+			return advanced(amended(live, at, { members = without(live.members, index) }))
+		end)
 	end
 
 	function PartyCore.transferLeader(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		local live, request, at, reason = openRequest(stateValue, requestValue, TRANSFER_LEADER_REQUEST_FIELDS)
-		if live == nil then
-			return nil, reason
-		end
-		if
-			not (type(request.accountId) == "string" and text(request.accountId))
-			or not (type(request.by) == "string" and text(request.by))
-		then
-			return nil, "account_invalid"
-		end
-		local accountId = request.accountId
-		local by = request.by
-		if by ~= live.leaderId then
-			return nil, "not_leader"
-		end
-		if accountId == by then
-			return nil, "self_target"
-		end
-		if memberIndex(live, accountId) == nil then
-			return nil, "not_member"
-		end
-		local target = live.members[assert(memberIndex(live, accountId))]
-		local leader = live.members[assert(memberIndex(live, by))]
-		if target.absentSince ~= nil or leader.absentSince ~= nil then
-			return nil, "member_absent"
-		end
-		if live.leaderTransfer ~= nil and live.leaderTransfer.accountId == accountId then
-			return unchanged(live), nil
-		end
-		local nextState = table.clone(amended(live, at, {}))
-		nextState.leaderTransfer = Value.freezeDeep({ accountId = accountId, by = by, at = at })
-		return advanced(Value.freezeDeep(nextState)), nil
+		return command(stateValue, requestValue, TARGET_FIELDS, function(live, request, at, need): Result
+			local accountId = readTarget(live, request, request.by, need)
+			need(indexOf(live.members, accountId), "not_member")
+			demand(need, present(live.members, accountId) and present(live.members, live.leaderId), "member_absent")
+			if live.leaderTransfer ~= nil and live.leaderTransfer.accountId == accountId then
+				return unchanged(live)
+			end
+			local offered = table.clone(amended(live, at, {}))
+			offered.leaderTransfer = { accountId = accountId, by = live.leaderId, at = at }
+			return advanced(offered)
+		end)
 	end
 
 	function PartyCore.acceptLeaderTransfer(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		local live, request, at, reason = openRequest(stateValue, requestValue, PRESENT_REQUEST_FIELDS)
-		if live == nil then
-			return nil, reason
-		end
-		if not (type(request.accountId) == "string" and text(request.accountId)) then
-			return nil, "account_invalid"
-		end
-		local accountId = request.accountId
-		local transfer = live.leaderTransfer
-		if transfer == nil then
-			return nil, "leader_transfer_unknown"
-		end
-		if accountId ~= transfer.accountId then
-			return nil, "transfer_recipient_mismatch"
-		end
-		local member = live.members[assert(memberIndex(live, accountId))]
-		if request.characterId ~= nil and not (type(request.characterId) == "string" and text(request.characterId)) then
-			return nil, "account_invalid"
-		end
-		if request.characterId ~= nil and member.characterId ~= nil and request.characterId ~= member.characterId then
-			return nil, "character_mismatch"
-		end
-		return advanced(amended(live, at, { leaderId = accountId })), nil
+		return command(stateValue, requestValue, PRESENT_FIELDS, function(live, request, at, need): Result
+			local accountId = account(request.accountId, need)
+			local transfer = need(live.leaderTransfer, "leader_transfer_unknown")
+			demand(need, accountId == transfer.accountId, "transfer_recipient_mismatch")
+			readCharacter(request, live.members[assert(indexOf(live.members, accountId))], need)
+			return advanced(amended(live, at, { leaderId = accountId }))
+		end)
 	end
 
 	function PartyCore.disband(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		local live, request, at, reason = openRequest(stateValue, requestValue, DISBAND_REQUEST_FIELDS)
-		if live == nil then
-			return nil, reason
-		end
-		if not (type(request.by) == "string" and text(request.by)) then
-			return nil, "account_invalid"
-		end
-		if request.by ~= live.leaderId then
-			return nil, "not_leader"
-		end
-		return advanced(disbanded(live, at)), nil
+		return command(stateValue, requestValue, DISBAND_FIELDS, function(live, request, at, need): Result
+			readLeader(live, request.by, need)
+			return advanced(amended(live, at, { members = {}, invites = {}, disbandedAt = at }))
+		end)
 	end
 
 	function PartyCore.setLootMode(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		local live, request, at, reason = openRequest(stateValue, requestValue, LOOT_MODE_REQUEST_FIELDS)
-		if live == nil then
-			return nil, reason
-		end
-		if not (type(request.by) == "string" and text(request.by)) then
-			return nil, "account_invalid"
-		end
-		if request.by ~= live.leaderId then
-			return nil, "not_leader"
-		end
-		if request.lootMode ~= "round_robin" and request.lootMode ~= "need_greed" then
-			return nil, "loot_mode_invalid"
-		end
-		if request.lootMode == live.lootMode then
-			return unchanged(live), nil
-		end
-		return advanced(amended(live, at, { lootMode = request.lootMode })), nil
+		return command(stateValue, requestValue, LOOT_MODE_FIELDS, function(live, request, at, need): Result
+			readLeader(live, request.by, need)
+			local lootMode = need(Read.lookup(LOOT_MODES, request.lootMode), "loot_mode_invalid")
+			return if lootMode == live.lootMode
+				then unchanged(live)
+				else advanced(amended(live, at, { lootMode = lootMode }))
+		end)
 	end
 
 	function PartyCore.markAbsent(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		local live, request, at, reason = openRequest(stateValue, requestValue, ACCOUNT_REQUEST_FIELDS)
-		if live == nil then
-			return nil, reason
-		end
-		if not (type(request.accountId) == "string" and text(request.accountId)) then
-			return nil, "account_invalid"
-		end
-		local accountId = request.accountId
-		local index = memberIndex(live, accountId)
-		if index == nil then
-			return nil, "not_member"
-		end
-		if live.members[index].absentSince ~= nil then
-			return unchanged(live), nil
-		end
-		local members = copyMembers(live.members)
-		members[index] = frozenMember({
-			accountId = live.members[index].accountId,
-			characterId = live.members[index].characterId,
-			joinedAt = live.members[index].joinedAt,
-			absentSince = at,
-		})
-		return advanced(amended(live, at, { members = members })), nil
+		return command(stateValue, requestValue, ACCOUNT_FIELDS, function(live, request, at, need): Result
+			local index = need(indexOf(live.members, account(request.accountId, need)), "not_member")
+			local member = table.clone(live.members[index])
+			if member.absentSince ~= nil then
+				return unchanged(live)
+			end
+			member.absentSince = at
+			return advanced(amended(live, at, { members = replaced(live.members, index, member) }))
+		end)
 	end
 
 	function PartyCore.markPresent(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		local live, request, at, reason = openRequest(stateValue, requestValue, PRESENT_REQUEST_FIELDS)
-		if live == nil then
-			return nil, reason
-		end
-		if not (type(request.accountId) == "string" and text(request.accountId)) then
-			return nil, "account_invalid"
-		end
-		local accountId = request.accountId
-		local index = memberIndex(live, accountId)
-		if index == nil then
-			return nil, "not_member"
-		end
-		if request.characterId ~= nil and not (type(request.characterId) == "string" and text(request.characterId)) then
-			return nil, "account_invalid"
-		end
-		if
-			request.characterId ~= nil
-			and live.members[index].characterId ~= nil
-			and request.characterId ~= live.members[index].characterId
-		then
-			return nil, "character_mismatch"
-		end
-		if
-			live.members[index].absentSince == nil
-			and (request.characterId == nil or live.members[index].characterId ~= nil)
-		then
-			return unchanged(live), nil
-		end
-		local members = copyMembers(live.members)
-		members[index] = frozenMember({
-			accountId = live.members[index].accountId,
-			characterId = request.characterId or live.members[index].characterId,
-			joinedAt = live.members[index].joinedAt,
-			absentSince = nil,
-		})
-		return advanced(amended(live, at, { members = members })), nil
+		return command(stateValue, requestValue, PRESENT_FIELDS, function(live, request, at, need): Result
+			local index = need(indexOf(live.members, account(request.accountId, need)), "not_member")
+			local member = table.clone(live.members[index])
+			local characterId = readCharacter(request, member, need)
+			if member.absentSince == nil and (characterId == nil or member.characterId ~= nil) then
+				return unchanged(live)
+			end
+			member.characterId = characterId or member.characterId
+			member.absentSince = nil
+			return advanced(amended(live, at, { members = replaced(live.members, index, member) }))
+		end)
 	end
 
 	function PartyCore.sweep(stateValue: unknown, requestValue: unknown): (Result?, string?)
-		if not hasOnlyFields(requestValue, SWEEP_REQUEST_FIELDS) then
-			return nil, "request_shape_invalid"
-		end
-		local state, reason, changed = openState(stateValue, assert(Value.raw(requestValue)).at, true)
-		if state == nil then
-			return nil, reason
-		end
-		return if changed then advanced(state) else unchanged(state), nil
+		return command(stateValue, requestValue, SWEEP_FIELDS, function(live, _request, _at, _need, changed): Result
+			return if changed then advanced(live) else unchanged(live)
+		end)
 	end
 
 	return Value.freezeDeep(PartyCore)

@@ -1,6 +1,8 @@
 --!strict
 --!native
 
+local Read = require("../internal/read")
+
 export type Status = "pending" | "accepted" | "declined" | "cancelled"
 export type Cursor = { id: string, createdAt: number }
 export type Terms<M, L> = { mode: M, language: L, sourceMatchId: string? }
@@ -127,6 +129,9 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 	local mail, sent, now = config.mail, config.sent, config.now
 	local function fail(code: string): Reply<M, L, G>
 		return { ok = false, code = code }
+	end
+	local function settled(code: string, item: Entry<M, L>): Reply<M, L, G>
+		return { ok = true, code = code, invitation = Invitations.public(item) }
 	end
 	local function contact(a: number, b: number): (boolean, string)
 		if a == b then
@@ -277,10 +282,7 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 		immediate: boolean
 	): Reply<M, L, G>
 		local allowed, reason = contact(from, to)
-		if not allowed then
-			return fail(reason)
-		end
-		local problem = record(from, to, id, terms)
+		local problem = if allowed then record(from, to, id, terms) else reason
 		if problem then
 			return fail(problem)
 		end
@@ -357,7 +359,7 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 		if immediate then
 			return fail("CLOSED")
 		end
-		return { ok = true, code = "SENT", invitation = Invitations.public(item) }
+		return settled("SENT", item)
 	end
 	local function send(
 		from: number,
@@ -441,7 +443,7 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 		if accept then
 			return recover(item, actor)
 		end
-		return { ok = true, code = "DECLINED", invitation = Invitations.public(item) }
+		return settled("DECLINED", item)
 	end
 	local function cancel(actor: number, to: number, id: string): Reply<M, L, G>
 		local box, code = mail.change(to, function(data: Mailbox<M, L>): string?
@@ -462,7 +464,7 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 		if not item or item.from ~= actor or item.status ~= "cancelled" then
 			return fail("PERSISTENCE")
 		end
-		return { ok = true, code = "CANCELLED", invitation = Invitations.public(item) }
+		return settled("CANCELLED", item)
 	end
 	local function list(actor: number): Reply<M, L, G>
 		local box, code = mail.read(actor)
@@ -514,9 +516,7 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 			if item and (item.from ~= actor or item.to ~= ref.userId or not Invitations.sameTerms(item, ref)) then
 				item = nil
 			end
-			if not item then
-				item = rematch(box, actor, ref, at)
-			end
+			item = item or rematch(box, actor, ref, at)
 			if item then
 				if item.status == "accepted" and not item.ready then
 					recover(item, actor)
@@ -544,11 +544,7 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 		local key = tostring(peer)
 		local box, code = mail.change(actor, function(data: Mailbox<M, L>): string?
 			if not data.blocked[key] then
-				local count = 0
-				for _ in data.blocked do
-					count += 1
-				end
-				if count >= config.blockLimit then
+				if Read.count(data.blocked) >= config.blockLimit then
 					return "FULL"
 				end
 				data.blocked[key] = true

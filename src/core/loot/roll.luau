@@ -43,14 +43,7 @@ function System.roll(config: Config)
 	end
 
 	local function wholeAtLeast(value: unknown, minimum: number): number?
-		if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
-			return nil
-		end
-		local floored = math.floor(value)
-		if floored ~= value or floored < minimum then
-			return nil
-		end
-		return floored
+		return Value.whole(value, minimum, math.huge)
 	end
 
 	local function validRoll(raw: unknown): Roll?
@@ -106,63 +99,16 @@ function System.roll(config: Config)
 		end
 		return nil
 	end
-	local function projectedTableForMob(tablesValue: unknown, mobId: unknown): Table?
-		local tables = Value.raw(tablesValue)
-		if tables == nil or type(mobId) ~= "string" or mobId == "" then
-			return nil
-		end
-		for _, entry in tables do
-			if not namesMob(entry, mobId) then
-				continue
-			end
-			local raw = assert(Value.raw(entry))
-			local id = raw.id
-			assert(type(id) == "string")
-			local ids: { string } = {}
-			for _, value in assert(Value.raw(raw.mobIds)) do
-				if type(value) == "string" then
-					table.insert(ids, value)
-				end
-			end
-			local rolls: { Roll } = {}
-			local entries = Value.raw(raw.rolls)
-			if entries ~= nil then
-				for _, value in entries do
-					local roll = validRoll(value)
-					if roll ~= nil then
-						table.insert(rolls, roll)
-					end
-				end
-			end
-			return {
-				id = id,
-				zoneId = if type(raw.zoneId) == "string" then raw.zoneId else nil,
-				mobIds = ids,
-				rolls = rolls,
-				picks = if type(raw.picks) == "number" then raw.picks else nil,
-			}
-		end
-		return nil
-	end
 
 	local function rollMany(
-		lootTable: Table,
+		id: string,
+		pool: { Roll },
 		mobId: string,
 		actorId: string,
-		tickIndex: number,
+		tick: number,
 		picks: number
 	): { Drop }
 		local drops: { Drop } = {}
-		if type(lootTable.rolls) ~= "table" then
-			return drops
-		end
-		local pool: { Roll } = {}
-		for _, raw in lootTable.rolls do
-			local roll = validRoll(raw)
-			if roll ~= nil then
-				table.insert(pool, roll)
-			end
-		end
 		for pick = 1, picks do
 			local total = 0
 			for _, roll in pool do
@@ -171,8 +117,7 @@ function System.roll(config: Config)
 			if total <= 0 then
 				break
 			end
-			local seed = if pick == 1 then lootTable.id else ("%s#%d"):format(lootTable.id, pick)
-			local stream = streamFor(seed, mobId, actorId, tickIndex)
+			local stream = streamFor(if pick == 1 then id else ("%s#%d"):format(id, pick), mobId, actorId, tick)
 			local target = stream % total
 			local running = 0
 			for index, roll in pool do
@@ -180,7 +125,7 @@ function System.roll(config: Config)
 				if target < running then
 					local span = roll.maxCount - roll.minCount + 1
 					local count = roll.minCount + (math.floor(stream / total) % span)
-					table.insert(drops, { tableId = lootTable.id, itemId = roll.itemId, count = count })
+					table.insert(drops, { tableId = id, itemId = roll.itemId, count = count })
 					table.remove(pool, index)
 					break
 				end
@@ -189,40 +134,41 @@ function System.roll(config: Config)
 		return drops
 	end
 
-	local function rollFor(lootTable: Table?, mobId: string, actorId: string, tickIndex: number): Drop?
-		local drops = if lootTable == nil then {} else rollMany(lootTable, mobId, actorId, tickIndex, 1)
-		return drops[1]
+	local function rollTable(
+		tables: unknown,
+		mobId: unknown,
+		actorId: unknown,
+		tickIndex: unknown,
+		single: boolean
+	): { Drop }
+		local tick = wholeAtLeast(tickIndex, 0)
+		if type(actorId) ~= "string" or actorId == "" or type(mobId) ~= "string" or mobId == "" or tick == nil then
+			return {}
+		end
+		for _, value in Value.raw(tables) or {} do
+			local entry = if namesMob(value, mobId) then Value.raw(value) else nil
+			if entry == nil or type(entry.id) ~= "string" then
+				continue
+			end
+			local pool: { Roll } = {}
+			for _, candidate in Value.raw(entry.rolls) or {} do
+				local roll = validRoll(candidate)
+				if roll ~= nil then
+					table.insert(pool, roll)
+				end
+			end
+			local picks = if single then 1 else wholeAtLeast(entry.picks, 1) or 1
+			return rollMany(entry.id, pool, mobId, actorId, tick, picks)
+		end
+		return {}
 	end
 
 	local function dropFor(tables: unknown, mobId: unknown, actorId: unknown, tickIndex: unknown): Drop?
-		if type(actorId) ~= "string" or actorId == "" then
-			return nil
-		end
-		local resolvedTick = wholeAtLeast(tickIndex, 0)
-		if resolvedTick == nil then
-			return nil
-		end
-		local lootTable = projectedTableForMob(tables, mobId)
-		if lootTable == nil then
-			return nil
-		end
-		return rollFor(lootTable, assert(Value.opaque(mobId, math.huge)), actorId, resolvedTick)
-	end
-
-	local function picksOf(lootTable: Table): number
-		return wholeAtLeast(lootTable.picks, 1) or 1
+		return rollTable(tables, mobId, actorId, tickIndex, true)[1]
 	end
 
 	local function dropsFor(tables: unknown, mobId: unknown, actorId: unknown, tickIndex: unknown): { Drop }
-		if type(actorId) ~= "string" or actorId == "" then
-			return {}
-		end
-		local resolvedTick = wholeAtLeast(tickIndex, 0)
-		local lootTable = projectedTableForMob(tables, mobId)
-		if resolvedTick == nil or lootTable == nil then
-			return {}
-		end
-		return rollMany(lootTable, assert(Value.opaque(mobId, math.huge)), actorId, resolvedTick, picksOf(lootTable))
+		return rollTable(tables, mobId, actorId, tickIndex, false)
 	end
 
 	local function receiptFor(

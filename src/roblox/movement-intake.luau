@@ -80,16 +80,8 @@ local MAX_SUSTAINED_SPEED = 48
 
 local finite = Value.finite
 
-local function connection(value: unknown): boolean
-	return type(value) == "function"
-end
-
-local function userId(value: number): boolean
-	return finite(value) and value == math.floor(value) and value > 0 and value <= MAX_SAFE_INTEGER
-end
-
-local function validEpoch(value: number?): boolean
-	return value ~= nil and finite(value) and value > 0 and value <= MAX_SAFE_INTEGER and value % 1 == 0
+local function positiveWhole(value: number?): boolean
+	return Value.whole(value, 1, MAX_SAFE_INTEGER) ~= nil
 end
 
 local function unitFacing(point: Point): boolean
@@ -112,11 +104,8 @@ local function validNormalized(value: Normalized?): boolean
 		return false
 	end
 	return (value.strafe == nil or type(value.strafe) == "boolean")
-		and (value.epoch == nil or validEpoch(value.epoch))
-		and finite(value.sequence)
-		and value.sequence >= 0
-		and value.sequence <= 2147483647
-		and value.sequence % 1 == 0
+		and (value.epoch == nil or positiveWhole(value.epoch))
+		and Value.whole(value.sequence, 0, 2147483647) ~= nil
 		and validIntent(value.intent)
 end
 
@@ -221,7 +210,7 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 			or not finite(facing.x)
 			or not finite(facing.z)
 			or not unitFacing(facing)
-			or not validEpoch(epoch)
+			or not positiveWhole(epoch)
 		then
 			return nil
 		end
@@ -275,7 +264,7 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 		end
 		local identityOk, id = pcall(ports.players.identity, player)
 		local bodyOk, body = pcall(ports.players.currentBody, player)
-		if not identityOk or not userId(id) or users[id] ~= nil or not bodyOk or body == nil then
+		if not identityOk or not positiveWhole(id) or users[id] ~= nil or not bodyOk or body == nil then
 			return false
 		end
 		local state = ports.snapshot.state(player)
@@ -283,7 +272,7 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 			return false
 		end
 		local nextEpoch = state.movementEpoch
-		if not validIntent(state.facing) or not unitFacing(state.facing) or not validEpoch(nextEpoch) then
+		if not validIntent(state.facing) or not unitFacing(state.facing) or not positiveWhole(nextEpoch) then
 			return false
 		end
 
@@ -487,9 +476,7 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 			return
 		end
 		entry.invalidObservations = 0
-		if entry.inert then
-			entry.inert = false
-		end
+		entry.inert = false
 		local time = ports.clock()
 		local travelRevision = ports.snapshot.travelRevision(entry.body)
 		local lastAccepted, windowStart, lastAcceptedAt = entry.lastAccepted, entry.windowStart, entry.lastAcceptedAt
@@ -538,15 +525,19 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 		end
 	end
 
-	local function step()
-		if stopped then
-			return
-		end
+	local function admitted(): { Entry<P, B> }
 		local detached: { Entry<P, B> } = {}
 		for _, entry in entries do
 			table.insert(detached, entry)
 		end
-		for _, entry in detached do
+		return detached
+	end
+
+	local function step()
+		if stopped then
+			return
+		end
+		for _, entry in admitted() do
 			if entries[entry.player] == entry then
 				local ok, problem = pcall(stepEntry, entry)
 				if not ok and entries[entry.player] == entry then
@@ -557,12 +548,12 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 	end
 
 	local remoteOk, acquiredRemote = pcall(ports.remote.connect, receive)
-	if not remoteOk or not connection(acquiredRemote) then
+	if not remoteOk or type(acquiredRemote) ~= "function" then
 		return refusal("remote_connection_invalid")
 	end
 	remoteConnection = acquiredRemote
 	local stepOk, acquiredStep = pcall(ports.step.connect, step)
-	if not stepOk or not connection(acquiredStep) then
+	if not stepOk or type(acquiredStep) ~= "function" then
 		disconnect(remoteConnection)
 		return refusal("step_connection_invalid")
 	end
@@ -573,7 +564,7 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 			error("movement authority cleanup failed", 0)
 		end
 	end)
-	if not closeOk or not connection(acquiredClose) then
+	if not closeOk or type(acquiredClose) ~= "function" then
 		disconnect(stepConnection)
 		disconnect(remoteConnection)
 		return refusal("close_registration_invalid")
@@ -585,14 +576,9 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 			return stoppedResult
 		end
 		stopped = true
-		local clean = true
-		clean = disconnect(remoteConnection) and clean
+		local clean = disconnect(remoteConnection)
 		clean = disconnect(stepConnection) and clean
-		local detached: { Entry<P, B> } = {}
-		for _, entry in entries do
-			table.insert(detached, entry)
-		end
-		for _, entry in detached do
+		for _, entry in admitted() do
 			clean = revoke(entry, "authority_stopped", nil, entry.inert) and clean
 		end
 		if closeDispose ~= nil then

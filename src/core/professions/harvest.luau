@@ -45,11 +45,9 @@ function System.create(config: Config)
 	local function refusal(state: State, professionId: string, row: NodeKind | SkinRow): string?
 		if Core.profession(professionId) == nil then
 			return "unknown_profession"
-		end
-		if not Core.knows(state, professionId) then
+		elseif not Core.knows(state, professionId) then
 			return "profession_not_known"
-		end
-		if Core.skillOf(state, professionId) < row.requiredSkill then
+		elseif Core.skillOf(state, professionId) < row.requiredSkill then
 			return "skill_too_low"
 		end
 		return nil

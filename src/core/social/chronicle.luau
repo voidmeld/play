@@ -1,31 +1,264 @@
 --!strict
 --!native
 
-local Read = require("../internal/chronicle-read")
+local Fields = require("../internal/fields")
+local Read = require("../internal/read")
+local Receipts = require("../internal/receipts")
 local SocialShape = require("./shape")
+local Value = require("../../kernel/value")
 
-export type ActiveStatus = Read.ActiveStatus
-export type TerminalStatus = Read.TerminalStatus
-export type Definition = Read.Definition
-export type ActiveVow = Read.ActiveVow
-export type Deed = Read.Deed
-export type State = Read.State
-export type Applied = Read.Applied
-export type Rejected = Read.Rejected
-export type Result = Read.Result
-export type AccessPolicy = Read.AccessPolicy
-export type ContributionAuthority = Read.ContributionAuthority
-export type Event = Read.Event
-export type Config = Read.Config
+export type ActiveStatus = "Offered" | "Sworn" | "Witnessed" | "Contested"
+export type TerminalStatus = "Fulfilled" | "Expired" | "Abandoned"
+
+export type Definition = {
+	id: string,
+	witnessedOutcomeId: string,
+	contestedOutcomeId: string,
+	fulfilledOutcomeId: string,
+	expiredOutcomeId: string,
+	abandonedOutcomeId: string,
+}
+
+export type ActiveVow = {
+	vowInstanceId: string,
+	definitionId: string,
+	holderCharacterId: string,
+	counterpartCharacterId: string,
+	status: ActiveStatus,
+	offeredAtSec: number,
+	swornAtSec: number?,
+	expiresAtSec: number,
+	witnessCharacterId: string?,
+	outcomeId: string?,
+}
+
+export type Deed = {
+	vowInstanceId: string,
+	terminalEventId: string,
+	definitionId: string,
+	holderCharacterId: string,
+	counterpartCharacterId: string,
+	witnessCharacterId: string?,
+	terminalStatus: TerminalStatus,
+	outcomeId: string,
+	terminalAtSec: number,
+	terminalRevision: number,
+	contributionReceiptId: string?,
+}
+
+export type State = {
+	schemaVersion: number,
+	characterId: string,
+	revision: number,
+	lastClockSec: number,
+	active: ActiveVow?,
+	chronicle: { Deed },
+	receipts: { [string]: string },
+}
+
+type Fulfillment = {
+	vowInstanceId: string,
+	definitionId: string,
+	outcomeId: string,
+	contributionReceiptId: string,
+	terminalRevision: number,
+}
+export type Applied = {
+	ok: true,
+	state: State,
+	replayed: boolean,
+	fulfillment: Fulfillment?,
+}
+
+export type Rejected = {
+	ok: false,
+	state: State?,
+	reason: string,
+}
+
+export type Result = Applied | Rejected
+export type AccessPolicy = { allows: (string, string?, string, string, string?) -> unknown }
+export type ContributionAuthority = { validate: (string, string, string, string, string?, string) -> unknown }
+type EventCommon = {
+	eventId: string,
+	expectedRevision: number,
+	actorCharacterId: string?,
+}
+type OfferEvent = EventCommon & {
+	kind: "offer",
+	vowInstanceId: string,
+	definitionId: string,
+	verdict: nil,
+	contributionReceiptId: nil,
+}
+type WitnessEvent = EventCommon & {
+	kind: "witness",
+	vowInstanceId: nil,
+	definitionId: nil,
+	verdict: "witnessed" | "contested",
+	contributionReceiptId: nil,
+}
+type FulfillEvent = EventCommon & {
+	kind: "fulfill",
+	vowInstanceId: nil,
+	definitionId: nil,
+	verdict: nil,
+	contributionReceiptId: string,
+}
+type OtherEvent = EventCommon & {
+	kind: "swear" | "expire" | "abandon",
+	vowInstanceId: nil,
+	definitionId: nil,
+	verdict: nil,
+	contributionReceiptId: nil,
+}
+export type Event = OfferEvent | WitnessEvent | FulfillEvent | OtherEvent
+
+export type Config = {
+	offerTtlSec: number,
+	swornTtlSec: number,
+	chronicleLimit: number,
+	maxRevision: number,
+	maxTime: number,
+	maxId: number,
+	maxCharacterId: number,
+	maxFingerprint: number,
+}
+
+type Definitions = { [string]: Definition }
+type Request = {
+	kind: string,
+	eventId: string,
+	expectedRevision: number,
+	actorCharacterId: string?,
+	vowInstanceId: string?,
+	definitionId: string?,
+	verdict: string?,
+	contributionReceiptId: string?,
+}
+
+local need, check = Read.need, Read.check
+
+local ACTIVE_STATUSES: { [string]: ActiveStatus } =
+	{ Offered = "Offered", Sworn = "Sworn", Witnessed = "Witnessed", Contested = "Contested" }
+local TERMINAL_STATUSES: { [string]: TerminalStatus } =
+	{ Fulfilled = "Fulfilled", Expired = "Expired", Abandoned = "Abandoned" }
+local VERDICTS: { [string]: string } = { witnessed = "witnessed", contested = "contested" }
+
+local STATE_FIELDS =
+	Fields.set("schemaVersion", "characterId", "revision", "lastClockSec", "active", "chronicle", "receipts")
+local ACTIVE_FIELDS = Fields.set(
+	"vowInstanceId",
+	"definitionId",
+	"holderCharacterId",
+	"counterpartCharacterId",
+	"status",
+	"offeredAtSec",
+	"swornAtSec",
+	"expiresAtSec",
+	"witnessCharacterId",
+	"outcomeId"
+)
+local DEED_FIELDS = Fields.set(
+	"vowInstanceId",
+	"terminalEventId",
+	"definitionId",
+	"holderCharacterId",
+	"counterpartCharacterId",
+	"witnessCharacterId",
+	"terminalStatus",
+	"outcomeId",
+	"terminalAtSec",
+	"terminalRevision",
+	"contributionReceiptId"
+)
+local DEFINITION_FIELDS = Fields.set(
+	"id",
+	"witnessedOutcomeId",
+	"contestedOutcomeId",
+	"fulfilledOutcomeId",
+	"expiredOutcomeId",
+	"abandonedOutcomeId"
+)
+local ALLOWS_FIELDS, VALIDATE_FIELDS = Fields.set("allows"), Fields.set("validate")
+
+local function eventFields(...: string): { [string]: boolean }
+	return Fields.set("kind", "eventId", "expectedRevision", ...)
+end
+
+local EVENT_FIELDS: { [string]: { [string]: boolean } } = {
+	offer = eventFields("actorCharacterId", "vowInstanceId", "definitionId"),
+	swear = eventFields("actorCharacterId"),
+	witness = eventFields("actorCharacterId", "verdict"),
+	fulfill = eventFields("actorCharacterId", "contributionReceiptId"),
+	expire = eventFields(),
+	abandon = eventFields("actorCharacterId"),
+}
+
+local function terminalOutcome(definition: Definition, status: TerminalStatus): string
+	return if status == "Fulfilled"
+		then definition.fulfilledOutcomeId
+		elseif status == "Expired" then definition.expiredOutcomeId
+		else definition.abandonedOutcomeId
+end
+
+local function deedBefore(left: Deed, right: Deed): boolean
+	if left.terminalAtSec ~= right.terminalAtSec then
+		return left.terminalAtSec > right.terminalAtSec
+	end
+	if left.terminalRevision ~= right.terminalRevision then
+		return left.terminalRevision > right.terminalRevision
+	end
+	return left.vowInstanceId < right.vowInstanceId
+end
+
+local function fulfillmentOf(deed: Deed): Fulfillment
+	return {
+		vowInstanceId = deed.vowInstanceId,
+		definitionId = deed.definitionId,
+		outcomeId = deed.outcomeId,
+		contributionReceiptId = assert(deed.contributionReceiptId),
+		terminalRevision = deed.terminalRevision,
+	}
+end
+
+local function policyAllows(policy: AccessPolicy?, action: string, actor: string?, active: ActiveVow): boolean
+	return type(policy) == "table"
+		and type(policy.allows) == "function"
+		and SocialShape.onlyFields(policy, ALLOWS_FIELDS)
+		and policy.allows(
+				action,
+				actor,
+				active.holderCharacterId,
+				active.counterpartCharacterId,
+				active.witnessCharacterId
+			)
+			== true
+end
+
+local function contributionValid(
+	authority: ContributionAuthority?,
+	receiptId: string,
+	definition: Definition,
+	active: ActiveVow
+): boolean
+	return type(authority) == "table"
+		and type(authority.validate) == "function"
+		and SocialShape.onlyFields(authority, VALIDATE_FIELDS)
+		and authority.validate(
+				receiptId,
+				definition.id,
+				active.holderCharacterId,
+				active.counterpartCharacterId,
+				active.witnessCharacterId,
+				definition.fulfilledOutcomeId
+			)
+			== true
+end
 
 local System = {}
 
 function System.chronicle(config: Config)
-	local readDefinition = Read.readDefinition
-	local readActiveVow = Read.readActiveVow
-	local readDeed = Read.readDeed
-	local readState = Read.readState
-
 	local SCHEMA_VERSION = 1
 	local OFFER_TTL_SEC = config.offerTtlSec
 	local SWORN_TTL_SEC = config.swornTtlSec
@@ -33,540 +266,188 @@ function System.chronicle(config: Config)
 	local MAX_REVISION = config.maxRevision
 	local MAX_TIME = config.maxTime
 
-	local STATE_FIELDS = {
-		schemaVersion = true,
-		characterId = true,
-		revision = true,
-		lastClockSec = true,
-		active = true,
-		chronicle = true,
-		receipts = true,
-	}
+	local freezeDeep = SocialShape.freezeDeep
 
-	local ACTIVE_FIELDS = {
-		vowInstanceId = true,
-		definitionId = true,
-		holderCharacterId = true,
-		counterpartCharacterId = true,
-		status = true,
-		offeredAtSec = true,
-		swornAtSec = true,
-		expiresAtSec = true,
-		witnessCharacterId = true,
-		outcomeId = true,
-	}
-
-	local DEED_FIELDS = {
-		vowInstanceId = true,
-		terminalEventId = true,
-		definitionId = true,
-		holderCharacterId = true,
-		counterpartCharacterId = true,
-		witnessCharacterId = true,
-		terminalStatus = true,
-		outcomeId = true,
-		terminalAtSec = true,
-		terminalRevision = true,
-		contributionReceiptId = true,
-	}
-
-	local DEFINITION_FIELDS = {
-		id = true,
-		witnessedOutcomeId = true,
-		contestedOutcomeId = true,
-		fulfilledOutcomeId = true,
-		expiredOutcomeId = true,
-		abandonedOutcomeId = true,
-	}
-
-	local ACTIVE_STATUSES = { Offered = true, Sworn = true, Witnessed = true, Contested = true }
-	local TERMINAL_STATUSES = { Fulfilled = true, Expired = true, Abandoned = true }
-
-	local EVENT_FIELDS: { [string]: { [string]: boolean } } = {
-		offer = {
-			kind = true,
-			eventId = true,
-			expectedRevision = true,
-			vowInstanceId = true,
-			definitionId = true,
-			actorCharacterId = true,
-		},
-		swear = { kind = true, eventId = true, expectedRevision = true, actorCharacterId = true },
-		witness = {
-			kind = true,
-			eventId = true,
-			expectedRevision = true,
-			actorCharacterId = true,
-			verdict = true,
-		},
-		fulfill = {
-			kind = true,
-			eventId = true,
-			expectedRevision = true,
-			actorCharacterId = true,
-			contributionReceiptId = true,
-		},
-		expire = { kind = true, eventId = true, expectedRevision = true },
-		abandon = { kind = true, eventId = true, expectedRevision = true, actorCharacterId = true },
-	}
-
-	local whole = SocialShape.whole
-
-	local opaqueId = SocialShape.opaque
-
-	local function canonicalId(value: unknown): boolean
-		if
-			type(value) ~= "string"
-			or #value == 0
-			or #value > config.maxId
-			or string.sub(value, 1, 1) == "."
-			or string.sub(value, -1) == "."
-			or string.find(value, "..", 1, true)
-		then
-			return false
+	local function canonicalId(value: unknown): string?
+		local id = Value.opaque(value, config.maxId)
+		if id == nil or string.sub(id, 1, 1) == "." or string.sub(id, -1) == "." or string.find(id, "..", 1, true) then
+			return nil
 		end
-		for segment in string.gmatch(value, "[^.]+") do
+		for segment in string.gmatch(id, "[^.]+") do
 			if string.match(segment, "^[a-z][a-z0-9_-]*$") == nil then
-				return false
+				return nil
 			end
 		end
-		return true
+		return id
 	end
 
-	local onlyFields = SocialShape.onlyFields
-	local denseLength = SocialShape.denseLength
-
-	local freezeDeep = SocialShape.freezeDeepWithKeys
-
-	local function definitionIndex(value: unknown): { [string]: Definition }?
-		local count = denseLength(value)
+	local function definitionIndex(value: unknown): Definitions?
+		local count = SocialShape.denseLength(value)
 		if count == nil or count == 0 then
 			return nil
 		end
-		local index: { [string]: Definition } = {}
-		local identities: { [string]: boolean } = {}
-		for _, valueRow in assert(SocialShape.raw(value)) do
-			if not onlyFields(valueRow, DEFINITION_FIELDS) then
-				return nil
+		return Read.from(Value.raw(value), function(rows): Definitions
+			local index: Definitions = {}
+			local identities: { [string]: boolean } = {}
+			local function identity(candidate: unknown): string
+				local id = need(canonicalId(candidate))
+				check(not identities[id])
+				identities[id] = true
+				return id
 			end
-			local raw = readDefinition(valueRow)
-			if raw == nil then
-				return nil
+			for _, row in rows do
+				local raw = need(Value.record(row, DEFINITION_FIELDS, false, false))
+				local id = identity(raw.id)
+				index[id] = {
+					id = id,
+					witnessedOutcomeId = identity(raw.witnessedOutcomeId),
+					contestedOutcomeId = identity(raw.contestedOutcomeId),
+					fulfilledOutcomeId = identity(raw.fulfilledOutcomeId),
+					expiredOutcomeId = identity(raw.expiredOutcomeId),
+					abandonedOutcomeId = identity(raw.abandonedOutcomeId),
+				}
 			end
-			local fields = {
-				raw.id,
-				raw.witnessedOutcomeId,
-				raw.contestedOutcomeId,
-				raw.fulfilledOutcomeId,
-				raw.expiredOutcomeId,
-				raw.abandonedOutcomeId,
-			}
-			for _, identity in fields do
-				if not canonicalId(identity) or identities[assert(SocialShape.string(identity))] then
-					return nil
-				end
-				identities[assert(SocialShape.string(identity))] = true
-			end
-			index[assert(SocialShape.string(raw.id))] = {
-				id = assert(SocialShape.string(raw.id)),
-				witnessedOutcomeId = assert(SocialShape.string(raw.witnessedOutcomeId)),
-				contestedOutcomeId = assert(SocialShape.string(raw.contestedOutcomeId)),
-				fulfilledOutcomeId = assert(SocialShape.string(raw.fulfilledOutcomeId)),
-				expiredOutcomeId = assert(SocialShape.string(raw.expiredOutcomeId)),
-				abandonedOutcomeId = assert(SocialShape.string(raw.abandonedOutcomeId)),
-			}
-		end
-		return index
+			return index
+		end)
 	end
 
-	local function copyActive(
-		value: unknown,
-		definitions: { [string]: Definition },
-		characterId: string,
-		clock: number
-	): ActiveVow?
-		if not onlyFields(value, ACTIVE_FIELDS) then
-			return nil
+	local function readOther(value: unknown, characterId: string, counterpartId: string?): string
+		local id = need(Value.opaque(value, config.maxCharacterId))
+		check(id ~= characterId and id ~= counterpartId)
+		return id
+	end
+
+	local function readActive(value: unknown, definitions: Definitions, characterId: string, clock: number): ActiveVow
+		local raw = need(Value.record(value, ACTIVE_FIELDS, false, false))
+		local definition = need(Read.lookup(definitions, raw.definitionId))
+		local status = need(Read.lookup(ACTIVE_STATUSES, raw.status))
+		local counterpartId = readOther(raw.counterpartCharacterId, characterId)
+		local offeredAtSec = need(Value.whole(raw.offeredAtSec, 0, clock))
+		local expiresAtSec = need(Value.whole(raw.expiresAtSec, 0, MAX_TIME))
+		local swornAtSec: number? = nil
+		local expected = offeredAtSec + OFFER_TTL_SEC
+		if status ~= "Offered" then
+			local since = need(Value.whole(raw.swornAtSec, offeredAtSec, clock))
+			swornAtSec, expected = since, since + SWORN_TTL_SEC
 		end
-		local raw = readActiveVow(value)
-		if raw == nil then
-			return nil
+		local witnessId: string?, outcomeId: string? = nil, nil
+		if status == "Witnessed" or status == "Contested" then
+			witnessId = readOther(raw.witnessCharacterId, characterId, counterpartId)
+			outcomeId = if status == "Witnessed" then definition.witnessedOutcomeId else definition.contestedOutcomeId
 		end
-		local definition = definitions[assert(SocialShape.string(raw.definitionId))]
-		if
-			definition == nil
-			or not opaqueId(raw.vowInstanceId, config.maxId)
-			or raw.holderCharacterId ~= characterId
-			or not opaqueId(raw.counterpartCharacterId, config.maxCharacterId)
-			or raw.counterpartCharacterId == characterId
-			or ACTIVE_STATUSES[assert(SocialShape.string(raw.status))] ~= true
-			or not whole(raw.offeredAtSec, 0, MAX_TIME)
-			or not whole(raw.expiresAtSec, 0, MAX_TIME)
-			or (assert(SocialShape.number(raw.offeredAtSec))) > clock
-			or (assert(SocialShape.number(raw.expiresAtSec))) <= (assert(SocialShape.number(raw.offeredAtSec)))
-		then
-			return nil
-		end
-		if raw.status == "Offered" then
-			if
-				raw.swornAtSec ~= nil
-				or raw.witnessCharacterId ~= nil
-				or raw.outcomeId ~= nil
-				or raw.expiresAtSec ~= (assert(SocialShape.number(raw.offeredAtSec))) + OFFER_TTL_SEC
-			then
-				return nil
-			end
-		else
-			if
-				not whole(raw.swornAtSec, 0, MAX_TIME)
-				or (assert(SocialShape.number(raw.swornAtSec))) < (assert(SocialShape.number(raw.offeredAtSec)))
-				or (assert(SocialShape.number(raw.swornAtSec))) > clock
-				or raw.expiresAtSec ~= (assert(SocialShape.number(raw.swornAtSec))) + SWORN_TTL_SEC
-			then
-				return nil
-			end
-			if raw.status == "Sworn" then
-				if raw.witnessCharacterId ~= nil or raw.outcomeId ~= nil then
-					return nil
-				end
-			else
-				if
-					not opaqueId(raw.witnessCharacterId, config.maxCharacterId)
-					or raw.witnessCharacterId == characterId
-					or raw.witnessCharacterId == raw.counterpartCharacterId
-				then
-					return nil
-				end
-				local expected = if raw.status == "Witnessed"
-					then definition.witnessedOutcomeId
-					else definition.contestedOutcomeId
-				if raw.outcomeId ~= expected then
-					return nil
-				end
-			end
-		end
+		check(
+			raw.holderCharacterId == characterId
+				and raw.swornAtSec == swornAtSec
+				and raw.witnessCharacterId == witnessId
+				and raw.outcomeId == outcomeId
+				and expiresAtSec == expected
+				and expiresAtSec > offeredAtSec
+		)
 		return {
-			vowInstanceId = assert(SocialShape.string(raw.vowInstanceId)),
-			definitionId = assert(SocialShape.string(raw.definitionId)),
-			holderCharacterId = assert(SocialShape.string(raw.holderCharacterId)),
-			counterpartCharacterId = assert(SocialShape.string(raw.counterpartCharacterId)),
-			status = assert(raw.status),
-			offeredAtSec = assert(SocialShape.number(raw.offeredAtSec)),
-			swornAtSec = raw.swornAtSec,
-			expiresAtSec = assert(SocialShape.number(raw.expiresAtSec)),
-			witnessCharacterId = raw.witnessCharacterId,
-			outcomeId = raw.outcomeId,
+			vowInstanceId = need(Value.opaque(raw.vowInstanceId, config.maxId)),
+			definitionId = definition.id,
+			holderCharacterId = characterId,
+			counterpartCharacterId = counterpartId,
+			status = status,
+			offeredAtSec = offeredAtSec,
+			swornAtSec = swornAtSec,
+			expiresAtSec = expiresAtSec,
+			witnessCharacterId = witnessId,
+			outcomeId = outcomeId,
 		}
 	end
 
-	local function copyDeed(value: unknown, definitions: { [string]: Definition }, characterId: string): Deed?
-		if not onlyFields(value, DEED_FIELDS) then
-			return nil
-		end
-		local raw = readDeed(value)
-		if raw == nil then
-			return nil
-		end
-		local definition = definitions[assert(SocialShape.string(raw.definitionId))]
-		if
-			definition == nil
-			or not opaqueId(raw.vowInstanceId, config.maxId)
-			or raw.holderCharacterId ~= characterId
-			or not opaqueId(raw.counterpartCharacterId, config.maxCharacterId)
-			or raw.counterpartCharacterId == characterId
-			or TERMINAL_STATUSES[assert(SocialShape.string(raw.terminalStatus))] ~= true
-			or not whole(raw.terminalAtSec, 0, MAX_TIME)
-			or not whole(raw.terminalRevision, 1, MAX_REVISION)
-		then
-			return nil
-		end
-		local expectedOutcome = if raw.terminalStatus == "Fulfilled"
-			then definition.fulfilledOutcomeId
-			elseif raw.terminalStatus == "Expired" then definition.expiredOutcomeId
-			else definition.abandonedOutcomeId
-		if raw.outcomeId ~= expectedOutcome then
-			return nil
-		end
-		if raw.witnessCharacterId ~= nil then
-			if
-				not opaqueId(raw.witnessCharacterId, config.maxCharacterId)
-				or raw.witnessCharacterId == characterId
-				or raw.witnessCharacterId == raw.counterpartCharacterId
-			then
-				return nil
-			end
-		end
-		if raw.terminalStatus == "Fulfilled" then
-			if raw.witnessCharacterId == nil or not opaqueId(raw.contributionReceiptId, config.maxId) then
-				return nil
-			end
-		elseif raw.contributionReceiptId ~= nil then
-			return nil
-		end
+	local function readDeed(value: unknown, definitions: Definitions, characterId: string): Deed
+		local raw = need(Value.record(value, DEED_FIELDS, false, false))
+		local definition = need(Read.lookup(definitions, raw.definitionId))
+		local status = need(Read.lookup(TERMINAL_STATUSES, raw.terminalStatus))
+		local fulfilled, outcomeId = status == "Fulfilled", terminalOutcome(definition, status)
+		local counterpartId = readOther(raw.counterpartCharacterId, characterId)
+		local receiptId = if fulfilled then need(Value.opaque(raw.contributionReceiptId, config.maxId)) else nil
+		check(
+			raw.holderCharacterId == characterId
+				and raw.outcomeId == outcomeId
+				and raw.contributionReceiptId == receiptId
+		)
 		return {
-			vowInstanceId = assert(SocialShape.string(raw.vowInstanceId)),
-			definitionId = assert(SocialShape.string(raw.definitionId)),
-			holderCharacterId = assert(SocialShape.string(raw.holderCharacterId)),
-			counterpartCharacterId = assert(SocialShape.string(raw.counterpartCharacterId)),
-			witnessCharacterId = raw.witnessCharacterId,
-			terminalStatus = assert(raw.terminalStatus),
-			outcomeId = assert(SocialShape.string(raw.outcomeId)),
-			terminalAtSec = assert(SocialShape.number(raw.terminalAtSec)),
-			terminalRevision = assert(SocialShape.number(raw.terminalRevision)),
-			terminalEventId = assert(SocialShape.string(raw.terminalEventId)),
-			contributionReceiptId = raw.contributionReceiptId,
+			vowInstanceId = need(Value.opaque(raw.vowInstanceId, config.maxId)),
+			terminalEventId = need(SocialShape.string(raw.terminalEventId)),
+			definitionId = definition.id,
+			holderCharacterId = characterId,
+			counterpartCharacterId = counterpartId,
+			witnessCharacterId = if raw.witnessCharacterId == nil and not fulfilled
+				then nil
+				else readOther(raw.witnessCharacterId, characterId, counterpartId),
+			terminalStatus = status,
+			outcomeId = outcomeId,
+			terminalAtSec = need(Value.whole(raw.terminalAtSec, 0, MAX_TIME)),
+			terminalRevision = need(Value.whole(raw.terminalRevision, 1, MAX_REVISION)),
+			contributionReceiptId = receiptId,
 		}
 	end
 
-	local function deedBefore(left: Deed, right: Deed): boolean
-		if left.terminalAtSec ~= right.terminalAtSec then
-			return left.terminalAtSec > right.terminalAtSec
-		end
-		if left.terminalRevision ~= right.terminalRevision then
-			return left.terminalRevision > right.terminalRevision
-		end
-		return left.vowInstanceId < right.vowInstanceId
-	end
-
-	local function copyState(value: unknown, definitions: { [string]: Definition }): State?
-		if not onlyFields(value, STATE_FIELDS) then
-			return nil
-		end
-		local raw = readState(value)
-		if
-			raw == nil
-			or raw.schemaVersion ~= SCHEMA_VERSION
-			or not opaqueId(raw.characterId, config.maxCharacterId)
-			or not whole(raw.revision, 0, MAX_REVISION)
-			or not whole(raw.lastClockSec, 0, MAX_TIME)
-			or type(raw.receipts) ~= "table"
-		then
-			return nil
-		end
-		local receipts: { [string]: string } = {}
-		for eventId, fingerprint in raw.receipts do
-			if not opaqueId(eventId, config.maxId) or not opaqueId(fingerprint, config.maxFingerprint) then
-				return nil
+	local function copyState(value: unknown, definitions: Definitions): State?
+		return Read.from(Value.record(value, STATE_FIELDS, false, false), function(raw): State
+			check(raw.schemaVersion == SCHEMA_VERSION)
+			local characterId = need(Value.opaque(raw.characterId, config.maxCharacterId))
+			local revision = need(Value.whole(raw.revision, 0, MAX_REVISION))
+			local clock = need(Value.whole(raw.lastClockSec, 0, MAX_TIME))
+			local active = if raw.active == nil then nil else readActive(raw.active, definitions, characterId, clock)
+			local chronicle: { Deed } = {}
+			local instanceIds: { [string]: boolean } = {}
+			local eventIds: { [string]: boolean } = {}
+			local revisions: { [number]: boolean } = {}
+			if active ~= nil then
+				instanceIds[active.vowInstanceId] = true
 			end
-			receipts[assert(SocialShape.string(eventId))] = assert(SocialShape.string(fingerprint))
-		end
-		local active: ActiveVow? = nil
-		if raw.active ~= nil then
-			active = copyActive(
-				raw.active,
-				definitions,
-				assert(SocialShape.string(raw.characterId)),
-				assert(SocialShape.number(raw.lastClockSec))
-			)
-			if active == nil then
-				return nil
-			end
-		end
-		local count = denseLength(raw.chronicle)
-		if count == nil or count > CHRONICLE_LIMIT then
-			return nil
-		end
-		local chronicle: { Deed } = {}
-		local instanceIds: { [string]: boolean } = {}
-		local terminalEventIds: { [string]: boolean } = {}
-		local terminalRevisions: { [number]: boolean } = {}
-		if active ~= nil then
-			instanceIds[(assert(active)).vowInstanceId] = true
-		end
-		local prior: Deed? = nil
-		for _, candidate in raw.chronicle do
-			local deed = copyDeed(candidate, definitions, assert(SocialShape.string(raw.characterId)))
-			if
-				deed == nil
-				or deed.terminalAtSec > (assert(SocialShape.number(raw.lastClockSec)))
-				or deed.terminalRevision > (assert(SocialShape.number(raw.revision)))
-				or instanceIds[deed.vowInstanceId]
-				or terminalEventIds[deed.terminalEventId]
-				or terminalRevisions[deed.terminalRevision]
-				or (prior ~= nil and not deedBefore(assert(prior), deed))
-			then
-				return nil
-			end
-			instanceIds[deed.vowInstanceId] = true
-			terminalEventIds[deed.terminalEventId] = true
-			terminalRevisions[deed.terminalRevision] = true
-			chronicle[#chronicle + 1] = deed
-			prior = deed
-		end
-		return {
-			schemaVersion = SCHEMA_VERSION,
-			characterId = assert(SocialShape.string(raw.characterId)),
-			revision = assert(SocialShape.number(raw.revision)),
-			lastClockSec = assert(SocialShape.number(raw.lastClockSec)),
-			active = active,
-			chronicle = chronicle,
-			receipts = receipts,
-		}
-	end
-
-	local function segment(value: unknown): string
-		if value == nil then
-			return "0:"
-		end
-		local text = tostring(value)
-		return tostring(#text) .. ":" .. text
-	end
-
-	local function fingerprint(event: Event): string
-		return table.concat({
-			segment(event.kind),
-			segment(event.expectedRevision),
-			segment(event.vowInstanceId),
-			segment(event.definitionId),
-			segment(event.actorCharacterId),
-			segment(event.verdict),
-			segment(event.contributionReceiptId),
-		})
-	end
-
-	local function validEvent(value: unknown): Event?
-		local event = SocialShape.raw(value)
-		if event == nil then
-			return nil
-		end
-		local kind = event.kind
-		local eventId, expectedRevision = SocialShape.string(event.eventId), SocialShape.number(event.expectedRevision)
-		local actorCharacterId = SocialShape.string(event.actorCharacterId)
-		if
-			type(kind) ~= "string"
-			or EVENT_FIELDS[kind] == nil
-			or not onlyFields(value, EVENT_FIELDS[kind])
-			or eventId == nil
-			or not opaqueId(eventId, config.maxId)
-			or expectedRevision == nil
-			or not whole(expectedRevision, 0, MAX_REVISION)
-			or (
-				event.actorCharacterId ~= nil
-				and (actorCharacterId == nil or not opaqueId(actorCharacterId, config.maxCharacterId))
-			)
-		then
-			return nil
-		end
-		if kind == "offer" then
-			local vowInstanceId, definitionId =
-				SocialShape.string(event.vowInstanceId), SocialShape.string(event.definitionId)
-			if
-				vowInstanceId == nil
-				or not opaqueId(vowInstanceId, config.maxId)
-				or definitionId == nil
-				or not canonicalId(definitionId)
-			then
-				return nil
+			for index, row in need(Value.dense(raw.chronicle, CHRONICLE_LIMIT, false)) do
+				local deed, prior = readDeed(row, definitions, characterId), chronicle[index - 1]
+				check(
+					deed.terminalAtSec <= clock
+						and deed.terminalRevision <= revision
+						and not instanceIds[deed.vowInstanceId]
+						and not eventIds[deed.terminalEventId]
+						and not revisions[deed.terminalRevision]
+						and (prior == nil or deedBefore(prior, deed))
+				)
+				instanceIds[deed.vowInstanceId] = true
+				eventIds[deed.terminalEventId] = true
+				revisions[deed.terminalRevision] = true
+				chronicle[index] = deed
 			end
 			return {
-				kind = kind,
-				eventId = eventId,
-				expectedRevision = expectedRevision,
-				actorCharacterId = actorCharacterId,
-				vowInstanceId = vowInstanceId,
-				definitionId = definitionId,
-				verdict = nil,
-				contributionReceiptId = nil,
+				schemaVersion = SCHEMA_VERSION,
+				characterId = characterId,
+				revision = revision,
+				lastClockSec = clock,
+				active = active,
+				chronicle = chronicle,
+				receipts = need(Receipts.marks(raw.receipts, config.maxId, config.maxFingerprint)),
 			}
-		elseif kind == "witness" then
-			local verdict = event.verdict
-			if verdict ~= "witnessed" and verdict ~= "contested" then
-				return nil
-			end
-			return {
-				kind = kind,
-				eventId = eventId,
-				expectedRevision = expectedRevision,
-				actorCharacterId = actorCharacterId,
-				verdict = verdict,
-				vowInstanceId = nil,
-				definitionId = nil,
-				contributionReceiptId = nil,
-			}
-		elseif kind == "fulfill" then
-			local receiptId = SocialShape.string(event.contributionReceiptId)
-			if receiptId == nil or not opaqueId(receiptId, config.maxId) then
-				return nil
-			end
-			return {
-				kind = kind,
-				eventId = eventId,
-				expectedRevision = expectedRevision,
-				actorCharacterId = actorCharacterId,
-				contributionReceiptId = receiptId,
-				vowInstanceId = nil,
-				definitionId = nil,
-				verdict = nil,
-			}
-		elseif kind == "swear" or kind == "expire" or kind == "abandon" then
-			return {
-				kind = kind,
-				eventId = eventId,
-				expectedRevision = expectedRevision,
-				actorCharacterId = actorCharacterId,
-				vowInstanceId = nil,
-				definitionId = nil,
-				verdict = nil,
-				contributionReceiptId = nil,
-			}
-		end
-		return nil
+		end)
 	end
 
-	local applied: (Applied) -> Applied = freezeDeep
-	local rejection: (Rejected) -> Rejected = freezeDeep
+	local function readRequest(value: unknown): Request?
+		return Read.from(Value.raw(value), function(raw): Request
+			local kind = need(SocialShape.string(raw.kind))
+			check(SocialShape.onlyFields(raw, need(EVENT_FIELDS[kind])))
+			return {
+				kind = kind,
+				eventId = need(Value.opaque(raw.eventId, config.maxId)),
+				expectedRevision = need(Value.whole(raw.expectedRevision, 0, MAX_REVISION)),
+				actorCharacterId = Read.optText(raw.actorCharacterId, config.maxCharacterId),
+				vowInstanceId = if kind == "offer" then need(Value.opaque(raw.vowInstanceId, config.maxId)) else nil,
+				definitionId = if kind == "offer" then need(canonicalId(raw.definitionId)) else nil,
+				verdict = if kind == "witness" then need(Read.lookup(VERDICTS, raw.verdict)) else nil,
+				contributionReceiptId = if kind == "fulfill"
+					then need(Value.opaque(raw.contributionReceiptId, config.maxId))
+					else nil,
+			}
+		end)
+	end
 
 	local function rejected(state: State?, reason: string): Rejected
-		if state ~= nil then
-			freezeDeep(state)
-		end
-		return rejection({ ok = false, state = state, reason = reason })
-	end
-
-	local function policyAllows(policy: AccessPolicy?, action: string, actor: string?, active: ActiveVow): boolean
-		if type(policy) ~= "table" or type(policy.allows) ~= "function" then
-			return false
-		end
-		for key in assert(SocialShape.raw(policy)) do
-			if key ~= "allows" then
-				return false
-			end
-		end
-		return policy.allows(
-			action,
-			actor,
-			active.holderCharacterId,
-			active.counterpartCharacterId,
-			active.witnessCharacterId
-		) == true
-	end
-
-	local function contributionValid(
-		authority: ContributionAuthority?,
-		receiptId: string,
-		definition: Definition,
-		active: ActiveVow
-	): boolean
-		if type(authority) ~= "table" or type(authority.validate) ~= "function" then
-			return false
-		end
-		for key in assert(SocialShape.raw(authority)) do
-			if key ~= "validate" then
-				return false
-			end
-		end
-		return authority.validate(
-			receiptId,
-			definition.id,
-			active.holderCharacterId,
-			active.counterpartCharacterId,
-			active.witnessCharacterId,
-			definition.fulfilledOutcomeId
-		) == true
-	end
-
-	local function expiryDue(active: ActiveVow?, nowSec: number, eventKind: string): boolean
-		return active ~= nil and nowSec >= active.expiresAtSec and eventKind ~= "expire"
+		return freezeDeep({ ok = false, state = state, reason = reason })
 	end
 
 	local function terminalize(
@@ -574,28 +455,23 @@ function System.chronicle(config: Config)
 		definition: Definition,
 		status: TerminalStatus,
 		nowSec: number,
-		terminalEventId: string,
-		contributionReceiptId: string?
+		by: Request
 	): Deed
 		local active = assert(state.active)
-		local outcomeId = if status == "Fulfilled"
-			then definition.fulfilledOutcomeId
-			elseif status == "Expired" then definition.expiredOutcomeId
-			else definition.abandonedOutcomeId
-		local deed = {
+		local deed: Deed = {
 			vowInstanceId = active.vowInstanceId,
-			terminalEventId = terminalEventId,
+			terminalEventId = by.eventId,
 			definitionId = active.definitionId,
 			holderCharacterId = active.holderCharacterId,
 			counterpartCharacterId = active.counterpartCharacterId,
 			witnessCharacterId = active.witnessCharacterId,
 			terminalStatus = status,
-			outcomeId = outcomeId,
+			outcomeId = terminalOutcome(definition, status),
 			terminalAtSec = nowSec,
 			terminalRevision = state.revision + 1,
-			contributionReceiptId = contributionReceiptId,
+			contributionReceiptId = by.contributionReceiptId,
 		}
-		state.chronicle[#state.chronicle + 1] = deed
+		table.insert(state.chronicle, deed)
 		table.sort(state.chronicle, deedBefore)
 		if #state.chronicle > CHRONICLE_LIMIT then
 			table.remove(state.chronicle)
@@ -604,35 +480,120 @@ function System.chronicle(config: Config)
 		return deed
 	end
 
+	local function offer(
+		state: State,
+		definitions: Definitions,
+		event: Request,
+		nowSec: number,
+		accessPolicy: AccessPolicy?
+	): string?
+		local actorId = event.actorCharacterId
+		local definition = Read.lookup(definitions, event.definitionId)
+		if state.active ~= nil then
+			return "active_vow_exists"
+		elseif definition == nil or actorId == state.characterId then
+			return "invalid_offer"
+		end
+		for _, deed in state.chronicle do
+			if deed.vowInstanceId == event.vowInstanceId then
+				return "vow_instance_reused"
+			end
+		end
+		if nowSec + OFFER_TTL_SEC > MAX_TIME then
+			return "invalid_clock"
+		end
+		local offered: ActiveVow = {
+			vowInstanceId = assert(event.vowInstanceId),
+			definitionId = definition.id,
+			holderCharacterId = state.characterId,
+			counterpartCharacterId = assert(actorId),
+			status = "Offered",
+			offeredAtSec = nowSec,
+			expiresAtSec = nowSec + OFFER_TTL_SEC,
+		}
+		if not policyAllows(accessPolicy, "offer", actorId, offered) then
+			return "access_denied"
+		end
+		state.active = offered
+		return nil
+	end
+
+	local function advance(
+		state: State,
+		active: ActiveVow,
+		definition: Definition,
+		event: Request,
+		nowSec: number,
+		accessPolicy: AccessPolicy?,
+		contributionAuthority: ContributionAuthority?
+	): (string?, Deed?)
+		local kind, actorId, status = event.kind, event.actorCharacterId, active.status
+		if kind == "expire" then
+			if nowSec < active.expiresAtSec then
+				return "expiry_not_due", nil
+			end
+			return nil, terminalize(state, definition, "Expired", nowSec, event)
+		elseif kind == "witness" then
+			if status ~= "Sworn" or actorId == state.characterId or actorId == active.counterpartCharacterId then
+				return "invalid_witness", nil
+			end
+		elseif
+			actorId ~= state.characterId
+			or kind == "swear" and status ~= "Offered"
+			or kind == "fulfill" and status ~= "Witnessed" and status ~= "Contested"
+		then
+			return "invalid_transition", nil
+		end
+		if not policyAllows(accessPolicy, kind, actorId, active) then
+			return "access_denied", nil
+		end
+		if kind == "abandon" then
+			return nil, terminalize(state, definition, "Abandoned", nowSec, event)
+		elseif kind == "fulfill" then
+			if
+				not contributionValid(contributionAuthority, assert(event.contributionReceiptId), definition, active)
+			then
+				return "contribution_denied", nil
+			end
+			return nil, terminalize(state, definition, "Fulfilled", nowSec, event)
+		elseif kind == "swear" then
+			if nowSec + SWORN_TTL_SEC > MAX_TIME then
+				return "invalid_clock", nil
+			end
+			active.status, active.swornAtSec, active.expiresAtSec = "Sworn", nowSec, nowSec + SWORN_TTL_SEC
+			return nil, nil
+		end
+		active.witnessCharacterId = actorId
+		if event.verdict == "witnessed" then
+			active.status, active.outcomeId = "Witnessed", definition.witnessedOutcomeId
+		else
+			active.status, active.outcomeId = "Contested", definition.contestedOutcomeId
+		end
+		return nil, nil
+	end
+
 	local VowChronicleCore = {}
 
-	local frozenState: (State) -> State = freezeDeep
-
 	function VowChronicleCore.emptyState(characterId: unknown): State?
-		if not opaqueId(characterId, config.maxCharacterId) then
+		local id = Value.opaque(characterId, config.maxCharacterId)
+		if id == nil then
 			return nil
 		end
-		return frozenState({
+		local state: State = {
 			schemaVersion = SCHEMA_VERSION,
-			characterId = assert(SocialShape.string(characterId)),
+			characterId = id,
 			revision = 0,
 			lastClockSec = 0,
 			active = nil,
 			chronicle = {},
 			receipts = {},
-		})
+		}
+		return freezeDeep(state)
 	end
 
 	function VowChronicleCore.projectState(value: unknown, definitionsValue: unknown): State?
 		local definitions = definitionIndex(definitionsValue)
-		if definitions == nil then
-			return nil
-		end
-		local state = copyState(value, definitions)
-		if state == nil then
-			return nil
-		end
-		return freezeDeep(state)
+		return if definitions == nil then nil else freezeDeep(copyState(value, definitions))
 	end
 
 	function VowChronicleCore.projectChronicle(
@@ -640,15 +601,8 @@ function System.chronicle(config: Config)
 		definitionsValue: unknown,
 		requesterCharacterId: unknown
 	): { Deed }?
-		local definitions = definitionIndex(definitionsValue)
-		if definitions == nil then
-			return nil
-		end
-		local state = copyState(value, definitions)
-		if state == nil or requesterCharacterId ~= state.characterId then
-			return nil
-		end
-		return freezeDeep(state.chronicle)
+		local state = VowChronicleCore.projectState(value, definitionsValue)
+		return if state == nil or requesterCharacterId ~= state.characterId then nil else state.chronicle
 	end
 
 	function VowChronicleCore.transition(
@@ -667,39 +621,39 @@ function System.chronicle(config: Config)
 		if state == nil then
 			return rejected(nil, "invalid_state")
 		end
-		local event = validEvent(eventValue)
+		local event = readRequest(eventValue)
 		if event == nil then
 			return rejected(state, "invalid_event")
 		end
-		if not whole(nowSecValue, 0, MAX_TIME) or (assert(SocialShape.number(nowSecValue))) < state.lastClockSec then
+		local nowSec = Value.whole(nowSecValue, state.lastClockSec, MAX_TIME)
+		if nowSec == nil then
 			return rejected(state, "invalid_clock")
 		end
-		local nowSec = assert(SocialShape.number(nowSecValue))
-		local eventFingerprint = fingerprint(event)
-		local priorReceipt = state.receipts[event.eventId]
-		if priorReceipt ~= nil then
-			if priorReceipt ~= eventFingerprint then
+		local mark = Receipts.fingerprint(
+			event.kind,
+			event.expectedRevision,
+			event.vowInstanceId,
+			event.definitionId,
+			event.actorCharacterId,
+			event.verdict,
+			event.contributionReceiptId
+		)
+		local function applied(replayed: boolean, deed: Deed?): Applied
+			local fulfillment = if deed ~= nil and event.kind == "fulfill" then fulfillmentOf(deed) else nil
+			return freezeDeep({ ok = true, state = state, replayed = replayed, fulfillment = fulfillment })
+		end
+		local prior = state.receipts[event.eventId]
+		if prior ~= nil then
+			if prior ~= mark then
 				return rejected(state, "receipt_conflict")
 			end
-			local replayedFulfillment: Read.Fulfillment? = nil
-			if event.kind == "fulfill" then
-				for _, deed in state.chronicle do
-					if deed.terminalEventId == event.eventId and deed.terminalStatus == "Fulfilled" then
-						replayedFulfillment = {
-							vowInstanceId = deed.vowInstanceId,
-							definitionId = deed.definitionId,
-							outcomeId = deed.outcomeId,
-							contributionReceiptId = assert(SocialShape.string(deed.contributionReceiptId)),
-							terminalRevision = deed.terminalRevision,
-						}
-						break
-					end
-				end
-				if replayedFulfillment == nil then
-					return rejected(state, "receipt_state_mismatch")
-				end
+			local index = Read.indexOf(state.chronicle, function(deed: Deed): boolean
+				return deed.terminalEventId == event.eventId and deed.terminalStatus == "Fulfilled"
+			end)
+			if event.kind == "fulfill" and index == nil then
+				return rejected(state, "receipt_state_mismatch")
 			end
-			return applied({ ok = true, state = state, replayed = true, fulfillment = replayedFulfillment })
+			return applied(true, if index == nil then nil else state.chronicle[index])
 		end
 		if event.expectedRevision ~= state.revision then
 			return rejected(state, "revision_conflict")
@@ -708,118 +662,25 @@ function System.chronicle(config: Config)
 			return rejected(state, "revision_exhausted")
 		end
 		local active = state.active
-		if expiryDue(active, nowSec, event.kind) then
+		if active ~= nil and nowSec >= active.expiresAtSec and event.kind ~= "expire" then
 			return rejected(state, "expiry_due")
 		end
-		local fulfillment: Read.Fulfillment? = nil
+		local function settle(refusal: string?, deed: Deed?): Result
+			if refusal ~= nil then
+				return rejected(state, refusal)
+			end
+			state.revision += 1
+			state.lastClockSec = nowSec
+			state.receipts[event.eventId] = mark
+			return applied(false, deed)
+		end
 		if event.kind == "offer" then
-			if active ~= nil then
-				return rejected(state, "active_vow_exists")
-			end
-			local definition = definitions[event.definitionId]
-			if definition == nil or event.actorCharacterId == state.characterId then
-				return rejected(state, "invalid_offer")
-			end
-			for _, deed in state.chronicle do
-				if deed.vowInstanceId == event.vowInstanceId then
-					return rejected(state, "vow_instance_reused")
-				end
-			end
-			local expiresAtSec = nowSec + OFFER_TTL_SEC
-			if expiresAtSec > MAX_TIME then
-				return rejected(state, "invalid_clock")
-			end
-			local offered: ActiveVow = {
-				vowInstanceId = event.vowInstanceId,
-				definitionId = definition.id,
-				holderCharacterId = state.characterId,
-				counterpartCharacterId = assert(SocialShape.string(event.actorCharacterId)),
-				status = "Offered",
-				offeredAtSec = nowSec,
-				swornAtSec = nil,
-				expiresAtSec = expiresAtSec,
-				witnessCharacterId = nil,
-				outcomeId = nil,
-			}
-			if not policyAllows(accessPolicy, "offer", event.actorCharacterId, offered) then
-				return rejected(state, "access_denied")
-			end
-			state.active = offered
+			return settle(offer(state, definitions, event, nowSec, accessPolicy))
 		elseif active == nil then
 			return rejected(state, "active_vow_missing")
-		elseif event.kind == "swear" then
-			if active.status ~= "Offered" or event.actorCharacterId ~= state.characterId then
-				return rejected(state, "invalid_transition")
-			end
-			if not policyAllows(accessPolicy, "swear", event.actorCharacterId, active) then
-				return rejected(state, "access_denied")
-			end
-			local expiresAtSec = nowSec + SWORN_TTL_SEC
-			if expiresAtSec > MAX_TIME then
-				return rejected(state, "invalid_clock")
-			end
-			active.status = "Sworn"
-			active.swornAtSec = nowSec
-			active.expiresAtSec = expiresAtSec
-		elseif event.kind == "witness" then
-			if
-				active.status ~= "Sworn"
-				or event.actorCharacterId == state.characterId
-				or event.actorCharacterId == active.counterpartCharacterId
-			then
-				return rejected(state, "invalid_witness")
-			end
-			if not policyAllows(accessPolicy, "witness", event.actorCharacterId, active) then
-				return rejected(state, "access_denied")
-			end
-			local definition = definitions[active.definitionId]
-			active.status = if event.verdict == "witnessed" then "Witnessed" else "Contested"
-			active.witnessCharacterId = event.actorCharacterId
-			active.outcomeId = if event.verdict == "witnessed"
-				then definition.witnessedOutcomeId
-				else definition.contestedOutcomeId
-		elseif event.kind == "fulfill" then
-			if
-				(active.status ~= "Witnessed" and active.status ~= "Contested")
-				or event.actorCharacterId ~= state.characterId
-			then
-				return rejected(state, "invalid_transition")
-			end
-			if not policyAllows(accessPolicy, "fulfill", event.actorCharacterId, active) then
-				return rejected(state, "access_denied")
-			end
-			local definition = definitions[active.definitionId]
-			if not contributionValid(contributionAuthority, event.contributionReceiptId, definition, active) then
-				return rejected(state, "contribution_denied")
-			end
-			local deed = terminalize(state, definition, "Fulfilled", nowSec, event.eventId, event.contributionReceiptId)
-			fulfillment = {
-				vowInstanceId = deed.vowInstanceId,
-				definitionId = deed.definitionId,
-				outcomeId = deed.outcomeId,
-				contributionReceiptId = event.contributionReceiptId,
-				terminalRevision = deed.terminalRevision,
-			}
-		elseif event.kind == "expire" then
-			if nowSec < active.expiresAtSec then
-				return rejected(state, "expiry_not_due")
-			end
-			terminalize(state, definitions[active.definitionId], "Expired", nowSec, event.eventId, nil)
-		elseif event.kind == "abandon" then
-			if event.actorCharacterId ~= state.characterId then
-				return rejected(state, "invalid_transition")
-			end
-			if not policyAllows(accessPolicy, "abandon", event.actorCharacterId, active) then
-				return rejected(state, "access_denied")
-			end
-			terminalize(state, definitions[active.definitionId], "Abandoned", nowSec, event.eventId, nil)
-		else
-			return rejected(state, "invalid_transition")
 		end
-		state.revision += 1
-		state.lastClockSec = nowSec
-		state.receipts[event.eventId] = eventFingerprint
-		return applied({ ok = true, state = state, replayed = false, fulfillment = fulfillment })
+		local definition = definitions[active.definitionId]
+		return settle(advance(state, active, definition, event, nowSec, accessPolicy, contributionAuthority))
 	end
 
 	VowChronicleCore.SCHEMA_VERSION = SCHEMA_VERSION
@@ -829,7 +690,7 @@ function System.chronicle(config: Config)
 	VowChronicleCore.MAX_REVISION = MAX_REVISION
 	VowChronicleCore.MAX_TIME = MAX_TIME
 
-	return SocialShape.freezeDeep(VowChronicleCore)
+	return freezeDeep(VowChronicleCore)
 end
 
 return table.freeze(System)

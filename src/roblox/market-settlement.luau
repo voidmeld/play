@@ -1,8 +1,10 @@
 --!strict
 
 local Book = require("../core/market/book")
+local Economy = require("./internal/economy-host")
 local Locker = require("../core/market/locker")
 local Records = require("./social-records")
+local Transfer = require("./profile-transfer")
 local Value = require("../kernel/value")
 local Wallet = require("../core/market/wallet")
 
@@ -80,8 +82,16 @@ export type LockerDependencies = {
 	read keyFor: (string, number) -> string,
 	read clock: () -> number,
 }
-type Subject = { realmId: string, materialId: string }
-type LockerSubject = { realmId: string, ownerId: number }
+type Subject<K> = { realmId: string, id: K }
+type PairDependencies<K> = {
+	read store: Records.Store,
+	read keyFor: (string, K) -> string,
+	read clock: () -> number,
+}
+type PairLedger<K, State> = {
+	read read: (string, K) -> Records.Settled<State, Book.Receipt>,
+	read apply: (string, K, unknown) -> Records.Settled<State, Book.Receipt>,
+}
 type Row = Locker.Row
 type Tally = { state: Wallet.State, credited: { Row }, bought: { Row }, changed: boolean }
 type Stamp = ({ string }) -> BookResult | LockerResult
@@ -94,16 +104,13 @@ local function configure(config: Config): Host
 	assert(Value.finite(config.healRetentionSec) and config.healRetentionSec > 0, "invalid market recovery retention")
 	local relief = config.relief
 	if relief ~= nil then
-		for _, bound in { relief.receipts, relief.owners, relief.unclaimed, relief.listings } do
-			assert(Value.whole(bound, 1, 9007199254740991) ~= nil, "invalid market relief")
-		end
+		Economy.bounds("invalid market relief", relief.receipts, relief.owners, relief.unclaimed, relief.listings)
 	end
 	local claimBatch = config.claimBatch or DEFAULT_CLAIM_BATCH
 	assert(Value.whole(claimBatch, 1, 9007199254740991) ~= nil, "invalid market claim batch")
 	type Receipt = Book.Receipt
 	type WalletResult = Wallet.Result
 	local MarketWalletCore = config.wallet
-	local MarketBookCore = { receiptsFor = config.receiptsFor }
 
 	local MarketSettlement = {}
 
@@ -114,19 +121,19 @@ local function configure(config: Config): Host
 	function MarketSettlement.create(raw: Dependencies?): (Service?, string?)
 		if
 			type(raw) ~= "table"
-			or type((raw).book) ~= "table"
-			or type((raw).wallet) ~= "table"
-			or type(((raw).wallet).read) ~= "function"
-			or type(((raw).wallet).write) ~= "function"
-			or type((raw).clock) ~= "function"
-			or type((raw).newOpId) ~= "function"
+			or type(raw.book) ~= "table"
+			or type(raw.wallet) ~= "table"
+			or type(raw.wallet.read) ~= "function"
+			or type(raw.wallet.write) ~= "function"
+			or type(raw.clock) ~= "function"
+			or type(raw.newOpId) ~= "function"
 			or (raw.lockers ~= nil and type(raw.lockers) ~= "table")
 			or (raw.characterId ~= nil and not Value.nonempty(raw.characterId))
 		then
 			return nil, "dependencies_invalid"
 		end
 		local deps = raw
-		local busy = false
+		local busy: { [string]: boolean } = {}
 		local lockers = deps.lockers
 		local characterId = deps.characterId
 		local unreported: { [string]: { string } } = {}
@@ -136,17 +143,11 @@ local function configure(config: Config): Host
 		local listedSince: { [string]: number } = {}
 		local unsaved = false
 
-		local function serially(body: () -> Outcome): Outcome
-			if busy then
-				return outcome(false, "market_busy", nil, false)
-			end
-			busy = true
-			local ran, result = pcall(body)
-			busy = false
-			if not ran then
-				error(result, 0)
-			end
-			return result
+		local function withWallet(pending: boolean, body: (Wallet.State) -> Outcome): Outcome
+			return Transfer.exclusive(busy, "market", outcome(false, "market_busy", nil, false), function(): Outcome
+				local wallet = deps.wallet.read()
+				return if wallet == nil then outcome(false, "wallet_unavailable", nil, pending) else body(wallet)
+			end)
 		end
 
 		local function save(state: Wallet.State): boolean
@@ -668,6 +669,29 @@ local function configure(config: Config): Host
 			return outcome(false, applied.reason, opId, false)
 		end
 
+		local function begin(
+			opId: string,
+			start: typeof(MarketWalletCore.beginBuy),
+			wallet: Wallet.State,
+			realmId: string,
+			bookId: string,
+			amount: number,
+			itemId: string?
+		): Outcome?
+			local held, bound = itemId or bookId, if itemId ~= nil then bookId else nil
+			local begun = start(wallet, opId, realmId, held, amount, deps.clock(), bound)
+			if not commitWallet(begun) then
+				return outcome(false, begun.reason or "wallet_not_durable", opId, false)
+			end
+			return nil
+		end
+
+		local function collect(realmId: string, bookId: string, userId: number, applied: BookResult): string?
+			local problem = claimFromBook(realmId, bookId, userId, rowsOf(bookId, applied.receipts or {}))
+			pcall(relieve, realmId, bookId, applied.state)
+			return problem
+		end
+
 		local function consign(
 			realmId: string,
 			materialId: string,
@@ -675,11 +699,7 @@ local function configure(config: Config): Host
 			unitPrice: number,
 			itemId: string?
 		): Outcome
-			return serially(function(): Outcome
-				local wallet = deps.wallet.read()
-				if wallet == nil then
-					return outcome(false, "wallet_unavailable", nil, false)
-				end
+			return withWallet(false, function(wallet): Outcome
 				if lockers ~= nil and relief ~= nil then
 					if lockerRows[realmId] == nil or (listedSince[realmId] or 0) >= relief.listings then
 						if openLocker(realmId, wallet.userId) == nil then
@@ -692,17 +712,9 @@ local function configure(config: Config): Host
 					listedSince[realmId] = (listedSince[realmId] or 0) + 1
 				end
 				local opId = deps.newOpId()
-				local begun = MarketWalletCore.beginConsign(
-					wallet,
-					opId,
-					realmId,
-					if itemId ~= nil then itemId else materialId,
-					count,
-					deps.clock(),
-					if itemId ~= nil then materialId else nil
-				)
-				if not commitWallet(begun) then
-					return outcome(false, begun.reason or "wallet_not_durable", opId, false)
+				local refusal = begin(opId, MarketWalletCore.beginConsign, wallet, realmId, materialId, count, itemId)
+				if refusal ~= nil then
+					return refusal
 				end
 				local applied = trade(realmId, materialId, {
 					kind = "list",
@@ -740,36 +752,24 @@ local function configure(config: Config): Host
 			ceilingUnitPrice: number,
 			itemId: string?
 		): Outcome
-			return serially(function(): Outcome
-				local wallet = deps.wallet.read()
-				if wallet == nil then
-					return outcome(false, "wallet_unavailable", nil, false)
-				end
+			return withWallet(false, function(wallet): Outcome
 				if settleOwed(wallet.userId) ~= nil then
 					return outcome(false, "market_settling", nil, false)
 				end
-				wallet = deps.wallet.read()
-				if wallet == nil then
+				local held = deps.wallet.read()
+				if held == nil then
 					return outcome(false, "wallet_unavailable", nil, false)
 				end
 				local opId = deps.newOpId()
 				local hold = quantity * ceilingUnitPrice
-				local begun = MarketWalletCore.beginBuy(
-					wallet,
-					opId,
-					realmId,
-					if itemId ~= nil then itemId else materialId,
-					hold,
-					deps.clock(),
-					if itemId ~= nil then materialId else nil
-				)
-				if not commitWallet(begun) then
-					return outcome(false, begun.reason or "wallet_not_durable", opId, false)
+				local refusal = begin(opId, MarketWalletCore.beginBuy, held, realmId, materialId, hold, itemId)
+				if refusal ~= nil then
+					return refusal
 				end
 				local applied = trade(realmId, materialId, {
 					kind = "fill",
 					opId = opId,
-					actorId = wallet.userId,
+					actorId = held.userId,
 					characterId = characterId,
 					actorRealmId = realmId,
 					quantity = quantity,
@@ -779,9 +779,7 @@ local function configure(config: Config): Host
 				})
 				local resolved = resolve(opId, applied)
 				if applied.ok then
-					local rows = rowsOf(materialId, applied.receipts or {})
-					local problem = claimFromBook(realmId, materialId, wallet.userId, rows)
-					pcall(relieve, realmId, materialId, applied.state)
+					local problem = collect(realmId, materialId, held.userId, applied)
 					if problem ~= nil then
 						return outcome(false, problem, opId, true)
 					end
@@ -791,11 +789,7 @@ local function configure(config: Config): Host
 		end
 
 		local function cancel(realmId: string, materialId: string, listingId: string): Outcome
-			return serially(function(): Outcome
-				local wallet = deps.wallet.read()
-				if wallet == nil then
-					return outcome(false, "wallet_unavailable", nil, false)
-				end
+			return withWallet(false, function(wallet): Outcome
 				if settleOwed(wallet.userId) ~= nil then
 					return outcome(false, "market_settling", nil, false)
 				end
@@ -810,19 +804,13 @@ local function configure(config: Config): Host
 				if not applied.ok then
 					return outcome(false, applied.reason, opId, applied.ambiguous)
 				end
-				local rows = rowsOf(materialId, applied.receipts or {})
-				local problem = claimFromBook(realmId, materialId, wallet.userId, rows)
-				pcall(relieve, realmId, materialId, applied.state)
+				local problem = collect(realmId, materialId, wallet.userId, applied)
 				return outcome(problem == nil, problem, opId, problem ~= nil)
 			end)
 		end
 
 		local function claimEvery(realmId: string, bookIds: { string }): Outcome
-			return serially(function(): Outcome
-				local wallet = deps.wallet.read()
-				if wallet == nil then
-					return outcome(false, "wallet_unavailable", nil, true)
-				end
+			return withWallet(true, function(wallet): Outcome
 				local userId = wallet.userId
 				local problem = settleOwed(userId)
 				local waiting: { { bookId: string, rows: { Row } } } = {}
@@ -835,8 +823,7 @@ local function configure(config: Config): Host
 						return outcome(false, reason or "book_unavailable", nil, true)
 					end
 					problem = shipOwn(realmId, bookId, userId, state)
-					local known, fresh =
-						split(rowsOf(bookId, MarketBookCore.receiptsFor(state, userId, characterId) or {}))
+					local known, fresh = split(rowsOf(bookId, config.receiptsFor(state, userId, characterId) or {}))
 					if known == nil then
 						problem = problem or "wallet_unavailable"
 					elseif problem == nil then
@@ -866,11 +853,7 @@ local function configure(config: Config): Host
 		end
 
 		local function heal(): Outcome
-			return serially(function(): Outcome
-				local wallet = deps.wallet.read()
-				if wallet == nil then
-					return outcome(false, "wallet_unavailable", nil, true)
-				end
+			return withWallet(true, function(wallet): Outcome
 				local problem: string? = nil
 				for opId, pending in wallet.pending do
 					if deps.clock() - pending.startedAtSec >= config.healRetentionSec then
@@ -914,74 +897,59 @@ local function configure(config: Config): Host
 	return table.freeze(MarketSettlement)
 end
 
-local function bookLedger(core: BookCore, deps: LedgerDependencies): (BookService?, string?)
+local function pairLedger<K, State>(
+	deps: PairDependencies<K>,
+	core: { read projectState: (unknown) -> State? },
+	invalid: string,
+	empty: (string, K) -> State?,
+	apply: (State, unknown, number) -> Records.LedgerOutcome<State, Book.Receipt>
+): (PairLedger<K, State>?, string?)
 	if type(deps) ~= "table" or type(deps.keyFor) ~= "function" then
 		return nil, "dependencies_invalid"
 	end
 	local ledger, reason = Records.ledger({
 		store = deps.store,
-		keyFor = function(subject: Subject): string
-			return deps.keyFor(subject.realmId, subject.materialId)
+		keyFor = function(subject: Subject<K>): string
+			return deps.keyFor(subject.realmId, subject.id)
 		end,
 		clock = deps.clock,
 		core = {
-			empty = function(subject: Subject): Book.State?
-				return core.emptyState(subject.realmId, subject.materialId, nil)
+			empty = function(subject: Subject<K>): State?
+				return empty(subject.realmId, subject.id)
 			end,
 			project = core.projectState,
-			apply = function(state: Book.State, command: unknown, now: number): Book.Result
-				return core.apply(state, command, now)
-			end,
-			invalid = "book_invalid",
+			apply = apply,
+			invalid = invalid,
 		},
 	})
 	if ledger == nil then
 		return nil, reason
 	end
-	local service: BookService = {
-		read = function(realmId: string, materialId: string): BookResult
-			return ledger.read({ realmId = realmId, materialId = materialId })
+	local service: PairLedger<K, State> = {
+		read = function(realmId: string, id: K): Records.Settled<State, Book.Receipt>
+			return ledger.read({ realmId = realmId, id = id })
 		end,
-		apply = function(realmId: string, materialId: string, command: unknown): BookResult
-			return ledger.apply({ realmId = realmId, materialId = materialId }, command)
+		apply = function(realmId: string, id: K, command: unknown): Records.Settled<State, Book.Receipt>
+			return ledger.apply({ realmId = realmId, id = id }, command)
 		end,
 	}
 	return table.freeze(service), nil
 end
 
+local function bookLedger(core: BookCore, deps: LedgerDependencies): (BookService?, string?)
+	return pairLedger(deps, core, "book_invalid", function(realmId: string, materialId: string): Book.State?
+		return core.emptyState(realmId, materialId, nil)
+	end, function(state: Book.State, command: unknown, now: number): Book.Result
+		return core.apply(state, command, now)
+	end)
+end
+
 local function lockerLedger(core: LockerCore, deps: LockerDependencies): (LockerService?, string?)
-	if type(deps) ~= "table" or type(deps.keyFor) ~= "function" then
-		return nil, "dependencies_invalid"
-	end
-	local ledger, reason = Records.ledger({
-		store = deps.store,
-		keyFor = function(subject: LockerSubject): string
-			return deps.keyFor(subject.realmId, subject.ownerId)
-		end,
-		clock = deps.clock,
-		core = {
-			empty = function(subject: LockerSubject): Locker.State?
-				return core.emptyState(subject.realmId, subject.ownerId)
-			end,
-			project = core.projectState,
-			apply = function(state: Locker.State, command: unknown, _now: number): Locker.Result
-				return core.apply(state, command)
-			end,
-			invalid = "locker_invalid",
-		},
-	})
-	if ledger == nil then
-		return nil, reason
-	end
-	local service: LockerService = {
-		read = function(realmId: string, ownerId: number): LockerResult
-			return ledger.read({ realmId = realmId, ownerId = ownerId })
-		end,
-		apply = function(realmId: string, ownerId: number, command: unknown): LockerResult
-			return ledger.apply({ realmId = realmId, ownerId = ownerId }, command)
-		end,
-	}
-	return table.freeze(service), nil
+	return pairLedger(deps, core, "locker_invalid", function(realmId: string, ownerId: number): Locker.State?
+		return core.emptyState(realmId, ownerId)
+	end, function(state: Locker.State, command: unknown, _now: number): Locker.Result
+		return core.apply(state, command)
+	end)
 end
 
 return table.freeze({ configure = configure, bookLedger = bookLedger, lockerLedger = lockerLedger })

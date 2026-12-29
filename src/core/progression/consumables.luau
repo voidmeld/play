@@ -1,5 +1,7 @@
 --!strict
 --!native
+local Read = require("../internal/read")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 
 export type Buff = { read slot: "food" | "elixir", read durationSec: number, read stats: { [string]: number } }
@@ -65,6 +67,11 @@ export type Config = {
 	interruptedCue: (string) -> string,
 }
 
+local SLOTS: { [string]: "food" | "elixir" } = { food = "food", elixir = "elixir" }
+local ITEM_RESOURCES: { [string]: "hp" | "mana" | "none" } = { hp = "hp", mana = "mana", none = "none" }
+
+local need, check, finite = Read.need, Read.check, Value.finite
+
 local Consumables = {}
 function Consumables.create(config: Config)
 	local function channel(state: State, resource: string): Channel?
@@ -101,75 +108,38 @@ function Consumables.create(config: Config)
 	local ITEMS: { [string]: Item } = {}
 	local MAX_BUFF_STAT = config.maxBuffStat
 	local MAX_BUFF_SEC = config.maxBuffSeconds
+	local drinksMana = config.drinksMana
 	local RESOURCES: { "hp" | "mana" } = { "hp", "mana" }
-	local function finite(value: unknown): boolean
-		return type(value) == "number" and value == value and math.abs(value) < math.huge
+
+	local function readBuff(value: unknown): Buff
+		local raw = need(Value.raw(value))
+		local slot, seconds = need(Read.lookup(SLOTS, raw.slot)), need(Read.finite(raw.durationSec))
+		check(seconds > 0 and seconds <= MAX_BUFF_SEC)
+		return {
+			slot = slot,
+			durationSec = seconds,
+			stats = need(Read.mapOf(Value.raw(raw.stats), math.huge, Shape.string, function(entry: unknown): number?
+				local stat = Read.finite(entry)
+				return if stat ~= nil and stat > 0 and stat <= MAX_BUFF_STAT then stat else nil
+			end)),
+		}
 	end
 
 	local function readItem(input: unknown): Item?
-		local raw = Value.raw(input)
-		if raw == nil then
-			return nil
-		end
-		local resource, verb = raw.resource, raw.verb
-		local duration, fraction, combat = raw.durationSec, raw.fractionPerSec, raw.combat
-		if
-			(resource ~= "hp" and resource ~= "mana" and resource ~= "none")
-			or type(verb) ~= "string"
-			or type(duration) ~= "number"
-			or not finite(duration)
-			or duration < 0
-			or type(fraction) ~= "number"
-			or not finite(fraction)
-			or (combat ~= nil and type(combat) ~= "boolean")
-			or resource ~= "none" and (duration <= 0 or fraction <= 0)
-		then
-			return nil
-		end
-		local buff: Buff? = nil
-		if raw.buff ~= nil then
-			local value = Value.raw(raw.buff)
-			if value == nil then
-				return nil
-			end
-			local slot, seconds = value.slot, value.durationSec
-			if
-				(slot ~= "food" and slot ~= "elixir")
-				or type(seconds) ~= "number"
-				or not finite(seconds)
-				or seconds <= 0
-				or seconds > MAX_BUFF_SEC
-				or type(value.stats) ~= "table"
-			then
-				return nil
-			end
-			local stats: { [string]: number } = {}
-			for key, amount in value.stats do
-				if
-					type(key) ~= "string"
-					or type(amount) ~= "number"
-					or not finite(amount)
-					or amount <= 0
-					or amount > MAX_BUFF_STAT
-				then
-					return nil
-				end
-				stats[key] = amount
-			end
-			local definition: Buff = { slot = slot, durationSec = seconds, stats = table.freeze(stats) }
-			buff = table.freeze(definition)
-		elseif resource == "none" then
-			return nil
-		end
-		local definition: Item = {
-			resource = resource,
-			verb = verb,
-			durationSec = duration,
-			fractionPerSec = fraction,
-			combat = combat,
-			buff = buff,
-		}
-		return table.freeze(definition)
+		return Value.freezeDeep(Read.from(Value.raw(input), function(raw): Item
+			local resource = need(Read.lookup(ITEM_RESOURCES, raw.resource))
+			local duration, fraction = need(Read.finite(raw.durationSec)), need(Read.finite(raw.fractionPerSec))
+			check(duration >= 0 and (resource == "none" or (duration > 0 and fraction > 0)))
+			check(resource ~= "none" or raw.buff ~= nil)
+			return {
+				resource = resource,
+				verb = need(Shape.string(raw.verb)),
+				durationSec = duration,
+				fractionPerSec = fraction,
+				combat = Read.optional(raw.combat, Shape.boolean),
+				buff = if raw.buff ~= nil then readBuff(raw.buff) else nil,
+			}
+		end))
 	end
 
 	function Core.register(itemId: unknown, raw: unknown): boolean
@@ -195,8 +165,6 @@ function Consumables.create(config: Config)
 		end
 		return added
 	end
-
-	local drinksMana = config.drinksMana
 
 	function Core.item(itemId: unknown): Item?
 		return if type(itemId) == "string" then ITEMS[itemId] else nil
@@ -262,22 +230,12 @@ function Consumables.create(config: Config)
 		rawSerial: unknown,
 		rawNow: unknown
 	): (State?, string?)
-		local serial = rawSerial
-		local now = rawNow
+		local serial, now = Value.whole(rawSerial, -math.huge, 9007199254740991), Read.finite(rawNow)
 		local item = Core.item(itemId)
 		if item == nil or type(itemId) ~= "string" then
 			return nil, "not_food_or_drink"
 		end
-		if
-			type(now) ~= "number"
-			or not finite(now)
-			or now < 0
-			or type(serial) ~= "number"
-			or not finite(serial)
-			or serial % 1 ~= 0
-			or serial > 9007199254740991
-			or serial <= (if state then state.serial else 0)
-		then
+		if now == nil or now < 0 or serial == nil or serial <= (if state then state.serial else 0) then
 			return nil, "stale_use"
 		end
 		local reason = Core.eligibility(actor, mobs, item)
@@ -296,21 +254,15 @@ function Consumables.create(config: Config)
 			applied.serial = serial
 			setBuff(applied, slot, {
 				itemId = itemId,
-				endsAt = now + assert(item.buff).durationSec,
-				stats = assert(item.buff).stats,
+				endsAt = now + buff.durationSec,
+				stats = buff.stats,
 			})
 			applied.cue = config.consumedCue
 			return applied, nil
 		end
-		local maximum = (if resource == "hp" then actor.maxHp else actor.maxMana)
-		if
-			type(maximum) ~= "number"
-			or not finite(maximum)
-			or maximum <= 0
-			or type(amount(actor, resource)) ~= "number"
-			or not finite(amount(actor, resource))
-			or (amount(actor, resource) or 0) >= maximum and item.buff == nil
-		then
+		local maximum = Read.finite(if resource == "hp" then actor.maxHp else actor.maxMana)
+		local current = Read.finite(amount(actor, resource))
+		if maximum == nil or maximum <= 0 or current == nil or (current >= maximum and item.buff == nil) then
 			return nil, "resource_full"
 		end
 		if resource == "mana" and item.buff == nil and not drinksMana(actor) then

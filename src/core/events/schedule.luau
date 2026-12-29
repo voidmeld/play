@@ -56,18 +56,10 @@ function System.schedule(config: Config)
 		if rollout == nil or rollout.mode == "all" then
 			return true
 		end
-		if rollout.mode ~= "bucket" then
-			return false
-		end
-		local percent = math.clamp(finite(rollout.percent) or 0, 0, 100)
-		if percent >= 100 then
-			return true
-		elseif percent <= 0 then
-			return false
-		end
+		local percent = if rollout.mode == "bucket" then finite(rollout.percent) or 0 else 0
 		local target = if context.playerId ~= nil then tostring(context.playerId) else context.shardId
-		if target == nil or target == "" then
-			return false
+		if percent <= 0 or percent >= 100 or target == nil or target == "" then
+			return percent >= 100
 		end
 		local salt = if rollout.salt ~= nil and rollout.salt ~= "" then rollout.salt else event.id
 		return stableBucket(salt .. ":" .. target) < percent
@@ -87,10 +79,7 @@ function System.schedule(config: Config)
 				end
 			end
 			for _, key in config.bonusKeys do
-				local value = finite(rewards[key])
-				if value ~= nil then
-					effect.rewards[key] += math.floor(value)
-				end
+				effect.rewards[key] += math.floor(finite(rewards[key]) or 0)
 			end
 			for key, value in event.flags or {} do
 				if key ~= "" then
@@ -136,8 +125,7 @@ function System.schedule(config: Config)
 			local ap, bp = finite(a.priority) or 0, finite(b.priority) or 0
 			if ap ~= bp then
 				return ap > bp
-			end
-			if a.schedule.startUnix ~= b.schedule.startUnix then
+			elseif a.schedule.startUnix ~= b.schedule.startUnix then
 				return a.schedule.startUnix < b.schedule.startUnix
 			end
 			return a.id < b.id

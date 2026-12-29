@@ -169,6 +169,14 @@ function Nameplates.model(config: ModelConfig): Model
 	local function screenHeight(layout: Layout, tone: string): number
 		return if style(tone).showsHealth == true then layout.heightPx + bar.gapPx + bar.heightPx else layout.heightPx
 	end
+	local function budget(width: number, maximum: number): number
+		return math.max(MIN_LABEL_WIDTH_PX, math.min(math.floor(width - VIEWPORT_MARGIN_PX), maximum))
+	end
+	local function lineCount(wrapped: number?, widthPx: number, sizePx: number, plateWidthPx: number): number
+		return if wrapped ~= nil
+			then math.ceil(wrapped / sizePx)
+			else math.ceil(math.max(widthPx - NAME_HORIZONTAL_PADDING_PX, 1) / plateWidthPx)
+	end
 	return table.freeze({
 		maxVisibleDistance = maxVisible,
 		style = style,
@@ -246,8 +254,6 @@ function Nameplates.model(config: ModelConfig): Model
 			local secondaryTextSizePx = Nameplates.secondaryTextSizeFor(nameTextSizePx)
 			local decorate = config.decorate
 			local secondaryLine = if decorate ~= nil then decorate(meta) else meta.secondaryLine
-			local budgetPx =
-				math.max(MIN_LABEL_WIDTH_PX, math.min(math.floor(width - VIEWPORT_MARGIN_PX), maxPlateWidth))
 			local nameWidthPx = Nameplates.labelWidthPx(meta.displayName, nameTextSizePx, measure)
 			local secondaryWidthPx = if secondaryLine ~= nil
 				then Nameplates.labelWidthPx(secondaryLine, secondaryTextSizePx, measure)
@@ -257,35 +263,25 @@ function Nameplates.model(config: ModelConfig): Model
 					then bar.levelWidthPx
 					else 0)
 				else MIN_LABEL_WIDTH_PX
-			local cueBudgetPx =
-				math.max(MIN_LABEL_WIDTH_PX, math.min(math.floor(width - VIEWPORT_MARGIN_PX), maxCuedWidth))
+			local plateWidthPx = math.max(toneStyle.widthPx, nameWidthPx, secondaryWidthPx)
 			local resolvedWidthPx = math.max(
-				math.clamp(math.max(toneStyle.widthPx, nameWidthPx, secondaryWidthPx), MIN_LABEL_WIDTH_PX, budgetPx),
-				math.min(barWidthPx + BAR_LABEL_SLACK_PX, cueBudgetPx)
+				math.clamp(plateWidthPx, MIN_LABEL_WIDTH_PX, budget(width, maxPlateWidth)),
+				math.min(barWidthPx + BAR_LABEL_SLACK_PX, budget(width, maxCuedWidth))
 			)
 			local wrappedNameHeight: number? = nil
 			local wrappedSecondaryHeight: number? = nil
 			if measure ~= nil then
 				local wrapWidthPx = math.max(MIN_LABEL_WIDTH_PX, resolvedWidthPx - NAME_HORIZONTAL_PADDING_PX)
-				local _, measuredName = measure(meta.displayName, nameTextSizePx, wrapWidthPx)
-				wrappedNameHeight = measuredName
+				wrappedNameHeight = select(2, measure(meta.displayName, nameTextSizePx, wrapWidthPx))
 				if secondaryLine ~= nil then
-					local _, measuredSecondary = measure(secondaryLine, secondaryTextSizePx, wrapWidthPx)
-					wrappedSecondaryHeight = measuredSecondary
+					wrappedSecondaryHeight = select(2, measure(secondaryLine, secondaryTextSizePx, wrapWidthPx))
 				end
 			end
-			local nameLines = math.clamp(
-				if wrappedNameHeight ~= nil
-					then math.ceil(wrappedNameHeight / nameTextSizePx)
-					else math.ceil(math.max(nameWidthPx - NAME_HORIZONTAL_PADDING_PX, 1) / resolvedWidthPx),
-				1,
-				3
-			)
+			local nameLines =
+				math.clamp(lineCount(wrappedNameHeight, nameWidthPx, nameTextSizePx, resolvedWidthPx), 1, 3)
 			local nameHeightPx = Nameplates.roleLineTopPx(nameTextSizePx, nameLines)
 			local secondaryLines = math.clamp(
-				if wrappedSecondaryHeight ~= nil
-					then math.ceil(wrappedSecondaryHeight / secondaryTextSizePx)
-					else math.ceil(math.max(secondaryWidthPx - NAME_HORIZONTAL_PADDING_PX, 1) / resolvedWidthPx),
+				lineCount(wrappedSecondaryHeight, secondaryWidthPx, secondaryTextSizePx, resolvedWidthPx),
 				1,
 				2
 			)

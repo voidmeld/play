@@ -1,5 +1,6 @@
 --!strict
 
+local Fields = require("../core/internal/fields")
 local Value = require("../kernel/value")
 
 export type Device = "keyboard" | "gamepad" | "touch"
@@ -31,29 +32,23 @@ export type Session = typeof(session("", nil, nil, nil, nil))
 local DEVICES: { Device } = { "keyboard", "gamepad", "touch" }
 table.freeze(DEVICES)
 local TOUCH_AFFORDANCES: { [string]: boolean } = { thumbstick = true, button = true, screen = true }
-local DEPENDENCY_FIELDS: { [string]: boolean } = {
-	profile = true,
-	owns = true,
-	bind = true,
-	thumbstick = true,
-	dispatch = true,
-	intent = true,
-}
+local DEPENDENCY_FIELDS = Fields.set("profile", "owns", "bind", "thumbstick", "dispatch", "intent")
 
-local function nonempty(value: unknown): boolean
-	return type(value) == "string" and value ~= ""
-end
+local nonempty = Value.nonempty
 
 local function validAction(value: unknown): boolean
-	if type(value) ~= "table" then
-		return false
-	end
-	local row = assert(Value.raw(value))
-	return (type(row.id) == "string" and nonempty(row.id))
-		and (type(row.keyboard) == "string" and nonempty(row.keyboard))
-		and (type(row.gamepad) == "string" and nonempty(row.gamepad))
+	local row = Value.raw(value)
+	return row ~= nil
+		and nonempty(row.id)
+		and nonempty(row.keyboard)
+		and nonempty(row.gamepad)
 		and type(row.touch) == "string"
 		and TOUCH_AFFORDANCES[row.touch] == true
+end
+
+local function actionsOf(profile: unknown)
+	local fields = Value.raw(profile)
+	return if fields ~= nil and type(fields.actions) == "table" then fields.actions else nil
 end
 
 local Module = {}
@@ -66,27 +61,15 @@ function Module.create(profiles: { [string]: Profile }, phases: { mounted: strin
 
 	function Input.reach(profile: unknown, device: unknown): { string }
 		local reached: { string } = {}
-		if type(profile) ~= "table" or (device ~= "keyboard" and device ~= "gamepad" and device ~= "touch") then
+		local actions = actionsOf(profile)
+		if actions == nil or (device ~= "keyboard" and device ~= "gamepad" and device ~= "touch") then
 			return reached
 		end
-		local fields = assert(Value.raw(profile))
-		if type(fields.actions) ~= "table" then
-			return reached
-		end
-		for _, value in fields.actions do
-			if type(value) == "table" then
-				local action = assert(Value.raw(value))
-				local binding = action[if device == "keyboard"
-					then "keyboard"
-					elseif device == "gamepad" then "gamepad"
-					else "touch"]
-				if
-					(type(action.id) == "string" and nonempty(action.id))
-					and (type(binding) == "string" and nonempty(binding))
-					and (device ~= "touch" or TOUCH_AFFORDANCES[binding])
-				then
-					table.insert(reached, action.id)
-				end
+		for _, value in actions do
+			local action: Value.Raw = Value.raw(value) or {}
+			local id, binding = Value.opaque(action.id, math.huge), Value.opaque(action[device], math.huge)
+			if id ~= nil and binding ~= nil and (device ~= "touch" or TOUCH_AFFORDANCES[binding]) then
+				table.insert(reached, id)
 			end
 		end
 		table.sort(reached)
@@ -94,11 +77,8 @@ function Module.create(profiles: { [string]: Profile }, phases: { mounted: strin
 	end
 
 	function Input.parity(profile: unknown): boolean
-		if type(profile) ~= "table" then
-			return false
-		end
-		local actions = assert(Value.raw(profile)).actions
-		if type(actions) ~= "table" or #actions == 0 then
+		local actions = actionsOf(profile)
+		if actions == nil or #actions == 0 then
 			return false
 		end
 		for _, action in actions do
@@ -110,24 +90,22 @@ function Module.create(profiles: { [string]: Profile }, phases: { mounted: strin
 	end
 
 	function Input.coverage(profile: unknown, hosts: unknown): boolean
-		if type(profile) ~= "table" or type(hosts) ~= "table" then
-			return false
-		end
-		local fields = assert(Value.raw(profile))
-		if type(fields.actions) ~= "table" then
+		local actions = actionsOf(profile)
+		if actions == nil or type(hosts) ~= "table" then
 			return false
 		end
 		local remaining: { [string]: boolean } = {}
 		local count = 0
-		for _, value in fields.actions do
-			if not validAction(value) then
+		for _, value in actions do
+			local action = Value.raw(value)
+			if action == nil or not validAction(value) then
 				return false
 			end
-			local action = assert(Value.raw(value))
-			if remaining[assert(Value.opaque(action.id, math.huge))] ~= nil then
+			local id = assert(Value.opaque(action.id, math.huge))
+			if remaining[id] ~= nil then
 				return false
 			end
-			remaining[assert(Value.opaque(action.id, math.huge))] = true
+			remaining[id] = true
 			count += 1
 		end
 		local claimed = 0

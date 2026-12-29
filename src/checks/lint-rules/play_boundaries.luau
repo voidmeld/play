@@ -15,6 +15,67 @@ type Finding = {
 	severity: "error",
 }
 
+type Boundary = { read category: string, read message: string, read keys: { string } }
+
+local BOUNDARIES: { Boundary } = {
+	{
+		category = "remote",
+		message = "Keep client channel calls in the client's host adapter; Play's network adapters admit them on the server.",
+		keys = { "OnClientEvent", "OnClientInvoke", "FireServer", "InvokeServer" },
+	},
+	{
+		category = "remote",
+		message = "Use the Play network adapter (remote-events.transport or remote-admission.new).",
+		keys = {
+			"RemoteEvent",
+			"RemoteFunction",
+			"UnreliableRemoteEvent",
+			"OnServerEvent",
+			"OnServerInvoke",
+			"FireClient",
+			"FireAllClients",
+			"InvokeClient",
+		},
+	},
+	{
+		category = "input",
+		message = "Use input-contexts.mount and input-bindings.forContext, or delegate UI input to Facet controls.",
+		keys = {
+			"UserInputService",
+			"ContextActionService",
+			"BindAction",
+			"BindActionAtPriority",
+			"InputBegan",
+			"InputChanged",
+			"InputEnded",
+		},
+	},
+	{
+		category = "store",
+		message = "Supply the budgeted host to Play persistence/store.new inside the storage adapter.",
+		keys = { "DataStoreService", "GetDataStore", "GetOrderedDataStore" },
+	},
+	{
+		category = "cross-server",
+		message = "Bind cross-server operations in a host adapter. Use Play kernel/store.confirm for durable readback and kernel/lease for fencing.",
+		keys = { "MemoryStoreService", "MessagingService", "GetHashMap", "GetSortedMap", "GetQueue" },
+	},
+}
+local boundaryOf: { [string]: Boundary } = {}
+for _, boundary in BOUNDARIES do
+	for _, key in boundary.keys do
+		boundaryOf[key] = boundary
+	end
+end
+local LOOKUPS: { [string]: boolean } = {
+	GetService = true,
+	FindService = true,
+	IsA = true,
+	new = true,
+	create = true,
+	FindFirstChildOfClass = true,
+}
+
 local function nameOf(expr: syntax.CstExpr): string?
 	if expr.tag == "global" then
 		return expr.name.text
@@ -59,28 +120,20 @@ local function matchesPattern(actual: string, entry: string): boolean
 	return actual == wanted or string.sub(actual, -(#wanted + 1)) == "/" .. wanted
 end
 
+local function entryOf(value: unknown, name: string): unknown
+	if type(value) == "table" then
+		for key, entry in value do
+			if key == name then
+				return entry
+			end
+		end
+	end
+	return nil
+end
+
 local function isAllowed(file: path.Path?, context: unknown?): boolean
-	if file == nil or type(context) ~= "table" then
-		return false
-	end
-	local options: unknown = nil
-	for key, value in context do
-		if key == "options" then
-			options = value
-			break
-		end
-	end
-	if type(options) ~= "table" then
-		return false
-	end
-	local allow: unknown = nil
-	for key, value in options do
-		if key == "allow" then
-			allow = value
-			break
-		end
-	end
-	if type(allow) ~= "table" then
+	local allow = entryOf(entryOf(context, "options"), "allow")
+	if file == nil or type(allow) ~= "table" then
 		return false
 	end
 	local actual = toSlashes(tostring(file))
@@ -97,74 +150,21 @@ local function lint(root: syntax.CstStatBlock, file: path.Path?, context: unknow
 		return {}
 	end
 	local findings: { Finding } = {}
-	local function report(location: syntax.Span, category: string, message: string)
-		table.insert(findings, {
-			lintname = NAME,
-			category = category,
-			sourcepath = file,
-			location = location,
-			message = message,
-			severity = ERROR,
-		})
-	end
 	local walk = visitor.create()
 	walk.visitTypeTypeof = function()
 		return false
 	end
 	local function check(key: string?, location: syntax.Span)
-		if key == "OnClientEvent" or key == "OnClientInvoke" or key == "FireServer" or key == "InvokeServer" then
-			report(
-				location,
-				"remote",
-				"Keep client channel calls in the client's host adapter; Play's network adapters admit them on the server."
-			)
-		elseif
-			key == "RemoteEvent"
-			or key == "RemoteFunction"
-			or key == "UnreliableRemoteEvent"
-			or key == "OnServerEvent"
-			or key == "OnServerInvoke"
-			or key == "FireClient"
-			or key == "FireAllClients"
-			or key == "InvokeClient"
-		then
-			report(
-				location,
-				"remote",
-				"Use the Play network adapter (remote-events.transport or remote-admission.new)."
-			)
-		elseif
-			key == "UserInputService"
-			or key == "ContextActionService"
-			or key == "BindAction"
-			or key == "BindActionAtPriority"
-			or key == "InputBegan"
-			or key == "InputChanged"
-			or key == "InputEnded"
-		then
-			report(
-				location,
-				"input",
-				"Use input-contexts.mount and input-bindings.forContext, or delegate UI input to Facet controls."
-			)
-		elseif key == "DataStoreService" or key == "GetDataStore" or key == "GetOrderedDataStore" then
-			report(
-				location,
-				"store",
-				"Supply the budgeted host to Play persistence/store.new inside the storage adapter."
-			)
-		elseif
-			key == "MemoryStoreService"
-			or key == "MessagingService"
-			or key == "GetHashMap"
-			or key == "GetSortedMap"
-			or key == "GetQueue"
-		then
-			report(
-				location,
-				"cross-server",
-				"Bind cross-server operations in a host adapter. Use Play kernel/store.confirm for durable readback and kernel/lease for fencing."
-			)
+		local boundary = if key ~= nil then boundaryOf[key] else nil
+		if boundary ~= nil then
+			table.insert(findings, {
+				lintname = NAME,
+				category = boundary.category,
+				sourcepath = file,
+				location = location,
+				message = boundary.message,
+				severity = ERROR,
+			})
 		end
 	end
 	local function member(node: syntax.CstExprIndexName | syntax.CstExprIndexExpr): boolean
@@ -179,12 +179,7 @@ local function lint(root: syntax.CstStatBlock, file: path.Path?, context: unknow
 	end
 	walk.visitExprCall = function(call: syntax.CstExprCall): boolean
 		local method = nameOf(call.func)
-		local lookup = method == "GetService"
-			or method == "FindService"
-			or method == "IsA"
-			or method == "new"
-			or method == "create"
-			or method == "FindFirstChildOfClass"
+		local lookup = method ~= nil and LOOKUPS[method] == true
 		local signal = method == "connect" or method == "on"
 		local arg = call.arguments[if signal then 2 else 1]
 		if (lookup or signal) and arg and arg.tag == "string" then

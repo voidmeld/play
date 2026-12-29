@@ -7,6 +7,10 @@ local Path = {}
 
 local EPSILON = 1e-6
 
+local function flat(point: Point): Point
+	return { x = point.x, z = point.z }
+end
+
 function Path.distance(a: Point, b: Point): number
 	return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2)
 end
@@ -24,7 +28,7 @@ function Path.pointAt(points: { Point }, s: number): Point
 		return { x = 0, z = 0 }
 	end
 	if s <= 0 or #points == 1 then
-		return { x = points[1].x, z = points[1].z }
+		return flat(points[1])
 	end
 	local walked = 0
 	for index = 2, #points do
@@ -36,8 +40,7 @@ function Path.pointAt(points: { Point }, s: number): Point
 		end
 		walked += leg
 	end
-	local last = points[#points]
-	return { x = last.x, z = last.z }
+	return flat(points[#points])
 end
 
 function Path.headingAt(points: { Point }, s: number): Point
@@ -45,10 +48,7 @@ function Path.headingAt(points: { Point }, s: number): Point
 	local ahead = Path.pointAt(points, s + 2)
 	local dx, dz = ahead.x - behind.x, ahead.z - behind.z
 	local length = math.sqrt(dx * dx + dz * dz)
-	if length <= EPSILON then
-		return { x = 1, z = 0 }
-	end
-	return { x = dx / length, z = dz / length }
+	return if length <= EPSILON then { x = 1, z = 0 } else { x = dx / length, z = dz / length }
 end
 
 local function project(from: Point, to: Point, target: Point): (Point, number)
@@ -71,8 +71,7 @@ function Path.nearestS(points: { Point }, target: Point): number
 			local point, t = project(from, to, target)
 			local away = Path.distance(point, target)
 			if away < best - EPSILON then
-				best = away
-				bestS = walked + leg * t
+				best, bestS = away, walked + leg * t
 			end
 		end
 		walked += leg
@@ -85,7 +84,7 @@ function Path.truncate(points: { Point }, s: number): { Point }
 	local walked = 0
 	for index, point in points do
 		if index == 1 then
-			out[1] = { x = point.x, z = point.z }
+			out[1] = flat(point)
 			continue
 		end
 		local leg = Path.distance(points[index - 1], point)
@@ -96,7 +95,7 @@ function Path.truncate(points: { Point }, s: number): { Point }
 			return out
 		end
 		walked += leg
-		out[#out + 1] = { x = point.x, z = point.z }
+		out[#out + 1] = flat(point)
 	end
 	return out
 end
@@ -128,13 +127,9 @@ function Path.roads(routes: { { points: { Point } } }, joinDistance: number): Ro
 					break
 				end
 			end
-			local at: number
+			local at = found or #nodes + 1
 			if found == nil then
-				nodes[#nodes + 1] = { x = point.x, z = point.z }
-				links[#nodes] = {}
-				at = #nodes
-			else
-				at = found
+				nodes[at], links[at] = flat(point), {}
 			end
 			if previous ~= nil then
 				link(previous, at)
@@ -188,14 +183,13 @@ end
 
 function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?): { Point }
 	local zones = avoid or {}
-	local straight: { Point } = { { x = from.x, z = from.z }, { x = to.x, z = to.z } }
+	local straight: { Point } = { flat(from), flat(to) }
 	local starts, finishes = feet(roads, from, zones), feet(roads, to, zones)
 	if #starts == 0 or #finishes == 0 then
 		return straight
 	end
 	local count = #roads.nodes
-	local origin = count + 1
-	local goal = count + 2
+	local origin, goal = count + 1, count + 2
 	local points: { [number]: Point } = { [origin] = from, [goal] = to }
 	local extra: { [number]: { [number]: number } } = { [origin] = {} }
 	local function join(a: number, b: number, length: number)
@@ -221,9 +215,6 @@ function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?
 		join(foot.b, id, Path.distance(roads.nodes[foot.b], foot.at))
 		join(id, goal, Path.distance(foot.at, to))
 	end
-	local function position(index: number): Point
-		return points[index] or roads.nodes[index]
-	end
 	local function neighbours(index: number): { [number]: number }
 		local out: { [number]: number } = {}
 		if index <= count then
@@ -246,8 +237,7 @@ function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?
 		local currentCost = 0
 		for index, cost in best do
 			if not settled[index] and (current == nil or cost < currentCost - EPSILON) then
-				current = index
-				currentCost = cost
+				current, currentCost = index, cost
 			end
 		end
 		if current == nil or current == goal then
@@ -258,8 +248,7 @@ function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?
 		for next, length in neighbours(here) do
 			local cost = best[here] + length
 			if best[next] == nil or cost < best[next] - EPSILON then
-				best[next] = cost
-				via[next] = here
+				best[next], via[next] = cost, here
 			end
 		end
 	end
@@ -269,14 +258,14 @@ function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?
 	local reversed: { Point } = {}
 	local step: number? = goal
 	while step ~= nil do
-		reversed[#reversed + 1] = position(step)
+		reversed[#reversed + 1] = points[step] or roads.nodes[step]
 		step = via[step]
 	end
 	local out: { Point } = {}
 	for index = #reversed, 1, -1 do
 		local point = reversed[index]
 		if #out == 0 or Path.distance(out[#out], point) > EPSILON then
-			out[#out + 1] = { x = point.x, z = point.z }
+			out[#out + 1] = flat(point)
 		end
 	end
 	return out

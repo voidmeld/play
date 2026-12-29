@@ -7,8 +7,6 @@ export type Dependencies = {
 	read closeWhisper: ((string) -> ())?,
 	read realmFor: (number) -> string?,
 }
-type WhisperResponse = Response
-type WhisperView = View
 
 export type Service = {
 	read open: (number, number) -> Response,
@@ -41,18 +39,7 @@ local function configure(config: Config): API
 			return channelName
 		end
 
-		local function distinct(first: string?, second: string?): { string }
-			local channelNames: { string } = {}
-			if first ~= nil then
-				channelNames[#channelNames + 1] = first
-			end
-			if second ~= nil and second ~= first then
-				channelNames[#channelNames + 1] = second
-			end
-			return channelNames
-		end
-
-		local function dispose(channelNames: { string })
+		local function dispose(channelNames: { read [number]: string? })
 			local closeWhisper = deps.closeWhisper
 			if closeWhisper == nil then
 				return
@@ -69,7 +56,7 @@ local function configure(config: Config): API
 			end
 		end
 
-		local function whisperOpen(actorUserId: number, targetUserId: number): WhisperResponse
+		local function whisperOpen(actorUserId: number, targetUserId: number): Response
 			if deps.openWhisper == nil then
 				return { ok = false, reason = "direct_chat_unavailable" }
 			end
@@ -88,11 +75,12 @@ local function configure(config: Config): API
 				error(channelName, 0)
 			end
 			if channelName == nil then
-				dispose(distinct(forget(actorUserId, targetUserId), nil))
+				dispose({ forget(actorUserId, targetUserId) })
 				return { ok = false, reason = refusal or "direct_chat_refused" }
 			end
 			if deps.realmFor(actorUserId) ~= actorRealm or deps.realmFor(targetUserId) ~= actorRealm then
-				dispose(distinct(channelName, forget(actorUserId, targetUserId)))
+				local stale = forget(actorUserId, targetUserId)
+				dispose(if stale == channelName then { channelName } else { channelName, stale })
 				return { ok = false, reason = "direct_chat_target_absent" }
 			end
 			local replaced = forget(actorUserId, targetUserId)
@@ -102,13 +90,13 @@ local function configure(config: Config): API
 				open[pair[2]] = channelName
 			end
 			if replaced ~= channelName then
-				dispose(distinct(replaced, nil))
+				dispose({ replaced })
 			end
 			return { ok = true, reason = nil, channelName = channelName }
 		end
 
-		local function whisperProjection(userId: number): { WhisperView }
-			local rows: { WhisperView } = {}
+		local function whisperProjection(userId: number): { View }
+			local rows: { View } = {}
 			local open: { [number]: string } = whispersByUser[userId] or {}
 			for otherUserId, channelName in open do
 				rows[#rows + 1] = table.freeze({
@@ -117,7 +105,7 @@ local function configure(config: Config): API
 					channelName = channelName,
 				})
 			end
-			table.sort(rows, function(left: WhisperView, right: WhisperView): boolean
+			table.sort(rows, function(left: View, right: View): boolean
 				return left.userId < right.userId
 			end)
 			return table.freeze(rows)

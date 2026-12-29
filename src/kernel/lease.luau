@@ -37,6 +37,8 @@ export type Service = {
 	read release: (unknown, Expected) -> Result.Result<Grant>,
 }
 
+local LIVENESS: { [string]: boolean } = { alive = true, dead = true, unknown = true }
+
 local function withState<T>(record: T & Ownership, state: State): T & Ownership
 	local result = table.clone(record)
 	result.revision = state.revision
@@ -52,14 +54,13 @@ local function nextState(
 	expiresAt: number,
 	fence: number?
 ): State
-	local state: State = {
+	return {
 		revision = revision,
 		sessionId = sessionId,
 		acquisitionId = acquisitionId,
 		expiresAt = expiresAt,
 		fence = fence,
 	}
-	return state
 end
 
 local function configure(config: Config): Service
@@ -119,16 +120,10 @@ local function configure(config: Config): Service
 	local function acquire(raw: unknown, request: Acquire): Result.Result<Grant>
 		if not identity(request.sessionId, request.acquisitionId) then
 			return Result.fail("identity_invalid")
-		end
-		if not duration(request.now, request.ttl) then
+		elseif not duration(request.now, request.ttl) then
 			return Result.fail("time_invalid")
 		end
-		if
-			request.liveness ~= nil
-			and request.liveness ~= "alive"
-			and request.liveness ~= "dead"
-			and request.liveness ~= "unknown"
-		then
+		if request.liveness ~= nil and LIVENESS[request.liveness] ~= true then
 			return Result.fail("liveness_invalid")
 		end
 		local copied = copy(raw)
@@ -166,18 +161,15 @@ local function configure(config: Config): Service
 	local function expected(raw: unknown, request: Expected): Result.Result<State>
 		if not identity(request.sessionId, request.acquisitionId) then
 			return Result.fail("identity_invalid")
-		end
-		if Value.whole(request.revision, 0, config.maxRevision) == nil then
+		elseif Value.whole(request.revision, 0, config.maxRevision) == nil then
 			return Result.fail("revision_invalid")
 		end
 		local copied = copy(raw)
 		if not copied.ok then
 			return copied
-		end
-		if copied.value.sessionId ~= request.sessionId or copied.value.acquisitionId ~= request.acquisitionId then
+		elseif copied.value.sessionId ~= request.sessionId or copied.value.acquisitionId ~= request.acquisitionId then
 			return Result.fail("lease_not_owned")
-		end
-		if copied.value.revision ~= request.revision then
+		elseif copied.value.revision ~= request.revision then
 			return Result.fail("lease_stale")
 		end
 		return copied
@@ -193,8 +185,7 @@ local function configure(config: Config): Service
 		local state = matched.value
 		if state.expiresAt <= request.now then
 			return Result.fail("lease_expired")
-		end
-		if state.revision >= config.maxRevision then
+		elseif state.revision >= config.maxRevision then
 			return Result.fail("revision_max")
 		end
 		return grant(
@@ -206,8 +197,7 @@ local function configure(config: Config): Service
 		local matched = expected(raw, request)
 		if not matched.ok then
 			return matched
-		end
-		if matched.value.revision >= config.maxRevision then
+		elseif matched.value.revision >= config.maxRevision then
 			return Result.fail("revision_max")
 		end
 		return grant(nextState(matched.value.revision + 1, nil, nil, 0, matched.value.fence), "released")

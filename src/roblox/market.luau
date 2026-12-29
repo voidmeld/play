@@ -1,6 +1,7 @@
 --!strict
 
 local Books = require("../core/market/book")
+local Economy = require("./internal/economy-host")
 local SettlementHost = require("./market-settlement")
 local Value = require("../kernel/value")
 local Wallets = require("../core/market/wallet")
@@ -38,7 +39,7 @@ export type Catalog = {
 	searchLimit: number,
 }
 
-type ListingOrder = { read unitPrice: number, read listedAtSec: number, read listingId: string }
+type Listed = { read listing: Books.Listing }
 type SearchQuery = { read materialId: string?, read ceilingUnitPrice: number? }
 type MaterialListing = { read count: number, read unitPrice: number }
 type OwnListing = MaterialListing & { read listingId: string, read expiresAtSec: number }
@@ -53,7 +54,6 @@ type MaterialProjection = {
 	read own: { OwnListing },
 }
 type SearchRow = MaterialListing & { read materialId: string, read label: string, read own: boolean }
-type SortedSearchRow = SearchRow & { read listingId: string, read listedAtSec: number }
 type SearchProjection = { read materialId: string, read ceilingUnitPrice: number, read rows: { SearchRow } }
 export type ItemRow<R> = {
 	read listingId: string?,
@@ -69,7 +69,6 @@ export type ItemRow<R> = {
 	read own: boolean,
 	read expiresAtSec: number,
 }
-type SortedItemRow<R> = ItemRow<R> & { read listingId: string, read listedAtSec: number }
 export type ItemPage<R> = {
 	read ok: boolean,
 	read reason: string?,
@@ -164,17 +163,16 @@ export type Host<R> = { read mount: (Dependencies<R>) -> (Service<R>?, string?),
 
 local function configure<R>(config: Config<R>): Host<R>
 	config = table.freeze(table.clone(config))
-	for _, bound in
-		{ config.maxActiveListings, config.maxCatalogUnitPrice, config.maxSearchLimit, config.maxSearchPrice }
-	do
-		assert(Value.whole(bound, 1, 9007199254740991) ~= nil, "invalid market bound")
-	end
+	Economy.bounds(
+		"invalid market bound",
+		config.maxActiveListings,
+		config.maxCatalogUnitPrice,
+		config.maxSearchLimit,
+		config.maxSearchPrice
+	)
 	assert(Value.finite(config.joinRetrySec) and config.joinRetrySec >= 0, "invalid market join retry")
 	assert(Value.whole(config.feeBps, 0, 10000) ~= nil, "invalid market fee")
-	local MarketSettlement = config.settlement
 	local MarketGoods = config.goods
-	local MarketBookCore = { search = config.search, DEFAULT_FEE_BPS = config.feeBps }
-	local MarketWalletCore = { npcTrade = config.npcTrade }
 
 	local FILTER_FIELDS: { [string]: string } = {
 		page = "number",
@@ -215,14 +213,19 @@ local function configure<R>(config: Config<R>): Host<R>
 		}
 	end
 
-	local matchesItem = config.matchesItem
-
-	local JOIN_RETRY_SEC = config.joinRetrySec
-
 	local MarketService = {}
 
-	local function whole(value: unknown, minimum: number, maximum: number): boolean
-		return type(value) == "number" and value == math.floor(value) and value >= minimum and value <= maximum
+	local function whole(value: unknown, minimum: number, maximum: number): number?
+		return if type(value) == "number"
+				and value == math.floor(value)
+				and value >= minimum
+				and value <= maximum
+			then value
+			else nil
+	end
+
+	local function refused(reason: string?, pending: boolean?): Outcome
+		return { ok = false, reason = reason, pending = pending == true }
 	end
 
 	local function catalogMaterials(raw: Catalog): ({ Material }?, { [string]: Material }?)
@@ -230,8 +233,8 @@ local function configure<R>(config: Config<R>): Host<R>
 		if
 			type(catalog) ~= "table"
 			or type(catalog.materials) ~= "table"
-			or not whole(catalog.maxUnitPrice, 1, config.maxCatalogUnitPrice)
-			or not whole(catalog.searchLimit, 1, config.maxSearchLimit)
+			or whole(catalog.maxUnitPrice, 1, config.maxCatalogUnitPrice) == nil
+			or whole(catalog.searchLimit, 1, config.maxSearchLimit) == nil
 		then
 			return nil, nil
 		end
@@ -241,8 +244,8 @@ local function configure<R>(config: Config<R>): Host<R>
 				type(material) ~= "table"
 				or type(material.id) ~= "string"
 				or type(material.label) ~= "string"
-				or not whole(material.npcFloor, 1, catalog.maxUnitPrice)
-				or not whole(material.npcCeiling, material.npcFloor + 1, catalog.maxUnitPrice)
+				or whole(material.npcFloor, 1, catalog.maxUnitPrice) == nil
+				or whole(material.npcCeiling, material.npcFloor + 1, catalog.maxUnitPrice) == nil
 			then
 				return nil, nil
 			end
@@ -251,7 +254,8 @@ local function configure<R>(config: Config<R>): Host<R>
 		return catalog.materials, byId
 	end
 
-	local function listingBefore(left: ListingOrder, right: ListingOrder): boolean
+	local function listingBefore(leftRow: Listed, rightRow: Listed): boolean
+		local left, right = leftRow.listing, rightRow.listing
 		if left.unitPrice ~= right.unitPrice then
 			return left.unitPrice < right.unitPrice
 		end
@@ -328,7 +332,7 @@ local function configure<R>(config: Config<R>): Host<R>
 			if wallet == nil or wallet.read() == nil then
 				return nil
 			end
-			local settlement = MarketSettlement.create({
+			local settlement = config.settlement.create({
 				book = deps.book,
 				wallet = wallet,
 				clock = deps.clock,
@@ -350,27 +354,7 @@ local function configure<R>(config: Config<R>): Host<R>
 			end
 		end
 
-		local function done(result: Outcome, realmId: string?, materialId: string?): Outcome
-			if realmId ~= nil and materialId ~= nil then
-				refreshBook(realmId, materialId)
-			end
-			return { ok = result.ok, reason = result.reason, pending = result.pending }
-		end
-
-		local function join(userId: number): Outcome
-			if characterOf(userId) and joined[userId] then
-				return { ok = true, reason = nil, pending = false }
-			end
-			local triedAt = joinTriedAt[userId]
-			if triedAt ~= nil and deps.clock() - triedAt < JOIN_RETRY_SEC then
-				return { ok = false, reason = "market_settling", pending = true }
-			end
-			local realmId = deps.realmFor(userId)
-			local settlement = settlementFor(userId)
-			if realmId == nil or settlement == nil then
-				return { ok = false, reason = "market_unavailable", pending = false }
-			end
-			joinTriedAt[userId] = deps.clock()
+		local function reconcile(settlement: Settlement, realmId: string): string?
 			local healed = settlement.heal()
 			local problem: string? = if healed.ok then nil else healed.reason
 			local claimed = settlement.claimEvery(realmId, bookIds)
@@ -380,11 +364,34 @@ local function configure<R>(config: Config<R>): Host<R>
 			for _, bookId in bookIds do
 				refreshBook(realmId, bookId)
 			end
+			return problem
+		end
+
+		local function done(applied: Outcome, realmId: string, bookId: string): Outcome
+			refreshBook(realmId, bookId)
+			return { ok = applied.ok, reason = applied.reason, pending = applied.pending }
+		end
+
+		local function join(userId: number): Outcome
+			if characterOf(userId) and joined[userId] then
+				return { ok = true, reason = nil, pending = false }
+			end
+			local triedAt = joinTriedAt[userId]
+			if triedAt ~= nil and deps.clock() - triedAt < config.joinRetrySec then
+				return refused("market_settling", true)
+			end
+			local realmId = deps.realmFor(userId)
+			local settlement = settlementFor(userId)
+			if realmId == nil or settlement == nil then
+				return refused("market_unavailable")
+			end
+			joinTriedAt[userId] = deps.clock()
+			local problem = reconcile(settlement, realmId)
 			if type(problem) == "string" then
-				return { ok = false, reason = problem, pending = true }
+				return refused(problem, true)
 			end
 			if settlements[userId] ~= settlement then
-				return { ok = false, reason = "market_settling", pending = true }
+				return refused("market_settling", true)
 			end
 			joined[userId] = true
 			joinTriedAt[userId] = nil
@@ -398,7 +405,7 @@ local function configure<R>(config: Config<R>): Host<R>
 			end
 			if
 				type(materialId) ~= "string"
-				or ((materialById)[materialId] == nil and not MarketGoods.isCategoryBook(materialId))
+				or (materialById[materialId] == nil and not MarketGoods.isCategoryBook(materialId))
 			then
 				return nil, nil, "material_unknown"
 			end
@@ -418,7 +425,7 @@ local function configure<R>(config: Config<R>): Host<R>
 			for _, bookId in bookIds do
 				local book = bookCache[realmId .. "|" .. bookId]
 				if book ~= nil then
-					active += #(MarketBookCore.search(book, { sellerId = userId }, listedAt) or {})
+					active += #(config.search(book, { sellerId = userId }, listedAt) or {})
 				end
 			end
 			local wallet = deps.walletFor(userId)
@@ -433,137 +440,90 @@ local function configure<R>(config: Config<R>): Host<R>
 			return active
 		end
 
-		local function list(userId: number, materialId: unknown, count: unknown, unitPrice: unknown): Outcome
-			local settlement, realmId, refusal = context(userId, materialId)
-			if settlement == nil or realmId == nil then
-				return { ok = false, reason = refusal, pending = false }
-			end
-			if
-				type(materialId) ~= "string"
-				or type(count) ~= "number"
-				or type(unitPrice) ~= "number"
-				or not whole(count, 1, deps.catalog.maxQuantity)
-				or not whole(unitPrice, 1, deps.catalog.maxUnitPrice)
-			then
-				return { ok = false, reason = "market_request_invalid", pending = false }
-			end
-			if not deps.tradingAllowed(userId) then
-				return { ok = false, reason = "trading_not_allowed", pending = false }
-			end
-			if activeListings(userId, realmId) >= MarketService.MAX_ACTIVE_LISTINGS then
-				return { ok = false, reason = "seller_listing_cap", pending = false }
-			end
-			return done(settlement.consign(realmId, materialId, count, unitPrice), realmId, materialId)
-		end
-
-		local function itemBook(itemId: unknown): (string?, Item<R>?, string?)
-			if type(itemId) ~= "string" then
-				return nil, nil, "market_request_invalid"
-			end
-			if (materialById)[itemId] ~= nil then
-				return nil, nil, "material_unknown"
-			end
-			local def = items.get(itemId)
-			local bookId, reason = MarketGoods.bookFor(def)
-			if bookId == nil then
-				return nil, nil, reason
-			end
-			return bookId, def, nil
-		end
-
 		local function itemCaps(): (number, number)
 			local catalog = deps.catalog
 			return catalog.maxItemQuantity or catalog.maxQuantity, catalog.maxItemUnitPrice or catalog.maxUnitPrice
 		end
 
-		local function listItem(userId: number, itemId: unknown, count: unknown, unitPrice: unknown): Outcome
-			local bookId, _, refusal = itemBook(itemId)
-			if bookId == nil then
-				return { ok = false, reason = refusal, pending = false }
-			end
-			local settlement, realmId, contextRefusal = context(userId, bookId)
+		local function trade(
+			userId: number,
+			bookId: unknown,
+			count: unknown,
+			unitPrice: unknown,
+			itemId: string?,
+			selling: boolean
+		): Outcome
+			local settlement, realmId, refusal = context(userId, bookId)
 			if settlement == nil or realmId == nil then
-				return { ok = false, reason = contextRefusal, pending = false }
+				return refused(refusal)
 			end
-			local maxCount, maxPrice = itemCaps()
-			if
-				type(itemId) ~= "string"
-				or type(count) ~= "number"
-				or type(unitPrice) ~= "number"
-				or not whole(count, 1, maxCount)
-				or not whole(unitPrice, 1, maxPrice)
-			then
-				return { ok = false, reason = "market_request_invalid", pending = false }
+			local maxCount, maxPrice = deps.catalog.maxQuantity, deps.catalog.maxUnitPrice
+			if itemId ~= nil then
+				maxCount, maxPrice = itemCaps()
+			end
+			local amount, price = whole(count, 1, maxCount), whole(unitPrice, 1, maxPrice)
+			if type(bookId) ~= "string" or amount == nil or price == nil then
+				return refused("market_request_invalid")
 			end
 			if not deps.tradingAllowed(userId) then
-				return { ok = false, reason = "trading_not_allowed", pending = false }
+				return refused("trading_not_allowed")
 			end
-			if activeListings(userId, realmId) >= MarketService.MAX_ACTIVE_LISTINGS then
-				return { ok = false, reason = "seller_listing_cap", pending = false }
-			end
-			return done(settlement.consign(realmId, bookId, count, unitPrice, itemId), realmId, bookId)
-		end
-
-		local function buyItem(userId: number, itemId: unknown, quantity: unknown, ceilingUnitPrice: unknown): Outcome
-			local bookId, _, refusal = itemBook(itemId)
-			if bookId == nil then
-				return { ok = false, reason = refusal, pending = false }
-			end
-			local settlement, realmId, contextRefusal = context(userId, bookId)
-			if settlement == nil or realmId == nil then
-				return { ok = false, reason = contextRefusal, pending = false }
-			end
-			local maxCount, maxPrice = itemCaps()
-			if
-				type(itemId) ~= "string"
-				or type(quantity) ~= "number"
-				or type(ceilingUnitPrice) ~= "number"
-				or not whole(quantity, 1, maxCount)
-				or not whole(ceilingUnitPrice, 1, maxPrice)
-			then
-				return { ok = false, reason = "market_request_invalid", pending = false }
-			end
-			if not deps.tradingAllowed(userId) then
-				return { ok = false, reason = "trading_not_allowed", pending = false }
+			if selling then
+				if activeListings(userId, realmId) >= config.maxActiveListings then
+					return refused("seller_listing_cap")
+				end
+				return done(settlement.consign(realmId, bookId, amount, price, itemId), realmId, bookId)
 			end
 			local wallet = deps.walletFor(userId)
-			if wallet == nil or wallet.room(itemId) < quantity then
-				return { ok = false, reason = "inventory_full", pending = false }
+			if wallet == nil or wallet.room(itemId or bookId) < amount then
+				return refused("inventory_full")
 			end
-			return done(settlement.buy(realmId, bookId, quantity, ceilingUnitPrice, itemId), realmId, bookId)
+			return done(settlement.buy(realmId, bookId, amount, price, itemId), realmId, bookId)
+		end
+
+		local function tradeItem(
+			userId: number,
+			itemId: unknown,
+			count: unknown,
+			unitPrice: unknown,
+			selling: boolean
+		): Outcome
+			if type(itemId) ~= "string" then
+				return refused("market_request_invalid")
+			end
+			if materialById[itemId] ~= nil then
+				return refused("material_unknown")
+			end
+			local bookId, reason = MarketGoods.bookFor(items.get(itemId))
+			if bookId == nil then
+				return refused(reason)
+			end
+			return trade(userId, bookId, count, unitPrice, itemId, selling)
+		end
+
+		local function list(userId: number, materialId: unknown, count: unknown, unitPrice: unknown): Outcome
+			return trade(userId, materialId, count, unitPrice, nil, true)
+		end
+
+		local function listItem(userId: number, itemId: unknown, count: unknown, unitPrice: unknown): Outcome
+			return tradeItem(userId, itemId, count, unitPrice, true)
 		end
 
 		local function buy(userId: number, materialId: unknown, quantity: unknown, ceilingUnitPrice: unknown): Outcome
-			local settlement, realmId, refusal = context(userId, materialId)
-			if settlement == nil or realmId == nil then
-				return { ok = false, reason = refusal, pending = false }
-			end
-			if
-				type(materialId) ~= "string"
-				or type(quantity) ~= "number"
-				or type(ceilingUnitPrice) ~= "number"
-				or not whole(quantity, 1, deps.catalog.maxQuantity)
-				or not whole(ceilingUnitPrice, 1, deps.catalog.maxUnitPrice)
-			then
-				return { ok = false, reason = "market_request_invalid", pending = false }
-			end
-			if not deps.tradingAllowed(userId) then
-				return { ok = false, reason = "trading_not_allowed", pending = false }
-			end
-			local wallet = deps.walletFor(userId)
-			if wallet == nil or wallet.room(materialId) < quantity then
-				return { ok = false, reason = "inventory_full", pending = false }
-			end
-			return done(settlement.buy(realmId, materialId, quantity, ceilingUnitPrice), realmId, materialId)
+			return trade(userId, materialId, quantity, ceilingUnitPrice, nil, false)
+		end
+
+		local function buyItem(userId: number, itemId: unknown, quantity: unknown, ceilingUnitPrice: unknown): Outcome
+			return tradeItem(userId, itemId, quantity, ceilingUnitPrice, false)
 		end
 
 		local function cancel(userId: number, materialId: unknown, listingId: unknown): Outcome
 			local settlement, realmId, refusal = context(userId, materialId)
 			if settlement == nil or realmId == nil then
-				return { ok = false, reason = refusal, pending = false }
+				return refused(refusal)
 			end
 			if type(materialId) ~= "string" or type(listingId) ~= "string" or #listingId == 0 or #listingId > 128 then
-				return { ok = false, reason = "market_request_invalid", pending = false }
+				return refused("market_request_invalid")
 			end
 			return done(settlement.cancel(realmId, materialId, listingId), realmId, materialId)
 		end
@@ -571,42 +531,39 @@ local function configure<R>(config: Config<R>): Host<R>
 		local function merchant(userId: number, side: string, materialId: unknown, count: unknown): Outcome
 			local settlement, _, refusal = context(userId, materialId)
 			if settlement == nil then
-				return { ok = false, reason = refusal, pending = false }
+				return refused(refusal)
 			end
-			if
-				type(materialId) ~= "string"
-				or type(count) ~= "number"
-				or not whole(count, 1, deps.catalog.maxQuantity)
-			then
-				return { ok = false, reason = "market_request_invalid", pending = false }
+			local amount = whole(count, 1, deps.catalog.maxQuantity)
+			if type(materialId) ~= "string" or amount == nil then
+				return refused("market_request_invalid")
 			end
-			local material = (materialById)[materialId]
+			local material = materialById[materialId]
 			if material == nil then
-				return { ok = false, reason = "material_unknown", pending = false }
+				return refused("material_unknown")
 			end
 			local wallet = deps.walletFor(userId)
 			if wallet == nil then
-				return { ok = false, reason = "market_unavailable", pending = false }
+				return refused("market_unavailable")
 			end
-			if side == "buy" and wallet.room(materialId) < count then
-				return { ok = false, reason = "inventory_full", pending = false }
+			if side == "buy" and wallet.room(materialId) < amount then
+				return refused("inventory_full")
 			end
 			local state = wallet.read()
 			if state == nil then
-				return { ok = false, reason = "market_unavailable", pending = false }
+				return refused("market_unavailable")
 			end
-			local traded = MarketWalletCore.npcTrade(
+			local traded = config.npcTrade(
 				state,
 				side,
 				materialId,
-				count,
+				amount,
 				if side == "sell" then material.npcFloor else material.npcCeiling
 			)
 			if not traded.ok then
-				return { ok = false, reason = traded.reason, pending = false }
+				return refused(traded.reason)
 			end
 			if not wallet.write(traded.state) then
-				return { ok = false, reason = "wallet_not_durable", pending = false }
+				return refused("wallet_not_durable")
 			end
 			return { ok = true, reason = nil, pending = false }
 		end
@@ -620,17 +577,17 @@ local function configure<R>(config: Config<R>): Host<R>
 		end
 
 		local function search(userId: number, materialId: unknown, ceilingUnitPrice: unknown): Outcome
+			local ceiling = whole(ceilingUnitPrice, 0, deps.catalog.maxUnitPrice)
 			if
 				type(materialId) ~= "string"
-				or type(ceilingUnitPrice) ~= "number"
-				or (materialId ~= "" and (materialById)[materialId] == nil)
-				or not whole(ceilingUnitPrice, 0, deps.catalog.maxUnitPrice)
+				or ceiling == nil
+				or (materialId ~= "" and materialById[materialId] == nil)
 			then
-				return { ok = false, reason = "market_request_invalid", pending = false }
+				return refused("market_request_invalid")
 			end
 			searches[userId] = {
 				materialId = if materialId == "" then nil else materialId,
-				ceilingUnitPrice = if ceilingUnitPrice == 0 then nil else ceilingUnitPrice,
+				ceilingUnitPrice = if ceiling == 0 then nil else ceiling,
 			}
 			return { ok = true, reason = nil, pending = false }
 		end
@@ -638,37 +595,29 @@ local function configure<R>(config: Config<R>): Host<R>
 		local function searchRows(userId: number, realmId: string, nowSec: number)
 			local stored = searches[userId]
 			local query: SearchQuery = if stored ~= nil then stored else { materialId = nil, ceilingUnitPrice = nil }
-			local rows: { SortedSearchRow } = {}
+			local found: { { material: Material, listing: Books.Listing } } = {}
 			for _, material in materials do
 				local book = bookCache[realmId .. "|" .. material.id]
 				if book ~= nil and (query.materialId == nil or query.materialId == material.id) then
-					local page = MarketBookCore.search(book, {
+					local page = config.search(book, {
 						ceilingUnitPrice = query.ceilingUnitPrice,
 						limit = deps.catalog.searchLimit,
 					}, nowSec)
 					for _, listing in (page or {}) do
-						rows[#rows + 1] = {
-							listingId = listing.listingId,
-							listedAtSec = listing.listedAtSec,
-							materialId = material.id,
-							label = material.label,
-							count = listing.count,
-							unitPrice = listing.unitPrice,
-							own = listing.sellerId == userId,
-						}
+						table.insert(found, { material = material, listing = listing })
 					end
 				end
 			end
-			table.sort(rows, listingBefore)
+			table.sort(found, listingBefore)
 			local page: { SearchRow } = {}
-			for index = 1, math.min(#rows, deps.catalog.searchLimit) do
-				local row = rows[index]
+			for index = 1, math.min(#found, deps.catalog.searchLimit) do
+				local material, listing = found[index].material, found[index].listing
 				page[index] = table.freeze({
-					materialId = row.materialId,
-					label = row.label,
-					count = row.count,
-					unitPrice = row.unitPrice,
-					own = row.own,
+					materialId = material.id,
+					label = material.label,
+					count = listing.count,
+					unitPrice = listing.unitPrice,
+					own = listing.sellerId == userId,
 				})
 			end
 			return table.freeze({
@@ -689,17 +638,17 @@ local function configure<R>(config: Config<R>): Host<R>
 			end
 			local page = if query.page == nil then 1 else query.page
 			if
-				not whole(page, 1, 1000)
-				or (query.ceilingUnitPrice ~= nil and not whole(query.ceilingUnitPrice, 1, config.maxSearchPrice))
-				or (query.minLevel ~= nil and not whole(query.minLevel, 0, 100))
-				or (query.maxLevel ~= nil and not whole(query.maxLevel, 0, 100))
+				whole(page, 1, 1000) == nil
+				or (query.ceilingUnitPrice ~= nil and whole(query.ceilingUnitPrice, 1, config.maxSearchPrice) == nil)
+				or (query.minLevel ~= nil and whole(query.minLevel, 0, 100) == nil)
+				or (query.maxLevel ~= nil and whole(query.maxLevel, 0, 100) == nil)
 				or (query.bookId ~= nil and not MarketGoods.isCategoryBook(query.bookId))
 			then
 				return { ok = false, reason = "market_request_invalid", rows = {}, total = 0, page = 1 }
 			end
 			local nowSec = deps.clock()
 			local _, characterId = characterOf(userId)
-			local found: { SortedItemRow<R> } = {}
+			local found: { { bookId: string, def: Item<R>, listing: Books.Listing } } = {}
 			for _, bookId in MarketGoods.bookIds() do
 				local book = bookCache[realmId .. "|" .. bookId]
 				if book ~= nil and (query.bookId == nil or query.bookId == bookId) then
@@ -712,23 +661,9 @@ local function configure<R>(config: Config<R>): Host<R>
 							and (query.own ~= true or listing.sellerId == userId)
 							and (listing.sellerId ~= userId or mine(listing, userId, characterId))
 							and (query.ceilingUnitPrice == nil or listing.unitPrice <= query.ceilingUnitPrice)
-							and matchesItem(def, query)
+							and config.matchesItem(def, query)
 						then
-							found[#found + 1] = {
-								listingId = listing.listingId,
-								listedAtSec = listing.listedAtSec,
-								bookId = bookId,
-								itemId = def.id,
-								name = def.name,
-								slot = def.slot,
-								levelReq = def.levelReq,
-								rarity = def.rarity,
-								family = def.weaponFamily or def.armorFamily,
-								count = listing.count,
-								unitPrice = listing.unitPrice,
-								own = listing.sellerId == userId,
-								expiresAtSec = listing.expiresAtSec,
-							}
+							table.insert(found, { bookId = bookId, def = def, listing = listing })
 						end
 					end
 				end
@@ -737,20 +672,21 @@ local function configure<R>(config: Config<R>): Host<R>
 			local size = deps.catalog.searchLimit
 			local rows: { ItemRow<R> } = {}
 			for index = (page - 1) * size + 1, math.min(#found, page * size) do
-				local row = found[index]
+				local def, listing = found[index].def, found[index].listing
+				local own = listing.sellerId == userId
 				rows[#rows + 1] = table.freeze({
-					listingId = if row.own then row.listingId else nil,
-					bookId = row.bookId,
-					itemId = row.itemId,
-					name = row.name,
-					slot = row.slot,
-					levelReq = row.levelReq,
-					rarity = row.rarity,
-					family = row.family,
-					count = row.count,
-					unitPrice = row.unitPrice,
-					own = row.own,
-					expiresAtSec = row.expiresAtSec,
+					listingId = if own then listing.listingId else nil,
+					bookId = found[index].bookId,
+					itemId = def.id,
+					name = def.name,
+					slot = def.slot,
+					levelReq = def.levelReq,
+					rarity = def.rarity,
+					family = def.weaponFamily or def.armorFamily,
+					count = listing.count,
+					unitPrice = listing.unitPrice,
+					own = own,
+					expiresAtSec = listing.expiresAtSec,
 				})
 			end
 			return { ok = true, reason = nil, rows = table.freeze(rows), total = #found, page = page }
@@ -766,7 +702,7 @@ local function configure<R>(config: Config<R>): Host<R>
 			local maxCount = itemCaps()
 			for itemId, count in state.goods do
 				local def = items.get(itemId)
-				if (materialById)[itemId] == nil and def ~= nil and MarketGoods.bookFor(def) ~= nil then
+				if materialById[itemId] == nil and def ~= nil and MarketGoods.bookFor(def) ~= nil then
 					rows[#rows + 1] = table.freeze({
 						itemId = itemId,
 						name = def.name,
@@ -788,17 +724,9 @@ local function configure<R>(config: Config<R>): Host<R>
 			local realmId = deps.realmFor(userId)
 			local settlement = settlementFor(userId)
 			if realmId == nil or settlement == nil then
-				return { ok = false, reason = "market_unavailable", pending = false }
+				return refused("market_unavailable")
 			end
-			local healed = settlement.heal()
-			local problem: string? = if healed.ok then nil else healed.reason
-			local claimed = settlement.claimEvery(realmId, bookIds)
-			if not claimed.ok then
-				problem = claimed.reason
-			end
-			for _, bookId in bookIds do
-				refreshBook(realmId, bookId)
-			end
+			local problem = reconcile(settlement, realmId)
 			return { ok = problem == nil, reason = problem, pending = problem ~= nil }
 		end
 
@@ -818,14 +746,14 @@ local function configure<R>(config: Config<R>): Host<R>
 				local listings: { MaterialListing } = {}
 				local own: { OwnListing } = {}
 				if book ~= nil then
-					for _, listing in (MarketBookCore.search(book, {}, nowSec) or {}) do
+					for _, listing in (config.search(book, {}, nowSec) or {}) do
 						if listing.sellerId ~= userId and #listings < deps.catalog.visibleListings then
 							listings[#listings + 1] =
 								table.freeze({ count = listing.count, unitPrice = listing.unitPrice })
 						end
 					end
 					local ownQuery: Books.Search = { sellerId = userId, sellerCharacterId = characterId }
-					for _, listing in (MarketBookCore.search(book, ownQuery, nowSec) or {}) do
+					for _, listing in (config.search(book, ownQuery, nowSec) or {}) do
 						own[#own + 1] = table.freeze({
 							listingId = listing.listingId,
 							count = listing.count,
@@ -849,7 +777,7 @@ local function configure<R>(config: Config<R>): Host<R>
 				available = true,
 				realmId = realmId,
 				coin = state.coin,
-				feeBps = MarketBookCore.DEFAULT_FEE_BPS,
+				feeBps = config.feeBps,
 				maxQuantity = deps.catalog.maxQuantity,
 				maxUnitPrice = deps.catalog.maxUnitPrice,
 				materials = table.freeze(rows),

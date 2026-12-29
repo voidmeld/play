@@ -1,6 +1,7 @@
 --!strict
 
 local BankTypes = require("../core/social/guildbank")
+local Economy = require("./internal/economy-host")
 local LedgerTypes = require("../core/social/guildledger")
 local Records = require("./social-records")
 local Transfer = require("./profile-transfer")
@@ -75,11 +76,15 @@ export type LedgerDependencies = {
 	read keyFor: (string) -> string,
 	read clock: () -> number,
 }
+type Move<P> = {
+	read access: ProfileAccess<P>,
+	read membership: Membership,
+	read materialId: string,
+	read count: number,
+}
 local function configure<P>(config: Config<P>): API<P>
 	config = table.freeze(table.clone(config))
-	for _, value in { config.maxItemCount, config.maxMove, config.logRows } do
-		assert(Value.whole(value, 1, 9007199254740991) ~= nil, "invalid guild-bank bound")
-	end
+	Economy.bounds("invalid guild-bank bound", config.maxItemCount, config.maxMove, config.logRows)
 	for _, value in { config.healRetentionSec, config.receiptTtlSec } do
 		assert(Value.finite(value) and value > 0, "invalid guild-bank retention")
 	end
@@ -87,9 +92,6 @@ local function configure<P>(config: Config<P>): API<P>
 	assert(Value.whole(config.memberDailyWithdrawal, 0, 9007199254740991) ~= nil, "invalid guild-bank allowance")
 	type Profile = P
 	local Ledger = config.ledger
-
-	local JOIN_RETRY_SEC = config.joinRetrySec
-	local MAX_MOVE = config.maxMove
 
 	local function limits(profile: Profile?): LedgerTypes.Limits
 		return {
@@ -102,10 +104,6 @@ local function configure<P>(config: Config<P>): API<P>
 
 	local function outcome(ok: boolean, reason: string?, pending: boolean): Outcome
 		return { ok = ok, reason = reason, pending = pending }
-	end
-
-	local function whole(value: unknown, minimum: number, maximum: number): boolean
-		return type(value) == "number" and value == math.floor(value) and value >= minimum and value <= maximum
 	end
 
 	function GuildBankService.mount(deps: Dependencies<P>): (Handle?, string?)
@@ -159,6 +157,12 @@ local function configure<P>(config: Config<P>): API<P>
 			end
 		end
 
+		local function applyBank(fellowshipId: string, command: unknown): BankResult
+			local applied = deps.bank.apply(fellowshipId, command)
+			remember(fellowshipId, applied)
+			return applied
+		end
+
 		local function claimFrom(
 			userId: number,
 			access: ProfileAccess<P>,
@@ -181,13 +185,12 @@ local function configure<P>(config: Config<P>): API<P>
 			if #acknowledged == 0 then
 				return nil
 			end
-			local acked = deps.bank.apply(fellowshipId, {
+			local acked = applyBank(fellowshipId, {
 				kind = "ack",
 				opId = deps.newOpId(),
 				actorId = userId,
 				receiptIds = acknowledged,
 			})
-			remember(fellowshipId, acked)
 			if not acked.ok then
 				return acked.reason
 			end
@@ -252,12 +255,9 @@ local function configure<P>(config: Config<P>): API<P>
 			end
 			for _, receipt in bank.receipts do
 				if not members[receipt.ownerId] and deps.clock() - receipt.issuedAtSec >= config.receiptTtlSec then
-					remember(
+					applyBank(
 						membership.fellowshipId,
-						deps.bank.apply(
-							membership.fellowshipId,
-							{ kind = "expire", opId = deps.newOpId(), memberIds = membership.memberIds }
-						)
+						{ kind = "expire", opId = deps.newOpId(), memberIds = membership.memberIds }
 					)
 					return
 				end
@@ -298,7 +298,7 @@ local function configure<P>(config: Config<P>): API<P>
 				return outcome(true, nil, false)
 			end
 			local triedAt = joinTriedAt[userId]
-			if triedAt ~= nil and deps.clock() - triedAt < JOIN_RETRY_SEC then
+			if triedAt ~= nil and deps.clock() - triedAt < config.joinRetrySec then
 				return outcome(false, "guild_bank_settling", true)
 			end
 			local access = deps.profileFor(userId)
@@ -340,40 +340,34 @@ local function configure<P>(config: Config<P>): API<P>
 			end)
 		end
 
-		local function context(
-			userId: number,
-			materialId: unknown,
-			count: unknown,
-			fresh: boolean
-		): (ProfileAccess<P>?, Membership?, string?)
+		local function admitted(userId: number, materialId: unknown, count: unknown): (Move<P>?, string?)
 			if type(materialId) ~= "string" or materialById[materialId] == nil then
-				return nil, nil, "material_unknown"
+				return nil, "material_unknown"
 			end
-			if not whole(count, 1, MAX_MOVE) then
-				return nil, nil, "guild_bank_request_invalid"
+			local amount = Value.whole(count, 1, config.maxMove)
+			if amount == nil then
+				return nil, "guild_bank_request_invalid"
 			end
-			local membership, membershipProblem = deps.membershipFor(userId, fresh)
+			local membership, problem = deps.membershipFor(userId, true)
 			if membership == nil then
-				return nil, nil, if membershipProblem ~= nil then membershipProblem else "fellowship_unknown"
+				return nil, problem or "fellowship_unknown"
 			end
 			local access = deps.profileFor(userId)
 			if access == nil then
-				return nil, nil, "guild_bank_unavailable"
+				return nil, "guild_bank_unavailable"
 			end
 			if not joined[userId] and not join(userId).ok then
-				return nil, nil, "guild_bank_settling"
+				return nil, "guild_bank_settling"
 			end
-			return access, membership, nil
+			return { access = access, membership = membership, materialId = materialId, count = amount }, nil
 		end
 
-		local function deposit(userId: number, materialId: unknown, count: unknown): Outcome
-			local access, membership, refusal = context(userId, materialId, count, true)
-			if access == nil or membership == nil then
+		local function deposit(userId: number, material: unknown, amount: unknown): Outcome
+			local move, refusal = admitted(userId, material, amount)
+			if move == nil then
 				return outcome(false, refusal, false)
 			end
-			if type(materialId) ~= "string" or type(count) ~= "number" then
-				return outcome(false, "guild_bank_request_invalid", false)
-			end
+			local access, membership, materialId, count = move.access, move.membership, move.materialId, move.count
 			return serially(userId, function(): Outcome
 				local opId = deps.newOpId()
 				local begun = step(access, function(profile): (Profile?, string?)
@@ -390,7 +384,7 @@ local function configure<P>(config: Config<P>): API<P>
 				if begun ~= nil then
 					return outcome(false, begun, begun == "guild_bank_not_durable")
 				end
-				local applied = deps.bank.apply(membership.fellowshipId, {
+				local applied = applyBank(membership.fellowshipId, {
 					kind = "deposit",
 					opId = opId,
 					actorId = userId,
@@ -398,7 +392,6 @@ local function configure<P>(config: Config<P>): API<P>
 					materialId = materialId,
 					count = count,
 				})
-				remember(membership.fellowshipId, applied)
 				if applied.ok then
 					local settled = step(access, function(profile): (Profile?, string?)
 						return Ledger.settle(profile, opId)
@@ -415,11 +408,12 @@ local function configure<P>(config: Config<P>): API<P>
 			end)
 		end
 
-		local function withdraw(userId: number, materialId: unknown, count: unknown): Outcome
-			local access, membership, refusal = context(userId, materialId, count, true)
-			if access == nil or membership == nil then
+		local function withdraw(userId: number, material: unknown, amount: unknown): Outcome
+			local move, refusal = admitted(userId, material, amount)
+			if move == nil then
 				return outcome(false, refusal, false)
 			end
+			local access, membership, materialId, count = move.access, move.membership, move.materialId, move.count
 			return serially(userId, function(): Outcome
 				local profile = access.read()
 				if profile == nil then
@@ -438,7 +432,7 @@ local function configure<P>(config: Config<P>): API<P>
 				if roomy == nil then
 					return outcome(false, "inventory_full", false)
 				end
-				local applied = deps.bank.apply(membership.fellowshipId, {
+				local applied = applyBank(membership.fellowshipId, {
 					kind = "withdraw",
 					opId = deps.newOpId(),
 					actorId = userId,
@@ -446,7 +440,6 @@ local function configure<P>(config: Config<P>): API<P>
 					materialId = materialId,
 					count = count,
 				})
-				remember(membership.fellowshipId, applied)
 				if not applied.ok then
 					return outcome(false, applied.reason, applied.ambiguous == true)
 				end
@@ -458,7 +451,7 @@ local function configure<P>(config: Config<P>): API<P>
 		local function projection(userId: number): Projection | false
 			local membership = deps.membershipFor(userId, false)
 			local access = deps.profileFor(userId)
-			local profile = if access ~= nil then access.read() else nil
+			local profile: Profile? = if access ~= nil then access.read() else nil
 			if membership == nil or profile == nil then
 				return false
 			end
@@ -494,15 +487,13 @@ local function configure<P>(config: Config<P>): API<P>
 			})
 		end
 
-		local function refresh(userId: number): Outcome
-			joined[userId] = nil
-			joinTriedAt[userId] = nil
-			return join(userId)
+		local function forget(userId: number)
+			joined[userId], joinTriedAt[userId] = nil, nil
 		end
 
-		local function forget(userId: number)
-			joined[userId] = nil
-			joinTriedAt[userId] = nil
+		local function refresh(userId: number): Outcome
+			forget(userId)
+			return join(userId)
 		end
 
 		return table.freeze({

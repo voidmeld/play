@@ -1,5 +1,6 @@
 --!strict
 --!native
+local Read = require("../internal/read")
 local Value = require("../../kernel/value")
 
 local Skills = require("./skills")
@@ -73,16 +74,13 @@ function System.create(config: Config)
 	function Fishing.cast(line: Line, state: State, now: number, waitRoll: number): (Line?, string?)
 		if not Value.finite(now) or not Value.finite(waitRoll) then
 			return nil, "invalid_sample"
-		end
-		if line.phase ~= "idle" then
+		elseif line.phase ~= "idle" then
 			return nil, "line_in_water"
-		end
-		if not Core.knows(state, config.professionId) then
+		elseif not Core.knows(state, config.professionId) then
 			return nil, "profession_not_known"
 		end
 		local wait = WAIT_MIN + math.clamp(waitRoll, 0, 1) * (WAIT_MAX - WAIT_MIN)
-		local biteAt = now + wait
-		local missAt = now + wait + BITE_WINDOW
+		local biteAt, missAt = now + wait, now + wait + BITE_WINDOW
 		if not Value.finite(missAt) or missAt <= biteAt then
 			return nil, "invalid_sample"
 		end
@@ -93,23 +91,19 @@ function System.create(config: Config)
 		if not Value.finite(now) then
 			return line
 		end
-		if line.phase == "waiting" and now >= line.biteAt then
-			if now >= line.missAt then
-				return Fishing.idle()
-			end
-			return { phase = "bite", castAt = line.castAt, biteAt = line.biteAt, missAt = line.missAt }
-		end
-		if line.phase == "bite" and now >= line.missAt then
+		local waiting = line.phase == "waiting" and now >= line.biteAt
+		if (waiting or line.phase == "bite") and now >= line.missAt then
 			return Fishing.idle()
 		end
-		return line
+		return if waiting
+			then { phase = "bite", castAt = line.castAt, biteAt = line.biteAt, missAt = line.missAt }
+			else line
 	end
 
 	function Fishing.hook(line: Line, now: number): (boolean, string)
 		if not Value.finite(now) then
 			return false, "invalid_sample"
-		end
-		if line.phase == "idle" then
+		elseif line.phase == "idle" then
 			return false, "not_cast"
 		end
 		local seen = Fishing.observe(line, now)
@@ -152,12 +146,9 @@ function System.create(config: Config)
 	end
 
 	function Fishing.isJunk(itemId: string): boolean
-		for _, row in config.junk do
-			if row.itemId == itemId then
-				return true
-			end
-		end
-		return false
+		return Read.indexOf(config.junk, function(row: FishRow): boolean
+			return row.itemId == itemId
+		end) ~= nil
 	end
 
 	function Fishing.reel(state: State, zoneId: string, rng: () -> number): Catch

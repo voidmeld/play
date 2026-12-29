@@ -1,6 +1,9 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
+local Read = require("../internal/read")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 
 export type State = {
@@ -15,6 +18,9 @@ export type Intent =
 	| { kind: "select", revision: number, talentId: string }
 	| { kind: "respec", revision: number }
 export type Result = { ok: boolean, state: Loadout, reason: string? }
+
+local INTENT_FIELDS = Fields.set("kind", "revision", "talentId")
+local STATE_FIELDS = Fields.set("classId", "revision", "ranks", "respecCount")
 
 local System = {}
 
@@ -37,36 +43,20 @@ function System.fromLoadout(classId: string, revision: number, loadout: Loadout)
 end
 
 function System.decodeIntent(value: unknown): (Intent?, string?)
-	local raw = Value.record(value, { kind = true, revision = true, talentId = true })
+	local raw = Value.record(value, INTENT_FIELDS)
 	if raw == nil then
 		return nil, "invalid_intent"
 	end
-	if raw.kind == "view" and Value.record(value, { kind = true }) ~= nil then
+	local kind, revision, talentId = raw.kind, raw.revision, Value.opaque(raw.talentId, 128)
+	if kind == "view" and revision == nil and raw.talentId == nil then
 		return { kind = "view" }, nil
 	end
-	local revision = raw.revision
-	local validRevision = type(revision) == "number"
-		and revision == revision
-		and revision >= 0
-		and revision == math.floor(revision)
-	if
-		raw.kind == "select"
-		and Value.record(value, { kind = true, revision = true, talentId = true }) ~= nil
-		and validRevision
-		and type(revision) == "number"
-	then
-		local talentId = Value.opaque(raw.talentId, 128)
-		if talentId ~= nil then
+	if type(revision) == "number" and revision >= 0 and revision == math.floor(revision) then
+		if kind == "select" and talentId ~= nil then
 			return { kind = "select", revision = revision, talentId = talentId }, nil
+		elseif kind == "respec" and raw.talentId == nil then
+			return { kind = "respec", revision = revision }, nil
 		end
-	end
-	if
-		raw.kind == "respec"
-		and Value.record(value, { kind = true, revision = true }) ~= nil
-		and validRevision
-		and type(revision) == "number"
-	then
-		return { kind = "respec", revision = revision }, nil
 	end
 	return nil, "invalid_intent"
 end
@@ -96,7 +86,7 @@ end
 function System.rules<R, C>(runtimeClass: (R) -> string, compile: (Loadout, string, number, R) -> (C?, string?))
 	local Core = {}
 	function Core.normalize(raw: unknown, classId: string, level: number, runtime: R?): (State?, string?, C?)
-		local fields = Value.record(raw, { classId = true, revision = true, ranks = true, respecCount = true })
+		local fields = Value.record(raw, STATE_FIELDS)
 		if runtime == nil or runtimeClass(runtime) ~= classId or fields == nil then
 			return nil, "invalid_shape", nil
 		end
@@ -105,19 +95,13 @@ function System.rules<R, C>(runtimeClass: (R) -> string, compile: (Loadout, stri
 		if fields.classId ~= classId or revision == nil or respecCount == nil then
 			return nil, "invalid_identity", nil
 		end
-		local rawRanks = if type(fields.ranks) == "table" and getmetatable(fields.ranks) == nil
-			then Value.raw(fields.ranks)
-			else nil
-		if rawRanks == nil then
+		local ranks = if Value.hasMetatable(fields.ranks)
+			then nil
+			else Read.mapOf(Value.raw(fields.ranks), math.huge, Shape.string, function(rank: unknown): number?
+				return Value.whole(rank, 1, math.huge)
+			end)
+		if ranks == nil then
 			return nil, "invalid_ranks", nil
-		end
-		local ranks: { [string]: number } = {}
-		for talentId, rank in rawRanks do
-			local counted = Value.whole(rank, 1, math.huge)
-			if type(talentId) ~= "string" or counted == nil then
-				return nil, "invalid_ranks", nil
-			end
-			ranks[talentId] = counted
 		end
 		local candidate = { classId = classId, revision = revision, ranks = ranks, respecCount = respecCount }
 		local compiled, reason = compile(System.toLoadout(candidate), classId, level, runtime)

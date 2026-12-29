@@ -202,8 +202,7 @@ local function copy<T>(value: T): T
 end
 
 local function refusal(reason: string, state: unknown): Refusal
-	local result: Refusal = { ok = false, reason = reason, state = state }
-	return copy(result)
+	return copy({ ok = false, reason = reason, state = state })
 end
 
 local function refusedRun(reason: string): Rejected<RunState>
@@ -212,20 +211,24 @@ local function refusedRun(reason: string): Rejected<RunState>
 end
 
 local function applied<V>(value: V, replayed: boolean): Applied<V>
-	local result: Applied<V> = { ok = true, value = value, replayed = replayed }
-	return copy(result)
+	return copy({ ok = true, value = value, replayed = replayed })
+end
+
+local function functions(...: unknown): boolean
+	for index = 1, select("#", ...) do
+		if type((select(index, ...))) ~= "function" then
+			return false
+		end
+	end
+	return true
 end
 
 local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?)
 	if
 		type(config) ~= "table"
 		or type(config.core) ~= "table"
-		or type(config.core.transition) ~= "function"
-		or type(config.core.projectRunState) ~= "function"
-		or type(config.admit) ~= "function"
-		or type(config.identity) ~= "function"
-		or type(config.memberId) ~= "function"
-		or type(config.substitute) ~= "function"
+		or not functions(config.core.transition, config.core.projectRunState, config.admit)
+		or not functions(config.identity, config.memberId, config.substitute)
 		or type(config.recoveryWindowSec) ~= "number"
 	then
 		return nil, Reason.invalidConfiguration
@@ -235,6 +238,7 @@ local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?
 	local receipts: { [string]: string } = {}
 	local runs: { [string]: RunState } = {}
 	local replacing: { [string]: boolean } = {}
+	local port = {}
 
 	local function admitted(request: unknown): (A?, Identity?, string?)
 		local acceptance, reason = config.admit(request)
@@ -244,7 +248,7 @@ local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?
 		return acceptance, config.identity(acceptance), nil
 	end
 
-	local function accept(request: unknown): Applied<A> | Refusal
+	function port.accept(request: unknown): Applied<A> | Refusal
 		local acceptance, identity, reason = admitted(request)
 		if acceptance == nil or identity == nil then
 			return refusal(reason or Reason.invalidRequest, nil)
@@ -265,19 +269,18 @@ local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?
 		return applied(acceptances[identity.runId], false)
 	end
 
-	local function enter(runId: string, eventId: string, nowSec: number): TransitionResult
+	function port.enter(runId: string, eventId: string, nowSec: number): TransitionResult
 		local acceptance = acceptances[runId]
 		if acceptance == nil then
 			return refusedRun(Reason.runNotAccepted)
 		end
 		local identity = config.identity(acceptance)
-		local memberIds: { string } = table.clone(identity.memberIds)
 		local result = core.transition(package, runs[runId], {
 			kind = "start",
 			eventId = eventId,
 			runId = runId,
 			leaderId = identity.leaderId,
-			memberIds = memberIds,
+			memberIds = table.clone(identity.memberIds),
 		}, nowSec)
 		if result.ok then
 			runs[runId] = result.state
@@ -285,7 +288,7 @@ local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?
 		return result
 	end
 
-	local function transition(runId: string, event: unknown, nowSec: number): TransitionResult
+	function port.transition(runId: string, event: unknown, nowSec: number): TransitionResult
 		if replacing[runId] then
 			return refusedRun(Reason.replacementPending)
 		end
@@ -300,7 +303,7 @@ local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?
 		return result
 	end
 
-	local function replacementPlan(
+	function port.replacementPlan(
 		runId: string,
 		priorId: string,
 		member: M,
@@ -336,7 +339,7 @@ local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?
 		return { ok = true, state = result.state, acceptance = nextAcceptance, expectedRevision = state.revision }
 	end
 
-	local function beginReplacement(plan: Plan<A>): boolean
+	function port.beginReplacement(plan: Plan<A>): boolean
 		local runId = plan.state.runId
 		local state = runs[runId]
 		if replacing[runId] or state == nil or state.revision ~= plan.expectedRevision then
@@ -346,11 +349,11 @@ local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?
 		return true
 	end
 
-	local function endReplacement(runId: string)
+	function port.endReplacement(runId: string)
 		replacing[runId] = nil
 	end
 
-	local function commitReplacement(plan: Plan<A>): { ok: true, state: RunState } | Rejected<RunState>
+	function port.commitReplacement(plan: Plan<A>): { ok: true, state: RunState } | Rejected<RunState>
 		local state = if type(plan) == "table" and type(plan.state) == "table" then runs[plan.state.runId] else nil
 		if state == nil or state.revision ~= plan.expectedRevision then
 			return refusedRun(Reason.revisionConflict)
@@ -360,11 +363,11 @@ local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?
 		return { ok = true, state = runs[plan.state.runId] }
 	end
 
-	local function acceptance(runId: string): A?
+	function port.acceptance(runId: string): A?
 		return acceptances[runId]
 	end
 
-	local function restore(request: unknown, stateValue: unknown): Applied<RunState> | Refusal
+	function port.restore(request: unknown, stateValue: unknown): Applied<RunState> | Refusal
 		local accepted, identity, reason = admitted(request)
 		if accepted == nil or identity == nil then
 			return refusal(reason or Reason.invalidRequest, nil)
@@ -387,11 +390,11 @@ local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?
 		return applied(state, false)
 	end
 
-	local function runState(runId: string): RunState?
+	function port.runState(runId: string): RunState?
 		return runs[runId]
 	end
 
-	local function retire(runId: string, nowSec: number): Retired | Rejected<RunState>
+	function port.retire(runId: string, nowSec: number): Retired | Rejected<RunState>
 		local state = runs[runId]
 		if state == nil then
 			return { ok = true, replayed = true }
@@ -421,48 +424,22 @@ local function ledger<A, M>(config: LedgerConfig<A, M>): (Ledger<A, M>?, string?
 		return { ok = true, replayed = false }
 	end
 
-	local result: Ledger<A, M> = {
-		accept = accept,
-		enter = enter,
-		transition = transition,
-		replacementPlan = replacementPlan,
-		beginReplacement = beginReplacement,
-		endReplacement = endReplacement,
-		commitReplacement = commitReplacement,
-		acceptance = acceptance,
-		restore = restore,
-		runState = runState,
-		retire = retire,
-	}
-	return table.freeze(result), nil
+	return table.freeze(port), nil
 end
 
 local function usable<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P, X, A, M>): boolean
 	return type(deps) == "table"
 		and type(deps.ledger) == "table"
-		and type(deps.ledger.accept) == "function"
-		and type(deps.ledger.enter) == "function"
-		and type(deps.ledger.transition) == "function"
+		and functions(deps.ledger.accept, deps.ledger.enter, deps.ledger.transition)
 		and type(deps.returnId) == "string"
 		and type(deps.recoveryWindowSec) == "number"
 		and type(deps.phaseIds) == "table"
 		and type(deps.runPrefix) == "string"
 		and deps.runPrefix ~= ""
-		and type(deps.party) == "function"
-		and type(deps.recordFor) == "function"
 		and type(deps.seat) == "table"
-		and type(deps.seat.user) == "function"
-		and type(deps.seat.character) == "function"
-		and type(deps.members) == "function"
-		and type(deps.readiness) == "function"
-		and type(deps.readRows) == "function"
-		and type(deps.admit) == "function"
-		and type(deps.replacement) == "function"
-		and type(deps.project) == "function"
-		and type(deps.publish) == "function"
-		and type(deps.recover) == "function"
-		and type(deps.clock) == "function"
-		and type(deps.extension) == "function"
+		and functions(deps.seat.user, deps.seat.character, deps.party, deps.recordFor, deps.members, deps.readiness)
+		and functions(deps.readRows, deps.admit, deps.replacement, deps.project, deps.publish, deps.recover)
+		and functions(deps.clock, deps.extension)
 end
 
 type Deferred = "wipe" | "disconnect" | "reconnect" | "depart"
@@ -476,6 +453,7 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 	local runs: { [string]: Run<Rd, X> } = {}
 	local runByUserId: { [number]: string } = {}
 	local sequence = 0
+	local handle = {}
 	local replacing: { [string]: { { kind: Deferred, userId: number } } } = {}
 
 	local function rows(run: Run<Rd, X>): { Row }
@@ -572,21 +550,14 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return deps.project(view)
 	end
 
-	local function departed(runId: string): { [string]: boolean }
-		local result: { [string]: boolean } = {}
-		local state = ledgerPort.runState(runId)
-		if state ~= nil then
-			for _, member in state.members do
-				if member.departed then
-					result[member.id] = true
-				end
+	local function departedUsers(run: Run<Rd, X>): { [number]: boolean }
+		local characters: { [string]: boolean } = {}
+		local state = ledgerPort.runState(run.runId)
+		for _, member in if state ~= nil then state.members else {} do
+			if member.departed then
+				characters[member.id] = true
 			end
 		end
-		return result
-	end
-
-	local function departedUsers(run: Run<Rd, X>): { [number]: boolean }
-		local characters = departed(run.runId)
 		local result: { [number]: boolean } = {}
 		for _, row in rows(run) do
 			local character = seat.character(row)
@@ -623,6 +594,26 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		publishRun(run, feedbackId)
 	end
 
+	local function open(runId: string, partyId: string, admitted: Rd): Run<Rd, X>
+		return {
+			runId = runId,
+			partyId = partyId,
+			readiness = admitted,
+			rejoinable = {},
+			closed = false,
+			extension = deps.extension(),
+		}
+	end
+
+	local function close(run: Run<Rd, X>)
+		run.closed = true
+		for _, row in rows(run) do
+			if runByUserId[seat.user(row)] == run.runId then
+				runByUserId[seat.user(row)] = nil
+			end
+		end
+	end
+
 	local function defer(runId: string?, kind: Deferred, userId: number): boolean
 		local pending = if runId ~= nil then replacing[runId] else nil
 		if pending == nil then
@@ -637,13 +628,14 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return true
 	end
 
-	local function activeRun(userId: number): Run<Rd, X>?
+	local function runForUser(userId: number): Run<Rd, X>?
 		local runId = runByUserId[userId]
-		local run = if runId ~= nil then runs[runId] else nil
-		if run == nil or run.closed then
-			return nil
-		end
-		return run
+		return if runId ~= nil then runs[runId] else nil
+	end
+
+	local function activeRun(userId: number): Run<Rd, X>?
+		local run = runForUser(userId)
+		return if run ~= nil and not run.closed then run else nil
 	end
 
 	local function rowFor(run: Run<Rd, X>, userId: number): (Row?, string?)
@@ -655,7 +647,7 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return nil, nil
 	end
 
-	local function readiness(userId: number, selection: unknown?): P
+	function handle.readiness(userId: number, selection: unknown?): P
 		local run = runs[runByUserId[userId] or ""]
 		if run ~= nil then
 			return projectionFor(run, userId)
@@ -666,7 +658,7 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return deps.project({ kind = "ready", userId = userId, readiness = projected, reason = reason })
 	end
 
-	local function start(userId: number, selection: unknown?): StartResult
+	function handle.start(userId: number, selection: unknown?): StartResult
 		if runByUserId[userId] ~= nil then
 			return { ok = false, reason = Reason.runAlreadyActive }
 		end
@@ -697,14 +689,7 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		end
 		local party = partyOf(deps.party(userId))
 		assert(party ~= nil, "party required after admission")
-		local run: Run<Rd, X> = {
-			runId = runId,
-			partyId = party.partyId,
-			readiness = admitted,
-			rejoinable = {},
-			closed = false,
-			extension = deps.extension(),
-		}
+		local run = open(runId, party.partyId, admitted)
 		runs[run.runId] = run
 		for _, row in rows(run) do
 			runByUserId[seat.user(row)] = run.runId
@@ -713,12 +698,7 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return { ok = true, runId = run.runId, state = entered.state }
 	end
 
-	local function runForUser(userId: number): Run<Rd, X>?
-		local runId = runByUserId[userId]
-		return if runId ~= nil then runs[runId] else nil
-	end
-
-	local function replacementSeat(userId: number, targetUserId: number, priorId: string): ReplacementSeatResult<Rd, X>
+	function handle.replacementSeat(userId: number, targetUserId: number, priorId: string): ReplacementSeatResult<Rd, X>
 		local run = runForUser(userId)
 		local state = if run ~= nil then ledgerPort.runState(run.runId) else nil
 		if not deps.instanced or run == nil or state == nil or state.status ~= "active" then
@@ -754,10 +734,194 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return { ok = true, run = run, state = state }
 	end
 
-	local runtime: { [string]: (number) -> MemberResult } = {}
+	local function memberStep(
+		kind: Deferred,
+		apply: (Run<Rd, X>, string, RunState, number) -> MemberResult
+	): (number) -> MemberResult
+		return function(userId: number): MemberResult
+			if defer(runByUserId[userId], kind, userId) then
+				return { ok = true, pending = true }
+			end
+			local run = activeRun(userId)
+			if run == nil then
+				return { ok = false, reason = Reason.runNotActive }
+			end
+			local row, character = rowFor(run, userId)
+			local state = ledgerPort.runState(run.runId)
+			if row == nil or state == nil or character == nil then
+				return { ok = false, reason = Reason.memberMissing }
+			end
+			return apply(run, character, state, userId)
+		end
+	end
 
-	local function replace(userId: number, targetUserId: number, priorId: string): ReplacementResult
-		local permitted = replacementSeat(userId, targetUserId, priorId)
+	local function advance(
+		run: Run<Rd, X>,
+		id: string,
+		state: RunState,
+		kind: string,
+		label: Deferred
+	): TransitionResult
+		return ledgerPort.transition(run.runId, {
+			kind = kind,
+			eventId = ("%s:%s:%s:%d"):format(label, run.runId, id, state.revision),
+			expectedRevision = state.revision,
+			memberId = id,
+		}, deps.clock())
+	end
+
+	local depart = memberStep("depart", function(run, character, state, userId): MemberResult
+		local leaving = state.leaderId == character
+		local result = advance(run, character, state, if leaving then "leader_departure" else "depart", "depart")
+		if not result.ok and leaving then
+			recoverRun(run, deps.returnId, "journey_left")
+			return { ok = true, closed = true }
+		end
+		if not result.ok then
+			return result
+		end
+		runByUserId[userId] = nil
+		deps.recover({ character }, deps.returnId, "member_departed")
+		deps.publish(userId, projectionFor(run, userId, "member_departed"))
+		if leaving and result.recovery ~= nil then
+			local successors: { [string]: boolean } = {}
+			for _, id in result.recovery.memberIds do
+				successors[id] = true
+			end
+			for _, candidate in rows(run) do
+				local id = seat.character(candidate)
+				if id ~= nil and successors[id] then
+					deps.publish(seat.user(candidate), projectionFor(run, seat.user(candidate), "leader_departed"))
+				end
+			end
+		else
+			publishRun(run, "member_departed")
+		end
+		return result
+	end)
+
+	local function expireLapsed(runId: string)
+		local run = runs[runId]
+		local state = ledgerPort.runState(runId)
+		if run == nil or run.closed or state == nil or state.status ~= "active" then
+			return
+		end
+		local nowSec = deps.clock()
+		local expired: { [string]: boolean } = {}
+		for _, member in state.members do
+			if not member.departed and lapsed(member, nowSec) then
+				expired[member.id] = true
+			end
+		end
+		for _, row in rows(run) do
+			local user, character = seat.user(row), seat.character(row)
+			if character ~= nil and expired[character] and runByUserId[user] == runId then
+				run.rejoinable[user] = nil
+				depart(user)
+			end
+		end
+	end
+
+	function handle.observeWorldOutcome(runId: string, phaseId: string, outcomeId: string): TransitionResult | Refused
+		local run = runs[runId]
+		if run == nil or run.closed then
+			return { ok = false, reason = Reason.runNotActive }
+		end
+		expireLapsed(runId)
+		if run.closed then
+			return { ok = false, reason = Reason.runNotActive }
+		end
+		local state = ledgerPort.runState(runId)
+		if state == nil or deps.phaseIds[state.phaseIndex] ~= phaseId then
+			return { ok = false, reason = Reason.phaseConflict }
+		end
+		local gate = deps.beforeComplete
+		local held = if gate ~= nil then gate(run, state, phaseId, outcomeId) else nil
+		if held ~= nil then
+			publishRun(run, held.reason)
+			return held
+		end
+		local result = ledgerPort.transition(runId, {
+			kind = "complete_phase",
+			eventId = "world:" .. outcomeId,
+			expectedRevision = state.revision,
+			phaseId = phaseId,
+		}, deps.clock())
+		if result.ok then
+			if result.state.status == "completed" then
+				local completed = deps.completed
+				if completed ~= nil then
+					completed(run)
+				end
+				publishRun(run, "journey_completed")
+				close(run)
+			else
+				publishRun(run, "phase_completed")
+			end
+		end
+		return result
+	end
+
+	local function wipe(userId: number): MemberResult
+		if defer(runByUserId[userId], "wipe", userId) then
+			return { ok = true, pending = true }
+		end
+		local run = activeRun(userId)
+		local state = if run ~= nil then ledgerPort.runState(run.runId) else nil
+		if run == nil or state == nil then
+			return { ok = false, reason = Reason.runNotActive }
+		end
+		local memberIds: { string } = {}
+		for _, member in state.members do
+			if member.connected then
+				memberIds[#memberIds + 1] = member.id
+			end
+		end
+		local result = ledgerPort.transition(run.runId, {
+			kind = "wipe",
+			eventId = ("wipe:%s:%d"):format(run.runId, state.attempt),
+			expectedRevision = state.revision,
+			memberIds = memberIds,
+		}, deps.clock())
+		if result.ok then
+			deps.recover(assert(result.recovery, "wipe recovery required").memberIds, deps.returnId, "party_wiped")
+			publishRun(run, "party_wiped")
+		end
+		return result
+	end
+
+	local disconnect = memberStep("disconnect", function(run, character, state, userId): MemberResult
+		if state.leaderId == character then
+			return depart(userId)
+		end
+		local result = advance(run, character, state, "disconnect", "disconnect")
+		if result.ok then
+			run.rejoinable[userId] = true
+		end
+		return result
+	end)
+
+	local reconnect = memberStep("reconnect", function(run, character, state, userId): MemberResult
+		local result = advance(run, character, state, "reconnect", "reconnect")
+		if result.ok then
+			deps.recover(
+				assert(result.recovery, "reconnect recovery required").memberIds,
+				deps.returnId,
+				"member_rejoined"
+			)
+			publishRun(run, "member_rejoined")
+		elseif result.reason == "recovery_window_expired" then
+			run.rejoinable[userId] = nil
+			depart(userId)
+		end
+		return result
+	end)
+
+	local runtime: { [Deferred]: (number) -> MemberResult } =
+		{ wipe = wipe, disconnect = disconnect, reconnect = reconnect, depart = depart }
+
+	function handle.replace(userId: number, targetUserId: number, priorId: string): ReplacementResult
+		local permitted = handle.replacementSeat(userId, targetUserId, priorId)
 		if not permitted.ok then
 			return permitted
 		end
@@ -826,219 +990,7 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return committed
 	end
 
-	local function depart(userId: number): MemberResult
-		local runId = runByUserId[userId]
-		if defer(runId, "depart", userId) then
-			return { ok = true, pending = true }
-		end
-		local run = activeRun(userId)
-		if run == nil then
-			return { ok = false, reason = Reason.runNotActive }
-		end
-		local row, character = rowFor(run, userId)
-		local state = ledgerPort.runState(run.runId)
-		if row == nil or state == nil or character == nil then
-			return { ok = false, reason = Reason.memberMissing }
-		end
-		local leaving = state.leaderId == character
-		local result = ledgerPort.transition(run.runId, {
-			kind = if leaving then "leader_departure" else "depart",
-			eventId = ("depart:%s:%s:%d"):format(run.runId, character, state.revision),
-			expectedRevision = state.revision,
-			memberId = character,
-		}, deps.clock())
-		if not result.ok and leaving then
-			recoverRun(run, deps.returnId, "journey_left")
-			return { ok = true, closed = true }
-		end
-		if not result.ok then
-			return result
-		end
-		runByUserId[userId] = nil
-		deps.recover({ character }, deps.returnId, "member_departed")
-		deps.publish(userId, projectionFor(run, userId, "member_departed"))
-		if leaving and result.recovery ~= nil then
-			local successors: { [string]: boolean } = {}
-			for _, id in result.recovery.memberIds do
-				successors[id] = true
-			end
-			for _, candidate in rows(run) do
-				local id = seat.character(candidate)
-				if id ~= nil and successors[id] then
-					deps.publish(seat.user(candidate), projectionFor(run, seat.user(candidate), "leader_departed"))
-				end
-			end
-		else
-			publishRun(run, "member_departed")
-		end
-		return result
-	end
-
-	local function expireLapsed(runId: string)
-		local run = runs[runId]
-		local state = ledgerPort.runState(runId)
-		if run == nil or run.closed or state == nil or state.status ~= "active" then
-			return
-		end
-		local nowSec = deps.clock()
-		local expired: { [string]: boolean } = {}
-		for _, member in state.members do
-			if not member.departed and lapsed(member, nowSec) then
-				expired[member.id] = true
-			end
-		end
-		for _, row in rows(run) do
-			local user, character = seat.user(row), seat.character(row)
-			if character ~= nil and expired[character] and runByUserId[user] == runId then
-				run.rejoinable[user] = nil
-				depart(user)
-			end
-		end
-	end
-
-	local function observeWorldOutcome(runId: string, phaseId: string, outcomeId: string): TransitionResult | Refused
-		local run = runs[runId]
-		if run == nil or run.closed then
-			return { ok = false, reason = Reason.runNotActive }
-		end
-		expireLapsed(runId)
-		if run.closed then
-			return { ok = false, reason = Reason.runNotActive }
-		end
-		local state = ledgerPort.runState(runId)
-		if state == nil or deps.phaseIds[state.phaseIndex] ~= phaseId then
-			return { ok = false, reason = Reason.phaseConflict }
-		end
-		local gate = deps.beforeComplete
-		local held = if gate ~= nil then gate(run, state, phaseId, outcomeId) else nil
-		if held ~= nil then
-			publishRun(run, held.reason)
-			return held
-		end
-		local result = ledgerPort.transition(runId, {
-			kind = "complete_phase",
-			eventId = "world:" .. outcomeId,
-			expectedRevision = state.revision,
-			phaseId = phaseId,
-		}, deps.clock())
-		if result.ok then
-			if result.state.status == "completed" then
-				local completed = deps.completed
-				if completed ~= nil then
-					completed(run)
-				end
-				publishRun(run, "journey_completed")
-				run.closed = true
-				for _, row in rows(run) do
-					if runByUserId[seat.user(row)] == run.runId then
-						runByUserId[seat.user(row)] = nil
-					end
-				end
-			else
-				publishRun(run, "phase_completed")
-			end
-		end
-		return result
-	end
-
-	local function memberEvent(userId: number): (Run<Rd, X>?, string?, RunState?, MemberResult?)
-		local run = activeRun(userId)
-		if run == nil then
-			return nil, nil, nil, { ok = false, reason = Reason.runNotActive }
-		end
-		local row, character = rowFor(run, userId)
-		local state = ledgerPort.runState(run.runId)
-		if row == nil or state == nil or character == nil then
-			return nil, nil, nil, { ok = false, reason = Reason.memberMissing }
-		end
-		return run, character, state, nil
-	end
-
-	local function wipe(userId: number): MemberResult
-		if defer(runByUserId[userId], "wipe", userId) then
-			return { ok = true, pending = true }
-		end
-		local run = activeRun(userId)
-		local state = if run ~= nil then ledgerPort.runState(run.runId) else nil
-		if run == nil or state == nil then
-			return { ok = false, reason = Reason.runNotActive }
-		end
-		local memberIds: { string } = {}
-		for _, member in state.members do
-			if member.connected then
-				memberIds[#memberIds + 1] = member.id
-			end
-		end
-		local result = ledgerPort.transition(run.runId, {
-			kind = "wipe",
-			eventId = ("wipe:%s:%d"):format(run.runId, state.attempt),
-			expectedRevision = state.revision,
-			memberIds = memberIds,
-		}, deps.clock())
-		if result.ok then
-			deps.recover(assert(result.recovery, "wipe recovery required").memberIds, deps.returnId, "party_wiped")
-			publishRun(run, "party_wiped")
-		end
-		return result
-	end
-
-	local function disconnect(userId: number): MemberResult
-		if defer(runByUserId[userId], "disconnect", userId) then
-			return { ok = true, pending = true }
-		end
-		local run, character, state, refused = memberEvent(userId)
-		if run == nil or character == nil or state == nil then
-			return refused or { ok = false, reason = Reason.memberMissing }
-		end
-		if state.leaderId == character then
-			return depart(userId)
-		end
-		local result = ledgerPort.transition(run.runId, {
-			kind = "disconnect",
-			eventId = ("disconnect:%s:%s:%d"):format(run.runId, character, state.revision),
-			expectedRevision = state.revision,
-			memberId = character,
-		}, deps.clock())
-		if result.ok then
-			run.rejoinable[userId] = true
-		end
-		return result
-	end
-
-	local function reconnect(userId: number): MemberResult
-		if defer(runByUserId[userId], "reconnect", userId) then
-			return { ok = true, pending = true }
-		end
-		local run, character, state, refused = memberEvent(userId)
-		if run == nil or character == nil or state == nil then
-			return refused or { ok = false, reason = Reason.memberMissing }
-		end
-		local result = ledgerPort.transition(run.runId, {
-			kind = "reconnect",
-			eventId = ("reconnect:%s:%s:%d"):format(run.runId, character, state.revision),
-			expectedRevision = state.revision,
-			memberId = character,
-		}, deps.clock())
-		if result.ok then
-			deps.recover(
-				assert(result.recovery, "reconnect recovery required").memberIds,
-				deps.returnId,
-				"member_rejoined"
-			)
-			publishRun(run, "member_rejoined")
-		elseif result.reason == "recovery_window_expired" then
-			run.rejoinable[userId] = nil
-			depart(userId)
-		end
-		return result
-	end
-
-	runtime.wipe = wipe
-	runtime.disconnect = disconnect
-	runtime.reconnect = reconnect
-	runtime.depart = depart
-
-	local function restore(rawSnapshot: unknown): RestoreResult
+	function handle.restore(rawSnapshot: unknown): RestoreResult
 		local snapshot = Value.raw(rawSnapshot)
 		if
 			snapshot == nil
@@ -1061,14 +1013,7 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		if restored == nil then
 			return { ok = false, reason = Reason.restoreInvalid }
 		end
-		local run: Run<Rd, X> = {
-			runId = snapshot.runId,
-			partyId = snapshot.partyId,
-			readiness = deps.readiness(restored, snapshot.leaderUserId),
-			rejoinable = {},
-			closed = false,
-			extension = deps.extension(),
-		}
+		local run = open(snapshot.runId, snapshot.partyId, deps.readiness(restored, snapshot.leaderUserId))
 		local absent: { [string]: boolean } = {}
 		for _, member in state.members do
 			if member.departed then
@@ -1091,21 +1036,16 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return { ok = true, replayed = false }
 	end
 
-	local function release(runId: string): boolean
+	function handle.release(runId: string): boolean
 		local run = runs[runId]
 		if run == nil or run.closed then
 			return false
 		end
-		run.closed = true
-		for _, row in rows(run) do
-			if runByUserId[seat.user(row)] == runId then
-				runByUserId[seat.user(row)] = nil
-			end
-		end
+		close(run)
 		return true
 	end
 
-	local function retireSettled(): number
+	function handle.retireSettled(): number
 		if not deps.instanced then
 			return 0
 		end
@@ -1130,15 +1070,15 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return retired
 	end
 
-	local function memberUserIds(runId: string): { number }
+	function handle.memberUserIds(runId: string): { number }
 		local run = runs[runId]
 		return if run ~= nil then userIds(run) else {}
 	end
 
-	local function openRunIds(): { string }
+	local function sortedIds(includeClosed: boolean): { string }
 		local ids: { string } = {}
 		for runId, run in runs do
-			if not run.closed then
+			if includeClosed or not run.closed then
 				ids[#ids + 1] = runId
 			end
 		end
@@ -1146,20 +1086,19 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return ids
 	end
 
-	local function allRuns(): { Run<Rd, X> }
-		local ids: { string } = {}
-		for runId in runs do
-			ids[#ids + 1] = runId
-		end
-		table.sort(ids)
+	function handle.openRunIds(): { string }
+		return sortedIds(false)
+	end
+
+	function handle.runs(): { Run<Rd, X> }
 		local result: { Run<Rd, X> } = {}
-		for _, runId in ids do
+		for _, runId in sortedIds(true) do
 			result[#result + 1] = runs[runId]
 		end
 		return result
 	end
 
-	local function leave(userId: number): LeaveResult
+	function handle.leave(userId: number): LeaveResult
 		local run = activeRun(userId)
 		if run == nil then
 			return { ok = false, reason = Reason.runNotActive }
@@ -1168,7 +1107,7 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return { ok = true }
 	end
 
-	local function verifyParty(userId: number): boolean
+	function handle.verifyParty(userId: number): boolean
 		local run = activeRun(userId)
 		if run == nil then
 			return false
@@ -1198,7 +1137,7 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return true
 	end
 
-	local function activeUserIds(runId: string): { number }
+	function handle.activeUserIds(runId: string): { number }
 		local run = runs[runId]
 		local state = ledgerPort.runState(runId)
 		local ids: { number } = {}
@@ -1220,7 +1159,7 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		return ids
 	end
 
-	local function stop()
+	function handle.stop()
 		for _, run in runs do
 			if not run.closed then
 				recoverRun(run, deps.returnId, "journey_closed")
@@ -1228,31 +1167,14 @@ local function journey<R, Row, Rd, P, X, A, M>(deps: JourneyConfig<R, Row, Rd, P
 		end
 	end
 
-	local result: Journey<Rd, P, X> = {
-		readiness = readiness,
-		project = projectionFor,
-		start = start,
-		replacementSeat = replacementSeat,
-		replace = replace,
-		observeWorldOutcome = observeWorldOutcome,
-		wipe = wipe,
-		disconnect = disconnect,
-		reconnect = reconnect,
-		depart = depart,
-		expireLapsed = expireLapsed,
-		restore = restore,
-		release = release,
-		retireSettled = retireSettled,
-		memberUserIds = memberUserIds,
-		openRunIds = openRunIds,
-		runs = allRuns,
-		leave = leave,
-		verifyParty = verifyParty,
-		activeUserIds = activeUserIds,
-		runForUser = runForUser,
-		stop = stop,
-	}
-	return table.freeze(result), nil
+	handle.project = projectionFor
+	handle.wipe = wipe
+	handle.disconnect = disconnect
+	handle.reconnect = reconnect
+	handle.depart = depart
+	handle.expireLapsed = expireLapsed
+	handle.runForUser = runForUser
+	return table.freeze(handle), nil
 end
 
 return table.freeze({

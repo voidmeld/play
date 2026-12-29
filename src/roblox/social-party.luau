@@ -1,11 +1,15 @@
 --!strict
 
+local Ops = require("./internal/social-ops")
 local PartyHost = require("./party")
 local PartyTypes = require("../core/social/membership")
 local Rally = require("../core/social/rally")
+local Read = require("../core/internal/read")
+local Receipts = require("../core/internal/receipts")
 local Value = require("../kernel/value")
 
 type PartyOutcome = PartyHost.PartyOutcome
+type Request = { partyId: string, accountId: string, by: string?, characterId: string?, at: number }
 export type Handle = {
 	read open: (unknown) -> PartyOutcome,
 	read invite: (unknown) -> PartyOutcome,
@@ -22,7 +26,6 @@ export type Handle = {
 	read sweep: (unknown) -> PartyOutcome,
 	read read: (unknown) -> PartyOutcome,
 }
-type PartyHandle = Handle
 
 export type Admission = { read ok: true, read partyId: string, read members: { number }, read reason: nil }
 export type AdmissionOutcome = Admission | { read ok: false, read reason: string, read partyId: nil, read members: nil }
@@ -174,55 +177,24 @@ local function configure(config: Config): Host
 		Value.finite(config.leaderTransferTtlSec) and config.leaderTransferTtlSec > 0,
 		"invalid party transfer lifetime"
 	)
-	local PartyService = { INVITE_TTL_SEC = config.inviteTtlSec, LEADER_TRANSFER_TTL_SEC = config.leaderTransferTtlSec }
-	local RallyBoardCore = { project = config.rally }
-	local HasMetatable = {
-		check = function(value: unknown): boolean
-			return type(value) == "table" and getmetatable(value) ~= nil
-		end,
-		fields = Value.raw,
-	}
-
-	local function leftParty(outcome: PartyOutcome, dissolved: boolean, stranded: { number })
-		return {
-			ok = outcome.ok,
-			reason = outcome.reason,
-			replayed = outcome.replayed,
-			found = outcome.found,
-			party = outcome.party,
-			dissolved = dissolved,
-			strandedUserIds = stranded,
-		}
-	end
 	local allRefusals: { ProjectionRefusal } = {}
-	local function append(log: { ProjectionRefusal }, refusal: ProjectionRefusal)
-		table.insert(log, refusal)
-		if #log > config.maxProjectionRefusals then
-			table.remove(log, 1)
-		end
-	end
 
 	local function copyRefusals(log: { ProjectionRefusal }): { ProjectionRefusal }
-		local copy = {}
-		for _, entry in log do
-			table.insert(copy, table.clone(entry))
-		end
-		return copy
+		return Read.cloneArray(log, table.clone)
 	end
 
-	local function create(deps: Dependencies, partySource: PartyHandle): Service
+	local function create(deps: Dependencies, partySource: Handle): Service
 		local refusals: { ProjectionRefusal } = {}
 		local function recordProjectionRefusal(accountId: string, reason: string?)
 			if reason then
 				local refusal = { accountId = accountId, reason = reason }
-				append(refusals, refusal)
-				append(allRefusals, refusal)
+				Receipts.push(refusals, refusal, config.maxProjectionRefusals)
+				Receipts.push(allRefusals, refusal, config.maxProjectionRefusals)
 				config.reportProjectionRefusal(accountId, reason)
 			end
 		end
 		local partyMembers: { [string]: { [string]: boolean } } = {}
-		local pendingPartyByUser: { [number]: string } = {}
-		local pendingInviterByUser: { [number]: number } = {}
+		local pendingByUser: { [number]: { partyId: string, inviterUserId: number } } = {}
 		local pendingTargetsByInviter: { [number]: { [number]: boolean } } = {}
 		local pendingInviteCount = 0
 		local joinedRallyByUser: { [number]: string } = {}
@@ -258,7 +230,7 @@ local function configure(config: Config): Host
 			return outcome
 		end
 
-		local party: PartyHandle = {
+		local party: Handle = table.freeze({
 			read = partySource.read,
 			open = function(request: unknown): PartyOutcome
 				return syncParty(partySource.open(request))
@@ -299,31 +271,26 @@ local function configure(config: Config): Host
 			sweep = function(request: unknown): PartyOutcome
 				return syncParty(partySource.sweep(request))
 			end,
-		}
-		table.freeze(party)
+		})
 
 		local function membershipFor(userId: number): string?
 			local ok, value = pcall(deps.partyMembership, tostring(userId))
-			if not ok or (value ~= nil and type(value) ~= "string") then
-				return nil
-			end
-			return if type(value) == "string" then value else nil
+			return if ok and type(value) == "string" then value else nil
 		end
 
 		local function candidateProjection(actorUserId: number): { CandidateView }
 			local rawValue = deps.candidateRows(actorUserId)
-			if type(rawValue) ~= "table" or HasMetatable.check(rawValue) then
+			local raw = if Value.hasMetatable(rawValue) then nil else Value.raw(rawValue)
+			if raw == nil then
 				return {}
 			end
-			local raw = assert(HasMetatable.fields(rawValue))
 			local actorRealm = deps.realmFor(actorUserId)
 			local rows: { CandidateView } = {}
 			local seen: { [number]: boolean } = {}
 			for _, candidate in raw do
-				local row = if HasMetatable.check(candidate) then nil else HasMetatable.fields(candidate)
+				local row = if Value.hasMetatable(candidate) then nil else Value.raw(candidate)
 				if
-					type(row) == "table"
-					and getmetatable(row) == nil
+					row ~= nil
 					and type(row.userId) == "number"
 					and row.userId > 0
 					and row.userId ~= actorUserId
@@ -365,9 +332,34 @@ local function configure(config: Config): Host
 			return characterId, nil
 		end
 
+		local function partyOf(outcome: PartyOutcome): PartyTypes.State?
+			return if outcome.ok and outcome.found then outcome.party else nil
+		end
+
+		local function membersOf(outcome: PartyOutcome): { PartyTypes.Member }
+			local state = partyOf(outcome)
+			return if state ~= nil then state.members else {}
+		end
+
+		local function requestFor(partyId: string, userId: number, characterId: string?, by: number?): Request
+			return {
+				partyId = partyId,
+				accountId = tostring(userId),
+				by = if by ~= nil then tostring(by) else nil,
+				characterId = characterId,
+				at = deps.clock(),
+			}
+		end
+
+		local function refuse(reason: string): PartyResponse
+			return { ok = false, reason = reason }
+		end
+
 		local function partyProjection(actorUserId: number): PartyProjection
+			local actorId = tostring(actorUserId)
 			local partyId = membershipFor(actorUserId)
 			local state: PartyTypes.State? = nil
+			local own: PartyTypes.Member? = nil
 			if partyId ~= nil then
 				local before = party.read(partyId)
 				if before.ok and before.found and before.party ~= nil then
@@ -380,75 +372,57 @@ local function configure(config: Config): Host
 							and assert(outcome.party).disbandedAt == nil
 						then outcome.party
 						else nil
-					local seated = false
-					if state ~= nil then
-						for _, member in state.members do
-							seated = seated or member.accountId == tostring(actorUserId)
+					for _, member in if state ~= nil then state.members else {} do
+						if member.accountId == actorId then
+							own = member
 						end
 					end
-					if not seated then
-						recordProjectionRefusal(
-							tostring(actorUserId),
-							deps.projectPartyMembership(tostring(actorUserId), nil)
-						)
+					if own == nil then
+						recordProjectionRefusal(actorId, deps.projectPartyMembership(actorId, nil))
 						state = nil
 					end
 				end
 			end
 			local members: { PartyMemberView } = {}
-			if state ~= nil then
-				for _, member in state.members do
-					local memberUserId = tonumber(member.accountId)
-					if memberUserId ~= nil then
-						members[#members + 1] = table.freeze({
-							userId = memberUserId,
-							displayName = deps.displayNameFor(memberUserId) or config.memberFallback(member.accountId),
-							leader = member.accountId == state.leaderId,
-							present = member.absentSince == nil,
-							canRemove = tostring(actorUserId) == state.leaderId and memberUserId ~= actorUserId,
-							canPromote = tostring(actorUserId) == state.leaderId
-								and memberUserId ~= actorUserId
-								and member.absentSince == nil,
-						})
-					end
+			for _, member in if state ~= nil then state.members else {} do
+				local userId = tonumber(member.accountId)
+				if state ~= nil and userId ~= nil then
+					local manages = actorId == state.leaderId and userId ~= actorUserId
+					members[#members + 1] = table.freeze({
+						userId = userId,
+						displayName = deps.displayNameFor(userId) or config.memberFallback(member.accountId),
+						leader = member.accountId == state.leaderId,
+						present = member.absentSince == nil,
+						canRemove = manages,
+						canPromote = manages and member.absentSince == nil,
+					})
 				end
 			end
 			local incoming: PendingPartyInvite | false = false
-			local pendingPartyId = pendingPartyByUser[actorUserId]
-			if pendingPartyId ~= nil then
-				local outcome = party.read(pendingPartyId)
-				if outcome.ok and outcome.found and outcome.party ~= nil then
-					for _, invite in outcome.party.invites do
-						if
-							invite.accountId == tostring(actorUserId)
-							and deps.clock() - invite.at < PartyService.INVITE_TTL_SEC
-						then
-							local inviterUserId = tonumber(invite.invitedBy)
-							incoming = table.freeze({
-								partyId = pendingPartyId,
-								inviterUserId = inviterUserId,
-								inviterName = if inviterUserId == nil
-									then config.inviterFallback
-									else deps.displayNameFor(inviterUserId) or config.inviterFallback,
-							})
-							break
-						end
-					end
+			local pending = pendingByUser[actorUserId]
+			local invited = if pending ~= nil then partyOf(party.read(pending.partyId)) else nil
+			for _, invite in if invited ~= nil then invited.invites else {} do
+				if invite.accountId == actorId and deps.clock() - invite.at < config.inviteTtlSec then
+					local inviterUserId = tonumber(invite.invitedBy)
+					incoming = table.freeze({
+						partyId = pending.partyId,
+						inviterUserId = inviterUserId,
+						inviterName = if inviterUserId == nil
+							then config.inviterFallback
+							else deps.displayNameFor(inviterUserId) or config.inviterFallback,
+					})
+					break
 				end
 			end
 			local canAcceptTransfer = false
 			if
-				state ~= nil
+				own ~= nil
+				and state ~= nil
 				and state.leaderTransfer ~= nil
-				and state.leaderTransfer.accountId == tostring(actorUserId)
+				and state.leaderTransfer.accountId == actorId
 			then
-				local characterId, characterReason = partyCharacter(actorUserId)
-				for _, member in state.members do
-					if member.accountId == tostring(actorUserId) then
-						canAcceptTransfer = characterReason == nil
-							and (member.characterId == nil or characterId == nil or member.characterId == characterId)
-					end
-				end
+				local characterId = partyCharacter(actorUserId)
+				canAcceptTransfer = characterId ~= nil and (own.characterId == nil or own.characterId == characterId)
 			end
 			local view: PartyView | false = false
 			if state ~= nil then
@@ -457,7 +431,7 @@ local function configure(config: Config): Host
 					local offered: PartyLeaderTransferView = {
 						recipientUserId = tonumber(state.leaderTransfer.accountId),
 						fromUserId = tonumber(state.leaderTransfer.by),
-						expiresAtSec = state.leaderTransfer.at + PartyService.LEADER_TRANSFER_TTL_SEC,
+						expiresAtSec = state.leaderTransfer.at + config.leaderTransferTtlSec,
 						canAccept = canAcceptTransfer,
 					}
 					table.freeze(offered)
@@ -490,11 +464,11 @@ local function configure(config: Config): Host
 			end
 			local realmId = deps.realmFor(actorUserId)
 			if realmId == nil then
-				return nil, { ok = false, reason = "realm_unknown" }
+				return nil, refuse("realm_unknown")
 			end
 			local characterId, characterReason = partyCharacter(actorUserId)
 			if characterReason ~= nil then
-				return nil, { ok = false, reason = characterReason }
+				return nil, refuse(characterReason)
 			end
 			nextPartySequence += 1
 			local partyId = config.partyId(actorUserId, deps.clock(), nextPartySequence)
@@ -509,14 +483,29 @@ local function configure(config: Config): Host
 			return if opened.ok then partyId else nil, opened
 		end
 
-		local clearPendingInvite: (number) -> string?
+		local function clearPendingInvite(targetUserId: number): string?
+			local pending = pendingByUser[targetUserId]
+			if pending == nil then
+				return nil
+			end
+			pendingByUser[targetUserId] = nil
+			pendingInviteCount -= 1
+			local targets = pendingTargetsByInviter[pending.inviterUserId]
+			if targets ~= nil then
+				targets[targetUserId] = nil
+				if next(targets) == nil then
+					pendingTargetsByInviter[pending.inviterUserId] = nil
+				end
+			end
+			return pending.partyId
+		end
 
 		local function partyInvite(actorUserId: number, targetUserId: number): PartyResponse
 			if not candidateNamed(actorUserId, targetUserId) then
-				return { ok = false, reason = "candidate_unknown" }
+				return refuse("candidate_unknown")
 			end
 			if deps.inviteAllowed ~= nil and not deps.inviteAllowed(actorUserId, targetUserId) then
-				return { ok = false, reason = "invite_denied" }
+				return refuse("invite_denied")
 			end
 			local partyId, refusal = ensureParty(actorUserId)
 			if partyId == nil then
@@ -532,60 +521,30 @@ local function configure(config: Config): Host
 			if outcome.ok then
 				local previousPartyId = clearPendingInvite(targetUserId)
 				if previousPartyId ~= nil and previousPartyId ~= partyId then
-					party.decline({ partyId = previousPartyId, accountId = tostring(targetUserId), at = deps.clock() })
+					party.decline(requestFor(previousPartyId, targetUserId))
 				end
-				pendingPartyByUser[targetUserId] = partyId
-				pendingInviterByUser[targetUserId] = actorUserId
+				pendingByUser[targetUserId] = { partyId = partyId, inviterUserId = actorUserId }
 				pendingInviteCount += 1
-				local targets = pendingTargetsByInviter[actorUserId]
-				if targets == nil then
-					targets = {}
-					pendingTargetsByInviter[actorUserId] = targets
-				end
+				local targets = pendingTargetsByInviter[actorUserId] or {}
+				pendingTargetsByInviter[actorUserId] = targets
 				targets[targetUserId] = true
 			end
 			return outcome
 		end
 
-		clearPendingInvite = function(targetUserId: number): string?
-			local partyId = pendingPartyByUser[targetUserId]
-			local inviterUserId = pendingInviterByUser[targetUserId]
-			pendingPartyByUser[targetUserId] = nil
-			pendingInviterByUser[targetUserId] = nil
-			if partyId ~= nil then
-				pendingInviteCount -= 1
-			end
-			if inviterUserId ~= nil then
-				local targets = pendingTargetsByInviter[inviterUserId]
-				if targets ~= nil then
-					targets[targetUserId] = nil
-					if next(targets) == nil then
-						pendingTargetsByInviter[inviterUserId] = nil
-					end
-				end
-			end
-			return partyId
-		end
-
 		local function partyAccept(actorUserId: number): PartyResponse
-			local partyId = pendingPartyByUser[actorUserId]
-			local inviterUserId = pendingInviterByUser[actorUserId]
-			if partyId == nil or inviterUserId == nil then
-				return { ok = false, reason = "invite_unknown" }
+			local pending = pendingByUser[actorUserId]
+			if pending == nil then
+				return refuse("invite_unknown")
 			end
 			local characterId, reason = partyCharacter(actorUserId)
 			if reason ~= nil then
-				return { ok = false, reason = reason }
+				return refuse(reason)
 			end
-			if deps.inviteAllowed ~= nil and not deps.inviteAllowed(inviterUserId, actorUserId) then
-				return { ok = false, reason = "invite_denied" }
+			if deps.inviteAllowed ~= nil and not deps.inviteAllowed(pending.inviterUserId, actorUserId) then
+				return refuse("invite_denied")
 			end
-			local outcome = party.accept({
-				partyId = partyId,
-				accountId = tostring(actorUserId),
-				characterId = characterId,
-				at = deps.clock(),
-			})
+			local outcome = party.accept(requestFor(pending.partyId, actorUserId, characterId))
 			if outcome.ok then
 				clearPendingInvite(actorUserId)
 			end
@@ -593,11 +552,11 @@ local function configure(config: Config): Host
 		end
 
 		local function partyDecline(actorUserId: number): PartyResponse
-			local partyId = pendingPartyByUser[actorUserId]
-			if partyId == nil then
-				return { ok = false, reason = "invite_unknown" }
+			local pending = pendingByUser[actorUserId]
+			if pending == nil then
+				return refuse("invite_unknown")
 			end
-			local outcome = party.decline({ partyId = partyId, accountId = tostring(actorUserId), at = deps.clock() })
+			local outcome = party.decline(requestFor(pending.partyId, actorUserId))
 			if outcome.ok then
 				clearPendingInvite(actorUserId)
 			end
@@ -607,38 +566,39 @@ local function configure(config: Config): Host
 		local function partyLeave(actorUserId: number): PartyResponse
 			local partyId = membershipFor(actorUserId)
 			if partyId == nil then
-				return { ok = false, reason = "party_missing" }
+				return refuse("party_missing")
 			end
 			local before = party.read(partyId)
-			local outcome = party.leave({ partyId = partyId, accountId = tostring(actorUserId), at = deps.clock() })
+			local outcome = party.leave(requestFor(partyId, actorUserId))
 			if not outcome.ok then
 				return outcome
 			end
 			deps.projectPartyMembership(tostring(actorUserId), nil)
 			local dissolved = type(outcome.party) == "table" and outcome.party.disbandedAt ~= nil
 			local stranded: { number } = {}
-			if dissolved and before.ok and before.found and before.party ~= nil then
-				for _, member in before.party.members do
-					local strandedUserId = tonumber(member.accountId)
-					if strandedUserId ~= nil and strandedUserId ~= actorUserId then
-						stranded[#stranded + 1] = strandedUserId
-					end
+			for _, member in if dissolved then membersOf(before) else {} do
+				local strandedUserId = tonumber(member.accountId)
+				if strandedUserId ~= nil and strandedUserId ~= actorUserId then
+					stranded[#stranded + 1] = strandedUserId
 				end
 			end
-			return leftParty(outcome, dissolved, stranded)
+			return {
+				ok = outcome.ok,
+				reason = outcome.reason,
+				replayed = outcome.replayed,
+				found = outcome.found,
+				party = outcome.party,
+				dissolved = dissolved,
+				strandedUserIds = stranded,
+			}
 		end
 
 		local function partyRemove(actorUserId: number, targetUserId: number): PartyResponse
 			local partyId = membershipFor(actorUserId)
 			if partyId == nil then
-				return { ok = false, reason = "party_missing" }
+				return refuse("party_missing")
 			end
-			local outcome = party.kick({
-				partyId = partyId,
-				accountId = tostring(targetUserId),
-				by = tostring(actorUserId),
-				at = deps.clock(),
-			})
+			local outcome = party.kick(requestFor(partyId, targetUserId, nil, actorUserId))
 			if outcome.ok then
 				deps.projectPartyMembership(tostring(targetUserId), nil)
 			end
@@ -648,44 +608,32 @@ local function configure(config: Config): Host
 		local function partyTransferLeader(actorUserId: number, targetUserId: number): PartyResponse
 			local partyId = membershipFor(actorUserId)
 			if partyId == nil then
-				return { ok = false, reason = "party_missing" }
+				return refuse("party_missing")
 			end
-			return party.transferLeader({
-				partyId = partyId,
-				accountId = tostring(targetUserId),
-				by = tostring(actorUserId),
-				at = deps.clock(),
-			})
+			return party.transferLeader(requestFor(partyId, targetUserId, nil, actorUserId))
 		end
 
 		local function partyAcceptLeaderTransfer(actorUserId: number): PartyResponse
 			local partyId = membershipFor(actorUserId)
 			if partyId == nil then
-				return { ok = false, reason = "party_missing" }
+				return refuse("party_missing")
 			end
 			local characterId, reason = partyCharacter(actorUserId)
 			if reason ~= nil then
-				return { ok = false, reason = reason }
+				return refuse(reason)
 			end
-			return party.acceptLeaderTransfer({
-				partyId = partyId,
-				accountId = tostring(actorUserId),
-				characterId = characterId,
-				at = deps.clock(),
-			})
+			return party.acceptLeaderTransfer(requestFor(partyId, actorUserId, characterId))
 		end
 
 		local function partyDisband(actorUserId: number): PartyResponse
 			local partyId = membershipFor(actorUserId)
 			if partyId == nil then
-				return { ok = false, reason = "party_missing" }
+				return refuse("party_missing")
 			end
 			local before = party.read(partyId)
 			local outcome = party.disband({ partyId = partyId, by = tostring(actorUserId), at = deps.clock() })
-			if outcome.ok and before.ok and before.found and before.party ~= nil then
-				for _, member in before.party.members do
-					deps.projectPartyMembership(member.accountId, nil)
-				end
+			for _, member in if outcome.ok then membersOf(before) else {} do
+				deps.projectPartyMembership(member.accountId, nil)
 			end
 			return outcome
 		end
@@ -695,41 +643,30 @@ local function configure(config: Config): Host
 			deps.projectRallyJoin(actorUserId, nil)
 			local ownPendingPartyId = clearPendingInvite(actorUserId)
 			if ownPendingPartyId ~= nil then
-				party.decline({ partyId = ownPendingPartyId, accountId = tostring(actorUserId), at = deps.clock() })
+				party.decline(requestFor(ownPendingPartyId, actorUserId))
 			end
-			local invitedTargets = pendingTargetsByInviter[actorUserId]
-			if invitedTargets ~= nil then
-				local targets = {}
-				for targetUserId in invitedTargets do
-					targets[#targets + 1] = targetUserId
-				end
-				for _, targetUserId in targets do
-					local pendingPartyId = clearPendingInvite(targetUserId)
-					if pendingPartyId ~= nil then
-						party.decline({
-							partyId = pendingPartyId,
-							accountId = tostring(targetUserId),
-							at = deps.clock(),
-						})
-					end
+			for targetUserId in table.clone(pendingTargetsByInviter[actorUserId] or {}) do
+				local pendingPartyId = clearPendingInvite(targetUserId)
+				if pendingPartyId ~= nil then
+					party.decline(requestFor(pendingPartyId, targetUserId))
 				end
 			end
 			local partyId = membershipFor(actorUserId)
 			if partyId == nil then
 				return { ok = true, party = nil }
 			end
-			return party.markAbsent({ partyId = partyId, accountId = tostring(actorUserId), at = deps.clock() })
+			return party.markAbsent(requestFor(partyId, actorUserId))
 		end
 
 		local function partySweep(partyId: string)
 			local before = party.read(partyId)
 			local outcome = party.sweep({ partyId = partyId, at = deps.clock() })
-			if outcome.ok and before.ok and before.found and before.party ~= nil and outcome.party ~= nil then
+			if outcome.ok and outcome.party ~= nil then
 				local current: { [string]: boolean } = {}
 				for _, member in outcome.party.members do
 					current[member.accountId] = true
 				end
-				for _, member in before.party.members do
+				for _, member in membersOf(before) do
 					if not current[member.accountId] then
 						deps.projectPartyMembership(member.accountId, nil)
 					end
@@ -749,14 +686,9 @@ local function configure(config: Config): Host
 			end
 			local characterId, reason = partyCharacter(actorUserId)
 			if reason ~= nil then
-				return { ok = false, reason = reason }
+				return refuse(reason)
 			end
-			return party.markPresent({
-				partyId = partyId,
-				accountId = tostring(actorUserId),
-				characterId = characterId,
-				at = deps.clock(),
-			})
+			return party.markPresent(requestFor(partyId, actorUserId, characterId))
 		end
 
 		return table.freeze({
@@ -780,27 +712,19 @@ local function configure(config: Config): Host
 			candidateNamed = candidateNamed,
 			partyAudience = function(actorUserId: number): { number }
 				local projected = partyProjection(actorUserId)
-				local audience: { number } = { actorUserId }
-				if projected.party ~= false then
-					for _, member in projected.party.members do
-						if member.userId ~= actorUserId then
-							audience[#audience + 1] = member.userId
-						end
-					end
-				end
-				return audience
+				return Ops.audience(actorUserId, if projected.party ~= false then projected.party.members else {})
 			end,
 			pendingInviteCount = function(): number
 				return pendingInviteCount
 			end,
 			rallyBoard = function(zoneId: string, realmId: string): { Rally.Row }?
-				return RallyBoardCore.project(deps.objectiveRows(), zoneId, realmId, deps.clock())
+				return config.rally(deps.objectiveRows(), zoneId, realmId, deps.clock())
 			end,
 			joinRally = function(actorUserId: number, objectiveId: string, zoneId: string): RallyJoinResult
 				local realmId = deps.realmFor(actorUserId)
 				local rows = if realmId == nil
 					then nil
-					else RallyBoardCore.project(deps.objectiveRows(), zoneId, realmId, deps.clock())
+					else config.rally(deps.objectiveRows(), zoneId, realmId, deps.clock())
 				if rows == nil then
 					return { ok = false, reason = "rally_unavailable" }
 				end

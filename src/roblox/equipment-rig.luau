@@ -1,5 +1,7 @@
 --!strict
 
+local Read = require("../core/internal/read")
+
 export type Ownership<O, C> = {
 	read current: () -> O?,
 	read create: () -> O,
@@ -126,11 +128,7 @@ local function meshCache<K, V>(cache: MeshCache<K, V>, ceiling: number)
 			return inFlight[key] == true
 		end,
 		refusedCount = function(): number
-			local count = 0
-			for _ in refused do
-				count += 1
-			end
-			return count
+			return Read.count(refused)
 		end,
 		reset = function()
 			table.clear(refused)

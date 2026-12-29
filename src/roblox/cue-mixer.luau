@@ -36,8 +36,9 @@ function SoundCueMix.new(catalog: CueSource, clock: () -> number): Mixer
 	local lastAt: { [string]: number } = {}
 	local voicesByFamily: { [string]: { number } } = {}
 	local voiceActive = false
+	local mixer = {}
 
-	local function admit(_self: Mixer, cueId: string): boolean
+	function mixer.admit(_self: Mixer, cueId: string): boolean
 		local spec = catalog.specFor(cueId)
 		if spec == nil then
 			return false
@@ -61,14 +62,14 @@ function SoundCueMix.new(catalog: CueSource, clock: () -> number): Mixer
 		return true
 	end
 
-	local function gate(self: Mixer, cueId: string): boolean
+	function mixer.gate(self: Mixer, cueId: string): boolean
 		if catalog.specFor(cueId) == nil then
 			return true
 		end
-		return admit(self, cueId)
+		return mixer.admit(self, cueId)
 	end
 
-	local function activeVoices(_self: Mixer, family: string): number
+	function mixer.activeVoices(_self: Mixer, family: string): number
 		local voices = voicesByFamily[family]
 		if voices == nil then
 			return 0
@@ -77,30 +78,24 @@ function SoundCueMix.new(catalog: CueSource, clock: () -> number): Mixer
 		return #voices
 	end
 
-	local function duckGain(self: Mixer): number
+	function mixer.duckGain(self: Mixer): number
 		local duck = catalog.duck()
 		if voiceActive then
 			return duck.voiceBedGain
 		end
 		for _, family in duck.families do
-			if activeVoices(self, family) > 0 then
+			if mixer.activeVoices(self, family) > 0 then
 				return duck.bedGain
 			end
 		end
 		return 1
 	end
 
-	local function setVoiceActive(_self: Mixer, active: boolean)
+	function mixer.setVoiceActive(_self: Mixer, active: boolean)
 		voiceActive = active
 	end
 
-	return table.freeze({
-		admit = admit,
-		gate = gate,
-		activeVoices = activeVoices,
-		duckGain = duckGain,
-		setVoiceActive = setVoiceActive,
-	})
+	return table.freeze(mixer)
 end
 
 return table.freeze(SoundCueMix)

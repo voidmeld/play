@@ -105,10 +105,7 @@ function Timed.remainingFraction(endsAt: number, totalSec: number, now: number):
 		return 0
 	end
 	local remaining = endsAt - now
-	if remaining <= 0 then
-		return 0
-	end
-	return math.clamp(remaining / totalSec, 0, 1)
+	return if remaining <= 0 then 0 else math.clamp(remaining / totalSec, 0, 1)
 end
 
 function Timed.remainingSec(endsAt: number, now: number): number

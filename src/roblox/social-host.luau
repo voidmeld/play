@@ -1,6 +1,7 @@
 --!strict
 
 local Fellowship = require("../core/social/fellowship")
+local Ops = require("./internal/social-ops")
 local Records = require("./social-records")
 local Transfer = require("./profile-transfer")
 
@@ -25,7 +26,7 @@ export type Host = {
 }
 
 local function unavailable(): Records.Refusal
-	return { ok = false, state = nil, replayed = false, reason = "fellowship_unavailable" }
+	return Ops.refused("fellowship_unavailable")
 end
 
 function SocialHost.fellowships(source: Records.Service?): Host
@@ -35,12 +36,7 @@ function SocialHost.fellowships(source: Records.Service?): Host
 	local busyActors: { [number]: boolean } = {}
 
 	local function serially<T>(actorUserId: number, body: () -> T): T | Records.Refusal
-		return Transfer.exclusive(
-			busyActors,
-			actorUserId,
-			{ ok = false, state = nil, replayed = false, reason = "social_busy" },
-			body
-		)
+		return Transfer.exclusive(busyActors, actorUserId, Ops.refused("social_busy"), body)
 	end
 
 	local function loadRecord(fellowshipId: string, fresh: boolean): Records.Result
@@ -70,8 +66,11 @@ function SocialHost.fellowships(source: Records.Service?): Host
 	end
 
 	local function cachedMembership(userId: number): Membership?
-		local cached = membershipCache[userId]
-		return if cached == false then nil else cached
+		return membershipCache[userId] or nil
+	end
+
+	local function adopt(userId: number, membership: Membership?)
+		membershipCache[userId] = membership or false
 	end
 
 	local function membershipOf(userId: number, fresh: boolean): Membership?
@@ -80,13 +79,13 @@ function SocialHost.fellowships(source: Records.Service?): Host
 		end
 		local cached = membershipCache[userId]
 		if not fresh and cached ~= nil then
-			return if cached == false then nil else cached
+			return cached or nil
 		end
 		local outcome = records.readMembership(userId)
 		if not outcome.ok then
-			return if cached == false or cached == nil then nil else cached
+			return cached or nil
 		end
-		membershipCache[userId] = if outcome.membership ~= nil then outcome.membership else false
+		adopt(userId, outcome.membership)
 		return outcome.membership
 	end
 
@@ -103,7 +102,7 @@ function SocialHost.fellowships(source: Records.Service?): Host
 		if not outcome.ok or not isMember(outcome.state, userId) then
 			local released = active.releaseMembership(userId, membership)
 			if released.ok then
-				membershipCache[userId] = if released.membership ~= nil then released.membership else false
+				adopt(userId, released.membership)
 				return if released.membership ~= nil then released.membership.fellowshipId else nil
 			end
 			return membership.fellowshipId
@@ -119,16 +118,12 @@ function SocialHost.fellowships(source: Records.Service?): Host
 
 	local function settleUnlessBusy(userId: number): string?
 		if busyActors[userId] then
-			local cached = membershipCache[userId]
-			return if cached == nil or cached == false then nil else cached.fellowshipId
+			local cached = cachedMembership(userId)
+			return if cached == nil then nil else cached.fellowshipId
 		end
-		busyActors[userId] = true
-		local ran, settled = pcall(settle, userId)
-		busyActors[userId] = nil
-		if not ran then
-			error(settled, 0)
-		end
-		return settled
+		return Transfer.exclusive(busyActors, userId, nil, function(): string?
+			return settle(userId)
+		end)
 	end
 
 	local function commitRecord(fellowshipId: string, event: unknown): Records.Result
@@ -152,30 +147,18 @@ function SocialHost.fellowships(source: Records.Service?): Host
 			local refusal: Fellowship.Result = { ok = false, state = nil, replayed = false, reason = claimed.reason }
 			return refusal
 		end
-		if claimed.membership ~= nil then
-			membershipCache[actorUserId] = claimed.membership
-		else
-			membershipCache[actorUserId] = nil
-		end
+		membershipCache[actorUserId] = claimed.membership
 		local result = commit()
 		if not result.ok then
 			settle(actorUserId)
 			return result
 		end
-		local confirmed = active.confirmMembership(actorUserId, fellowshipId)
-		if not confirmed.ok and confirmed.reason == "membership_moved" then
-			local reclaimed = active.claimMembership(actorUserId, fellowshipId)
-			confirmed = if reclaimed.ok then active.confirmMembership(actorUserId, fellowshipId) else reclaimed
-			if not confirmed.ok then
-				membershipCache[actorUserId] = nil
-				local refused: Fellowship.Result = {
-					ok = false,
-					state = result.state,
-					replayed = false,
-					reason = "membership_unconfirmed",
-				}
-				return refused
-			end
+		local confirmed, moved = Ops.confirmSeat(active, actorUserId, fellowshipId)
+		if moved and not confirmed.ok then
+			membershipCache[actorUserId] = nil
+			local refused: Fellowship.Result =
+				{ ok = false, state = result.state, replayed = false, reason = "membership_unconfirmed" }
+			return refused
 		end
 		if confirmed.ok and confirmed.membership ~= nil then
 			membershipCache[actorUserId] = confirmed.membership
@@ -194,9 +177,7 @@ function SocialHost.fellowships(source: Records.Service?): Host
 		end,
 		membershipOf = membershipOf,
 		cachedMembership = cachedMembership,
-		adopt = function(userId: number, membership: Membership?)
-			membershipCache[userId] = if membership ~= nil then membership else false
-		end,
+		adopt = adopt,
 		forget = function(userId: number)
 			membershipCache[userId] = nil
 		end,

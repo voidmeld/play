@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Read = require("../internal/read")
 local Value = require("../../kernel/value")
 
 export type CollectionSet = { [string]: boolean }
@@ -37,23 +38,17 @@ function System.transactions<T>(config: Config<T>)
 	}
 
 	local function ledgerKey(transactionId: unknown): string?
-		if
-			type(transactionId) ~= "string"
-			or #transactionId == 0
-			or #transactionId > MAX_TRANSACTION_ID
-			or string.match(transactionId, "^[%w%.%-_:]+$") == nil
-		then
-			return nil
-		end
-		return LEDGER_PREFIX .. transactionId
+		local id = Value.identifier(transactionId, MAX_TRANSACTION_ID)
+		return if id ~= nil then LEDGER_PREFIX .. id else nil
 	end
 
 	local function isRecorded(collections: unknown, transactionId: unknown): boolean
-		local key = ledgerKey(transactionId)
-		if key == nil or type(collections) ~= "table" then
-			return false
-		end
-		return assert(Value.raw(collections))[key] == true
+		local key, held = ledgerKey(transactionId), Value.raw(collections)
+		return key ~= nil and held ~= nil and held[key] == true
+	end
+
+	local function isMarker(key: string): boolean
+		return string.sub(key, 1, #ORDER_PREFIX) == ORDER_PREFIX
 	end
 
 	local function recordedKeys(collections: CollectionSet): { string }
@@ -63,7 +58,7 @@ function System.transactions<T>(config: Config<T>)
 				held == true
 				and type(id) == "string"
 				and string.sub(id, 1, #LEDGER_PREFIX) == LEDGER_PREFIX
-				and string.sub(id, 1, #ORDER_PREFIX) ~= ORDER_PREFIX
+				and not isMarker(id)
 			then
 				keys[#keys + 1] = id
 			end
@@ -74,7 +69,7 @@ function System.transactions<T>(config: Config<T>)
 	local function orderedKeys(collections: CollectionSet, carried: { string }): ({ string }, { string })
 		local markers = {}
 		for key, held in collections do
-			if type(key) == "string" and string.sub(key, 1, #ORDER_PREFIX) == ORDER_PREFIX and held == true then
+			if type(key) == "string" and isMarker(key) and held == true then
 				markers[#markers + 1] = key
 			end
 		end
@@ -83,7 +78,7 @@ function System.transactions<T>(config: Config<T>)
 		local seen = {}
 		for _, marker in markers do
 			for key in string.gmatch(string.sub(marker, #ORDER_PREFIX + 1), "[^|]+") do
-				if collections[key] == true and string.sub(key, 1, #ORDER_PREFIX) ~= ORDER_PREFIX and not seen[key] then
+				if collections[key] == true and not isMarker(key) and not seen[key] then
 					seen[key] = true
 					ordered[#ordered + 1] = key
 				end
@@ -96,76 +91,71 @@ function System.transactions<T>(config: Config<T>)
 			end
 		end
 		table.sort(missing)
-		for _, key in missing do
-			ordered[#ordered + 1] = key
-		end
+		table.move(missing, 1, #missing, #ordered + 1, ordered)
 		return ordered, markers
 	end
 
 	local function commit(profile: T, transactionId: unknown, effect: (T) -> (T?, string?)): Result<T>
+		local function reject(reason: string): Result<T>
+			return { state = profile, outcome = "rejected", reason = reason }
+		end
 		local key = ledgerKey(transactionId)
 		if key == nil then
-			return { state = profile, outcome = "rejected", reason = Reason.malformedTransactionId }
+			return reject(Reason.malformedTransactionId)
 		end
-		local source = profile
-		local collections = config.collections(source)
+		local collections = config.collections(profile)
 		if collections == nil or type(effect) ~= "function" then
-			return { state = profile, outcome = "rejected", reason = Reason.profileNotLedgered }
+			return reject(Reason.profileNotLedgered)
 		end
-		local carried = recordedKeys(assert(collections))
-		local order, oldMarkers = orderedKeys(assert(collections), carried)
+		local carried = recordedKeys(collections)
+		local order, oldMarkers = orderedKeys(collections, carried)
 		if collections[key] == true then
 			local currentMarker = ORDER_PREFIX .. table.concat(order, "|")
 			if #oldMarkers == 1 and oldMarkers[1] == currentMarker then
 				return { state = profile, outcome = "replayed", reason = nil }
 			end
-			local repairedCollections = table.clone(assert(collections))
+			local repaired = table.clone(collections)
 			for _, marker in oldMarkers do
-				repairedCollections[marker] = nil
+				repaired[marker] = nil
 			end
-			repairedCollections[currentMarker] = true
-			return { state = config.withCollections(source, repairedCollections), outcome = "replayed", reason = nil }
+			repaired[currentMarker] = true
+			return { state = config.withCollections(profile, repaired), outcome = "replayed", reason = nil }
 		end
 		local produced, rejection = effect(config.copy(profile))
 		if produced == nil then
-			return { state = profile, outcome = "rejected", reason = rejection or Reason.effectRejected }
+			return reject(rejection or Reason.effectRejected)
 		end
-		local applied = produced
-		local appliedCollections = config.collections(applied)
-		if appliedCollections == nil then
-			return { state = profile, outcome = "rejected", reason = Reason.ledgerDropped }
+		local applied = config.collections(produced)
+		if applied == nil then
+			return reject(Reason.ledgerDropped)
 		end
 		for _, held in carried do
-			if assert(appliedCollections)[held] ~= true then
-				return { state = profile, outcome = "rejected", reason = Reason.ledgerDropped }
+			if applied[held] ~= true then
+				return reject(Reason.ledgerDropped)
 			end
 		end
-		if #recordedKeys(assert(appliedCollections)) ~= #carried then
-			return { state = profile, outcome = "rejected", reason = Reason.ledgerDropped }
+		if #recordedKeys(applied) ~= #carried then
+			return reject(Reason.ledgerDropped)
 		end
 
-		local markedCollections = table.clone(assert(appliedCollections))
-		markedCollections[key] = true
-		local marked = config.withCollections(applied, markedCollections)
-		order[#order + 1] = key
+		local marked = table.clone(applied)
+		marked[key] = true
+		local candidate = config.withCollections(produced, marked)
+		table.insert(order, key)
 		while #order > MAX_RECORDS do
-			local removable: number? = nil
-			for index, candidate in order do
-				if not config.pinned(marked, candidate) then
-					removable = index
-					break
-				end
-			end
+			local removable = Read.indexOf(order, function(recorded: string): boolean
+				return not config.pinned(candidate, recorded)
+			end)
 			if removable == nil then
-				return { state = profile, outcome = "rejected", reason = Reason.ledgerFull }
+				return reject(Reason.ledgerFull)
 			end
-			markedCollections[assert(table.remove(order, removable))] = nil
+			marked[assert(table.remove(order, removable))] = nil
 		end
 		for _, marker in oldMarkers do
-			markedCollections[marker] = nil
+			marked[marker] = nil
 		end
-		markedCollections[ORDER_PREFIX .. table.concat(order, "|")] = true
-		return { state = config.withCollections(applied, markedCollections), outcome = "committed", reason = nil }
+		marked[ORDER_PREFIX .. table.concat(order, "|")] = true
+		return { state = config.withCollections(produced, marked), outcome = "committed", reason = nil }
 	end
 
 	return table.freeze({

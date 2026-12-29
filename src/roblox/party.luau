@@ -1,5 +1,6 @@
 --!strict
 local Codec = require("../kernel/codec")
+local Fields = require("../core/internal/fields")
 local Membership = require("../core/social/membership")
 local Result = require("../kernel/result")
 local Store = require("../kernel/store")
@@ -68,102 +69,33 @@ function System.party(config: Config)
 		"readback_mismatch",
 	}
 
-	local RECORD_FIELDS: { [string]: boolean } = {
-		schemaVersion = true,
-		partyId = true,
-		party = true,
-	}
+	local RECORD_FIELDS = Fields.set("schemaVersion", "partyId", "party")
+	local OPEN_FIELDS = Fields.set("partyId", "realmId", "founderId", "founderCharacterId", "lootMode", "at")
+	local INVITE_FIELDS = Fields.set("partyId", "accountId", "invitedBy", "targetRealmId", "at")
+	local PRESENT_FIELDS = Fields.set("partyId", "accountId", "characterId", "at")
+	local ACCOUNT_FIELDS = Fields.set("partyId", "accountId", "at")
+	local KICK_FIELDS = Fields.set("partyId", "accountId", "by", "at")
+	local DISBAND_FIELDS = Fields.set("partyId", "by", "at")
+	local LOOT_MODE_FIELDS = Fields.set("partyId", "by", "lootMode", "at")
+	local SWEEP_FIELDS = Fields.set("partyId", "at")
 
-	local OPEN_FIELDS: { [string]: boolean } = {
-		partyId = true,
-		realmId = true,
-		founderId = true,
-		founderCharacterId = true,
-		lootMode = true,
-		at = true,
-	}
-
-	local INVITE_FIELDS: { [string]: boolean } = {
-		partyId = true,
-		accountId = true,
-		invitedBy = true,
-		targetRealmId = true,
-		at = true,
-	}
-
-	local ACCEPT_FIELDS: { [string]: boolean } = {
-		partyId = true,
-		characterId = true,
-		accountId = true,
-		at = true,
-	}
-
-	local PRESENT_FIELDS: { [string]: boolean } = { partyId = true, accountId = true, characterId = true, at = true }
-
-	local ACCOUNT_FIELDS: { [string]: boolean } = {
-		partyId = true,
-		accountId = true,
-		at = true,
-	}
-
-	local KICK_FIELDS: { [string]: boolean } = {
-		partyId = true,
-		accountId = true,
-		by = true,
-		at = true,
-	}
-
-	local TRANSFER_LEADER_FIELDS: { [string]: boolean } = {
-		partyId = true,
-		accountId = true,
-		by = true,
-		at = true,
-	}
-
-	local DISBAND_FIELDS: { [string]: boolean } = {
-		partyId = true,
-		by = true,
-		at = true,
-	}
-
-	local LOOT_MODE_FIELDS: { [string]: boolean } = {
-		partyId = true,
-		by = true,
-		lootMode = true,
-		at = true,
-	}
-
-	local SWEEP_FIELDS: { [string]: boolean } = {
-		partyId = true,
-		at = true,
-	}
-
-	local function text(value: unknown): boolean
-		return type(value) == "string" and #value > 0 and #value <= config.maxText
+	local function text(value: unknown): string?
+		return Value.opaque(value, config.maxText)
 	end
 
-	local function hasOnlyFields(value: unknown, fields: { [string]: boolean }): boolean
-		return Value.record(value, fields, false) ~= nil
-	end
-
-	local function frozenOutcome(value: PartyOutcome): PartyOutcome
-		return Value.freezeDeep(value)
-	end
 	local function mounted(value: MountResult): MountResult
 		return Value.freezeDeep(value)
 	end
-	local function refusedMount(reason: string): MountResult
-		return mounted({ ok = false, service = nil, reason = reason })
+
+	local function answered(replayed: boolean, party: CoreState?): PartyOutcome
+		local outcome: PartyOutcome =
+			{ ok = true, reason = nil, replayed = replayed, found = party ~= nil, party = party }
+		return Value.freezeDeep(outcome)
 	end
 
 	local function refused(reason: string): PartyOutcome
-		return frozenOutcome({
-			ok = false,
-			reason = reason,
-			replayed = false,
-			found = false,
-			party = nil,
-		})
+		local outcome: PartyOutcome = { ok = false, reason = reason, replayed = false, found = false, party = nil }
+		return Value.freezeDeep(outcome)
 	end
 
 	local function buildRecord(state: CoreState): StoreOutcome
@@ -175,11 +107,8 @@ function System.party(config: Config)
 	end
 
 	local function readRecord(value: unknown, partyId: string): (CoreState?, string?)
-		if not hasOnlyFields(value, RECORD_FIELDS) then
-			return nil, "record_invalid"
-		end
-		local raw = assert(Value.raw(value))
-		if Value.whole(raw.schemaVersion, 1, math.huge) == nil then
+		local raw = Value.record(value, RECORD_FIELDS, false)
+		if raw == nil or Value.whole(raw.schemaVersion, 1, math.huge) == nil then
 			return nil, "record_invalid"
 		end
 		if raw.schemaVersion ~= SCHEMA_VERSION then
@@ -192,7 +121,7 @@ function System.party(config: Config)
 		if state == nil then
 			return nil, stateReason or "record_invalid"
 		end
-		if (state).partyId ~= partyId then
+		if state.partyId ~= partyId then
 			return nil, "party_mismatch"
 		end
 		return state, nil
@@ -203,13 +132,13 @@ function System.party(config: Config)
 	function PartyService.mount(dependencies: Dependencies?): MountResult
 		if
 			type(dependencies) ~= "table"
-			or type((dependencies).store) ~= "table"
-			or type(((dependencies).store).update) ~= "function"
-			or type(((dependencies).store).read) ~= "function"
-			or type((dependencies).keyForParty) ~= "function"
-			or type((dependencies).readMembership) ~= "function"
+			or type(dependencies.store) ~= "table"
+			or type(dependencies.store.update) ~= "function"
+			or type(dependencies.store.read) ~= "function"
+			or type(dependencies.keyForParty) ~= "function"
+			or type(dependencies.readMembership) ~= "function"
 		then
-			return refusedMount("dependencies_malformed")
+			return mounted({ ok = false, service = nil, reason = "dependencies_malformed" })
 		end
 		local deps = dependencies
 
@@ -219,13 +148,18 @@ function System.party(config: Config)
 				return nil, "membership_load_failed"
 			end
 			local value = loaded[2]
-			if value == nil then
-				return nil, nil
+			local held = text(value)
+			return held, if value ~= nil and held == nil then "membership_load_failed" else nil
+		end
+
+		local function landed(partyId: string, value: unknown, expected: StoreOutcome, replayed: boolean): PartyOutcome
+			local readback, reason = readRecord(value, partyId)
+			if readback == nil then
+				return refused(reason or "readback_mismatch")
 			end
-			if not (type(value) == "string" and text(value)) then
-				return nil, "membership_load_failed"
-			end
-			return value, nil
+			return if expected.ok and Codec.equalData(value, expected.value)
+				then answered(replayed, readback)
+				else refused("readback_mismatch")
 		end
 
 		local function commit(partyId: string, transform: (CoreState) -> (CoreState?, boolean, string?)): PartyOutcome
@@ -269,46 +203,31 @@ function System.party(config: Config)
 				end
 				observed = Store.confirm(deps.store, deps.keyForParty(partyId), expected)
 			end
-			if not observed.ok then
-				return refused(observed.reason)
+			return if observed.ok then landed(partyId, observed.value, expected, replayed) else refused(observed.reason)
+		end
+
+		local function requested(value: unknown, fields: { [string]: boolean }): (Value.Raw?, string, string)
+			local request = Value.record(value, fields, false)
+			if request == nil then
+				return nil, "", "request_shape_invalid"
 			end
-			local readback, reason = readRecord(observed.value, partyId)
-			if readback == nil then
-				return refused(reason or "readback_mismatch")
+			local partyId = text(request.partyId)
+			if partyId == nil then
+				return nil, "", "party_id_invalid"
 			end
-			if not expected.ok or not Codec.equalData(observed.value, expected.value) then
-				return refused("readback_mismatch")
-			end
-			return frozenOutcome({
-				ok = true,
-				reason = nil,
-				replayed = replayed,
-				found = true,
-				party = readback,
-			})
+			return request, partyId, ""
 		end
 
 		local function open(requestValue: unknown): PartyOutcome
-			if not hasOnlyFields(requestValue, OPEN_FIELDS) then
-				return refused("request_shape_invalid")
+			local request, partyId, refusal = requested(requestValue, OPEN_FIELDS)
+			if request == nil then
+				return refused(refusal)
 			end
-			local request = assert(Value.raw(requestValue))
-			if not (type(request.partyId) == "string" and text(request.partyId)) then
-				return refused("party_id_invalid")
-			end
-			local partyId = request.partyId
-			local result, reason = Core.open({
-				partyId = partyId,
-				realmId = request.realmId,
-				founderId = request.founderId,
-				founderCharacterId = request.founderCharacterId,
-				lootMode = request.lootMode,
-				at = request.at,
-			})
+			local result, reason = Core.open(request)
 			if result == nil then
 				return refused("core_refused: " .. tostring(reason))
 			end
-			local fresh = (result).state
+			local fresh = result.state
 			local expected = buildRecord(fresh)
 			if not expected.ok then
 				return refused(expected.reason)
@@ -327,200 +246,77 @@ function System.party(config: Config)
 				return if desired.ok then desired.value else nil
 			end)
 			if not outcome.ok then
-				if outcome.reason ~= "callback_cancelled" then
-					return refused(outcome.reason or "store_failure")
-				end
-				return refused(transformFail or "store_failure")
+				local cancelled = outcome.reason == "callback_cancelled"
+				return refused((if cancelled then transformFail else outcome.reason) or "store_failure")
 			end
-			local readback, readbackReason = readRecord(outcome.value, partyId)
-			if readback == nil then
-				return refused(readbackReason or "readback_mismatch")
-			end
-			if not produced or not Codec.equalData(outcome.value, expected.value) then
-				return refused("readback_mismatch")
-			end
-			return frozenOutcome({
-				ok = true,
-				reason = nil,
-				replayed = false,
-				found = true,
-				party = readback,
-			})
+			return landed(partyId, outcome.value, if produced then expected else Result.fail("store_failure"), false)
 		end
 
-		local function invite(requestValue: unknown): PartyOutcome
-			if not hasOnlyFields(requestValue, INVITE_FIELDS) then
-				return refused("request_shape_invalid")
-			end
-			local request = assert(Value.raw(requestValue))
-			if not (type(request.partyId) == "string" and text(request.partyId)) then
-				return refused("party_id_invalid")
-			end
-			if not (type(request.accountId) == "string" and text(request.accountId)) then
-				return refused("account_invalid")
-			end
-			local held, membershipReason = membershipOf(request.accountId)
-			if membershipReason ~= nil then
-				return refused(membershipReason)
-			end
-			local grouped = held ~= nil and held ~= request.partyId
-			return commit(request.partyId, function(state)
-				local result, reason = Core.invite(state, {
-					accountId = request.accountId,
-					invitedBy = request.invitedBy,
-					targetRealmId = request.targetRealmId,
-					targetGrouped = grouped,
-					at = request.at,
-				})
-				if result == nil then
-					return nil, false, "core_refused: " .. tostring(reason)
-				end
-				return (result).state, (result).replayed, nil
-			end)
-		end
-
-		local function accept(requestValue: unknown): PartyOutcome
-			if not hasOnlyFields(requestValue, ACCEPT_FIELDS) then
-				return refused("request_shape_invalid")
-			end
-			local request = assert(Value.raw(requestValue))
-			if not (type(request.partyId) == "string" and text(request.partyId)) then
-				return refused("party_id_invalid")
-			end
-			if not (type(request.accountId) == "string" and text(request.accountId)) then
-				return refused("account_invalid")
-			end
-			local held, membershipReason = membershipOf(request.accountId)
-			if membershipReason ~= nil then
-				return refused(membershipReason)
-			end
-			local grouped = held ~= nil and held ~= request.partyId
-			return commit(request.partyId, function(state)
-				local result, reason = Core.accept(state, {
-					accountId = request.accountId,
-					accepterGrouped = grouped,
-					characterId = request.characterId,
-					at = request.at,
-				})
-				if result == nil then
-					return nil, false, "core_refused: " .. tostring(reason)
-				end
-				return (result).state, (result).replayed, nil
-			end)
-		end
-
-		local function accountCommand(
+		local function command(
 			fields: { [string]: boolean },
-			apply: (CoreState, { [unknown]: unknown }) -> (CoreResult?, string?)
+			apply: (unknown, unknown) -> (CoreResult?, string?),
+			groupedField: string?
 		): (requestValue: unknown) -> PartyOutcome
 			return function(requestValue: unknown): PartyOutcome
-				if not hasOnlyFields(requestValue, fields) then
-					return refused("request_shape_invalid")
+				local request, partyId, refusal = requested(requestValue, fields)
+				if request == nil then
+					return refused(refusal)
 				end
-				local request = assert(Value.raw(requestValue))
-				if not (type(request.partyId) == "string" and text(request.partyId)) then
-					return refused("party_id_invalid")
+				request.partyId = nil
+				if groupedField ~= nil then
+					local accountId = text(request.accountId)
+					if accountId == nil then
+						return refused("account_invalid")
+					end
+					local held, membershipReason = membershipOf(accountId)
+					if membershipReason ~= nil then
+						return refused(membershipReason)
+					end
+					request[groupedField] = held ~= nil and held ~= partyId
 				end
-				return commit(request.partyId, function(state)
+				return commit(partyId, function(state)
 					local result, reason = apply(state, request)
 					if result == nil then
 						return nil, false, "core_refused: " .. tostring(reason)
 					end
-					return (result).state, (result).replayed, nil
+					return result.state, result.replayed, nil
 				end)
 			end
 		end
 
-		local decline = accountCommand(ACCOUNT_FIELDS, function(state, request)
-			return Core.decline(state, { accountId = request.accountId, at = request.at })
-		end)
-
-		local leave = accountCommand(ACCOUNT_FIELDS, function(state, request)
-			return Core.leave(state, { accountId = request.accountId, at = request.at })
-		end)
-
-		local kick = accountCommand(KICK_FIELDS, function(state, request)
-			return Core.kick(state, { accountId = request.accountId, by = request.by, at = request.at })
-		end)
-
-		local transferLeader = accountCommand(TRANSFER_LEADER_FIELDS, function(state, request)
-			return Core.transferLeader(state, { accountId = request.accountId, by = request.by, at = request.at })
-		end)
-
-		local acceptLeaderTransfer = accountCommand(PRESENT_FIELDS, function(state, request)
-			return Core.acceptLeaderTransfer(
-				state,
-				{ accountId = request.accountId, characterId = request.characterId, at = request.at }
-			)
-		end)
-
-		local disband = accountCommand(DISBAND_FIELDS, function(state, request)
-			return Core.disband(state, { by = request.by, at = request.at })
-		end)
-
-		local setLootMode = accountCommand(LOOT_MODE_FIELDS, function(state, request)
-			return Core.setLootMode(state, { by = request.by, lootMode = request.lootMode, at = request.at })
-		end)
-
-		local markAbsent = accountCommand(ACCOUNT_FIELDS, function(state, request)
-			return Core.markAbsent(state, { accountId = request.accountId, at = request.at })
-		end)
-
-		local markPresent = accountCommand(PRESENT_FIELDS, function(state, request)
-			return Core.markPresent(
-				state,
-				{ accountId = request.accountId, characterId = request.characterId, at = request.at }
-			)
-		end)
-
-		local sweep = accountCommand(SWEEP_FIELDS, function(state, request)
-			return Core.sweep(state, { at = request.at })
-		end)
-
 		local function read(partyIdValue: unknown): PartyOutcome
-			if not (type(partyIdValue) == "string" and text(partyIdValue)) then
+			local partyId = text(partyIdValue)
+			if partyId == nil then
 				return refused("party_id_invalid")
 			end
-			local result = deps.store.read(deps.keyForParty(partyIdValue))
+			local result = deps.store.read(deps.keyForParty(partyId))
 			if not result.ok then
 				return refused(result.reason)
 			end
 			if result.value == nil then
-				return frozenOutcome({
-					ok = true,
-					reason = nil,
-					replayed = false,
-					found = false,
-					party = nil,
-				})
+				return answered(false, nil)
 			end
-			local state, reason = readRecord(result.value, partyIdValue)
+			local state, reason = readRecord(result.value, partyId)
 			if state == nil then
 				return refused(reason or "record_invalid")
 			end
-			return frozenOutcome({
-				ok = true,
-				reason = nil,
-				replayed = false,
-				found = true,
-				party = state,
-			})
+			return answered(false, state)
 		end
 
 		local service: Service = Value.freezeDeep({
 			open = open,
-			invite = invite,
-			accept = accept,
-			decline = decline,
-			leave = leave,
-			kick = kick,
-			transferLeader = transferLeader,
-			acceptLeaderTransfer = acceptLeaderTransfer,
-			disband = disband,
-			setLootMode = setLootMode,
-			markAbsent = markAbsent,
-			markPresent = markPresent,
-			sweep = sweep,
+			invite = command(INVITE_FIELDS, Core.invite, "targetGrouped"),
+			accept = command(PRESENT_FIELDS, Core.accept, "accepterGrouped"),
+			decline = command(ACCOUNT_FIELDS, Core.decline),
+			leave = command(ACCOUNT_FIELDS, Core.leave),
+			kick = command(KICK_FIELDS, Core.kick),
+			transferLeader = command(KICK_FIELDS, Core.transferLeader),
+			acceptLeaderTransfer = command(PRESENT_FIELDS, Core.acceptLeaderTransfer),
+			disband = command(DISBAND_FIELDS, Core.disband),
+			setLootMode = command(LOOT_MODE_FIELDS, Core.setLootMode),
+			markAbsent = command(ACCOUNT_FIELDS, Core.markAbsent),
+			markPresent = command(PRESENT_FIELDS, Core.markPresent),
+			sweep = command(SWEEP_FIELDS, Core.sweep),
 			read = read,
 		})
 		return mounted({ ok = true, service = service, reason = nil })

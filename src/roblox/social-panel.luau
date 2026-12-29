@@ -245,6 +245,18 @@ type Offer = { quantity: number, ceilingUnitPrice: number, maxCoin: number }
 type Search = { materialId: string, ceilingUnitPrice: number }
 type Candidate = Party.CandidateView
 type Member = { read userId: number }
+type Targeted =
+	"party_invite"
+	| "party_remove"
+	| "party_transfer_leader"
+	| "fellowship_invite"
+	| "fellowship_remove"
+	| "fellowship_promote"
+	| "fellowship_demote"
+	| "fellowship_transfer"
+	| "formation_invite"
+	| "whisper_open"
+type Draft = { read count: number, read price: number }
 
 local DEFAULT_MARKET_PRICE = 10
 local MAIL_COIN_LIMIT = 1000000000
@@ -253,6 +265,19 @@ local ITEM_LEVELS: { [string]: { number } } = { ["1-3"] = { 1, 3 }, ["4-6"] = { 
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 local GENERIC_REFUSAL = "That did not go through. Refresh and try again in a moment."
 local REPORT_POINTER = "To report someone, open the Roblox menu (Esc or ☰) and choose Report."
+local AUDIENCE_LABELS: { [string]: string } =
+	{ party = "Group", realm = "Realm", guild = "Guild", lfg = "LFG", whisper = "Private", ["local"] = "Local" }
+local TRADE_STATUS: { [string]: string } = {
+	TradeSettled = "Exchange complete.",
+	TradeStatusCancelled = "Trade cancelled.",
+	TradeConfirmed = "Both confirmed. Finishing the exchange.",
+	TradeWaiting = "You confirmed. Waiting for the other player.",
+	TradeLocked = "Both offers are locked. Review and confirm.",
+	TradeOwnLocked = "Your offer is locked. Waiting for the other player.",
+	TradeOtherLocked = "The other offer is locked. Review yours, then lock it.",
+	TradeChanged = "Offers changed. Review both and lock again.",
+	TradeChoose = "Choose your offer, then lock it.",
+}
 
 local Panel = {}
 
@@ -265,7 +290,11 @@ local function say(text: { [string]: string }, key: string, default: string, ...
 end
 Panel.say = say
 
-local function without(candidates: { Candidate }, ids: { [number]: boolean }): { Candidate }
+local function without(candidates: { Candidate }, members: { read [number]: Member }): { Candidate }
+	local ids: { [number]: boolean } = {}
+	for _, member in members do
+		ids[member.userId] = true
+	end
 	local result: { Candidate } = {}
 	for _, candidate in candidates do
 		if not ids[candidate.userId] then
@@ -284,11 +313,7 @@ function Panel.inviteable(projection: Projection): { Candidate }?
 	if party.leaderUserId ~= party.viewerUserId then
 		return nil
 	end
-	local ids: { [number]: boolean } = {}
-	for _, member in party.members do
-		ids[member.userId] = true
-	end
-	return without(candidates, ids)
+	return without(candidates, party.members)
 end
 
 function Panel.guildInviteable(projection: Projection): { Candidate }?
@@ -296,11 +321,7 @@ function Panel.guildInviteable(projection: Projection): { Candidate }?
 	if type(fellowship) ~= "table" or not fellowship.isSteward then
 		return nil
 	end
-	local ids: { [number]: boolean } = {}
-	for _, member in fellowship.members do
-		ids[member.userId] = true
-	end
-	return without(projection.candidates or {}, ids)
+	return without(projection.candidates or {}, fellowship.members)
 end
 
 function Panel.noteComposer(projection: Projection, recipientUserId: number | false)
@@ -406,8 +427,7 @@ function Panel.marketDraft(
 	market: { read maxQuantity: number?, read maxUnitPrice: number? }
 ): { count: number, price: number, canList: boolean }
 	local cheapest = if material.listings[1] ~= nil then material.listings[1].unitPrice else DEFAULT_MARKET_PRICE
-	local count = if draft ~= nil and draft.count ~= nil then draft.count else 1
-	local price = if draft ~= nil and draft.price ~= nil then draft.price else cheapest
+	local count, price = (draft and draft.count) or 1, (draft and draft.price) or cheapest
 	local countCap = math.min(material.held, market.maxQuantity or 1)
 	return {
 		count = math.clamp(count, 1, math.max(countCap, 1)),
@@ -465,6 +485,16 @@ function Panel.marketSearchNext(
 	return { materialId = search.materialId, ceilingUnitPrice = cycle(steps, search.ceilingUnitPrice) }
 end
 
+local function textFilters(filters: ItemFilters): { [string]: string? }
+	return {
+		bookId = filters.bookId,
+		slot = filters.slot,
+		rarity = filters.rarity,
+		family = filters.family,
+		classId = filters.classId,
+	}
+end
+
 local function filterValue(filters: ItemFilters, field: string): string | number
 	if field == "level" then
 		return if filters.minLevel == nil
@@ -473,14 +503,7 @@ local function filterValue(filters: ItemFilters, field: string): string | number
 	elseif field == "price" then
 		return filters.ceilingUnitPrice or 0
 	end
-	local values: { [string]: string? } = {
-		bookId = filters.bookId,
-		slot = filters.slot,
-		rarity = filters.rarity,
-		family = filters.family,
-		classId = filters.classId,
-	}
-	return values[field] or ""
+	return textFilters(filters)[field] or ""
 end
 
 function Panel.itemFilterLabel(content: Content, filters: ItemFilters, field: string): string
@@ -522,18 +545,10 @@ function Panel.itemFilterNext(content: Content, filters: ItemFilters?, field: st
 	elseif field == "price" and type(chosen) == "number" then
 		out.ceilingUnitPrice = if chosen == 0 then nil else chosen
 	elseif type(chosen) == "string" then
-		local value = if chosen == "" then nil else chosen
-		if field == "bookId" then
-			out.bookId = value
-		elseif field == "slot" then
-			out.slot = value
-		elseif field == "rarity" then
-			out.rarity = value
-		elseif field == "family" then
-			out.family = value
-		elseif field == "classId" then
-			out.classId = value
-		end
+		local values = textFilters(out)
+		values[field] = if chosen == "" then nil else chosen
+		out.bookId, out.slot, out.rarity = values.bookId, values.slot, values.rarity
+		out.family, out.classId = values.family, values.classId
 	end
 	return out
 end
@@ -554,8 +569,7 @@ function Panel.itemDraft(
 	row: { read count: number, read suggestedPrice: number },
 	draft: { read count: number?, read price: number? }?
 ): { count: number, price: number }
-	local price = if draft ~= nil and draft.price ~= nil then draft.price else row.suggestedPrice
-	local count = if draft ~= nil and draft.count ~= nil then draft.count else 1
+	local count, price = (draft and draft.count) or 1, (draft and draft.price) or row.suggestedPrice
 	return { count = math.clamp(count, 1, row.count), price = math.clamp(price, 1, 1000000) }
 end
 
@@ -570,6 +584,23 @@ function Panel.summary(what: string, whom: string?, price: string?, fee: string?
 end
 local summary = Panel.summary
 
+local function slot(
+	key: string,
+	item: { read itemId: string, read label: string },
+	count: number,
+	selected: boolean?,
+	activated: (() -> ())?
+): Slot
+	return {
+		key = key,
+		itemId = item.itemId,
+		label = item.label,
+		count = count,
+		selected = selected,
+		activated = activated,
+	}
+end
+
 local function mailIntent(command: MailCommand): MailIntent
 	return { kind = "attachment_mail", command = command }
 end
@@ -577,15 +608,12 @@ end
 local function tradeIntent(command: TradeCommand): TradeIntent
 	return { kind = "direct_trade", command = command }
 end
-
 function Panel.rows(input: Input): { Row }
 	local projection, state, host, content = input.projection, input.state, input.host, input.content
-	local text = content.text
-	local coinText, purseText = content.coin, content.purse
+	local text, coinText, purseText = content.text, content.coin, content.purse
 	local pane = state.pane
 	local nearby: { Candidate } = projection.candidates or {}
 	local rallies: { Rally.Row } = projection.rallies or {}
-	local whispers: { Whispers.View } = projection.whispers or {}
 	local purse = projection.purse
 	local send = host.send
 	local rows: { Row } = {}
@@ -593,8 +621,9 @@ function Panel.rows(input: Input): { Row }
 	local function t(key: string, default: string, ...: string | number): string
 		return say(text, key, default, ...)
 	end
-	local function refusal(reason: string?): string
-		return if reason ~= nil and text[reason] ~= nil then text[reason] else t("refusal", GENERIC_REFUSAL)
+	local function refusal(reason: string?, key: string?, default: string?): string
+		local known = if reason ~= nil then text[reason] else nil
+		return known or t(key or "refusal", default or GENERIC_REFUSAL)
 	end
 	local function append(row: Row)
 		row.section = row.section or section
@@ -617,22 +646,52 @@ function Panel.rows(input: Input): { Row }
 			send(intent)
 		end
 	end
+	local function note(key: string, default: string, ...: string | number)
+		label(key, t(key, default, ...))
+	end
+	local function noteFor(key: string, id: string | number, default: string, ...: string | number)
+		label(key .. "_" .. id, t(key, default, ...))
+	end
+	local function act(key: string, default: string, intent: Intent)
+		button(key, t(key, default), sends(intent))
+	end
+	local function actFor(key: string, id: string | number, intent: Intent, default: string, ...: string | number)
+		button(key .. "_" .. id, t(key, default, ...), sends(intent))
+	end
+	local function actOn(key: string, kind: Targeted, userId: number, default: string, ...: string | number)
+		actFor(key, userId, { kind = kind, targetUserId = userId }, default, ...)
+	end
 	local function slots(key: string, items: { Slot })
 		append({ key = key, kind = "slots", text = "", slots = items })
 	end
 	local function navigation(key: string, actions: { RowAction })
 		append({ key = key, kind = "navigation", text = "", actions = actions })
 	end
+	local function field(key: string, value: string, default: string, changed: (string) -> ())
+		append({
+			key = key,
+			kind = "input",
+			text = value,
+			placeholder = t(key, default),
+			focused = host.mailFocus,
+			changed = changed,
+		})
+	end
+	local function presence(present: boolean): string
+		return if present then t("presence.here", "Here") else t("presence.away", "Away")
+	end
+	local function memberRow(key: string, displayName: string, role: string, present: boolean)
+		append({ key = key, kind = "label", text = displayName, detail = role .. " · " .. presence(present) })
+	end
 	local function personSafety(userId: number, displayName: string)
-		local key = tostring(userId)
 		button(
-			"Mute_" .. key,
+			"Mute_" .. userId,
 			(if host.muted(userId) then t("Unmute", "Unmute ") else t("Mute", "Mute ")) .. displayName,
 			function()
 				host.toggleMute(userId, displayName)
 			end
 		)
-		button("Block_" .. key, t("Block", "Block ") .. displayName, function()
+		button("Block_" .. userId, t("Block", "Block ") .. displayName, function()
 			host.block(userId)
 		end)
 	end
@@ -640,9 +699,7 @@ function Panel.rows(input: Input): { Row }
 		return text[prefix .. id]
 	end
 	local function guildName(nameId: string | false): string
-		return if nameId == false
-			then t("guild.unnamed", "Unnamed Guild")
-			else name("guild.", nameId) or t("guild.unnamed", "Unnamed Guild")
+		return (if nameId == false then nil else name("guild.", nameId)) or t("guild.unnamed", "Unnamed Guild")
 	end
 	local function destination(objectiveId: string): string
 		for _, rally in rallies do
@@ -656,69 +713,52 @@ function Panel.rows(input: Input): { Row }
 
 	if projection.refusalId ~= false and projection.refusalId ~= nil then
 		label("Refusal", refusal(projection.refusalId))
-		button("RefusalRefresh", t("RefusalRefresh", "Try again"), sends({ kind = "refresh" }))
+		act("RefusalRefresh", "Try again", { kind = "refresh" })
 	end
 	section = "party"
 	local incoming = projection.incoming
 	if type(incoming) == "table" then
-		label("Incoming", t("Incoming", "%s invited you to a group.", incoming.inviterName))
-		button("Accept", t("Accept", "Accept group invitation"), sends({ kind = "party_accept" }))
-		button("Decline", t("Decline", "Decline group invitation"), sends({ kind = "party_decline" }))
+		note("Incoming", "%s invited you to a group.", incoming.inviterName)
+		act("Accept", "Accept group invitation", { kind = "party_accept" })
+		act("Decline", "Decline group invitation", { kind = "party_decline" })
 	end
 	local party = projection.party
 	if type(party) == "table" then
-		label("PartyHeading", t("PartyHeading", "Group Members"))
+		note("PartyHeading", "Group Members")
 		local isLeader = party.leaderUserId == party.viewerUserId
 		if not isLeader or #party.members > 2 then
-			button("Leave", t("Leave", "Leave group"), sends({ kind = "party_leave" }))
+			act("Leave", "Leave group", { kind = "party_leave" })
 		end
 		if isLeader then
-			button("Disband", t("Disband", "Disband group"), sends({ kind = "party_disband" }))
+			act("Disband", "Disband group", { kind = "party_disband" })
 		end
 		local transfer = party.leaderTransfer
 		if type(transfer) == "table" and transfer.canAccept then
-			label(
-				"LeaderTransfer",
-				t("LeaderTransfer", "Your group leader offered you leadership. Accept within 30 seconds.")
-			)
-			button(
-				"AcceptLeaderTransfer",
-				t("AcceptLeaderTransfer", "Accept group leadership"),
-				sends({ kind = "party_accept_leader_transfer" })
-			)
+			note("LeaderTransfer", "Your group leader offered you leadership. Accept within 30 seconds.")
+			act("AcceptLeaderTransfer", "Accept group leadership", { kind = "party_accept_leader_transfer" })
 		end
 		for _, member in party.members do
-			local memberKey = tostring(member.userId)
-			append({
-				key = "Member_" .. memberKey,
-				kind = "label",
-				text = member.displayName,
-				detail = (if member.leader then t("role.leader", "Leader") else t("role.member", "Member"))
-					.. " · "
-					.. (if member.present then t("presence.here", "Here") else t("presence.away", "Away")),
-			})
+			local userId, displayName = member.userId, member.displayName
+			memberRow(
+				"Member_" .. userId,
+				displayName,
+				if member.leader then t("role.leader", "Leader") else t("role.member", "Member"),
+				member.present
+			)
 			local selectAlly = host.selectAlly
 			if selectAlly ~= nil then
-				button("TargetAlly_" .. memberKey, t("TargetAlly", "Target %s", member.displayName), function()
-					selectAlly(member.userId)
+				button("TargetAlly_" .. userId, t("TargetAlly", "Target %s", displayName), function()
+					selectAlly(userId)
 				end)
 			end
 			if member.canPromote then
-				button(
-					"Promote_" .. memberKey,
-					t("Promote", "Make %s Leader", member.displayName),
-					sends({ kind = "party_transfer_leader", targetUserId = member.userId })
-				)
+				actOn("Promote", "party_transfer_leader", userId, "Make %s Leader", displayName)
 			end
 			if member.canRemove then
-				button(
-					"Remove_" .. memberKey,
-					t("Remove", "Remove %s", member.displayName),
-					sends({ kind = "party_remove", targetUserId = member.userId })
-				)
+				actOn("Remove", "party_remove", userId, "Remove %s", displayName)
 			end
-			if member.userId ~= party.viewerUserId then
-				personSafety(member.userId, member.displayName)
+			if userId ~= party.viewerUserId then
+				personSafety(userId, displayName)
 			end
 		end
 		label("PartyReportPointer", t("ReportPointer", REPORT_POINTER))
@@ -726,16 +766,16 @@ function Panel.rows(input: Input): { Row }
 	local candidates = Panel.inviteable(projection)
 	local warband = projection.warband
 	if type(warband) == "table" and warband.available then
-		local function command(kind: string, targetUserId: number?, objectiveId: string?): () -> ()
-			return sends({
+		local function command(kind: string, targetUserId: number?, objectiveId: string?): Intent
+			return {
 				kind = "warband_command",
 				command = kind,
 				targetUserId = targetUserId or 0,
 				expectedRevision = warband.revision,
 				objectiveId = objectiveId or "",
-			})
+			}
 		end
-		label("WarbandHeading", t("WarbandHeading", "Warband coordination"))
+		note("WarbandHeading", "Warband coordination")
 		if warband.warbandId == nil and not warband.isLeader then
 			label(
 				"WarbandGuidance",
@@ -745,39 +785,34 @@ function Panel.rows(input: Input): { Row }
 			)
 		end
 		if warband.canAccept then
-			button("WarbandAccept", t("WarbandAccept", "Accept whole-group invitation"), command("accept"))
+			act("WarbandAccept", "Accept whole-group invitation", command("accept"))
 		end
 		if warband.warbandId == nil and warband.isLeader then
 			for _, rallyHost in warband.rallyHosts or {} do
-				button(
-					"WarbandRequest_" .. tostring(rallyHost.leaderUserId),
-					t(
-						"WarbandRequest",
-						"Request invitation · %s · %s",
-						rallyHost.leaderName,
-						destination(rallyHost.objectiveId)
-					),
-					command("request_invite", rallyHost.leaderUserId, rallyHost.objectiveId)
+				actFor(
+					"WarbandRequest",
+					rallyHost.leaderUserId,
+					command("request_invite", rallyHost.leaderUserId, rallyHost.objectiveId),
+					"Request invitation · %s · %s",
+					rallyHost.leaderName,
+					destination(rallyHost.objectiveId)
 				)
 			end
-			button("WarbandFound", t("WarbandFound", "Form warband with this group"), command("found"))
+			act("WarbandFound", "Form warband with this group", command("found"))
 		elseif warband.warbandId ~= nil then
-			label("WarbandCredit", t("WarbandCredit", "Groups keep their own combat, loot and earned credit."))
+			note("WarbandCredit", "Groups keep their own combat, loot and earned credit.")
 			for _, unit in warband.units do
-				local role = if unit.commander
-					then t("role.commander", "Commander")
-					elseif unit.assistant then t("role.assistant", "Assistant")
-					else t("role.groupLeader", "Group leader")
-				label(
-					"WarbandUnit_" .. unit.partyId,
-					t(
-						"WarbandUnit",
-						"%s · %s · %d members · %s",
-						unit.leaderName,
-						role,
-						unit.members,
-						if unit.connected then t("presence.here", "Here") else t("presence.away", "Away")
-					)
+				noteFor(
+					"WarbandUnit",
+					unit.partyId,
+					"%s · %s · %d members · %s",
+					unit.leaderName,
+					if unit.commander
+						then t("role.commander", "Commander")
+						elseif unit.assistant then t("role.assistant", "Assistant")
+						else t("role.groupLeader", "Group leader"),
+					unit.members,
+					presence(unit.connected)
 				)
 				if warband.isCommander and not unit.commander then
 					button(
@@ -785,104 +820,91 @@ function Panel.rows(input: Input): { Row }
 						if unit.assistant
 							then t("WarbandDismiss", "Dismiss assistant")
 							else t("WarbandAppoint", "Appoint assistant"),
-						command("assistant", unit.leaderUserId)
+						sends(command("assistant", unit.leaderUserId))
 					)
-					button(
-						"WarbandTransfer_" .. unit.partyId,
-						t("WarbandTransfer", "Offer command to %s", unit.leaderName),
-						command("transfer", unit.leaderUserId)
+					actFor(
+						"WarbandTransfer",
+						unit.partyId,
+						command("transfer", unit.leaderUserId),
+						"Offer command to %s",
+						unit.leaderName
 					)
-					button(
-						"WarbandRemove_" .. unit.partyId,
-						t("WarbandRemove", "Remove this group"),
-						command("remove", unit.leaderUserId)
-					)
+					actFor("WarbandRemove", unit.partyId, command("remove", unit.leaderUserId), "Remove this group")
 				end
 			end
 			if warband.canAcceptTransfer then
-				button(
-					"WarbandAcceptTransfer",
-					t("WarbandAcceptTransfer", "Accept warband command"),
-					command("accept_transfer")
-				)
+				act("WarbandAcceptTransfer", "Accept warband command", command("accept_transfer"))
 			end
 			if warband.isLeader then
-				button("WarbandLeave", t("WarbandLeave", "Leave warband with this group"), command("leave"))
+				act("WarbandLeave", "Leave warband with this group", command("leave"))
 			end
 			local order = warband.order
 			if order ~= nil then
 				label("WarbandOrder", order.kind .. " · " .. destination(order.objectiveId))
 			end
 			if warband.rallyObjectiveId ~= nil then
-				label("WarbandRally", t("WarbandRally", "Shared rally · %s", destination(warband.rallyObjectiveId)))
+				note("WarbandRally", "Shared rally · %s", destination(warband.rallyObjectiveId))
 			end
 			if warband.targetObjectiveId ~= nil then
-				label(
-					"WarbandTarget",
-					t("WarbandTarget", "Target marker · %s", destination(warband.targetObjectiveId))
-				)
+				note("WarbandTarget", "Target marker · %s", destination(warband.targetObjectiveId))
 			end
 			if warband.canCommand then
-				for _, request in warband.requests or {} do
-					label(
-						"WarbandRequestFrom_" .. tostring(request.leaderUserId),
-						t(
-							"WarbandRequestFrom",
-							"%s requests a group invitation at %s",
-							request.leaderName,
-							destination(request.objectiveId)
-						)
-					)
+				local function invite(key: string, userId: number, leaderName: string)
 					button(
-						"WarbandRequestedInvite_" .. tostring(request.leaderUserId),
-						t("WarbandInvite", "Invite %s's group", request.leaderName),
-						command("invite", request.leaderUserId)
+						key .. userId,
+						t("WarbandInvite", "Invite %s's group", leaderName),
+						sends(command("invite", userId))
 					)
+				end
+				for _, request in warband.requests or {} do
+					noteFor(
+						"WarbandRequestFrom",
+						request.leaderUserId,
+						"%s requests a group invitation at %s",
+						request.leaderName,
+						destination(request.objectiveId)
+					)
+					invite("WarbandRequestedInvite_", request.leaderUserId, request.leaderName)
 				end
 				for _, candidate in nearby do
-					button(
-						"WarbandInvite_" .. candidate.userId,
-						t("WarbandInvite", "Invite %s's group", candidate.displayName),
-						command("invite", candidate.userId)
-					)
+					invite("WarbandInvite_", candidate.userId, candidate.displayName)
 				end
 				for _, rally in rallies do
+					local objectiveId = rally.objectiveId
 					local title = name("rally.", rally.titleId) or rally.titleId
 					for _, verb in { "Attack", "Defend", "Regroup", "NeedAid" } do
 						button(
-							"WarbandOrder_" .. verb .. "_" .. rally.objectiveId,
+							"WarbandOrder_" .. verb .. "_" .. objectiveId,
 							t("order." .. verb, if verb == "NeedAid" then "Need Aid" else verb) .. " · " .. title,
-							command("order:" .. verb, nil, rally.objectiveId)
+							sends(command("order:" .. verb, nil, objectiveId))
 						)
 					end
 					button(
-						"WarbandRally_" .. rally.objectiveId,
+						"WarbandRally_" .. objectiveId,
 						t("WarbandSetRally", "Set shared rally · %s", title),
-						command("rally", nil, rally.objectiveId)
+						sends(command("rally", nil, objectiveId))
 					)
-					button(
-						"WarbandMarker_" .. rally.objectiveId,
-						t("WarbandMarker", "Mark target · %s", title),
-						command("marker", nil, rally.objectiveId)
+					actFor(
+						"WarbandMarker",
+						objectiveId,
+						command("marker", nil, objectiveId),
+						"Mark target · %s",
+						title
 					)
 				end
 			end
 		end
 	end
 	if candidates ~= nil then
-		label("CandidatesHeading", t("CandidatesHeading", "Nearby & Recent Realm Allies"))
+		note("CandidatesHeading", "Nearby & Recent Realm Allies")
 		for _, candidate in candidates do
-			button(
-				"Invite_" .. tostring(candidate.userId),
-				t(
-					"Invite",
-					"Invite %s · %s",
-					candidate.displayName,
-					if candidate.source == "nearby"
-						then t("source.nearby", "Nearby")
-						else t("source.recent", "Recent Ally")
-				),
-				sends({ kind = "party_invite", targetUserId = candidate.userId })
+			actOn(
+				"Invite",
+				"party_invite",
+				candidate.userId,
+				"Invite %s · %s",
+				candidate.displayName,
+				if candidate.source == "nearby" then t("source.nearby", "Nearby") else t("source.recent", "Recent Ally")
 			)
 		end
 	end
@@ -890,9 +912,6 @@ function Panel.rows(input: Input): { Row }
 	section = "mail"
 	local mail = projection.mail
 	if type(mail) == "table" then
-		local function mailCommand(command: MailCommand): () -> ()
-			return sends(mailIntent(command))
-		end
 		label(
 			"MailCapacity",
 			t("MailCapacity", "Mailbox · %d/%d envelopes · %s", mail.used, mail.maxEntries, coinText(mail.coin))
@@ -905,21 +924,21 @@ function Panel.rows(input: Input): { Row }
 				send(mailIntent({ kind = "refresh" }))
 			end
 		)
-		button("MailRefresh", t("MailRefresh", "Refresh mail"), mailCommand({ kind = "refresh" }))
+		act("MailRefresh", "Refresh mail", mailIntent({ kind = "refresh" }))
 		local reply = mail.reply
 		if type(reply) == "table" and reply.action ~= "refresh" then
+			local lookup = reply.action == "lookup"
 			label(
-				if reply.action == "lookup" then "MailLookupRefusal" else "MailReply",
+				if lookup then "MailLookupRefusal" else "MailReply",
 				if reply.pending
 					then t("MailPending", "Mail is still being recorded. Refresh or retry the same envelope.")
-					elseif reply.ok then (if reply.action == "lookup"
-						then t("MailFound", "Character found.")
-						else t("MailRecorded", "Mail action recorded."))
-					else refusal(reply.reason)
+					elseif not reply.ok then refusal(reply.reason)
+					elseif lookup then t("MailFound", "Character found.")
+					else t("MailRecorded", "Mail action recorded.")
 			)
 		end
 		if not mail.available then
-			label("MailUnavailable", t("MailUnavailable", "Mailbox unavailable. Refresh to check its status."))
+			note("MailUnavailable", "Mailbox unavailable. Refresh to check its status.")
 		elseif not state.mailOpen then
 			local opened: MailHub.HubRow? = nil
 			for _, envelope in mail.rows do
@@ -934,59 +953,39 @@ function Panel.rows(input: Input): { Row }
 			end
 			if opened ~= nil then
 				local envelope = opened
+				local id = envelope.id
 				button("MailBack", t("MailBack", "Back to inbox and sent mail"), function()
 					host.selectMail("")
 				end)
 				label("MailSender", correspondent(envelope))
 				label("MailSubject", envelope.subject)
-				label(
-					"MailValue",
-					t("MailValue", "%s · %d days until return", coinText(envelope.coin), envelope.daysLeft)
-				)
+				note("MailValue", "%s · %d days until return", coinText(envelope.coin), envelope.daysLeft)
 				local attachments: { Slot } = {}
 				for _, item in envelope.items do
-					table.insert(
-						attachments,
-						{ key = item.itemId, itemId = item.itemId, label = item.label, count = item.count }
-					)
+					table.insert(attachments, slot(item.itemId, item, item.count))
 				end
 				if #attachments > 0 then
 					slots("MailAttachments", attachments)
 				end
 				if envelope.canClaim then
-					button(
-						"MailClaim_" .. envelope.id,
-						t("MailClaim", "Take attachments"),
-						mailCommand({ kind = "claim", id = envelope.id })
-					)
+					actFor("MailClaim", id, mailIntent({ kind = "claim", id = id }), "Take attachments")
 				end
 				if envelope.canReclaim then
 					button(
-						"MailReclaim_" .. envelope.id,
+						"MailReclaim_" .. id,
 						if envelope.stored
 							then t("MailCollect", "Collect stored mail")
 							else t("MailReclaim", "Take back expired mail"),
-						mailCommand({ kind = "return", id = envelope.id })
+						sends(mailIntent({ kind = "return", id = id }))
 					)
 				end
 				if envelope.incoming and envelope.phase == "in_transit" then
-					button(
-						"MailReturn_" .. envelope.id,
-						t("MailReturn", "Return to sender"),
-						mailCommand({ kind = "return", id = envelope.id })
-					)
+					actFor("MailReturn", id, mailIntent({ kind = "return", id = id }), "Return to sender")
 				end
-				button(
-					"MailRetry_" .. envelope.id,
-					t("MailRetry", "Retry this envelope"),
-					mailCommand({ kind = "retry", id = envelope.id })
-				)
+				actFor("MailRetry", id, mailIntent({ kind = "retry", id = id }), "Retry this envelope")
 			else
 				if #mail.rows == 0 then
-					label(
-						"MailEmpty",
-						t("MailEmpty", "No mail. Items and coin sent to this character will appear here.")
-					)
+					note("MailEmpty", "No mail. Items and coin sent to this character will appear here.")
 				end
 				for _, envelope in mail.rows do
 					append({
@@ -1004,33 +1003,20 @@ function Panel.rows(input: Input): { Row }
 			end
 		else
 			local draft = state.mailDraft
-			append({
-				key = "MailRecipientName",
-				kind = "input",
-				text = draft.userText or "",
-				placeholder = t("MailRecipientName", "Recipient character name"),
-				focused = host.mailFocus,
-				changed = function(value: string)
-					host.mailDraft("userText", string.sub(value, 1, 20))
-					host.mailDraft("characterId", nil)
-				end,
-			})
-			button(
-				"MailLookup",
-				t("MailLookup", "Find character"),
-				mailCommand({ kind = "lookup", characterName = draft.userText or "" })
-			)
+			field("MailRecipientName", draft.userText or "", "Recipient character name", function(value: string)
+				host.mailDraft("userText", string.sub(value, 1, 20))
+				host.mailDraft("characterId", nil)
+			end)
+			act("MailLookup", "Find character", mailIntent({ kind = "lookup", characterName = draft.userText or "" }))
 			local selected: MailHub.HubRecipient? = nil
 			for _, recipient in mail.recipients do
-				if recipient.characterId == draft.characterId then
+				local chosen = recipient.characterId == draft.characterId
+				if chosen then
 					selected = recipient
 				end
 				button(
 					"MailRecipient_" .. recipient.characterId,
-					recipient.displayName
-						.. (
-							if recipient.characterId == draft.characterId then t("MailSelected", " · selected") else ""
-						),
+					recipient.displayName .. (if chosen then t("MailSelected", " · selected") else ""),
 					function()
 						host.mailDraft("characterId", recipient.characterId)
 					end
@@ -1039,87 +1025,70 @@ function Panel.rows(input: Input): { Row }
 			local selectedItem: MailHub.HubItem? = nil
 			local inventory: { Slot } = {}
 			for _, item in mail.items do
-				if item.itemId == draft.itemId then
+				local chosen = item.itemId == draft.itemId
+				if chosen then
 					selectedItem = item
 				end
-				table.insert(inventory, {
-					key = item.itemId,
-					itemId = item.itemId,
-					label = item.label,
-					count = item.count,
-					selected = item.itemId == draft.itemId,
-					activated = function()
+				table.insert(
+					inventory,
+					slot(item.itemId, item, item.count, chosen, function()
 						host.mailDraft("itemId", item.itemId)
-					end,
-				})
+					end)
+				)
 			end
-			label("MailAttachmentHeading", t("MailAttachmentHeading", "Choose an attachment"))
+			note("MailAttachmentHeading", "Choose an attachment")
 			if #inventory > 0 then
 				slots("MailBagSlots", inventory)
 			else
-				label("MailNoAttachments", t("MailNoAttachments", "Your bags contain no tradeable attachments."))
+				note("MailNoAttachments", "Your bags contain no tradeable attachments.")
 			end
 			button("MailNoItem", t("MailNoItem", "Remove item attachment"), function()
 				host.mailDraft("itemId", false)
 			end)
-			local count = math.clamp(draft.count, 1, if selectedItem ~= nil then selectedItem.count else 1)
+			local countCap = if selectedItem ~= nil then selectedItem.count else 1
+			local count = math.clamp(draft.count, 1, countCap)
 			if selectedItem ~= nil then
-				local item = selectedItem
-				append({
-					key = "MailCountInput",
-					kind = "input",
-					text = tostring(count),
-					placeholder = t("MailCountInput", "Item quantity"),
-					focused = host.mailFocus,
-					changed = function(value: string)
-						host.mailDraft("count", Panel.amount(value, count, 1, item.count))
-					end,
-				})
+				field("MailCountInput", tostring(count), "Item quantity", function(value: string)
+					host.mailDraft("count", Panel.amount(value, count, 1, countCap))
+				end)
 			end
 			local coinCap = math.min(mail.coin, MAIL_COIN_LIMIT)
 			local coin = math.clamp(draft.coin, 0, coinCap)
-			label("MailCoinAmount", t("MailCoinAmount", "Coin to enclose"))
-			append({
-				key = "MailCoinInput",
-				kind = "input",
-				text = tostring(coin),
-				placeholder = t("MailCoinInput", "Coin amount"),
-				focused = host.mailFocus,
-				changed = function(value: string)
-					host.mailDraft("coin", Panel.amount(value, coin, 0, coinCap))
-				end,
-			})
+			note("MailCoinAmount", "Coin to enclose")
+			field("MailCoinInput", tostring(coin), "Coin amount", function(value: string)
+				host.mailDraft("coin", Panel.amount(value, coin, 0, coinCap))
+			end)
 			if selected ~= nil and (selectedItem ~= nil or coin > 0) then
-				local recipient = selected
-				local item = selectedItem
 				local attached: { string } = {}
-				if item ~= nil then
-					table.insert(attached, ("%d %s"):format(count, item.label))
+				if selectedItem ~= nil then
+					table.insert(attached, ("%d %s"):format(count, selectedItem.label))
 				end
 				if coin > 0 then
 					table.insert(attached, coinText(coin))
 				end
 				ask(
 					"MailSend",
-					t("MailSend", "Review mail to %s", recipient.displayName),
+					t("MailSend", "Review mail to %s", selected.displayName),
 					t("MailSendTitle", "Send this mail"),
 					summary(
 						t("MailSending", "Sending · %s", table.concat(attached, t("and", " and "))),
-						t("To", "To · %s", recipient.displayName),
+						t("To", "To · %s", selected.displayName),
 						nil,
 						t("MailSendNote", "It leaves your bags now and returns to you if it is not claimed in time.")
 					),
 					t("MailSendConfirm", "Send mail"),
-					mailCommand({
+					sends(mailIntent({
 						kind = "send",
 						requestId = mail.requestId,
-						recipientId = recipient.userId,
-						recipientCharacterId = recipient.characterId,
+						recipientId = selected.userId,
+						recipientCharacterId = selected.characterId,
 						attachments = {
 							coin = coin,
-							items = if item ~= nil then { { itemId = item.itemId, count = count } } else {},
+							items = if selectedItem ~= nil
+								then { { itemId = selectedItem.itemId, count = count } }
+								else {},
 						},
-					})
+					}))
 				)
 			end
 		end
@@ -1128,12 +1097,9 @@ function Panel.rows(input: Input): { Row }
 	section = "bank"
 	local bank = projection.personalBank
 	if type(bank) == "table" then
-		label(
-			"PersonalBankHeading",
-			t("PersonalBankHeading", "%s · %d/%d slots", bank.bankerLabel, bank.slotsUsed, bank.slotCap)
-		)
+		note("PersonalBankHeading", "%s · %d/%d slots", bank.bankerLabel, bank.slotsUsed, bank.slotCap)
 		if bank.available ~= true then
-			label("PersonalBankReach", t("PersonalBankReach", "Visit the bank keeper, then refresh."))
+			note("PersonalBankReach", "Visit the bank keeper, then refresh.")
 		end
 		local reply = bank.reply
 		if type(reply) == "table" then
@@ -1147,8 +1113,8 @@ function Panel.rows(input: Input): { Row }
 						reply.count,
 						reply.label or t("BankItems", "items")
 					)
-					elseif reply.reason ~= nil and text[reply.reason] ~= nil then text[reply.reason]
-					else t(
+					else refusal(
+						reply.reason,
 						"PersonalBankUnexplained",
 						"The bank could not explain why this transfer was refused. Refresh and try again."
 					)
@@ -1171,120 +1137,107 @@ function Panel.rows(input: Input): { Row }
 				activated = sends({ kind = "refresh" }),
 			},
 		})
-		if state.bankOpen then
-			local pending = bank.pending
-			if type(pending) == "table" then
-				label(
-					"PersonalBankPending",
-					t("PersonalBankPending", "Save unconfirmed. Confirm the same transfer before moving other items.")
-				)
-				button(
-					"PersonalBankRetry",
-					t("PersonalBankRetry", "Confirm pending transfer"),
-					sends({ kind = "personal_bank_transfer", transfer = pending })
-				)
-			else
-				local categories: { RowAction } = {}
-				for _, category in { "all", "materials", "items" } do
-					table.insert(categories, {
-						key = "PersonalBankCategory_" .. category,
-						text = t(
-							"bank." .. category,
-							if category == "all" then "All" elseif category == "materials" then "Materials" else "Items"
-						),
-						selected = state.bankCategory == category,
-						activated = function()
-							host.bankCategory(category)
-						end,
-					})
+		local pending = bank.pending
+		if state.bankOpen and type(pending) == "table" then
+			note("PersonalBankPending", "Save unconfirmed. Confirm the same transfer before moving other items.")
+			act(
+				"PersonalBankRetry",
+				"Confirm pending transfer",
+				{ kind = "personal_bank_transfer", transfer = pending }
+			)
+		elseif state.bankOpen then
+			local categories: { RowAction } = {}
+			for _, category in { "all", "materials", "items" } do
+				table.insert(categories, {
+					key = "PersonalBankCategory_" .. category,
+					text = t("bank." .. category, string.upper(string.sub(category, 1, 1)) .. string.sub(category, 2)),
+					selected = state.bankCategory == category,
+					activated = function()
+						host.bankCategory(category)
+					end,
+				})
+			end
+			navigation("PersonalBankCategories", categories)
+			local bags: { Slot } = {}
+			local stored: { Slot } = {}
+			local selectedItem: BankHub.ItemRow? = nil
+			local shown = 0
+			for _, item in bank.items do
+				if state.bankCategory ~= "all" and state.bankCategory ~= item.category then
+					continue
 				end
-				navigation("PersonalBankCategories", categories)
-				local bags: { Slot } = {}
-				local stored: { Slot } = {}
-				local selectedItem: BankHub.ItemRow? = nil
-				local shown = 0
-				for _, item in bank.items do
-					if state.bankCategory ~= "all" and state.bankCategory ~= item.category then
-						continue
+				shown += 1
+				local chosen = item.itemId == state.selectedBank
+				if chosen then
+					selectedItem = item
+				end
+				local function stack(into: { Slot }, prefix: string, count: number)
+					if count > 0 then
+						table.insert(
+							into,
+							slot(prefix .. item.itemId, item, count, chosen, function()
+								host.selectBank(item.itemId)
+							end)
+						)
 					end
-					shown += 1
-					if item.itemId == state.selectedBank then
-						selectedItem = item
-					end
-					for _, location in { "bags", "bank" } do
-						local count = if location == "bags" then item.carried else item.stored
-						if count > 0 then
-							table.insert(if location == "bags" then bags else stored, {
-								key = (if location == "bags" then "PersonalBankBag_" else "PersonalBankStored_")
-									.. item.itemId,
-								itemId = item.itemId,
-								label = item.label,
-								count = count,
-								selected = item.itemId == state.selectedBank,
-								activated = function()
-									host.selectBank(item.itemId)
-								end,
-							})
+				end
+				stack(bags, "PersonalBankBag_", item.carried)
+				stack(stored, "PersonalBankStored_", item.stored)
+			end
+			if #bags > 0 then
+				label("PersonalBankBagsHeading", t("BagsHeading", "Your bags"))
+				slots("PersonalBankBags", bags)
+			end
+			if #stored > 0 then
+				note("PersonalBankStoredHeading", "Stored with %s", bank.bankerLabel)
+				slots("PersonalBankStored", stored)
+			end
+			if selectedItem ~= nil then
+				local item = selectedItem
+				noteFor(
+					"PersonalBankItem",
+					item.itemId,
+					"%s · bags %d · bank %d",
+					item.label,
+					item.carried,
+					item.stored
+				)
+				local function move(kind: "deposit" | "withdraw", held: number, verb: string, place: string)
+					for _, quantity in { 1, 5 } do
+						if held < quantity then
+							continue
 						end
-					end
-				end
-				if #bags > 0 then
-					label("PersonalBankBagsHeading", t("BagsHeading", "Your bags"))
-					slots("PersonalBankBags", bags)
-				end
-				if #stored > 0 then
-					label(
-						"PersonalBankStoredHeading",
-						t("PersonalBankStoredHeading", "Stored with %s", bank.bankerLabel)
-					)
-					slots("PersonalBankStored", stored)
-				end
-				if selectedItem ~= nil then
-					local item = selectedItem
-					label(
-						"PersonalBankItem_" .. item.itemId,
-						t("PersonalBankItem", "%s · bags %d · bank %d", item.label, item.carried, item.stored)
-					)
-					if bank.available then
-						for _, kind in { "deposit", "withdraw" } do
-							local count = if kind == "deposit" then item.carried else item.stored
-							for _, quantity in { 1, 5 } do
-								if count < quantity then
-									continue
-								end
-								local transfer: BankTransfer = {
-									kind = if kind == "deposit" then "deposit" else "withdraw",
+						ask(
+							"PersonalBank_" .. kind .. "_" .. item.itemId .. "_" .. quantity,
+							t("PersonalBankMove", "%s %d %s → %s", verb, quantity, item.label, place),
+							t("PersonalBankMoveTitle", "%s these items", verb),
+							summary(
+								("%s · %d %s"):format(verb, quantity, item.label),
+								t("PersonalBankMoveTo", "To · your %s with %s", place, bank.bankerLabel)
+							),
+							verb,
+							sends({
+								kind = "personal_bank_transfer",
+								transfer = {
+									kind = kind,
 									itemId = item.itemId,
 									count = quantity,
 									bankerId = bank.bankerId,
 									requestId = bank.requestId,
-								}
-								local verb = if kind == "deposit"
-									then t("BankStore", "Store")
-									else t("BankTake", "Take")
-								local place = if kind == "deposit" then t("BankBank", "bank") else t("BankBags", "bags")
-								ask(
-									"PersonalBank_" .. kind .. "_" .. item.itemId .. "_" .. quantity,
-									t("PersonalBankMove", "%s %d %s → %s", verb, quantity, item.label, place),
-									t("PersonalBankMoveTitle", "%s these items", verb),
-									summary(
-										("%s · %d %s"):format(verb, quantity, item.label),
-										t("PersonalBankMoveTo", "To · your %s with %s", place, bank.bankerLabel),
-										nil,
-										nil
-									),
-									verb,
-									sends({ kind = "personal_bank_transfer", transfer = transfer })
-								)
-							end
-						end
+								},
+							})
+						)
 					end
-				elseif shown > 0 then
-					label("PersonalBankSelection", t("PersonalBankSelection", "Choose a stack to store or take items."))
 				end
-				if shown == 0 then
-					label("PersonalBankEmpty", t("PersonalBankEmpty", "No items in this category."))
+				if bank.available then
+					move("deposit", item.carried, t("BankStore", "Store"), t("BankBank", "bank"))
+					move("withdraw", item.stored, t("BankTake", "Take"), t("BankBags", "bags"))
 				end
+			elseif shown > 0 then
+				note("PersonalBankSelection", "Choose a stack to store or take items.")
+			end
+			if shown == 0 then
+				note("PersonalBankEmpty", "No items in this category.")
 			end
 		end
 	end
@@ -1295,13 +1248,10 @@ function Panel.rows(input: Input): { Row }
 		label("TradeHeading", purseText(trade.coin))
 		local tradeState = trade.state
 		if type(tradeState) ~= "table" then
-			button("TradeRefresh", t("TradeRefresh", "Refresh trade and bags"), sends({ kind = "refresh" }))
-			label(
+			act("TradeRefresh", "Refresh trade and bags", { kind = "refresh" })
+			note(
 				"TradeGuidance",
-				t(
-					"TradeGuidance",
-					"Both offers must be reviewed and confirmed. Changing an offer resets both confirmations."
-				)
+				"Both offers must be reviewed and confirmed. Changing an offer resets both confirmations."
 			)
 		end
 		local response = trade.reply
@@ -1315,8 +1265,8 @@ function Panel.rows(input: Input): { Row }
 					elseif response.phase == "cancelled" then t("TradeCancelled", "Exchange cancelled.")
 					elseif response.ok then t("TradeRecorded", "Trade request recorded. Review both offers.")
 					elseif reason ~= nil and text["trade." .. reason] ~= nil then text["trade." .. reason]
-					elseif reason ~= nil and text[reason] ~= nil then text[reason]
-					else t(
+					else refusal(
+						reason,
 						"TradeUnexplained",
 						"The trade could not explain this refusal. Refresh and review before trying again."
 					)
@@ -1327,60 +1277,38 @@ function Panel.rows(input: Input): { Row }
 			local viewer = tostring(trade.viewerUserId)
 			local otherLocked = false
 			for key, locked in current.locks do
-				if key ~= viewer and locked then
-					otherLocked = true
-				end
+				otherLocked = otherLocked or (key ~= viewer and locked)
 			end
-			label(
-				"TradeStatus",
-				if current.phase == "settled"
-					then t("TradeSettled", "Exchange complete.")
-					elseif current.phase == "cancelled" then t("TradeStatusCancelled", "Trade cancelled.")
-					elseif current.phase == "confirmed" then t(
-						"TradeConfirmed",
-						"Both confirmed. Finishing the exchange."
-					)
-					elseif current.phase == "locked" then if current.confirms[viewer]
-						then t("TradeWaiting", "You confirmed. Waiting for the other player.")
-						else t("TradeLocked", "Both offers are locked. Review and confirm.")
-					elseif current.locks[viewer] then t(
-						"TradeOwnLocked",
-						"Your offer is locked. Waiting for the other player."
-					)
-					elseif otherLocked then t(
-						"TradeOtherLocked",
-						"The other offer is locked. Review yours, then lock it."
-					)
-					elseif current.revision > 0 then t(
-						"TradeChanged",
-						"Offers changed. Review both and lock again."
-					)
-					else t("TradeChoose", "Choose your offer, then lock it.")
-			)
+			local status = if current.phase == "settled"
+				then "TradeSettled"
+				elseif current.phase == "cancelled" then "TradeStatusCancelled"
+				elseif current.phase == "confirmed" then "TradeConfirmed"
+				elseif current.phase == "locked" then (if current.confirms[viewer]
+					then "TradeWaiting"
+					else "TradeLocked")
+				elseif current.locks[viewer] then "TradeOwnLocked"
+				elseif otherLocked then "TradeOtherLocked"
+				elseif current.revision > 0 then "TradeChanged"
+				else "TradeChoose"
+			label("TradeStatus", t(status, TRADE_STATUS[status]))
 			local ownOffer: TradeHub.HubOffer? = nil
 			local sides: { TradeSide } = {}
 			for _, participant in current.players do
 				local key = tostring(participant.userId)
 				local offer = current.offers[key]
-				if participant.userId == trade.viewerUserId then
+				local own = participant.userId == trade.viewerUserId
+				if own then
 					ownOffer = offer
 				end
 				local offered: { Slot } = {}
 				for _, stack in offer.items do
-					table.insert(offered, {
-						key = "TradeStack_" .. key .. "_" .. stack.itemId,
-						itemId = stack.itemId,
-						label = stack.label,
-						count = stack.count,
-					})
+					table.insert(offered, slot("TradeStack_" .. key .. "_" .. stack.itemId, stack, stack.count))
 				end
 				if #offered == 0 then
-					table.insert(
-						offered,
-						{ key = "Empty", itemId = "", label = t("TradeNoItems", "No items offered"), count = 0 }
-					)
+					local none = { itemId = "", label = t("TradeNoItems", "No items offered") }
+					table.insert(offered, slot("Empty", none, 0))
 				end
-				table.insert(sides, if participant.userId == trade.viewerUserId then 1 else #sides + 1, {
+				table.insert(sides, if own then 1 else #sides + 1, {
 					key = key,
 					label = participant.displayName,
 					coin = offer.coin,
@@ -1395,63 +1323,58 @@ function Panel.rows(input: Input): { Row }
 					tradeIntent({ kind = kind, tradeId = current.tradeId, revision = current.revision, offer = offer })
 				)
 			end
+			local function commands(key: string, default: string, kind: string)
+				button(key, t(key, default), function()
+					command(kind)
+				end)
+			end
 			if current.phase == "confirmed" then
-				button(
+				act(
 					"TradeRetry",
-					t("TradeRetry", "Finish recording this exchange"),
-					sends(tradeIntent({ kind = "retry", tradeId = current.tradeId }))
+					"Finish recording this exchange",
+					tradeIntent({ kind = "retry", tradeId = current.tradeId })
 				)
 			elseif current.phase == "open" or current.phase == "locked" then
 				if current.phase == "locked" and not current.confirms[viewer] then
-					button("TradeConfirm", t("TradeConfirm", "Confirm the full exchange"), function()
-						command("confirm", nil)
-					end)
+					commands("TradeConfirm", "Confirm the full exchange", "confirm")
 				end
-				button("TradeCancel", t("TradeCancel", "Cancel this trade"), function()
-					command("cancel", nil)
-				end)
+				commands("TradeCancel", "Cancel this trade", "cancel")
 				if ownOffer ~= nil then
 					local offer = ownOffer
-					local function change(itemId: string?, delta: number, coin: number)
-						local items: { { itemId: string, count: number } } = {}
-						local found = false
-						for _, stack in offer.items do
-							local count = stack.count
-							if stack.itemId == itemId then
-								count += delta
-								found = true
+					local function change(itemId: string?, delta: number, coin: number): () -> ()
+						return function()
+							local items: { { itemId: string, count: number } } = {}
+							local found = false
+							for _, stack in offer.items do
+								local count = stack.count
+								if stack.itemId == itemId then
+									count += delta
+									found = true
+								end
+								if count > 0 then
+									table.insert(items, { itemId = stack.itemId, count = count })
+								end
 							end
-							if count > 0 then
-								table.insert(items, { itemId = stack.itemId, count = count })
+							if itemId ~= nil and not found and delta > 0 then
+								table.insert(items, { itemId = itemId, count = delta })
 							end
+							command("offer", { coin = coin, items = items })
 						end
-						if itemId ~= nil and not found and delta > 0 then
-							table.insert(items, { itemId = itemId, count = delta })
-						end
-						command("offer", { coin = coin, items = items })
 					end
 					local coinActions: { RowAction } = {}
+					local function coinAction(key: string, value: string, coin: number)
+						table.insert(
+							coinActions,
+							{ key = key, text = value, selected = false, activated = change(nil, 0, coin) }
+						)
+					end
 					for _, amount in { 1, 10, 100 } do
 						if offer.coin + amount <= trade.coin then
-							table.insert(coinActions, {
-								key = "TradeCoinAdd_" .. amount,
-								text = "+ " .. coinText(amount),
-								selected = false,
-								activated = function()
-									change(nil, 0, offer.coin + amount)
-								end,
-							})
+							coinAction("TradeCoinAdd_" .. amount, "+ " .. coinText(amount), offer.coin + amount)
 						end
 					end
 					if offer.coin > 0 then
-						table.insert(coinActions, {
-							key = "TradeCoinClear",
-							text = t("TradeCoinClear", "Clear coin"),
-							selected = false,
-							activated = function()
-								change(nil, 0, 0)
-							end,
-						})
+						coinAction("TradeCoinClear", t("TradeCoinClear", "Clear coin"), 0)
 					end
 					if #coinActions > 0 then
 						navigation("TradeCoinActions", coinActions)
@@ -1459,17 +1382,14 @@ function Panel.rows(input: Input): { Row }
 					local tradeSlots: { Slot } = {}
 					local selectedItem: TradeHub.HubItem? = nil
 					for _, item in trade.items do
-						table.insert(tradeSlots, {
-							key = "TradeInventory_" .. item.itemId,
-							itemId = item.itemId,
-							label = item.label,
-							count = item.count,
-							selected = state.selectedTrade == item.itemId,
-							activated = function()
+						local chosen = state.selectedTrade == item.itemId
+						table.insert(
+							tradeSlots,
+							slot("TradeInventory_" .. item.itemId, item, item.count, chosen, function()
 								host.selectTrade(item.itemId)
-							end,
-						})
-						if item.itemId == state.selectedTrade then
+							end)
+						)
+						if chosen then
 							selectedItem = item
 						end
 					end
@@ -1477,7 +1397,7 @@ function Panel.rows(input: Input): { Row }
 					if #tradeSlots > 0 then
 						slots("TradeInventory", tradeSlots)
 					else
-						label("TradeBagsEmpty", t("TradeBagsEmpty", "No unworn, tradeable items in your bags."))
+						note("TradeBagsEmpty", "No unworn, tradeable items in your bags.")
 					end
 					if selectedItem ~= nil then
 						local item = selectedItem
@@ -1487,18 +1407,13 @@ function Panel.rows(input: Input): { Row }
 								offered = stack.count
 							end
 						end
-						label(
-							"TradeBag_" .. item.itemId,
-							t("TradeBag", "%s · bags %d · offered %d", item.label, item.count, offered)
-						)
+						noteFor("TradeBag", item.itemId, "%s · bags %d · offered %d", item.label, item.count, offered)
 						for _, amount in { 1, 5 } do
 							if offered + amount <= item.count then
 								button(
 									"TradeAdd_" .. item.itemId .. "_" .. amount,
 									t("TradeAdd", "Offer %d %s", amount, item.label),
-									function()
-										change(item.itemId, amount, offer.coin)
-									end
+									change(item.itemId, amount, offer.coin)
 								)
 							end
 						end
@@ -1506,33 +1421,26 @@ function Panel.rows(input: Input): { Row }
 							button(
 								"TradeRemove_" .. item.itemId,
 								t("TradeRemove", "Remove %s from offer", item.label),
-								function()
-									change(item.itemId, -offered, offer.coin)
-								end
+								change(item.itemId, -offered, offer.coin)
 							)
 						end
 					end
 				end
 				if current.phase == "open" and not current.locks[viewer] then
-					button("TradeLock", t("TradeLock", "Lock this offer"), function()
-						command("lock", nil)
-					end)
+					commands("TradeLock", "Lock this offer", "lock")
 				end
 			end
 		elseif trade.pendingId ~= false then
-			button(
+			act(
 				"TradeRecover",
-				t("TradeRecover", "Finish your pending exchange"),
-				sends(tradeIntent({ kind = "retry", tradeId = trade.pendingId }))
+				"Finish your pending exchange",
+				tradeIntent({ kind = "retry", tradeId = trade.pendingId })
 			)
 		else
 			for _, candidate in nearby do
 				if candidate.source == "nearby" then
-					button(
-						"TradeOpen_" .. candidate.userId,
-						t("TradeOpen", "Trade with %s", candidate.displayName),
-						sends(tradeIntent({ kind = "open", targetUserId = candidate.userId }))
-					)
+					local intent = tradeIntent({ kind = "open", targetUserId = candidate.userId })
+					actFor("TradeOpen", candidate.userId, intent, "Trade with %s", candidate.displayName)
 				end
 			end
 		end
@@ -1541,306 +1449,229 @@ function Panel.rows(input: Input): { Row }
 	section = "chat"
 	local chatScope = state.chatScope
 	local fellowship = projection.fellowship
-	local audience = if chatScope == "party"
-		then t("chat.party", "Group")
-		elseif chatScope == "realm" then t("chat.realm", "Realm")
-		elseif chatScope == "guild" then t("chat.guild", "Guild")
-		elseif chatScope == "lfg" then t("chat.lfg", "LFG")
-		elseif string.sub(chatScope, 1, 8) == "whisper:" then t("chat.whisper", "Private")
-		else t("chat.local", "Local")
-	label("ChatAudience", t("ChatAudience", "Chat Audience · %s", audience))
-	local function scope(value: string): () -> ()
-		return function()
-			host.chatScope(value)
-		end
+	local audience = if chatScope ~= "whisper" and AUDIENCE_LABELS[chatScope] ~= nil
+		then chatScope
+		elseif string.sub(chatScope, 1, 8) == "whisper:" then "whisper"
+		else "local"
+	note("ChatAudience", "Chat Audience · %s", t("chat." .. audience, AUDIENCE_LABELS[audience]))
+	local function scope(key: string, value: string, chosen: string)
+		button(key, value, function()
+			host.chatScope(chosen)
+		end)
 	end
-	button("ChatLocal", t("ChatLocal", "Use local chat"), scope("local"))
-	button("ChatRealm", t("ChatRealm", "Use realm chat"), scope("realm"))
-	button("ChatLFG", t("ChatLFG", "Find a group in this zone"), scope("lfg"))
+	scope("ChatLocal", t("ChatLocal", "Use local chat"), "local")
+	scope("ChatRealm", t("ChatRealm", "Use realm chat"), "realm")
+	scope("ChatLFG", t("ChatLFG", "Find a group in this zone"), "lfg")
 	if type(party) == "table" then
-		button("ChatParty", t("ChatParty", "Use group chat"), scope("party"))
+		scope("ChatParty", t("ChatParty", "Use group chat"), "party")
 	end
 	if type(fellowship) == "table" then
-		button("ChatGuild", t("ChatGuild", "Use guild chat"), scope("guild"))
+		scope("ChatGuild", t("ChatGuild", "Use guild chat"), "guild")
 	end
+	local whispers: { Whispers.View } = projection.whispers or {}
 	local whispering: { [number]: boolean } = {}
 	for _, whisper in whispers do
 		whispering[whisper.userId] = true
-		button(
-			"WhisperChat_" .. tostring(whisper.userId),
+		scope(
+			"WhisperChat_" .. whisper.userId,
 			t("WhisperChat", "Talk Privately with %s", whisper.displayName),
-			scope("whisper:" .. whisper.channelName)
+			"whisper:" .. whisper.channelName
 		)
 	end
 	for _, candidate in nearby do
-		if not whispering[candidate.userId] then
-			button(
-				"WhisperOpen_" .. tostring(candidate.userId),
-				t("WhisperOpen", "Open a Private Chat with %s", candidate.displayName),
-				sends({ kind = "whisper_open", targetUserId = candidate.userId })
-			)
+		local userId = candidate.userId
+		if not whispering[userId] then
+			actOn("WhisperOpen", "whisper_open", userId, "Open a Private Chat with %s", candidate.displayName)
 		end
-		personSafety(candidate.userId, candidate.displayName)
+		personSafety(userId, candidate.displayName)
 	end
 	label("ChatReportPointer", t("ReportPointer", REPORT_POINTER))
 
 	section = "guild"
-	label("GuildHeading", t("GuildHeading", "Guild"))
+	note("GuildHeading", "Guild")
 	local pendingGuildInvite = projection.pendingFellowshipInvite
 	if type(pendingGuildInvite) == "table" then
+		local nameId, inviter = pendingGuildInvite.nameId, pendingGuildInvite.inviterDisplayName
 		label(
 			"GuildIncoming",
-			if pendingGuildInvite.nameId ~= false
-				then t(
-					"GuildIncomingNamed",
-					"%s invited you to the %s.",
-					pendingGuildInvite.inviterDisplayName,
-					guildName(pendingGuildInvite.nameId)
-				)
-				else t("GuildIncoming", "%s invited you to their guild.", pendingGuildInvite.inviterDisplayName)
+			if nameId ~= false
+				then t("GuildIncomingNamed", "%s invited you to the %s.", inviter, guildName(nameId))
+				else t("GuildIncoming", "%s invited you to their guild.", inviter)
 		)
 		label("GuildIncomingCreed", Panel.creedText(content, pendingGuildInvite.creed))
-		button("GuildAccept", t("GuildAccept", "Accept guild invitation"), sends({ kind = "fellowship_accept" }))
-		button("GuildDecline", t("GuildDecline", "Decline guild invitation"), sends({ kind = "fellowship_decline" }))
+		act("GuildAccept", "Accept guild invitation", { kind = "fellowship_accept" })
+		act("GuildDecline", "Decline guild invitation", { kind = "fellowship_decline" })
 	end
 	local formation = projection.formation
 	if type(fellowship) ~= "table" and purse ~= nil then
 		label("GuildPurse", purseText(purse))
 	end
+	local function foundable(kind: "fellowship_create" | "formation_start")
+		for _, nameId in content.guildNames do
+			actFor("GuildFound", nameId, { kind = kind, nameId = nameId }, "Found the %s", guildName(nameId))
+		end
+	end
 	if type(fellowship) ~= "table" and type(formation) == "table" then
 		local invite = formation.incoming
 		if type(invite) == "table" then
-			label(
+			note(
 				"FormationIncoming",
-				t(
-					"FormationIncoming",
-					"%s asks you to be a founder of the %s.",
-					invite.proposerName,
-					guildName(invite.nameId)
-				)
+				"%s asks you to be a founder of the %s.",
+				invite.proposerName,
+				guildName(invite.nameId)
 			)
-			button(
-				"FormationConsent",
-				t("FormationConsent", "Sign the guild charter"),
-				sends({ kind = "formation_consent" })
-			)
-			button("FormationDecline", t("FormationDecline", "Decline charter"), sends({ kind = "formation_decline" }))
+			act("FormationConsent", "Sign the guild charter", { kind = "formation_consent" })
+			act("FormationDecline", "Decline charter", { kind = "formation_decline" })
 		end
 		if formation.active then
-			label(
+			note(
 				"FormationStatus",
-				t(
-					"FormationStatus",
-					"Forming the %s · %d founders · %d fee held until the guild is founded",
-					guildName(formation.nameId),
-					#formation.founders,
-					formation.feeCopper
-				)
+				"Forming the %s · %d founders · %d fee held until the guild is founded",
+				guildName(formation.nameId),
+				#formation.founders,
+				formation.feeCopper
 			)
 			for _, founder in formation.founders do
-				label(
-					"FormationFounder_" .. tostring(founder.userId),
-					t("FormationFounder", "Founder · %s", founder.displayName)
-				)
+				noteFor("FormationFounder", founder.userId, "Founder · %s", founder.displayName)
 			end
 			if formation.isProposer then
 				if formation.needed > formation.invitedCount then
 					for _, candidate in nearby do
-						button(
-							"FormationInvite_" .. tostring(candidate.userId),
-							t("FormationInvite", "Invite %s as a founder", candidate.displayName),
-							sends({ kind = "formation_invite", targetUserId = candidate.userId })
+						actOn(
+							"FormationInvite",
+							"formation_invite",
+							candidate.userId,
+							"Invite %s as a founder",
+							candidate.displayName
 						)
 					end
 				end
 				if formation.canComplete then
-					button(
-						"FormationComplete",
-						t("FormationComplete", "Found guild"),
-						sends({ kind = "formation_complete" })
-					)
+					act("FormationComplete", "Found guild", { kind = "formation_complete" })
 				end
 			end
-			button(
-				"FormationWithdraw",
-				t("FormationWithdraw", "Withdraw and refund the fee"),
-				sends({ kind = "formation_withdraw" })
-			)
+			act("FormationWithdraw", "Withdraw and refund the fee", { kind = "formation_withdraw" })
 		elseif formation.phase == "cancelled" then
-			label(
-				"FormationCancelled",
-				t("FormationCancelled", "The founding was cancelled. The fee is returned to the proposer.")
-			)
+			note("FormationCancelled", "The founding was cancelled. The fee is returned to the proposer.")
 		end
 		if not formation.active and type(invite) ~= "table" then
 			label(
 				"GuildNone",
 				t("GuildNoneFormation", "You have no guild. Found one with founders and a %d fee.", formation.feeCopper)
 			)
-			for _, nameId in content.guildNames do
-				button(
-					"GuildFound_" .. nameId,
-					t("GuildFound", "Found the %s", guildName(nameId)),
-					sends({ kind = "formation_start", nameId = nameId })
-				)
-			end
+			foundable("formation_start")
 		end
 	elseif type(fellowship) ~= "table" then
-		label("GuildNone", t("GuildNone", "You have no guild."))
-		for _, nameId in content.guildNames do
-			button(
-				"GuildFound_" .. nameId,
-				t("GuildFound", "Found the %s", guildName(nameId)),
-				sends({ kind = "fellowship_create", nameId = nameId })
-			)
-		end
+		note("GuildNone", "You have no guild.")
+		foundable("fellowship_create")
 	else
 		label("GuildName", guildName(fellowship.nameId))
 		local home = fellowship.home.label
 		local founded = Panel.founded(fellowship.foundedAtSec)
-		label(
-			"GuildHome",
-			(
-				if home ~= false
-					then t("GuildHome", "Banner · %s", home)
-					else t("GuildHomeDefault", "Banner · home settlement")
-			)
-				.. " · "
-				.. (
-					if founded ~= nil
-						then t("GuildFounded", "Founded %s", founded)
-						else t("GuildFoundedUnknown", "Founded long ago")
-				)
-		)
-		label("GuildCreed", t("GuildCreed", "Creed · %s", Panel.creedText(content, fellowship.creed)))
+		local banner = if home ~= false
+			then t("GuildHome", "Banner · %s", home)
+			else t("GuildHomeDefault", "Banner · home settlement")
+		local since = if founded ~= nil
+			then t("GuildFounded", "Founded %s", founded)
+			else t("GuildFoundedUnknown", "Founded long ago")
+		label("GuildHome", banner .. " · " .. since)
+		note("GuildCreed", "Creed · %s", Panel.creedText(content, fellowship.creed))
 		if fellowship.canSetCreed then
-			local function creed(field: string): () -> ()
-				local nextCreed = Panel.creedNext(content, fellowship.creed, field)
-				return sends({
+			local function creed(id: string): Intent
+				local chosen = Panel.creedNext(content, fellowship.creed, id)
+				return {
 					kind = "fellowship_creed",
-					pursuits = nextCreed.pursuits,
-					pace = nextCreed.pace,
-					welcome = nextCreed.welcome,
-				})
+					pursuits = chosen.pursuits,
+					pace = chosen.pace,
+					welcome = chosen.welcome,
+				}
 			end
 			for _, id in content.creed.pursuits do
-				button(
-					"GuildCreedPursuit_" .. id,
-					t("GuildCreedPursuit", "Pursuit · %s", text["pursuit." .. id] or id),
-					creed(id)
-				)
+				actFor("GuildCreedPursuit", id, creed(id), "Pursuit · %s", text["pursuit." .. id] or id)
 			end
-			button("GuildCreedPace", t("GuildCreedPace", "Change pace"), creed("pace"))
-			button("GuildCreedWelcome", t("GuildCreedWelcome", "Change welcome"), creed("welcome"))
+			act("GuildCreedPace", "Change pace", creed("pace"))
+			act("GuildCreedWelcome", "Change welcome", creed("welcome"))
 		end
 		local memberNames: { [number]: string } = {}
 		for _, member in fellowship.members do
-			local key = tostring(member.userId)
-			memberNames[member.userId] = member.displayName
-			append({
-				key = "GuildMember_" .. key,
-				kind = "label",
-				text = member.displayName,
-				detail = (if member.steward
+			local userId, displayName = member.userId, member.displayName
+			memberNames[userId] = displayName
+			memberRow(
+				"GuildMember_" .. userId,
+				displayName,
+				if member.steward
 					then t("role.steward", "Steward")
 					elseif member.officer then t("role.officer", "Officer")
-					else t("role.member", "Member")) .. " · " .. (if member.present
-					then t("presence.here", "Here")
-					else t("presence.away", "Away")),
-			})
+					else t("role.member", "Member"),
+				member.present
+			)
 			if member.canRemove then
 				button(
-					"GuildRemove_" .. key,
-					t("Remove", "Remove %s", member.displayName),
-					sends({ kind = "fellowship_remove", targetUserId = member.userId })
+					"GuildRemove_" .. userId,
+					t("Remove", "Remove %s", displayName),
+					sends({ kind = "fellowship_remove", targetUserId = userId })
 				)
 			end
 			if member.canAppoint then
-				button(
-					"GuildAppoint_" .. key,
-					t("GuildAppoint", "Make %s Officer", member.displayName),
-					sends({ kind = "fellowship_promote", targetUserId = member.userId })
-				)
+				actOn("GuildAppoint", "fellowship_promote", userId, "Make %s Officer", displayName)
 			end
 			if member.canDemote then
-				button(
-					"GuildDemote_" .. key,
-					t("GuildDemote", "Return %s to Member", member.displayName),
-					sends({ kind = "fellowship_demote", targetUserId = member.userId })
-				)
+				actOn("GuildDemote", "fellowship_demote", userId, "Return %s to Member", displayName)
 			end
 			if member.canPromote then
-				button(
-					"GuildTransfer_" .. key,
-					t("GuildTransfer", "Make %s Steward", member.displayName),
-					sends({ kind = "fellowship_transfer", targetUserId = member.userId })
-				)
+				actOn("GuildTransfer", "fellowship_transfer", userId, "Make %s Steward", displayName)
 			end
 		end
 		if fellowship.canClaim then
-			label(
-				"GuildClaimNotice",
-				t("GuildClaimNotice", "The steward has been away too long. As an officer you may claim stewardship.")
-			)
-			button("GuildClaim", t("GuildClaim", "Claim stewardship"), sends({ kind = "fellowship_claim" }))
+			note("GuildClaimNotice", "The steward has been away too long. As an officer you may claim stewardship.")
+			act("GuildClaim", "Claim stewardship", { kind = "fellowship_claim" })
 		end
 		local former = t("GuildFormerMember", "a former member")
 		for index, entry in fellowship.audit do
-			label(
-				"GuildAudit_" .. tostring(index),
-				t(
-					"GuildAudit",
-					"Stewardship claimed by %s from %s",
-					memberNames[entry.userId] or former,
-					memberNames[entry.fromUserId] or former
-				)
+			noteFor(
+				"GuildAudit",
+				index,
+				"Stewardship claimed by %s from %s",
+				memberNames[entry.userId] or former,
+				memberNames[entry.fromUserId] or former
 			)
 		end
 		for _, candidate in Panel.guildInviteable(projection) or {} do
-			button(
-				"GuildInvite_" .. tostring(candidate.userId),
-				t("GuildInvite", "Invite %s to the Guild", candidate.displayName),
-				sends({ kind = "fellowship_invite", targetUserId = candidate.userId })
-			)
+			actOn("GuildInvite", "fellowship_invite", candidate.userId, "Invite %s to the Guild", candidate.displayName)
 		end
-		button("GuildLeave", t("GuildLeave", "Leave guild"), sends({ kind = "fellowship_leave" }))
+		act("GuildLeave", "Leave guild", { kind = "fellowship_leave" })
 	end
 
 	section = "mail"
-	label("NotesHeading", t("NotesHeading", "Notes"))
+	note("NotesHeading", "Notes")
 	local notes = projection.notes
 	if type(notes) ~= "table" or notes.available ~= true then
-		label("NotesUnavailable", t("NotesUnavailable", "Notes are unavailable right now."))
+		note("NotesUnavailable", "Notes are unavailable right now.")
 	elseif notes.hidden == true then
-		label("NotesHidden", t("NotesHidden", "Your chat settings hide notes."))
+		note("NotesHidden", "Your chat settings hide notes.")
 	else
-		local noteLabel = notes.label or ""
+		local noteLabel = (notes.label or "") .. " · "
 		if notes.loaded == true and #notes.notes == 0 then
-			label("NotesEmpty", t("NotesEmpty", "No notes yet."))
+			note("NotesEmpty", "No notes yet.")
 		end
-		for _, note in notes.notes do
+		for _, entry in notes.notes do
 			append({
-				key = "Note_" .. note.id,
+				key = "Note_" .. entry.id,
 				kind = "presetLabel",
 				text = noteLabel
-					.. " · "
-					.. (if note.read then "" else t("NoteNew", "New · "))
-					.. note.fromName
+					.. (if entry.read then "" else t("NoteNew", "New · "))
+					.. entry.fromName
 					.. ": "
-					.. note.text,
+					.. entry.text,
 			})
-			if not note.read then
-				button(
-					"NoteRead_" .. note.id,
-					t("NoteRead", "Mark Read"),
-					sends({ kind = "note_read", noteId = note.id })
-				)
+			if not entry.read then
+				actFor("NoteRead", entry.id, { kind = "note_read", noteId = entry.id }, "Mark Read")
 			end
 		end
 		local composer = Panel.noteComposer(projection, state.noteRecipientId)
 		local selected = composer.selected
 		if #composer.recipients == 0 then
-			label("NoteNoRecipients", t("NoteNoRecipients", "Send notes to guildmates or allies near you."))
+			note("NoteNoRecipients", "Send notes to guildmates or allies near you.")
 		else
 			label(
 				"NoteTo",
@@ -1849,17 +1680,13 @@ function Panel.rows(input: Input): { Row }
 					else t("NoteChoose", "Choose who to send a note to")
 			)
 			for _, recipient in composer.recipients do
+				local source = if recipient.source == "guild"
+					then t("source.guild", "Guild")
+					elseif recipient.source == "nearby" then t("source.nearby", "Nearby")
+					else t("source.recent", "Recent Ally")
 				button(
-					"NoteTo_" .. tostring(recipient.userId),
-					t(
-						"NoteToRecipient",
-						"Note to %s · %s",
-						recipient.displayName,
-						if recipient.source == "guild"
-							then t("source.guild", "Guild")
-							elseif recipient.source == "nearby" then t("source.nearby", "Nearby")
-							else t("source.recent", "Recent Ally")
-					),
+					"NoteTo_" .. recipient.userId,
+					t("NoteToRecipient", "Note to %s · %s", recipient.displayName, source),
 					function()
 						host.selectNoteRecipient(recipient.userId)
 					end
@@ -1870,7 +1697,7 @@ function Panel.rows(input: Input): { Row }
 					append({
 						key = "NotePhrase_" .. phrase.id,
 						kind = "presetButton",
-						text = noteLabel .. " · " .. phrase.text,
+						text = noteLabel .. phrase.text,
 						activated = sends({ kind = "note_send", targetUserId = selected.userId, phraseId = phrase.id }),
 					})
 				end
@@ -1882,7 +1709,7 @@ function Panel.rows(input: Input): { Row }
 	local market = projection.market
 	if type(market) == "table" and market.available == true then
 		local coin = market.coin or 0
-		local realm = if market.realmId ~= false then name("realm.", market.realmId) else nil
+		local realm: string? = if market.realmId ~= false then name("realm.", market.realmId) else nil
 		local burned = t("MarketBurned", "%s%% of each sale is burned", tostring(market.feeBps / 100))
 		local feeLine = t("MarketFee", "The seller receives the price minus the market fee.")
 		label(
@@ -1892,10 +1719,11 @@ function Panel.rows(input: Input): { Row }
 				else t("MarketHeading", "Market · %s", burned)
 		)
 		label("MarketCoin", purseText(coin))
-		local function listing(key: string, count: number, itemName: string, price: number, commit: () -> ())
+		local function listing(key: string, value: string, itemName: string, draft: Draft, intent: Intent)
+			local count, price = draft.count, draft.price
 			ask(
 				key,
-				t("MarketList", "List %d %s at %s each", count, itemName, coinText(price)),
+				value,
 				t("MarketListTitle", "List for sale"),
 				summary(
 					t("MarketListing", "Listing · %d %s", count, itemName),
@@ -1904,72 +1732,78 @@ function Panel.rows(input: Input): { Row }
 					t("MarketListNote", "%s. You can take an unsold listing back.", burned)
 				),
 				t("MarketListTitle", "List for sale"),
-				commit
+				sends(intent)
 			)
 		end
-		local function buy(key: string, value: string, what: string, from: string, price: string, commit: () -> ())
+		local function buy(key: string, value: string, what: string, from: string, price: string, intent: Intent)
 			ask(
 				key,
 				value,
 				t("MarketBuyTitle", "Buy from the market"),
 				summary(what, from, price, feeLine),
 				t("Buy", "Buy"),
-				commit
+				sends(intent)
 			)
 		end
+		local function buyOffer(key: string, value: string, id: string, itemName: string, from: string, offer: Offer)
+			buy(
+				key,
+				value,
+				t("MarketBuying", "Buying · %d %s", offer.quantity, itemName),
+				from,
+				t("MarketPayUpTo", "You pay up to %s", coinText(offer.maxCoin)),
+				{
+					kind = "market_buy",
+					materialId = id,
+					quantity = offer.quantity,
+					ceilingUnitPrice = offer.ceilingUnitPrice,
+				}
+			)
+		end
+		local function adjuster(id: string, itemId: string)
+			return function(key: string, value: string, count: number, price: number)
+				button(key .. "_" .. id, value, function()
+					host.marketDraft(itemId, count, price)
+				end)
+			end
+		end
 		for _, material in market.materials do
-			local id = material.materialId
-			label("Market_" .. id, t("MarketHeld", "%s · you hold %d", material.label, material.held))
+			local id, itemName = material.materialId, material.label
+			label("Market_" .. id, t("MarketHeld", "%s · you hold %d", itemName, material.held))
 			if #material.listings == 0 then
-				label("MarketEmpty_" .. id, t("MarketEmpty", "No one is selling %s right now.", material.label))
+				noteFor("MarketEmpty", id, "No one is selling %s right now.", itemName)
 			end
 			for index, offer in material.listings do
-				label(
-					"MarketOffer_" .. id .. "_" .. tostring(index),
-					t("MarketOffer", "%d at %s each", offer.count, coinText(offer.unitPrice))
-				)
+				noteFor("MarketOffer", id .. "_" .. index, "%d at %s each", offer.count, coinText(offer.unitPrice))
 			end
 			for _, quantity in { 1, 5 } do
 				local offer = Panel.marketOffer(material.listings, quantity)
 				if offer ~= nil and offer.maxCoin <= coin then
-					buy(
+					buyOffer(
 						("MarketBuy%d_%s"):format(quantity, id),
-						t("MarketBuy", "Buy %d %s for up to %s", quantity, material.label, coinText(offer.maxCoin)),
-						t("MarketBuying", "Buying · %d %s", offer.quantity, material.label),
+						t("MarketBuy", "Buy %d %s for up to %s", quantity, itemName, coinText(offer.maxCoin)),
+						id,
+						itemName,
 						t(
 							"MarketBuyFrom",
 							"From · the cheapest sellers at or under %s each",
 							coinText(offer.ceilingUnitPrice)
 						),
-						t("MarketPayUpTo", "You pay up to %s", coinText(offer.maxCoin)),
-						sends({
-							kind = "market_buy",
-							materialId = id,
-							quantity = offer.quantity,
-							ceilingUnitPrice = offer.ceilingUnitPrice,
-						})
+						offer
 					)
 				end
 			end
-			label(
-				"MarketMerchant_" .. id,
-				t(
-					"MarketMerchant",
-					"Merchant buys at %s, sells at %s",
-					coinText(material.npcFloor),
-					coinText(material.npcCeiling)
-				)
-			)
+			local floor, ceiling = coinText(material.npcFloor), coinText(material.npcCeiling)
+			noteFor("MarketMerchant", id, "Merchant buys at %s, sells at %s", floor, ceiling)
 			if material.held >= 1 then
 				ask(
 					"MarketNpcSell_" .. id,
-					t("MarketNpcSell", "Sell 1 %s to the merchant for %s", material.label, coinText(material.npcFloor)),
+					t("MarketNpcSell", "Sell 1 %s to the merchant for %s", itemName, floor),
 					t("MarketNpcSellTitle", "Sell to the merchant"),
 					summary(
-						t("MarketSelling", "Selling · 1 %s", material.label),
+						t("MarketSelling", "Selling · 1 %s", itemName),
 						t("MarketToMerchant", "To · the merchant"),
-						t("MarketReceive", "You receive · %s", coinText(material.npcFloor)),
-						nil
+						t("MarketReceive", "You receive · %s", floor)
 					),
 					t("Sell", "Sell"),
 					sends({ kind = "market_npc_sell", materialId = id, count = 1 })
@@ -1978,57 +1812,43 @@ function Panel.rows(input: Input): { Row }
 			if coin >= material.npcCeiling then
 				ask(
 					"MarketNpcBuy_" .. id,
-					t(
-						"MarketNpcBuy",
-						"Buy 1 %s from the merchant for %s",
-						material.label,
-						coinText(material.npcCeiling)
-					),
+					t("MarketNpcBuy", "Buy 1 %s from the merchant for %s", itemName, ceiling),
 					t("MarketNpcBuyTitle", "Buy from the merchant"),
 					summary(
-						t("MarketBuyingOne", "Buying · 1 %s", material.label),
+						t("MarketBuyingOne", "Buying · 1 %s", itemName),
 						t("MarketFromMerchant", "From · the merchant"),
-						t("MarketPay", "You pay · %s", coinText(material.npcCeiling)),
-						nil
+						t("MarketPay", "You pay · %s", ceiling)
 					),
 					t("Buy", "Buy"),
 					sends({ kind = "market_npc_buy", materialId = id, count = 1 })
 				)
 			end
 			for _, own in material.own do
-				button(
-					"MarketCancel_" .. own.listingId,
-					t(
-						"MarketCancel",
-						"Take back your %d %s listed at %s",
-						own.count,
-						material.label,
-						coinText(own.unitPrice)
-					),
-					sends({ kind = "market_cancel", materialId = id, listingId = own.listingId })
+				actFor(
+					"MarketCancel",
+					own.listingId,
+					{ kind = "market_cancel", materialId = id, listingId = own.listingId },
+					"Take back your %d %s listed at %s",
+					own.count,
+					itemName,
+					coinText(own.unitPrice)
 				)
 			end
 			local draft = Panel.marketDraft(material, state.marketDrafts[id], market)
 			if draft.canList then
-				label(
-					"MarketDraft_" .. id,
-					t("MarketDraft", "Sell %d %s at %s each", draft.count, material.label, coinText(draft.price))
-				)
-				local function adjust(key: string, value: string, count: number, price: number)
-					button(key .. id, value, function()
-						host.marketDraft(id, count, price)
-					end)
-				end
-				adjust("MarketFewer_", t("MarketFewer", "Sell Fewer"), draft.count - 1, draft.price)
-				adjust("MarketMore_", t("MarketMore", "Sell More"), draft.count + 1, draft.price)
-				adjust("MarketLower_", t("MarketLower", "Lower Price"), draft.count, draft.price - 1)
-				adjust("MarketHigher_", t("MarketHigher", "Raise Price"), draft.count, draft.price + 1)
+				local count, price = draft.count, draft.price
+				noteFor("MarketDraft", id, "Sell %d %s at %s each", count, itemName, coinText(price))
+				local adjust = adjuster(id, id)
+				adjust("MarketFewer", t("MarketFewer", "Sell Fewer"), count - 1, price)
+				adjust("MarketMore", t("MarketMore", "Sell More"), count + 1, price)
+				adjust("MarketLower", t("MarketLower", "Lower Price"), count, price - 1)
+				adjust("MarketHigher", t("MarketHigher", "Raise Price"), count, price + 1)
 				listing(
 					"MarketList_" .. id,
-					draft.count,
-					material.label,
-					draft.price,
-					sends({ kind = "market_list", materialId = id, count = draft.count, unitPrice = draft.price })
+					t("MarketList", "List %d %s at %s each", count, itemName, coinText(price)),
+					itemName,
+					draft,
+					{ kind = "market_list", materialId = id, count = count, unitPrice = price }
 				)
 			end
 		end
@@ -2043,12 +1863,12 @@ function Panel.rows(input: Input): { Row }
 					searchLabel = material.label
 				end
 			end
-			local function step(field: "material" | "ceiling"): () -> ()
-				local nextQuery = Panel.marketSearchNext(query, materialIds, market.maxUnitPrice or 1, field)
+			local function step(axis: "material" | "ceiling"): () -> ()
+				local following = Panel.marketSearchNext(query, materialIds, market.maxUnitPrice or 1, axis)
 				return sends({
 					kind = "market_search",
-					materialId = nextQuery.materialId,
-					ceilingUnitPrice = nextQuery.ceilingUnitPrice,
+					materialId = following.materialId,
+					ceilingUnitPrice = following.ceilingUnitPrice,
 				})
 			end
 			button("MarketSearchMaterial", t("MarketSearchMaterial", "Search · %s", searchLabel), step("material"))
@@ -2060,39 +1880,32 @@ function Panel.rows(input: Input): { Row }
 				step("ceiling")
 			)
 			if #search.rows == 0 then
-				label("MarketSearchEmpty", t("MarketSearchEmpty", "No listings match this search."))
+				note("MarketSearchEmpty", "No listings match this search.")
 			end
 			for index, row in search.rows do
-				label(
-					"MarketSearchRow_" .. tostring(index),
-					t(
-						"MarketSearchRow",
-						"%d %s at %s each%s",
-						row.count,
-						row.label,
-						coinText(row.unitPrice),
-						if row.own then t("Yours", " · yours") else ""
-					)
+				noteFor(
+					"MarketSearchRow",
+					index,
+					"%d %s at %s each%s",
+					row.count,
+					row.label,
+					coinText(row.unitPrice),
+					if row.own then t("Yours", " · yours") else ""
 				)
 				for _, quantity in { 1, 5 } do
 					local offer = Panel.marketSearchOffer(row, quantity, coin)
 					if offer ~= nil then
-						buy(
+						buyOffer(
 							("MarketSearchBuy%d_%d"):format(quantity, index),
 							t("MarketSearchBuy", "Buy %d %s · up to %s", quantity, row.label, coinText(offer.maxCoin)),
-							t("MarketBuying", "Buying · %d %s", offer.quantity, row.label),
+							row.materialId,
+							row.label,
 							t(
 								"MarketSearchFrom",
 								"From · listings at or under %s each",
 								coinText(offer.ceilingUnitPrice)
 							),
-							t("MarketPayUpTo", "You pay up to %s", coinText(offer.maxCoin)),
-							sends({
-								kind = "market_buy",
-								materialId = row.materialId,
-								quantity = offer.quantity,
-								ceilingUnitPrice = offer.ceilingUnitPrice,
-							})
+							offer
 						)
 					end
 				end
@@ -2100,86 +1913,78 @@ function Panel.rows(input: Input): { Row }
 		end
 		local gear = projection.marketItems
 		if type(gear) == "table" then
-			local function filtered(filters: ItemFilters): () -> ()
-				return sends({ kind = "market_item_search", filters = filters })
-			end
-			label("GearHeading", t("GearHeading", "Equipment, goods and recipes"))
-			label("GearGuidance", t("GearGuidance", "Bound or equipped items cannot be sold."))
-			for _, field in { "bookId", "slot", "level", "rarity", "family", "classId", "price" } do
-				button(
-					"GearFilter_" .. field,
-					t("GearFilter", "Filter · %s", Panel.itemFilterLabel(content, gear.filters, field)),
-					filtered(Panel.itemFilterNext(content, gear.filters, field))
+			local filters = gear.filters
+			note("GearHeading", "Equipment, goods and recipes")
+			note("GearGuidance", "Bound or equipped items cannot be sold.")
+			for _, axis in { "bookId", "slot", "level", "rarity", "family", "classId", "price" } do
+				actFor(
+					"GearFilter",
+					axis,
+					{ kind = "market_item_search", filters = Panel.itemFilterNext(content, filters, axis) },
+					"Filter · %s",
+					Panel.itemFilterLabel(content, filters, axis)
 				)
 			end
 			if gear.total == 0 then
-				label("GearEmpty", t("GearEmpty", "No listings match these filters."))
+				note("GearEmpty", "No listings match these filters.")
 			end
 			for index, row in gear.rows do
-				label(
-					"GearRow_" .. tostring(index),
-					t(
-						"GearRow",
-						"%s · %s · level %d · %s · %d at %s each%s",
-						row.name,
-						row.slot or row.family or "goods",
-						row.levelReq or 0,
-						row.rarity or "common",
-						row.count,
-						coinText(row.unitPrice),
-						if row.own then t("Yours", " · yours") else ""
-					)
+				local price = coinText(row.unitPrice)
+				noteFor(
+					"GearRow",
+					index,
+					"%s · %s · level %d · %s · %d at %s each%s",
+					row.name,
+					row.slot or row.family or "goods",
+					row.levelReq or 0,
+					row.rarity or "common",
+					row.count,
+					price,
+					if row.own then t("Yours", " · yours") else ""
 				)
 				local listingId = row.listingId
 				if row.own then
 					if listingId then
-						button(
-							"GearCancel_" .. tostring(index),
-							t("GearCancel", "Cancel this listing"),
-							sends({ kind = "market_cancel", materialId = row.bookId, listingId = listingId })
-						)
+						local intent: Intent =
+							{ kind = "market_cancel", materialId = row.bookId, listingId = listingId }
+						actFor("GearCancel", index, intent, "Cancel this listing")
 					end
 				elseif coin >= row.unitPrice then
 					buy(
-						"GearBuy_" .. tostring(index),
-						t("GearBuy", "Buy 1 %s · %s", row.name, coinText(row.unitPrice)),
+						"GearBuy_" .. index,
+						t("GearBuy", "Buy 1 %s · %s", row.name, price),
 						t("MarketBuyingOne", "Buying · 1 %s", row.name),
 						t("GearBuyFrom", "From · a market listing"),
-						t("MarketPay", "You pay · %s", coinText(row.unitPrice)),
-						sends({
+						t("MarketPay", "You pay · %s", price),
+						{
 							kind = "market_item_buy",
 							itemId = row.itemId,
 							quantity = 1,
 							ceilingUnitPrice = row.unitPrice,
-						})
+						}
 					)
 				end
 			end
-			local previous = Panel.itemFilterPage(gear.filters, -1, gear.total, gear.pageSize)
-			local following = Panel.itemFilterPage(gear.filters, 1, gear.total, gear.pageSize)
+			local previous = Panel.itemFilterPage(filters, -1, gear.total, gear.pageSize)
+			local following = Panel.itemFilterPage(filters, 1, gear.total, gear.pageSize)
 			if previous ~= nil then
-				button("GearPrevious", t("GearPrevious", "Previous page"), filtered(previous))
+				act("GearPrevious", "Previous page", { kind = "market_item_search", filters = previous })
 			end
 			if following ~= nil then
-				button("GearNext", t("GearNext", "Next page"), filtered(following))
+				act("GearNext", "Next page", { kind = "market_item_search", filters = following })
 			end
 			for index, row in gear.own do
-				label(
-					"GearOwn_" .. tostring(index),
-					t("GearOwn", "Your listing · %s · %d at %s each", row.name, row.count, coinText(row.unitPrice))
-				)
+				local price = coinText(row.unitPrice)
+				noteFor("GearOwn", index, "Your listing · %s · %d at %s each", row.name, row.count, price)
 				local listingId = row.listingId
 				if listingId then
-					button(
-						"GearOwnCancel_" .. tostring(index),
-						t("GearOwnCancel", "Cancel your %s", row.name),
-						sends({ kind = "market_cancel", materialId = row.bookId, listingId = listingId })
-					)
+					local intent: Intent = { kind = "market_cancel", materialId = row.bookId, listingId = listingId }
+					actFor("GearOwnCancel", index, intent, "Cancel your %s", row.name)
 				end
 			end
-			label("GearSellHeading", t("GearSellHeading", "List an item from your bags"))
+			note("GearSellHeading", "List an item from your bags")
 			if #gear.inventory == 0 then
-				label("GearSellEmpty", t("GearSellEmpty", "You carry nothing the market accepts."))
+				note("GearSellEmpty", "You carry nothing the market accepts.")
 			end
 			for index, row in gear.inventory do
 				if index > 8 then
@@ -2187,56 +1992,35 @@ function Panel.rows(input: Input): { Row }
 				end
 				local key = tostring(index)
 				local draft = Panel.itemDraft(row, state.marketDrafts[row.itemId])
-				label(
-					"GearSell_" .. key,
-					t(
-						"GearSell",
-						"%s · you hold %d · listing %d at %s each",
-						row.name,
-						row.count,
-						draft.count,
-						coinText(draft.price)
-					)
+				local count, price = draft.count, draft.price
+				noteFor(
+					"GearSell",
+					key,
+					"%s · you hold %d · listing %d at %s each",
+					row.name,
+					row.count,
+					count,
+					coinText(price)
 				)
-				local step = math.max(1, draft.price // 10)
-				local function adjust(prefix: string, value: string, count: number, price: number)
-					button(prefix .. key, value, function()
-						host.marketDraft(row.itemId, count, price)
-					end)
-				end
-				adjust("GearFewer_", t("GearFewer", "Sell fewer %s", row.name), draft.count - 1, draft.price)
-				adjust("GearMore_", t("GearMore", "Sell more %s", row.name), draft.count + 1, draft.price)
-				adjust("GearLower_", t("GearLower", "Lower price"), draft.count, math.max(1, draft.price - step))
-				adjust("GearHigher_", t("GearHigher", "Raise price"), draft.count, draft.price + step)
-				ask(
+				local step = math.max(1, price // 10)
+				local adjust = adjuster(key, row.itemId)
+				adjust("GearFewer", t("GearFewer", "Sell fewer %s", row.name), count - 1, price)
+				adjust("GearMore", t("GearMore", "Sell more %s", row.name), count + 1, price)
+				adjust("GearLower", t("GearLower", "Lower price"), count, math.max(1, price - step))
+				adjust("GearHigher", t("GearHigher", "Raise price"), count, price + step)
+				listing(
 					"GearList_" .. key,
-					t("GearList", "List %d %s for %s each", draft.count, row.name, coinText(draft.price)),
-					t("MarketListTitle", "List for sale"),
-					summary(
-						t("MarketListing", "Listing · %d %s", draft.count, row.name),
-						t(
-							"MarketListPrice",
-							"Price · %s each, %s in all",
-							coinText(draft.price),
-							coinText(draft.count * draft.price)
-						),
-						nil,
-						t("MarketListNote", "%s. You can take an unsold listing back.", burned)
-					),
-					t("MarketListTitle", "List for sale"),
-					sends({
-						kind = "market_item_list",
-						itemId = row.itemId,
-						count = draft.count,
-						unitPrice = draft.price,
-					})
+					t("GearList", "List %d %s for %s each", count, row.name, coinText(price)),
+					row.name,
+					draft,
+					{ kind = "market_item_list", itemId = row.itemId, count = count, unitPrice = price }
 				)
 			end
 		end
-		button("MarketRefresh", t("MarketRefresh", "Refresh market"), sends({ kind = "market_refresh" }))
+		act("MarketRefresh", "Refresh market", { kind = "market_refresh" })
 	elseif type(market) == "table" and market.available == false then
-		label("MarketUnavailable", t("MarketUnavailable", "The market is unavailable right now. Refresh to try again."))
-		button("MarketRefresh", t("MarketRefresh", "Refresh market"), sends({ kind = "market_refresh" }))
+		note("MarketUnavailable", "The market is unavailable right now. Refresh to try again.")
+		act("MarketRefresh", "Refresh market", { kind = "market_refresh" })
 	end
 
 	section = "guild"
@@ -2251,22 +2035,20 @@ function Panel.rows(input: Input): { Row }
 		)
 		local labels: { [string]: string } = {}
 		for _, material in guildBank.materials do
-			local id = material.materialId
-			labels[id] = material.label
+			local id, itemName = material.materialId, material.label
+			labels[id] = itemName
 			label(
 				"GuildBank_" .. id,
-				t("GuildBankRow", "%s · bank %d · you hold %d", material.label, material.stock, material.held)
+				t("GuildBankRow", "%s · bank %d · you hold %d", itemName, material.stock, material.held)
 			)
 			if material.held >= 1 then
 				ask(
 					"GuildBankDeposit_" .. id,
-					t("GuildBankDeposit", "Deposit 1 %s", material.label),
+					t("GuildBankDeposit", "Deposit 1 %s", itemName),
 					t("GuildBankDepositTitle", "Deposit to the guild bank"),
 					summary(
-						t("GuildBankDepositing", "Depositing · 1 %s", material.label),
-						t("GuildBankTo", "To · the guild bank"),
-						nil,
-						nil
+						t("GuildBankDepositing", "Depositing · 1 %s", itemName),
+						t("GuildBankTo", "To · the guild bank")
 					),
 					t("GuildBankDepositConfirm", "Deposit"),
 					sends({ kind = "guild_bank_deposit", materialId = id, count = 1 })
@@ -2275,10 +2057,10 @@ function Panel.rows(input: Input): { Row }
 			if material.stock >= 1 then
 				ask(
 					"GuildBankWithdraw_" .. id,
-					t("GuildBankWithdraw", "Take 1 %s", material.label),
+					t("GuildBankWithdraw", "Take 1 %s", itemName),
 					t("GuildBankWithdrawTitle", "Take from the guild bank"),
 					summary(
-						t("GuildBankTaking", "Taking · 1 %s", material.label),
+						t("GuildBankTaking", "Taking · 1 %s", itemName),
 						t("GuildBankFrom", "From · the guild bank"),
 						nil,
 						if steward
@@ -2292,25 +2074,17 @@ function Panel.rows(input: Input): { Row }
 		end
 		for index, entry in guildBank.log do
 			local material = labels[entry.materialId]
-			if material ~= nil then
-				label(
-					"GuildBankLog_" .. tostring(index),
-					t(
-						"GuildBankLog",
-						"A member %s %d %s",
-						if entry.kind == "deposit"
-							then t("GuildBankDeposited", "deposited")
-							else t("GuildBankTook", "took"),
-						entry.count,
-						material
-					)
-				)
+			if material then
+				local verb = if entry.kind == "deposit"
+					then t("GuildBankDeposited", "deposited")
+					else t("GuildBankTook", "took")
+				noteFor("GuildBankLog", index, "A member %s %d %s", verb, entry.count, material)
 			end
 		end
 	end
 
 	section = "party"
-	label("RallyHeading", t("RallyHeading", "Realm rallies"))
+	note("RallyHeading", "Realm rallies")
 	local joinedRally = projection.joinedRallyObjectiveId
 	local joinedLabel = t("RallyGone", "Your rally is no longer available.")
 	local listedRallies = 0
@@ -2331,7 +2105,7 @@ function Panel.rows(input: Input): { Row }
 	end
 	if joinedRally ~= nil and joinedRally ~= false then
 		label("RallyJoined", joinedLabel)
-		button("RallyLeave", t("RallyLeave", "Leave rally"), sends({ kind = "rally_leave" }))
+		act("RallyLeave", "Leave rally", { kind = "rally_leave" })
 	elseif listedRallies == 0 then
 		label(
 			"RallyGuidance",
@@ -2358,12 +2132,11 @@ function Panel.rows(input: Input): { Row }
 		})
 	end
 
-	local pending = state.review
-	if pending ~= nil and pending.pane == pane then
-		local review = pending
-		local confirmRows: { Row } = {}
+	local shown: { Row } = {}
+	local review = state.review
+	if review ~= nil and review.pane == pane then
 		local function put(key: string, kind: RowKind, value: string, activated: (() -> ())?)
-			table.insert(confirmRows, { key = key, kind = kind, section = pane, text = value, activated = activated })
+			table.insert(shown, { key = key, kind = kind, section = pane, text = value, activated = activated })
 		end
 		put("ReviewHeading", "label", review.title)
 		local balance = if pane == "market" and type(market) == "table"
@@ -2385,15 +2158,14 @@ function Panel.rows(input: Input): { Row }
 		put("ReviewBack", "button", t("ReviewBack", "Back"), function()
 			host.review(nil)
 		end)
-		return confirmRows
+		return shown
 	end
-	local selected: { Row } = {}
 	for _, row in rows do
 		if row.section == pane or row.section == "global" then
-			table.insert(selected, row)
+			table.insert(shown, row)
 		end
 	end
-	return selected
+	return shown
 end
 
 return table.freeze(Panel)

@@ -146,18 +146,12 @@ function System.rules(config: Config): Rules
 	end
 
 	local function skillUpChance(current: number, cap: number): number
-		if current >= cap then
-			return 0
-		end
-		return math.max(skillConfig.upFloor, (cap - current) / cap)
+		return if current >= cap then 0 else math.max(skillConfig.upFloor, (cap - current) / cap)
 	end
 
 	local function train(current: number, cap: number, key: string): number?
 		local gain = roll("skill", key)
-		if current < cap and gain < skillUpChance(current, cap) then
-			return current + 1
-		end
-		return nil
+		return if current < cap and gain < skillUpChance(current, cap) then current + 1 else nil
 	end
 
 	local function critMultiplier(kind: string): number
@@ -172,10 +166,12 @@ function System.rules(config: Config): Rules
 			return { outcome = "miss", damage = 0 }
 		end
 		local critKey = input.keys.crit
-		if input.crit ~= false and critKey ~= nil then
-			if roll("crit", critKey) < critConfig.chance + amount(input.critBonus) then
-				return { outcome = "crit", damage = math.floor(input.damage * critMultiplier(input.kind) + 0.5) }
-			end
+		if
+			input.crit ~= false
+			and critKey ~= nil
+			and roll("crit", critKey) < critConfig.chance + amount(input.critBonus)
+		then
+			return { outcome = "crit", damage = math.floor(input.damage * critMultiplier(input.kind) + 0.5) }
 		end
 		return { outcome = "hit", damage = input.damage }
 	end

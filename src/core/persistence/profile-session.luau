@@ -36,6 +36,21 @@ function Session.create(config: Config)
 	M.SHUTDOWN_SECONDS = config.shutdownSeconds
 	local immediate = config.immediateReasons
 
+	local function refused(reason: string): Outcome
+		return { ok = false, reason = reason }
+	end
+
+	local function unavailable(s: State, now: number): Outcome?
+		if s.leaseLost or s.released then
+			return refused("lease_unavailable")
+		end
+		if now >= s.leaseExpiresAt then
+			s.leaseLost = true
+			return refused("lease_lost")
+		end
+		return nil
+	end
+
 	local function initial(leaseExpiresAt: number): State
 		return {
 			leaseExpiresAt = leaseExpiresAt,
@@ -69,17 +84,14 @@ function Session.create(config: Config)
 	end
 	function M.dirty(s: State, now: number, reason: string): Outcome
 		if reason ~= config.ordinaryReason and not immediate[reason] then
-			return { ok = false, reason = "reason_invalid" }
+			return refused("reason_invalid")
 		end
-		if s.leaseLost or s.released then
-			return { ok = false, reason = "lease_unavailable" }
-		end
-		if now >= s.leaseExpiresAt then
-			s.leaseLost = true
-			return { ok = false, reason = "lease_lost" }
+		local refusal = unavailable(s, now)
+		if refusal ~= nil then
+			return refusal
 		end
 		if s.closed then
-			return { ok = false, reason = "closed" }
+			return refused("closed")
 		end
 		s.dirty = true
 		s.generation += 1
@@ -97,15 +109,12 @@ function Session.create(config: Config)
 			and (not s.closed or now <= (s.shutdownDueAt or -1))
 	end
 	function M.begin(s: State, now: number): Outcome
-		if s.leaseLost or s.released then
-			return { ok = false, reason = "lease_unavailable" }
-		end
-		if now >= s.leaseExpiresAt then
-			s.leaseLost = true
-			return { ok = false, reason = "lease_lost" }
+		local refusal = unavailable(s, now)
+		if refusal ~= nil then
+			return refusal
 		end
 		if not M.due(s, now) then
-			return { ok = false, reason = "not_due" }
+			return refused("not_due")
 		end
 		s.inFlightGeneration = s.generation
 		s.inFlightKind = if s.closed then "close" else if s.dirty then "save" else "renewal"
@@ -115,25 +124,20 @@ function Session.create(config: Config)
 		local flight = s.inFlightGeneration
 		local kind = s.inFlightKind
 		if flight == nil or kind == nil then
-			return { ok = false, reason = "no_flight" }
+			return refused("no_flight")
 		end
+		s.inFlightGeneration, s.inFlightKind = nil, nil
 		if now >= s.leaseExpiresAt then
-			s.inFlightGeneration = nil
-			s.inFlightKind = nil
 			s.failed = true
 			s.leaseLost = true
-			return { ok = false, reason = "lease_lost" }
+			return refused("lease_lost")
 		end
 		if s.shutdownDueAt ~= nil and now > s.shutdownDueAt then
-			s.inFlightGeneration = nil
-			s.inFlightKind = nil
 			s.dirty = true
 			s.dirtyDueAt = now
 			s.failed = true
-			return { ok = false, reason = "shutdown_expired" }
+			return refused("shutdown_expired")
 		end
-		s.inFlightGeneration = nil
-		s.inFlightKind = nil
 		s.failed = not ok
 		if ok then
 			if kind ~= "renewal" and s.generation == flight then
@@ -146,23 +150,16 @@ function Session.create(config: Config)
 			else
 				s.leaseExpiresAt = now + M.LEASE_SECONDS
 			end
-		else
-			if now >= s.leaseExpiresAt then
-				s.leaseLost = true
-			elseif kind ~= "renewal" then
-				s.dirty = true
-				s.dirtyDueAt = now
-			end
+		elseif kind ~= "renewal" then
+			s.dirty = true
+			s.dirtyDueAt = now
 		end
 		return { ok = ok, kind = kind }
 	end
 	function M.close(s: State, now: number): Outcome
-		if s.leaseLost or s.released then
-			return { ok = false, reason = "lease_unavailable" }
-		end
-		if now >= s.leaseExpiresAt then
-			s.leaseLost = true
-			return { ok = false, reason = "lease_lost" }
+		local refusal = unavailable(s, now)
+		if refusal ~= nil then
+			return refusal
 		end
 		if s.closed then
 			return { ok = true }

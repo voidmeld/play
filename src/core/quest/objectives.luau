@@ -195,12 +195,9 @@ function Objectives.catalog(config: Config): Catalog
 			local problems: { Problem } = {}
 			local spec = kinds[objective.kind]
 			if spec == nil then
-				table.insert(problems, {
-					kind = "bad_value",
-					field = "kind",
-					detail = "unknown objective kind: " .. objective.kind,
-				})
-				return problems
+				return {
+					{ kind = "bad_value", field = "kind", detail = "unknown objective kind: " .. objective.kind },
+				}
 			end
 			local targets = targetsOf(objective)
 			for _, field in spec.required do
@@ -299,8 +296,7 @@ end
 function Objectives.projectedRoom(projection: RunProjection?): (number?, boolean)
 	if projection == nil or not projection.runId then
 		return nil, false
-	end
-	if projection.status == "completed" then
+	elseif projection.status == "completed" then
 		return 1, true
 	end
 	return if projection.status == "active" then projection.phaseIndex else nil, false

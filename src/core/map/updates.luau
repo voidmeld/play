@@ -2,6 +2,8 @@
 --!native
 
 local Fields = require("../internal/fields")
+local MapRead = require("../internal/map-read")
+local Read = require("../internal/read")
 local Value = require("../../kernel/value")
 
 export type NormalizedPoint = {
@@ -42,95 +44,39 @@ export type Result = {
 	output: Output,
 }
 
+local STATE_FIELDS: { [string]: boolean } = Fields.set("lastSampleAtSeconds", "lastPanAtSeconds", "markerRevision")
+local SAMPLE_FIELDS: { [string]: boolean } = Fields.set("atSeconds", "player", "markerRevision")
+local need, check = Read.need, Read.check
+
+local function readState(value: unknown): State?
+	return Read.from(Value.record(value, STATE_FIELDS, false, false), function(state): State
+		if next(state) == nil then
+			return {}
+		end
+		local sample, pan = need(Read.finite(state.lastSampleAtSeconds)), need(Read.finite(state.lastPanAtSeconds))
+		check(pan <= sample)
+		return {
+			lastSampleAtSeconds = sample,
+			lastPanAtSeconds = pan,
+			markerRevision = need(Value.whole(state.markerRevision, 0, math.huge)),
+		}
+	end)
+end
+
+local function readSample(value: unknown): Sample?
+	return Read.from(Value.record(value, SAMPLE_FIELDS, false, false), function(sample): Sample
+		return {
+			atSeconds = need(Read.finite(sample.atSeconds)),
+			player = need(MapRead.uv(sample.player)),
+			markerRevision = need(Value.whole(sample.markerRevision, 0, math.huge)),
+		}
+	end)
+end
+
 local Updates = {}
 function Updates.new(updateHz: number)
 	assert(updateHz == updateHz and updateHz > 0 and updateHz < math.huge, "invalid update frequency")
-	local UPDATE_HZ = updateHz
-	local UPDATE_INTERVAL_SECONDS = 1 / UPDATE_HZ
-
-	local STATE_FIELDS: { [string]: boolean } = Fields.set("lastSampleAtSeconds", "lastPanAtSeconds", "markerRevision")
-
-	local SAMPLE_FIELDS: { [string]: boolean } = Fields.set("atSeconds", "player", "markerRevision")
-
-	local POINT_FIELDS: { [string]: boolean } = {
-		u = true,
-		v = true,
-	}
-
-	local finite = Value.finite
-
-	local function normalized(value: unknown): boolean
-		return (type(value) == "number" and finite(value)) and value >= 0 and value <= 1
-	end
-
-	local function revision(value: unknown): boolean
-		return (type(value) == "number" and finite(value)) and value >= 0 and value == math.floor(value)
-	end
-
-	local function readPoint(value: unknown): NormalizedPoint?
-		local point = Value.record(value, POINT_FIELDS, false, false)
-		if point == nil then
-			return nil
-		end
-		local u, v = point.u, point.v
-		if
-			type(u) ~= "number"
-			or type(v) ~= "number"
-			or not (type(u) == "number" and normalized(u))
-			or not (type(v) == "number" and normalized(v))
-		then
-			return nil
-		end
-		return { u = u, v = v }
-	end
-	local function readState(value: unknown): State?
-		local state = Value.record(value, STATE_FIELDS, false, false)
-		if state == nil then
-			return nil
-		end
-		local sample, pan, marker = state.lastSampleAtSeconds, state.lastPanAtSeconds, state.markerRevision
-		if sample == nil and pan == nil and marker == nil then
-			return {}
-		end
-		if
-			type(sample) ~= "number"
-			or type(pan) ~= "number"
-			or type(marker) ~= "number"
-			or not (type(sample) == "number" and finite(sample))
-			or not (type(pan) == "number" and finite(pan))
-			or pan > sample
-			or not (type(marker) == "number" and revision(marker))
-		then
-			return nil
-		end
-		return { lastSampleAtSeconds = sample, lastPanAtSeconds = pan, markerRevision = marker }
-	end
-	local function readSample(value: unknown): Sample?
-		local sample = Value.record(value, SAMPLE_FIELDS, false, false)
-		if sample == nil then
-			return nil
-		end
-		local at, marker = sample.atSeconds, sample.markerRevision
-		local player = readPoint(sample.player)
-		if
-			type(at) ~= "number"
-			or not (type(at) == "number" and finite(at))
-			or type(marker) ~= "number"
-			or not (type(marker) == "number" and revision(marker))
-			or player == nil
-		then
-			return nil
-		end
-		return { atSeconds = at, player = player, markerRevision = marker }
-	end
-
-	local function copyPoint(point: NormalizedPoint): NormalizedPoint
-		return {
-			u = point.u,
-			v = point.v,
-		}
-	end
-
+	local UPDATE_INTERVAL_SECONDS = 1 / updateHz
 	local MinimapUpdateCore = {}
 
 	function MinimapUpdateCore.emptyState(): State
@@ -142,64 +88,37 @@ function Updates.new(updateHz: number)
 		if state == nil or sample == nil then
 			return nil
 		end
-		local first = state.lastSampleAtSeconds == nil
-		if state.lastSampleAtSeconds ~= nil and sample.atSeconds < state.lastSampleAtSeconds then
-			return nil
-		end
-
-		local panDue = first
-		if not first then
-			local lastPanAtSeconds = state.lastPanAtSeconds
-			if lastPanAtSeconds == nil then
-				return nil
-			end
-			local elapsed = sample.atSeconds - lastPanAtSeconds
-			if not (type(elapsed) == "number" and finite(elapsed)) then
+		local at, lastSampleAtSeconds, lastPanAtSeconds =
+			sample.atSeconds, state.lastSampleAtSeconds, state.lastPanAtSeconds
+		local panDue = true
+		if lastSampleAtSeconds ~= nil and lastPanAtSeconds ~= nil then
+			local elapsed = at - lastPanAtSeconds
+			if at < lastSampleAtSeconds or not Value.finite(elapsed) then
 				return nil
 			end
 			local dueAtSeconds = lastPanAtSeconds + UPDATE_INTERVAL_SECONDS
 			panDue = elapsed >= UPDATE_INTERVAL_SECONDS
-				or (
-					sample.atSeconds > lastPanAtSeconds
-					and (type(dueAtSeconds) == "number" and finite(dueAtSeconds))
-					and sample.atSeconds >= dueAtSeconds
-				)
+				or (at > lastPanAtSeconds and Value.finite(dueAtSeconds) and at >= dueAtSeconds)
 		end
 		local shownRevision = state.markerRevision
 		local markersDue = shownRevision == nil or sample.markerRevision > shownRevision
-
-		local pan = nil
-		if panDue then
-			pan = {
-				atSeconds = sample.atSeconds,
-				player = copyPoint(sample.player),
-			}
-		end
-
-		local markers = nil
-		if markersDue then
-			markers = {
-				atSeconds = sample.atSeconds,
-				player = copyPoint(sample.player),
-				revision = sample.markerRevision,
-			}
-		end
-
 		return {
 			state = {
-				lastSampleAtSeconds = sample.atSeconds,
-				lastPanAtSeconds = if panDue then sample.atSeconds else state.lastPanAtSeconds,
+				lastSampleAtSeconds = at,
+				lastPanAtSeconds = if panDue then at else lastPanAtSeconds,
 				markerRevision = if markersDue then sample.markerRevision else shownRevision,
 			},
 			output = {
-				pan = pan,
-				markers = markers,
+				pan = if panDue then { atSeconds = at, player = table.clone(sample.player) } else nil,
+				markers = if markersDue
+					then { atSeconds = at, player = table.clone(sample.player), revision = sample.markerRevision }
+					else nil,
 			},
 		}
 	end
 
 	MinimapUpdateCore.UPDATE_INTERVAL_SECONDS = UPDATE_INTERVAL_SECONDS
-	MinimapUpdateCore.UPDATE_HZ = UPDATE_HZ
+	MinimapUpdateCore.UPDATE_HZ = updateHz
 
 	return table.freeze(MinimapUpdateCore)
 end

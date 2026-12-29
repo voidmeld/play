@@ -6,7 +6,10 @@ local Fields = require("../internal/fields")
 
 local NameRegistry = require("./name-claims")
 local Policy = require("./policy")
+local Read = require("../internal/read")
+local Receipts = require("../internal/receipts")
 local Roster = require("./roster")
+local Shape = require("../internal/shape")
 local Transition = require("../internal/transition")
 local Value = require("../../kernel/value")
 
@@ -88,7 +91,22 @@ local function create(policy: Policy.Policy)
 	local SCHEMA_VERSION = 1
 	local MAX_REVISION, MAX_FENCE = Transition.MAX_REVISION, Transition.MAX_FENCE
 	local MAX_SAFE_INTEGER = Transition.MAX_SAFE_INTEGER
-	local MAX_ID_BYTES, MAX_FINGERPRINT_BYTES = Transition.MAX_ID_BYTES, Transition.MAX_FINGERPRINT_BYTES
+	local MAX_ID_BYTES = Transition.MAX_ID_BYTES
+	local PHASES: { [string]: Phase } = {
+		prepared = "prepared",
+		name_owned = "name_owned",
+		profile_prepared = "profile_prepared",
+		committed = "committed",
+		lease_released = "lease_released",
+		rolling_back = "rolling_back",
+		aborted = "aborted",
+	}
+	local PLANS: { [string]: string } = {
+		prepared = "claim_name",
+		profile_prepared = "commit_roster",
+		committed = "release_lease",
+		rolling_back = "rollback_precommit",
+	}
 	local KNOWN_STATE_FIELDS: { [string]: boolean } = Fields.set(
 		"schemaVersion",
 		"userId",
@@ -110,354 +128,180 @@ local function create(policy: Policy.Policy)
 		"rollbackNeedsNameRelease"
 	)
 
-	local tableFields = Value.raw
-	local segment, futureVersion = Transition.segment, Transition.futureVersion
-	local matches, receiptMatches = Transition.matches, Transition.receiptMatches
+	local need = Read.need
+	local futureVersion = Transition.futureVersion
 
 	local function copy(state: State): State
-		return {
-			schemaVersion = state.schemaVersion,
-			userId = state.userId,
-			operationId = state.operationId,
-			fingerprint = state.fingerprint,
-			characterId = state.characterId,
-			displayName = state.displayName,
-			realmId = state.realmId,
-			peopleId = state.peopleId,
-			classId = state.classId,
-			appearancePresetId = state.appearancePresetId,
-			createdAtUnix = state.createdAtUnix,
-			phase = state.phase,
-			revision = state.revision,
-			fence = state.fence,
-			leaseRevision = state.leaseRevision,
-			initialFence = state.initialFence,
-			initialLeaseRevision = state.initialLeaseRevision,
-			rollbackNeedsNameRelease = state.rollbackNeedsNameRelease,
-		}
+		return table.clone(state)
 	end
 
 	local function character(state: State): RosterCharacter
-		return {
-			characterId = state.characterId,
-			displayName = state.displayName,
-			realmId = state.realmId,
-			peopleId = state.peopleId,
-			classId = state.classId,
-			appearancePresetId = state.appearancePresetId,
-			createdAtUnix = state.createdAtUnix,
-			lastPlayedAtUnix = state.createdAtUnix,
-			level = rosterRules.MIN_LEVEL,
-			lastDestinationId = rosterRules.NEVER_DEPARTED,
-		}
+		return Transition.newcomer(state, rosterRules.MIN_LEVEL)
 	end
 
 	local function readPrepared(value: unknown): Prepared?
-		local raw = tableFields(value)
-		if raw == nil then
-			return nil
-		end
-		local nameOk, displayName = policy.validateName(raw.displayName)
-		if not nameOk or displayName == nil then
-			return nil
-		end
-		local operationId = Value.opaque(raw.operationId, MAX_ID_BYTES)
-		local characterId = Value.opaque(raw.characterId, MAX_ID_BYTES)
-		local realmId = Value.opaque(raw.realmId, MAX_ID_BYTES)
-		local peopleId = Value.opaque(raw.peopleId, MAX_ID_BYTES)
-		local classId = Value.opaque(raw.classId, MAX_ID_BYTES)
-		local appearancePresetId = Value.opaque(raw.appearancePresetId, MAX_ID_BYTES)
-		local userId = Value.whole(raw.userId, 1, MAX_SAFE_INTEGER)
-		local createdAtUnix = Value.whole(raw.createdAtUnix, 0, MAX_SAFE_INTEGER)
-		local fence = Value.whole(raw.fence, 1, MAX_FENCE)
-		local leaseRevision = Value.whole(raw.leaseRevision, 1, MAX_REVISION)
-		if
-			userId == nil
-			or createdAtUnix == nil
-			or fence == nil
-			or leaseRevision == nil
-			or operationId == nil
-			or characterId == nil
-			or realmId == nil
-			or peopleId == nil
-			or classId == nil
-			or appearancePresetId == nil
-		then
-			return nil
-		end
-		return {
-			userId = userId,
-			displayName = displayName,
-			createdAtUnix = createdAtUnix,
-			fence = fence,
-			leaseRevision = leaseRevision,
-			operationId = operationId,
-			characterId = characterId,
-			realmId = realmId,
-			peopleId = peopleId,
-			classId = classId,
-			appearancePresetId = appearancePresetId,
-		}
+		return Read.from(Value.raw(value), function(raw): Prepared
+			local nameOk, displayName = policy.validateName(raw.displayName)
+			Read.check(nameOk)
+			local function id(field: unknown): string
+				return need(Value.opaque(field, MAX_ID_BYTES))
+			end
+			return {
+				userId = need(Value.whole(raw.userId, 1, MAX_SAFE_INTEGER)),
+				displayName = need(displayName),
+				createdAtUnix = need(Value.whole(raw.createdAtUnix, 0, MAX_SAFE_INTEGER)),
+				fence = need(Value.whole(raw.fence, 1, MAX_FENCE)),
+				leaseRevision = need(Value.whole(raw.leaseRevision, 1, MAX_REVISION)),
+				operationId = id(raw.operationId),
+				characterId = id(raw.characterId),
+				realmId = id(raw.realmId),
+				peopleId = id(raw.peopleId),
+				classId = id(raw.classId),
+				appearancePresetId = id(raw.appearancePresetId),
+			}
+		end)
+	end
+
+	local function mark(prepared: Prepared): string
+		return Receipts.fingerprint(
+			prepared.userId,
+			prepared.operationId,
+			prepared.characterId,
+			prepared.displayName,
+			prepared.realmId,
+			prepared.peopleId,
+			prepared.classId,
+			prepared.appearancePresetId,
+			prepared.createdAtUnix,
+			prepared.leaseRevision
+		)
 	end
 
 	local function fingerprint(candidate: unknown): string?
 		local prepared = readPrepared(candidate)
-		if prepared == nil then
-			return nil
-		end
-		return segment(tostring(prepared.userId))
-			.. segment(prepared.operationId)
-			.. segment(prepared.characterId)
-			.. segment(prepared.displayName)
-			.. segment(prepared.realmId)
-			.. segment(prepared.peopleId)
-			.. segment(prepared.classId)
-			.. segment(prepared.appearancePresetId)
-			.. segment(tostring(prepared.createdAtUnix))
-			.. segment(tostring(prepared.leaseRevision))
+		return if prepared == nil then nil else mark(prepared)
 	end
 
-	local function validCharacter(prepared: Prepared, displayName: string, stored: boolean?): boolean
-		local roster = {
-			schemaVersion = rosterRules.SCHEMA_VERSION,
-			userId = prepared.userId,
-			characters = {},
-		}
-		local value = {
-			characterId = prepared.characterId,
-			displayName = displayName,
-			realmId = prepared.realmId,
-			peopleId = prepared.peopleId,
-			classId = prepared.classId,
-			appearancePresetId = prepared.appearancePresetId,
-			createdAtUnix = prepared.createdAtUnix,
-			lastPlayedAtUnix = prepared.createdAtUnix,
-			level = rosterRules.MIN_LEVEL,
-			lastDestinationId = rosterRules.NEVER_DEPARTED,
-		}
+	local function validCharacter(state: State, stored: boolean?): boolean
 		local ok = pcall(function()
+			local roster = { schemaVersion = rosterRules.SCHEMA_VERSION, userId = state.userId, characters = {} }
 			if stored == true then
 				rosterRules.validateStored({
 					schemaVersion = roster.schemaVersion,
 					userId = roster.userId,
-					characters = { value },
+					characters = { character(state) },
 				})
 			else
-				rosterRules.add(roster, value)
+				rosterRules.add(roster, character(state))
 			end
 		end)
 		return ok
 	end
 
-	local function validate(candidate: unknown, stored: boolean?): State?
-		local raw = Value.record(candidate, KNOWN_STATE_FIELDS, false, false)
-		if raw == nil or raw.schemaVersion ~= SCHEMA_VERSION then
-			return nil
-		end
-		local phase = raw.phase
-		if
-			phase ~= "prepared"
-			and phase ~= "name_owned"
-			and phase ~= "profile_prepared"
-			and phase ~= "committed"
-			and phase ~= "lease_released"
-			and phase ~= "rolling_back"
-			and phase ~= "aborted"
-		then
-			return nil
-		end
-		local revision = Value.whole(raw.revision, 0, MAX_REVISION)
-		local fence = Value.whole(raw.fence, 1, MAX_FENCE)
-		local lease = Value.whole(raw.leaseRevision, 1, MAX_REVISION)
-		local initialFence = Value.whole(raw.initialFence, 1, MAX_FENCE)
-		local initialLease = Value.whole(raw.initialLeaseRevision, 1, MAX_REVISION)
-		local identity = Value.opaque(raw.fingerprint, MAX_FINGERPRINT_BYTES)
-		if
-			revision == nil
-			or fence == nil
-			or lease == nil
-			or initialFence == nil
-			or initialLease == nil
-			or identity == nil
-		then
-			return nil
-		end
-		local prepared = readPrepared({
-			userId = raw.userId,
-			displayName = raw.displayName,
-			createdAtUnix = raw.createdAtUnix,
-			fence = initialFence,
-			leaseRevision = initialLease,
-			operationId = raw.operationId,
-			characterId = raw.characterId,
-			realmId = raw.realmId,
-			peopleId = raw.peopleId,
-			classId = raw.classId,
-			appearancePresetId = raw.appearancePresetId,
-		})
-		if prepared == nil or prepared.displayName ~= raw.displayName or fingerprint(prepared) ~= identity then
-			return nil
-		end
-		local rollback = raw.rollbackNeedsNameRelease
-		if
-			type(rollback) ~= "boolean"
-			or (phase ~= "rolling_back" and phase ~= "aborted" and rollback)
-			or not validCharacter(prepared, prepared.displayName, stored)
-		then
-			return nil
-		end
-		local state: State = {
+	local function assemble(prepared: Prepared, held: Transition.Custodies, phase: Phase, rollback: boolean): State
+		return {
 			schemaVersion = SCHEMA_VERSION,
 			userId = prepared.userId,
-			displayName = prepared.displayName,
-			createdAtUnix = prepared.createdAtUnix,
-			fingerprint = identity,
-			phase = phase,
-			revision = revision,
-			fence = fence,
-			leaseRevision = lease,
-			initialFence = initialFence,
-			initialLeaseRevision = initialLease,
-			rollbackNeedsNameRelease = rollback,
 			operationId = prepared.operationId,
+			fingerprint = held.fingerprint,
 			characterId = prepared.characterId,
+			displayName = prepared.displayName,
 			realmId = prepared.realmId,
 			peopleId = prepared.peopleId,
 			classId = prepared.classId,
 			appearancePresetId = prepared.appearancePresetId,
+			createdAtUnix = prepared.createdAtUnix,
+			phase = phase,
+			revision = held.revision,
+			fence = held.fence,
+			leaseRevision = held.leaseRevision,
+			initialFence = held.initialFence,
+			initialLeaseRevision = held.initialLeaseRevision,
+			rollbackNeedsNameRelease = rollback,
 		}
-		return state
 	end
 
-	local function rejected(state: State?, reason: string): Rejected
-		return { ok = false, state = if state == nil then nil else copy(state), reason = reason }
+	local function validate(candidate: unknown, stored: boolean?): State?
+		return Read.from(Value.record(candidate, KNOWN_STATE_FIELDS, false, false), function(raw): State
+			local phase, held = need(Read.lookup(PHASES, raw.phase)), need(Transition.custodies(raw))
+			local source = table.clone(raw)
+			source.fence, source.leaseRevision = held.initialFence, held.initialLeaseRevision
+			local prepared, rollback = need(readPrepared(source)), need(Shape.boolean(raw.rollbackNeedsNameRelease))
+			Read.check(
+				raw.schemaVersion == SCHEMA_VERSION
+					and prepared.displayName == raw.displayName
+					and mark(prepared) == held.fingerprint
+			)
+			local state = assemble(prepared, held, phase, rollback)
+			Read.check(
+				(phase == "rolling_back" or phase == "aborted" or not rollback) and validCharacter(state, stored)
+			)
+			return state
+		end)
 	end
 
-	local function accepted(state: State, replayed: boolean): Accepted
-		return { ok = true, state = copy(state), replayed = replayed, reason = nil }
-	end
+	local saga = Transition.saga({
+		held = function(state: State): Transition.Phased
+			return state
+		end,
+		copy = copy,
+		validate = function(candidate: unknown): State?
+			return validate(candidate)
+		end,
+		revise = function(state: State, phase: Phase?, custody: Transition.Custody)
+			if phase == "rolling_back" then
+				state.rollbackNeedsNameRelease = state.phase ~= "prepared"
+			end
+			state.phase = phase or state.phase
+			state.revision += 1
+			state.fence, state.leaseRevision = custody.fence, custody.leaseRevision
+		end,
+		busy = "creation_in_progress",
+		committed = Fields.set("committed", "lease_released"),
+		committedReason = "postcommit_compensation_forbidden",
+		open = Fields.set("prepared", "name_owned", "profile_prepared"),
+	})
+	local rejected, advance, step = saga.rejected, saga.advance, saga.step
 
-	local function next(state: State, phase: Phase): State?
-		if state.revision >= MAX_REVISION then
+	local function start(request: unknown): State?
+		local prepared = readPrepared(request)
+		if prepared == nil then
 			return nil
 		end
-		local value = copy(state)
-		value.phase = phase
-		value.revision += 1
-		return value
-	end
-
-	local function advance(state: State, phase: Phase, needsNameRelease: boolean?): Result
-		local value = next(state, phase)
-		if value == nil then
-			return rejected(state, "revision_exhausted")
-		end
-		if needsNameRelease ~= nil then
-			value.rollbackNeedsNameRelease = needsNameRelease
-		end
-		return accepted(value, false)
-	end
-
-	local function step(raw: unknown, candidate: unknown, phase: Phase, apply: (State, Value.Raw) -> Result): Result
-		local state, event = validate(raw), tableFields(candidate)
-		if state == nil then
-			return rejected(nil, "malformed_state")
-		end
-		if state.phase ~= phase then
-			return rejected(state, "phase_order")
-		end
-		local mismatch = matches(state, event)
-		if mismatch ~= nil or event == nil then
-			return rejected(state, mismatch or "malformed_event")
-		end
-		return apply(state, event)
-	end
-
-	local function prepare(existing: unknown, request: unknown): Result
-		if type(request) ~= "table" then
-			return rejected(nil, "malformed_request")
-		end
-		local candidate = readPrepared(request)
-		if candidate == nil then
-			return rejected(nil, "malformed_request")
-		end
-		local nameOk, displayName = policy.validateName(candidate.displayName)
-		local identity = fingerprint(candidate)
-		if not nameOk or displayName == nil or identity == nil or not validCharacter(candidate, displayName) then
-			return rejected(nil, "malformed_request")
-		end
-		local current = validate(existing)
-		if existing ~= nil and current == nil then
-			return rejected(nil, "malformed_state")
-		end
-		if current ~= nil then
-			if current.operationId == candidate.operationId and current.fingerprint ~= identity then
-				return rejected(current, "receipt_conflict")
-			end
-			if current.operationId ~= candidate.operationId then
-				return rejected(current, "creation_in_progress")
-			end
-			return accepted(current, true)
-		end
-		return accepted({
-			schemaVersion = SCHEMA_VERSION,
-			userId = candidate.userId,
-			operationId = candidate.operationId,
-			fingerprint = identity,
-			characterId = candidate.characterId,
-			displayName = displayName,
-			realmId = candidate.realmId,
-			peopleId = candidate.peopleId,
-			classId = candidate.classId,
-			appearancePresetId = candidate.appearancePresetId,
-			createdAtUnix = candidate.createdAtUnix,
-			phase = "prepared",
+		local state = assemble(prepared, {
+			fingerprint = mark(prepared),
 			revision = 0,
-			fence = candidate.fence,
-			leaseRevision = candidate.leaseRevision,
-			initialFence = candidate.fence,
-			initialLeaseRevision = candidate.leaseRevision,
-			rollbackNeedsNameRelease = false,
-		}, false)
+			fence = prepared.fence,
+			leaseRevision = prepared.leaseRevision,
+			initialFence = prepared.fence,
+			initialLeaseRevision = prepared.leaseRevision,
+		}, "prepared", false)
+		return if validCharacter(state) then state else nil
+	end
+
+	local function claimOf(state: State): NameClaim
+		return {
+			displayName = state.displayName,
+			userId = state.userId,
+			characterId = state.characterId,
+			claimedAtUnix = state.createdAtUnix,
+			schemaVersion = nameregistry.SCHEMA_VERSION,
+		}
 	end
 
 	local function plan(raw: unknown): Plan?
 		local state = validate(raw)
-		if state == nil then
+		local kind = if state ~= nil then PLANS[state.phase] else nil
+		if state == nil or kind == nil then
 			return nil
 		end
-		local base: Plan = { expectedRevision = state.revision, expectedFence = state.fence, kind = "" }
-		if state.phase == "prepared" then
-			base.kind = "claim_name"
-			base.claim = {
-				displayName = state.displayName,
-				userId = state.userId,
-				characterId = state.characterId,
-				claimedAtUnix = state.createdAtUnix,
-				schemaVersion = nameregistry.SCHEMA_VERSION,
-			}
-			return base
-		elseif state.phase == "name_owned" then
-			base.kind = "prepare_profile"
-		elseif state.phase == "profile_prepared" then
-			base.kind = "commit_roster"
-			base.character = character(state)
-			return base
-		elseif state.phase == "committed" then
-			base.kind = "release_lease"
-			return base
-		elseif state.phase == "rolling_back" then
-			base.kind = "rollback_precommit"
-			base.claim = {
-				displayName = state.displayName,
-				userId = state.userId,
-				characterId = state.characterId,
-				claimedAtUnix = state.createdAtUnix,
-				schemaVersion = nameregistry.SCHEMA_VERSION,
-			}
-			return base
-		end
-		return nil
+		return {
+			expectedRevision = state.revision,
+			expectedFence = state.fence,
+			kind = kind,
+			claim = if kind == "claim_name" or kind == "rollback_precommit" then claimOf(state) else nil,
+			character = if kind == "commit_roster" then character(state) else nil,
+		}
 	end
 
 	local function observeName(raw: unknown, candidate: unknown): Result
@@ -466,7 +310,7 @@ local function create(policy: Policy.Policy)
 				return rejected(state, "readback_absent")
 			end
 			local success, _, status = pcall(function()
-				return nameregistry.claim(event.readback, assert(plan(state)).claim)
+				return nameregistry.claim(event.readback, claimOf(state))
 			end)
 			if not success then
 				if futureVersion(event.readback, nameregistry.SCHEMA_VERSION) then
@@ -475,7 +319,7 @@ local function create(policy: Policy.Policy)
 				return rejected(state, "malformed_readback")
 			end
 			if status == "owned" then
-				return advance(state, "name_owned", false)
+				return advance(state, "name_owned")
 			end
 			return rejected(state, "foreign_collision")
 		end)
@@ -486,15 +330,9 @@ local function create(policy: Policy.Policy)
 			if event.readback == nil then
 				return rejected(state, "readback_absent")
 			end
-			local receipt = receiptMatches(state, event.readback, "prepared")
-			if receipt ~= nil then
-				return rejected(state, receipt)
-			end
-			return advance(state, "profile_prepared")
+			return saga.acknowledge(state, event.readback, "prepared", "profile_prepared")
 		end)
 	end
-
-	local equal = Codec.equalData
 
 	local function observeRoster(raw: unknown, candidate: unknown): Result
 		return step(raw, candidate, "profile_prepared", function(state: State, event: Value.Raw): Result
@@ -516,39 +354,16 @@ local function create(policy: Policy.Policy)
 			if not desiredOk then
 				return rejected(state, "roster_conflict")
 			end
-			if not equal(desired, readback) then
+			if not Codec.equalData(desired, readback) then
 				return rejected(state, "readback_mismatch")
 			end
 			return advance(state, "committed")
 		end)
 	end
 
-	local function requestRollback(raw: unknown, candidate: unknown): Result
-		local event = tableFields(candidate)
-		local state = validate(raw)
-		if state == nil then
-			return rejected(nil, "malformed_state")
-		end
-		if state.phase == "committed" or state.phase == "lease_released" then
-			return rejected(state, "postcommit_compensation_forbidden")
-		end
-		if state.phase ~= "prepared" and state.phase ~= "name_owned" and state.phase ~= "profile_prepared" then
-			return rejected(state, "phase_order")
-		end
-		local mismatch = matches(state, event)
-		if mismatch ~= nil or event == nil then
-			return rejected(state, mismatch or "malformed_event")
-		end
-		local receipt = receiptMatches(state, event.readback, "acknowledged")
-		if receipt ~= nil then
-			return rejected(state, receipt)
-		end
-		return advance(state, "rolling_back", state.phase ~= "prepared")
-	end
-
 	local function observeRollback(raw: unknown, candidate: unknown): Result
 		return step(raw, candidate, "rolling_back", function(state: State, event: Value.Raw): Result
-			local profile = receiptMatches(state, event.profileReadback, "aborted")
+			local profile = Transition.receiptMatches(state, event.profileReadback, "aborted")
 			if profile ~= nil then
 				return rejected(state, profile)
 			end
@@ -573,37 +388,20 @@ local function create(policy: Policy.Policy)
 		end)
 	end
 
+	local function prepare(existing: unknown, request: unknown): Result
+		return saga.prepare(existing, request, start)
+	end
+
+	local function requestRollback(raw: unknown, candidate: unknown): Result
+		return saga.rollback(raw, candidate, "rolling_back")
+	end
+
 	local function observeLeaseRelease(raw: unknown, candidate: unknown): Result
-		return step(raw, candidate, "committed", function(state: State, event: Value.Raw): Result
-			local receipt = Transition.releaseMatches(state, event.readback)
-			if receipt ~= nil then
-				return rejected(state, receipt)
-			end
-			return advance(state, "lease_released")
-		end)
+		return saga.release(raw, candidate, "committed", "lease_released")
 	end
 
 	local function takeover(raw: unknown, candidate: unknown): Result
-		local event = tableFields(candidate)
-		local state = validate(raw)
-		if state == nil then
-			return rejected(nil, "malformed_state")
-		end
-		if state.phase == "lease_released" then
-			return rejected(state, "phase_order")
-		end
-		local mismatch = matches(state, event)
-		if mismatch ~= nil or event == nil then
-			return rejected(state, mismatch or "malformed_event")
-		end
-		local custody, refusal = Transition.takeover(state, event)
-		if custody == nil then
-			return rejected(state, refusal)
-		end
-		local value = copy(state)
-		value.revision += 1
-		value.fence, value.leaseRevision = custody.fence, custody.leaseRevision
-		return accepted(value, false)
+		return saga.takeover(raw, candidate)
 	end
 
 	return table.freeze({

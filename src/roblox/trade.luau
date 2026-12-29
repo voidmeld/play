@@ -1,8 +1,13 @@
 --!strict
 
+local Economy = require("./internal/economy-host")
 local Exchange = require("../core/trade/exchange")
+local Fields = require("../core/internal/fields")
+local HubSession = require("./internal/hub-session")
 local RateWindow = require("../core/internal/rate-window")
+local Read = require("../core/internal/read")
 local ReceiptTypes = require("../core/trade/receipt")
+local Receipts = require("../core/internal/receipts")
 local Transfer = require("./profile-transfer")
 local Value = require("../kernel/value")
 
@@ -139,24 +144,24 @@ export type Hub = {
 	read forget: (number, Subject) -> (),
 }
 
+local INTENT_FIELDS = Fields.set("kind", "targetUserId", "tradeId", "revision", "offer")
+local OPEN_FIELDS = Fields.set("kind", "targetUserId")
+
 local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surface>
 	config = table.freeze(table.clone(config))
 	assert(
 		config.intentRemote == nil or (type(config.intentRemote) == "string" and config.intentRemote ~= ""),
 		"invalid trade remote"
 	)
-	for _, value in
-		{
-			config.maxUserId,
-			config.maxStack,
-			config.idLimit,
-			config.maxRecoverySlots,
-			config.maxCompleted,
-			config.rateLimit,
-		}
-	do
-		assert(Value.whole(value, 1, 9007199254740991) ~= nil, "invalid trade bound")
-	end
+	Economy.bounds(
+		"invalid trade bound",
+		config.maxUserId,
+		config.maxStack,
+		config.idLimit,
+		config.maxRecoverySlots,
+		config.maxCompleted,
+		config.rateLimit
+	)
 	assert(Value.whole(config.maxCoin, 0, 9007199254740991) ~= nil, "invalid trade coin bound")
 	assert(Value.finite(config.maxDistance) and config.maxDistance >= 0, "invalid trade distance")
 	assert(Value.finite(config.rateWindowSec) and config.rateWindowSec > 0, "invalid trade rate window")
@@ -167,34 +172,29 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 	type TradeReceipt = ReceiptTypes.Projected
 	type CommitResult = Transfer.Result
 	type ProfileEffect = Effect<P>
-	local MAX_DISTANCE = config.maxDistance
 	local TradeCore = config.exchange
 	local Receipt = config.receipts
-	local function accountOf(profile: Profile): Account
-		return config.account(profile)
-	end
+	local accountOf = config.account
+	local sameSession = Transfer.sameSession
+	local MAX_GOLD = config.maxCoin
+	local MAX_USER_ID = config.maxUserId
+	local MAX_STACK = config.maxStack
+	local TRADE_TTL_SEC = config.tradeTtlSec
+
 	local function withPointers(profile: Profile, pointers: { [string]: ReceiptTypes.Pointer }): Profile
 		local account = table.clone(accountOf(profile))
 		account.pending = pointers
 		return config.withAccount(profile, account)
 	end
-	local sameSession = Transfer.sameSession
-	local MAX_GOLD = config.maxCoin
-	local MAX_USER_ID = config.maxUserId
-	local MAX_STACK = config.maxStack
-	local RATE_WINDOW_SEC = config.rateWindowSec
-	local RATE_LIMIT = config.rateLimit
-	local TRADE_TTL_SEC = config.tradeTtlSec
 
-	local function whole(value: unknown, low: number, high: number): boolean
-		return type(value) == "number" and value == math.floor(value) and value >= low and value <= high
+	local function withoutPointer(target: Profile, source: Profile, tradeId: string): Profile
+		local pointers = table.clone(accountOf(source).pending or {})
+		pointers[tradeId] = nil
+		return withPointers(target, pointers)
 	end
 
-	local function opaque(value: unknown): boolean
-		return type(value) == "string"
-			and #value > 0
-			and #value <= config.idLimit
-			and string.match(value, "^[%w%.%-_:]+$") ~= nil
+	local function refused(reason: string?, pending: boolean?): Result
+		return { ok = false, pending = pending, reason = reason }
 	end
 
 	local function hosted(state: Exchange.State, prior: State?): State
@@ -212,29 +212,9 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		}
 	end
 
-	local function exact(value: unknown, fields: { [string]: boolean }): boolean
-		if type(value) ~= "table" or getmetatable(value) ~= nil then
-			return false
-		end
-		local raw = Value.raw(value)
-		if raw == nil then
-			return false
-		end
-		for key in raw do
-			if type(key) ~= "string" or fields[key] ~= true then
-				return false
-			end
-		end
-		return true
-	end
-
 	local function itemCount(inventory: unknown, itemId: string): number?
 		local raw = Value.raw(inventory)
-		if raw == nil then
-			return nil
-		end
-		local value = raw[itemId] or 0
-		return if type(value) == "number" and whole(value, 0, MAX_STACK) then value else nil
+		return if raw == nil then nil else Value.whole(raw[itemId] or 0, 0, MAX_STACK)
 	end
 
 	local function profileFor(deps: Deps, userId: number): (Profile?, Context?)
@@ -255,7 +235,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		end
 		local entries = 0
 		for itemId, count in inventory do
-			if type(itemId) ~= "string" or not whole(count, 1, MAX_STACK) then
+			if type(itemId) ~= "string" or Value.whole(count, 1, MAX_STACK) == nil then
 				return false
 			end
 			entries += 1
@@ -281,7 +261,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 	local function debit(profile: Profile, offer: Offer): (Profile?, string?)
 		if
 			type(accountOf(profile).inventory) ~= "table"
-			or not whole(accountOf(profile).coin, 0, MAX_GOLD)
+			or Value.whole(accountOf(profile).coin, 0, MAX_GOLD) == nil
 			or accountOf(profile).coin < offer.coin
 		then
 			return nil, "coin_insufficient"
@@ -303,16 +283,13 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 	local function credit(profile: Profile, offer: Offer): (Profile?, string?)
 		if
 			type(accountOf(profile).inventory) ~= "table"
-			or not whole(accountOf(profile).coin, 0, MAX_GOLD)
+			or Value.whole(accountOf(profile).coin, 0, MAX_GOLD) == nil
 			or accountOf(profile).coin + offer.coin > MAX_GOLD
 		then
 			return nil, "coin_overflow"
 		end
 		local inventory = table.clone(accountOf(profile).inventory)
-		local entries = 0
-		for _ in inventory do
-			entries += 1
-		end
+		local entries = Read.count(inventory)
 		for _, stack in offer.items do
 			local before = itemCount(inventory, stack.itemId)
 			if before == nil or before + stack.count > MAX_STACK then
@@ -332,10 +309,6 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		return config.withAccount(profile, updated), nil
 	end
 
-	local function txId(tradeId: string, phase: string, userId: number): string
-		return config.transactionId(tradeId, phase, userId)
-	end
-
 	local function holdWithPointer(profile: Profile, offer: Offer, receipt: TradeReceipt): (Profile?, string?)
 		local pending = accountOf(profile).pending
 		if pending ~= nil and type(pending) ~= "table" then
@@ -351,37 +324,8 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			return nil, reason
 		end
 		local pointers = table.clone(pending or {})
-		pointers[receipt.tradeId] = {
-			tradeId = receipt.tradeId,
-			receipt = assert(Receipt.wire(receipt)),
-		}
+		pointers[receipt.tradeId] = { tradeId = receipt.tradeId, receipt = assert(Receipt.wire(receipt)) }
 		return withPointers(updated, pointers), nil
-	end
-
-	local function creditAndClear(profile: Profile, offer: Offer, tradeId: string): (Profile?, string?)
-		local updated, reason = credit(profile, offer)
-		if updated == nil then
-			return nil, reason
-		end
-		local pointers = table.clone(accountOf(profile).pending or {})
-		pointers[tradeId] = nil
-		return withPointers(updated, pointers), nil
-	end
-
-	local function commitProfile(
-		deps: Deps,
-		userId: number,
-		transactionId: string,
-		effect: ProfileEffect,
-		receipt: TradeReceipt?
-	): CommitResult
-		local _, context = profileFor(deps, userId)
-		if context == nil or (receipt ~= nil and context.characterId ~= receipt.characters[userId]) then
-			return { ok = false, outcome = "not_durable", reason = "session_unavailable" }
-		end
-		return Transfer.settle(deps.contextFor, userId, context, true, function(): CommitResult
-			return config.commit(deps.profiles, context, transactionId, effect)
-		end)
 	end
 
 	local function receiptRead(deps: Deps, tradeId: string): (TradeReceipt?, boolean, string?)
@@ -418,14 +362,8 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		local key = config.receiptKey(tradeId)
 		local ok, result = pcall(function()
 			return deps.receipts.updateOutcome(key, function(raw: unknown): TradeReceipt?
-				if raw == nil then
-					return make(nil)
-				end
-				local current = Receipt.project(raw)
-				if current == nil then
-					return nil
-				end
-				return make(current)
+				local current = if raw ~= nil then Receipt.project(raw) else nil
+				return if raw ~= nil and current == nil then nil else make(current)
 			end)
 		end)
 		local readback = if ok and result.ok then Receipt.project(result.value) else nil
@@ -441,33 +379,23 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		if receipt == nil or receipt.tradeId ~= tradeId then
 			return false
 		end
+		if state == nil then
+			return true
+		end
 		for _, userId in receipt.players do
-			local normalized = receipt.offers[userId]
-			if state ~= nil then
-				if state.characters ~= nil and receipt.characters[userId] ~= state.characters[userId] then
-					return false
-				end
-				local original = state.offers[userId]
-				if original == nil or original.coin ~= normalized.coin or #original.items ~= #normalized.items then
-					return false
-				end
-				for index, stack in original.items do
-					if
-						stack.itemId ~= normalized.items[index].itemId
-						or stack.count ~= normalized.items[index].count
-					then
-						return false
-					end
-				end
+			local original = state.offers[userId]
+			if
+				(state.characters ~= nil and receipt.characters[userId] ~= state.characters[userId])
+				or original == nil
+				or not Economy.sameGoods(original, receipt.offers[userId])
+			then
+				return false
 			end
 		end
-		return state == nil
-			or (
-				receipt.revision == state.revision
-				and receipt.expiresAt == state.expiresAt
-				and receipt.players[1] == state.players[1]
-				and receipt.players[2] == state.players[2]
-			)
+		return receipt.revision == state.revision
+			and receipt.expiresAt == state.expiresAt
+			and receipt.players[1] == state.players[1]
+			and receipt.players[2] == state.players[2]
 	end
 
 	local function present(deps: Deps, firstId: number, secondId: number): boolean
@@ -492,58 +420,50 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		end
 		firstProfile = profileFor(deps, firstId)
 		secondProfile = profileFor(deps, secondId)
-		local firstPos = deps.positionFor(firstId)
-		local secondPos = deps.positionFor(secondId)
-		if
-			firstProfile == nil
-			or secondProfile == nil
-			or not config.related(firstProfile, secondProfile)
-			or firstPos == nil
-			or secondPos == nil
-			or type(firstPos.x) ~= "number"
-			or type(firstPos.y) ~= "number"
-			or type(firstPos.z) ~= "number"
-			or type(secondPos.x) ~= "number"
-			or type(secondPos.y) ~= "number"
-			or type(secondPos.z) ~= "number"
-		then
-			return false
-		end
-		local dx = firstPos.x - secondPos.x
-		local dy = firstPos.y - secondPos.y
-		local dz = firstPos.z - secondPos.z
-		return dx * dx + dy * dy + dz * dz <= MAX_DISTANCE * MAX_DISTANCE
+		local from, to = deps.positionFor(firstId), deps.positionFor(secondId)
+		return firstProfile ~= nil
+			and secondProfile ~= nil
+			and config.related(firstProfile, secondProfile)
+			and from ~= nil
+			and to ~= nil
+			and type(from.x) == "number"
+			and type(from.y) == "number"
+			and type(from.z) == "number"
+			and type(to.x) == "number"
+			and type(to.y) == "number"
+			and type(to.z) == "number"
+			and Economy.within(from, to, config.maxDistance)
 	end
 
-	local function admissible(deps: Deps, state: State): (boolean, string?)
+	local function inadmissible(deps: Deps, state: State): string?
 		local firstId, secondId = state.players[1], state.players[2]
 		if not present(deps, firstId, secondId) then
-			return false, "trade_unavailable"
+			return "trade_unavailable"
 		end
 		for _, userId in state.players do
 			local profile = profileFor(deps, userId)
 			if profile == nil then
-				return false, "trade_unavailable"
+				return "trade_unavailable"
 			end
 			local offer = state.offers[userId]
-			local otherId = if userId == firstId then secondId else firstId
-			if not itemRoom(profile, offer, state.offers[otherId]) then
-				return false, "capacity_or_ownership"
+			local incoming = state.offers[if userId == firstId then secondId else firstId]
+			if not itemRoom(profile, offer, incoming) then
+				return "capacity_or_ownership"
 			end
 			if
-				not whole(accountOf(profile).coin, 0, MAX_GOLD)
+				Value.whole(accountOf(profile).coin, 0, MAX_GOLD) == nil
 				or accountOf(profile).coin < offer.coin
-				or accountOf(profile).coin - offer.coin + state.offers[otherId].coin > MAX_GOLD
+				or accountOf(profile).coin - offer.coin + incoming.coin > MAX_GOLD
 			then
-				return false, "coin_insufficient"
+				return "coin_insufficient"
 			end
 			for _, stack in offer.items do
 				if not deps.tradeable(userId, profile, stack.itemId, stack.count) then
-					return false, "item_bound"
+					return "item_bound"
 				end
 			end
 		end
-		return true, nil
+		return nil
 	end
 
 	local TradeService = {}
@@ -572,6 +492,18 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		local recoverySessions: { [string]: { [number]: Context | false } } = {}
 		local cancelRequested: { [string]: boolean } = {}
 		local completed: { string } = {}
+		local rates: RateWindow.Rates = {}
+		local rate = RateWindow.create(rates, function(): number
+			return deps.clock()
+		end, config.rateWindowSec, config.rateLimit)
+
+		local function actorOf(player: Subject): number?
+			local ok, userId = pcall(function(): unknown
+				return if deps.identity ~= nil then deps.identity(player) else player.UserId
+			end)
+			return if ok then Value.whole(userId, 1, MAX_USER_ID) else nil
+		end
+
 		local function recoveryCurrent(tradeId: string, participantId: number?): boolean
 			local sessions: { [number]: Context | false } = recoverySessions[tradeId] or {}
 			for userId, context in sessions do
@@ -587,27 +519,40 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			end
 			return true
 		end
-		local function checkedCommit(
-			commitDeps: Deps,
+
+		local function commit(
+			tradeId: string,
+			receipt: TradeReceipt,
 			userId: number,
-			transactionId: string,
-			effect: ProfileEffect,
-			receipt: TradeReceipt
+			phase: string,
+			effect: ProfileEffect
 		): CommitResult
+			local transactionId = config.transactionId(tradeId, phase, userId)
 			if not recoveryCurrent(receipt.tradeId, userId) then
 				return { ok = false, outcome = "not_durable", reason = "session_replaced" }
 			end
-			return commitProfile(commitDeps, userId, transactionId, effect, receipt)
+			local _, context = profileFor(deps, userId)
+			if context == nil or context.characterId ~= receipt.characters[userId] then
+				return { ok = false, outcome = "not_durable", reason = "session_unavailable" }
+			end
+			return Transfer.settle(deps.contextFor, userId, context, true, function(): CommitResult
+				return config.commit(deps.profiles, context, transactionId, effect)
+			end)
 		end
+
+		local function commitClear(tradeId: string, receipt: TradeReceipt, userId: number): boolean
+			return commit(tradeId, receipt, userId, "clear", function(source): (Profile?, string?)
+				return withoutPointer(source, source, tradeId), nil
+			end).ok
+		end
+
 		local function receiptProfile(receipt: TradeReceipt, userId: number): Profile?
 			local profile, context = profileFor(deps, userId)
-			if context == nil or context.characterId ~= receipt.characters[userId] then
-				return nil
-			end
-			return profile
+			return if context ~= nil and context.characterId == receipt.characters[userId] then profile else nil
 		end
-		local function liveSessions(state: State?): boolean
-			if state == nil or state.sessions == nil then
+
+		local function liveSessions(state: State): boolean
+			if state.sessions == nil then
 				return false
 			end
 			for _, userId in state.players do
@@ -618,11 +563,6 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			return true
 		end
 
-		local rates: RateWindow.Rates = {}
-		local rate = RateWindow.create(rates, function(): number
-			return deps.clock()
-		end, RATE_WINDOW_SEC, RATE_LIMIT)
-
 		local function finish(tradeId: string, state: State)
 			trades[tradeId] = state
 			if state.phase == "settled" or state.phase == "cancelled" then
@@ -632,24 +572,45 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 					end
 				end
 				if table.find(completed, tradeId) == nil then
-					completed[#completed + 1] = tradeId
-					if #completed > config.maxCompleted then
-						trades[assert(table.remove(completed, 1))] = nil
+					local evicted = Receipts.push(completed, tradeId, config.maxCompleted)
+					if evicted ~= nil then
+						trades[evicted] = nil
 					end
 				end
 			end
 		end
 
+		local function finishCancelled(tradeId: string, state: State?): State?
+			if state == nil then
+				return nil
+			end
+			local cancelled = table.clone(state)
+			cancelled.phase = "cancelled"
+			finish(tradeId, cancelled)
+			return cancelled
+		end
+
 		local function release(receipt: TradeReceipt): boolean
 			for _, userId in receipt.players do
 				local profile = receiptProfile(receipt, userId)
-				if profile ~= nil and config.recorded(profile, txId(receipt.tradeId, "hold", userId)) then
-					local result = checkedCommit(deps, userId, txId(receipt.tradeId, "refund", userId), function(source)
-						return creditAndClear(source, receipt.offers[userId], receipt.tradeId)
-					end, receipt)
-					if not result.ok then
-						return false
+				if
+					profile == nil
+					or not config.recorded(profile, config.transactionId(receipt.tradeId, "hold", userId))
+				then
+					continue
+				end
+				local refunded = commit(
+					receipt.tradeId,
+					receipt,
+					userId,
+					"refund",
+					function(source): (Profile?, string?)
+						local updated, reason = credit(source, receipt.offers[userId])
+						return if updated ~= nil then withoutPointer(updated, source, receipt.tradeId) else nil, reason
 					end
+				)
+				if not refunded.ok then
+					return false
 				end
 			end
 			return true
@@ -662,261 +623,229 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 					profile ~= nil
 					and type(accountOf(profile).pending) == "table"
 					and (accountOf(profile).pending or {})[receipt.tradeId] ~= nil
+					and not commitClear(receipt.tradeId, receipt, userId)
 				then
-					local result = checkedCommit(deps, userId, txId(receipt.tradeId, "clear", userId), function(source)
-						local pointers = table.clone(accountOf(source).pending or {})
-						pointers[receipt.tradeId] = nil
-						return withPointers(source, pointers), nil
-					end, receipt)
-					if not result.ok then
-						return false
-					end
+					return false
 				end
 			end
 			return true
 		end
 
-		local function settleOwned(tradeId: string): Result
+		local function observe(tradeId: string): (State?, TradeReceipt?, Result?)
 			local state = trades[tradeId]
 			local receipt, readable, readProblem = receiptRead(deps, tradeId)
 			if not recoveryCurrent(tradeId) then
-				return { ok = false, pending = true, reason = "session_replaced" }
+				return state, nil, refused("session_replaced", true)
 			end
 			if not readable then
-				return { ok = false, pending = true, reason = readProblem or "receipt_unavailable" }
+				return state, nil, refused(readProblem or "receipt_unavailable", true)
 			end
-			if state == nil and receipt == nil then
-				return { ok = false, pending = false, reason = "trade_unknown" }
+			return state, receipt, nil
+		end
+
+		local function cancelReceipt(tradeId: string): TradeReceipt?
+			return receiptWrite(deps, tradeId, "cancelled", enter("prepared", "cancelled"))
+		end
+
+		local function cancelPrepared(tradeId: string, state: State?, reason: string): Result
+			local cancelled = cancelReceipt(tradeId)
+			if cancelled == nil then
+				return refused("cancel_pending", true)
 			end
-			if receipt ~= nil and not validReceipt(receipt, tradeId, state) then
-				return { ok = false, pending = true, reason = "receipt_invalid" }
-			end
-			if receipt == nil and (state == nil or state.phase ~= "confirmed") then
-				return { ok = false, pending = false, reason = "not_confirmed" }
-			end
-			local function done(ok: boolean, pending: boolean, reason: string?): Result
-				return { ok = ok, pending = pending, reason = reason }
-			end
-			local function cancelPrepared(reason: string): Result
-				local cancelled = receiptWrite(deps, tradeId, "cancelled", enter("prepared", "cancelled"))
-				if cancelled == nil then
-					return done(false, true, "cancel_pending")
-				end
-				local released = release(cancelled)
-				if state ~= nil then
-					local cancelledState = table.clone(state)
-					cancelledState.phase = "cancelled"
-					finish(tradeId, cancelledState)
-				end
-				return done(false, not released, reason)
-			end
+			local released = release(cancelled)
+			finishCancelled(tradeId, state)
+			return refused(reason, not released)
+		end
+
+		local function interruption(tradeId: string, receipt: TradeReceipt): string?
+			return if cancelRequested[tradeId]
+				then "trade_cancelled"
+				elseif deps.clock() >= receipt.expiresAt then "trade_expired"
+				else nil
+		end
+
+		local function checked(
+			tradeId: string,
+			state: State?,
+			receipt: TradeReceipt?,
+			missing: string
+		): (TradeReceipt?, Result?)
 			if receipt == nil then
-				if state == nil then
-					return done(false, false, "trade_unknown")
+				return nil, refused(missing, true)
+			end
+			if not validReceipt(receipt, tradeId, state) then
+				return nil, refused("receipt_invalid", true)
+			end
+			return receipt, nil
+		end
+
+		local function prepare(tradeId: string, state: State): (TradeReceipt?, Result?)
+			local live = liveSessions(state)
+			local refusal = if live then inadmissible(deps, state) else nil
+			if not live or refusal ~= nil then
+				finishCancelled(tradeId, state)
+				return nil, refused(refusal or "session_replaced", false)
+			end
+			local receipt = receiptWrite(deps, tradeId, "prepared", function(previous: TradeReceipt?): TradeReceipt?
+				if previous ~= nil then
+					return nil
 				end
-				if not liveSessions(state) then
-					local cancelled = table.clone(state)
-					cancelled.phase = "cancelled"
-					finish(tradeId, cancelled)
-					return done(false, false, "session_replaced")
+				return {
+					tradeId = tradeId,
+					players = table.clone(state.players),
+					offers = table.clone(state.offers),
+					characters = assert(state.characters),
+					revision = state.revision,
+					expiresAt = state.expiresAt,
+					phase = "prepared",
+					grants = {},
+				}
+			end)
+			return checked(tradeId, state, receipt, "receipt_unavailable")
+		end
+
+		local function hold(tradeId: string, state: State?, receipt: TradeReceipt): (TradeReceipt?, Result?)
+			if state ~= nil and not liveSessions(state) then
+				return nil, cancelPrepared(tradeId, state, "session_replaced")
+			end
+			if deps.clock() >= receipt.expiresAt or cancelRequested[tradeId] then
+				return nil,
+					cancelPrepared(
+						tradeId,
+						state,
+						if cancelRequested[tradeId] then "trade_cancelled" else "trade_expired"
+					)
+			end
+			for _, userId in receipt.players do
+				if receiptProfile(receipt, userId) == nil then
+					return nil, refused("session_unavailable", true)
 				end
-				local allowed, reason = admissible(deps, state)
-				if not allowed then
-					local cancelled = table.clone(state)
-					cancelled.phase = "cancelled"
-					finish(tradeId, cancelled)
-					return done(false, false, reason)
-				end
-				receipt = receiptWrite(deps, tradeId, "prepared", function(previous: TradeReceipt?): TradeReceipt?
-					if previous ~= nil then
-						return nil
-					end
-					return {
-						tradeId = tradeId,
-						players = table.clone(state.players),
-						offers = table.clone(state.offers),
-						characters = assert(state.characters),
-						revision = state.revision,
-						expiresAt = state.expiresAt,
-						phase = "prepared",
-						grants = {},
-					}
+				local result = commit(tradeId, receipt, userId, "hold", function(profile): (Profile?, string?)
+					return holdWithPointer(profile, receipt.offers[userId], receipt)
 				end)
-				if receipt == nil then
-					return done(false, true, "receipt_unavailable")
+				local interrupted = interruption(tradeId, receipt)
+				if interrupted ~= nil then
+					return nil, cancelPrepared(tradeId, state, interrupted)
 				end
-				if not validReceipt(receipt, tradeId, state) then
-					return done(false, true, "receipt_invalid")
+				if not result.ok then
+					local cancelled = if result.outcome == "rejected" then cancelReceipt(tradeId) else nil
+					if cancelled == nil then
+						return nil, refused("hold_pending", true)
+					end
+					finishCancelled(tradeId, state)
+					return nil, refused("hold_rejected", not release(cancelled))
 				end
-			end
-			if receipt == nil then
-				return done(false, true, "receipt_unavailable")
-			end
-			if receipt.phase == "cancelled" then
-				local released = release(receipt)
-				if state ~= nil then
-					local cancelled = table.clone(state)
-					cancelled.phase = "cancelled"
-					finish(tradeId, cancelled)
-				end
-				return done(false, not released, "trade_cancelled")
-			end
-			if receipt.phase == "prepared" then
-				local preparedReceipt = receipt
 				if state ~= nil and not liveSessions(state) then
-					return cancelPrepared("session_replaced")
+					return nil, cancelPrepared(tradeId, state, "session_replaced")
 				end
-				if deps.clock() >= receipt.expiresAt or cancelRequested[tradeId] then
-					return cancelPrepared(if cancelRequested[tradeId] then "trade_cancelled" else "trade_expired")
+			end
+			local committed = receiptWrite(deps, tradeId, "committed", enter("prepared", "committed"))
+			return checked(tradeId, state, committed, "commit_pending")
+		end
+
+		local function grant(tradeId: string, state: State?, committed: TradeReceipt): (TradeReceipt?, Result?)
+			local receipt = committed
+			for _, userId in committed.players do
+				if receiptProfile(receipt, userId) == nil then
+					continue
 				end
-				for _, userId in receipt.players do
-					if receiptProfile(receipt, userId) == nil then
-						return done(false, true, "session_unavailable")
+				if receipt.grants[userId] ~= true then
+					local incoming =
+						receipt.offers[if userId == receipt.players[1] then receipt.players[2] else receipt.players[1]]
+					local granted = commit(tradeId, receipt, userId, "grant", function(profile): (Profile?, string?)
+						return credit(profile, incoming)
+					end)
+					if not granted.ok then
+						return nil, refused("grant_pending", true)
 					end
-					local result = checkedCommit(deps, userId, txId(tradeId, "hold", userId), function(profile)
-						return holdWithPointer(profile, preparedReceipt.offers[userId], preparedReceipt)
-					end, preparedReceipt)
-					if not result.ok then
-						if cancelRequested[tradeId] or deps.clock() >= receipt.expiresAt then
-							return cancelPrepared(
-								if cancelRequested[tradeId] then "trade_cancelled" else "trade_expired"
-							)
-						end
-						if result.outcome == "rejected" then
-							local cancelled = receiptWrite(deps, tradeId, "cancelled", enter("prepared", "cancelled"))
-							if cancelled ~= nil then
-								if state ~= nil then
-									local cancelledState = table.clone(state)
-									cancelledState.phase = "cancelled"
-									finish(tradeId, cancelledState)
-								end
-								return done(false, not release(cancelled), "hold_rejected")
+					local written = receiptWrite(
+						deps,
+						tradeId,
+						"committed",
+						function(current: TradeReceipt?): TradeReceipt?
+							if current == nil or current.phase ~= "committed" then
+								return nil
 							end
+							local updated = table.clone(current)
+							updated.grants = table.clone(current.grants)
+							updated.grants[userId] = true
+							return updated
 						end
-						return done(false, true, "hold_pending")
+					)
+					if written == nil or written.grants[userId] ~= true then
+						return nil, refused("grant_receipt_pending", true)
 					end
-					if cancelRequested[tradeId] or deps.clock() >= receipt.expiresAt then
-						return cancelPrepared(if cancelRequested[tradeId] then "trade_cancelled" else "trade_expired")
-					end
-					if state ~= nil and not liveSessions(state) then
-						return cancelPrepared("session_replaced")
-					end
+					receipt = written
 				end
-				receipt = receiptWrite(deps, tradeId, "committed", enter("prepared", "committed"))
-				if receipt == nil then
-					return done(false, true, "commit_pending")
+				if not commitClear(tradeId, receipt, userId) then
+					return nil, refused("cleanup_pending", true)
 				end
+			end
+			local latest = receiptRead(deps, tradeId)
+			if
+				latest == nil
+				or not validReceipt(latest, tradeId, state)
+				or latest.grants[latest.players[1]] ~= true
+				or latest.grants[latest.players[2]] ~= true
+			then
+				return nil, refused("grant_pending", true)
+			end
+			local resolved = receiptWrite(deps, tradeId, "resolved", enter("committed", "resolved"))
+			return checked(tradeId, state, resolved, "resolve_pending")
+		end
+
+		local function settleOwned(tradeId: string): Result
+			local state, receipt, refusal = observe(tradeId)
+			if refusal ~= nil then
+				return refusal
+			end
+			if receipt ~= nil then
 				if not validReceipt(receipt, tradeId, state) then
-					return done(false, true, "receipt_invalid")
+					return refused("receipt_invalid", true)
 				end
+			elseif state == nil then
+				return refused("trade_unknown", false)
+			elseif state.phase ~= "confirmed" then
+				return refused("not_confirmed", false)
+			else
+				receipt, refusal = prepare(tradeId, state)
+			end
+			if receipt ~= nil and receipt.phase == "cancelled" then
+				local released = release(receipt)
+				finishCancelled(tradeId, state)
+				return refused("trade_cancelled", not released)
+			end
+			if receipt ~= nil and receipt.phase == "prepared" then
+				receipt, refusal = hold(tradeId, state, receipt)
+			end
+			if receipt ~= nil and receipt.phase == "committed" then
+				receipt, refusal = grant(tradeId, state, receipt)
 			end
 			if receipt == nil then
-				return done(false, true, "commit_pending")
+				return refusal or refused("grant_pending", true)
 			end
-			if receipt.phase == "committed" then
-				for _, userId in receipt.players do
-					local currentReceipt = receipt
-					if currentReceipt == nil then
-						return done(false, true, "grant_pending")
-					end
-					if receiptProfile(currentReceipt, userId) ~= nil then
-						if currentReceipt.grants[userId] ~= true then
-							local otherId = if userId == currentReceipt.players[1]
-								then currentReceipt.players[2]
-								else currentReceipt.players[1]
-							local result = checkedCommit(deps, userId, txId(tradeId, "grant", userId), function(profile)
-								return credit(profile, currentReceipt.offers[otherId])
-							end, currentReceipt)
-							if not result.ok then
-								return done(false, true, "grant_pending")
-							end
-							receipt = receiptWrite(
-								deps,
-								tradeId,
-								"committed",
-								function(current: TradeReceipt?): TradeReceipt?
-									if current == nil or current.phase ~= "committed" then
-										return nil
-									end
-									local updated = table.clone(current)
-									local grants = table.clone(current.grants)
-									grants[userId] = true
-									updated.grants = grants
-									return updated
-								end
-							)
-							if receipt == nil or receipt.grants[userId] ~= true then
-								return done(false, true, "grant_receipt_pending")
-							end
-						end
-						local clearReceipt = receipt
-						if clearReceipt == nil then
-							return done(false, true, "grant_pending")
-						end
-						local cleared = checkedCommit(deps, userId, txId(tradeId, "clear", userId), function(source)
-							local pointers = table.clone(accountOf(source).pending or {})
-							pointers[tradeId] = nil
-							return withPointers(source, pointers), nil
-						end, clearReceipt)
-						if not cleared.ok then
-							return done(false, true, "cleanup_pending")
-						end
-					end
-				end
-				receipt = receiptRead(deps, tradeId)
-				if
-					receipt == nil
-					or not validReceipt(receipt, tradeId, state)
-					or receipt.grants[receipt.players[1]] ~= true
-					or receipt.grants[receipt.players[2]] ~= true
-				then
-					return done(false, true, "grant_pending")
-				end
-				receipt = receiptWrite(deps, tradeId, "resolved", enter("committed", "resolved"))
-				if receipt == nil then
-					return done(false, true, "resolve_pending")
-				end
-				if not validReceipt(receipt, tradeId, state) then
-					return done(false, true, "receipt_invalid")
-				end
-			end
-			if receipt == nil then
-				return done(false, true, "grant_pending")
-			end
-			if state ~= nil and receipt.phase == "resolved" then
+			if state ~= nil then
 				local settled = TradeCore.settled(state)
 				finish(tradeId, if settled ~= nil then hosted(settled, state) else state)
 			end
-			local cleared = if receipt.phase == "resolved" then clearResolvedPointers(receipt) else false
-			return done(cleared, not cleared, if cleared then nil else "cleanup_pending")
+			local cleared = clearResolvedPointers(receipt)
+			return { ok = cleared, pending = not cleared, reason = if cleared then nil else "cleanup_pending" }
 		end
 
 		local function cancelOwned(tradeId: string): Result
-			local state = trades[tradeId]
-			local receipt, readable, readProblem = receiptRead(deps, tradeId)
-			if not recoveryCurrent(tradeId) then
-				return { ok = false, pending = true, reason = "session_replaced" }
-			end
-			if not readable then
-				return { ok = false, pending = true, reason = readProblem or "receipt_unavailable" }
+			local state, receipt, refusal = observe(tradeId)
+			if refusal ~= nil then
+				return refusal
 			end
 			if receipt == nil then
-				if state == nil then
-					return { ok = false, reason = "trade_unknown" }
-				end
-				local cancelled = table.clone(state)
-				cancelled.phase = "cancelled"
-				finish(tradeId, cancelled)
-				return { ok = true, state = cancelled }
+				local cancelled = finishCancelled(tradeId, state)
+				return if cancelled ~= nil then { ok = true, state = cancelled } else refused("trade_unknown")
 			end
 			if not validReceipt(receipt, tradeId, state) then
-				return { ok = false, pending = true, reason = "receipt_invalid" }
+				return refused("receipt_invalid", true)
 			end
-			if receipt.phase == "prepared" then
-				local cancelled = receiptWrite(deps, tradeId, "cancelled", enter("prepared", "cancelled"))
-				if cancelled == nil then
-					return { ok = false, pending = true, reason = "cancel_pending" }
-				end
+			if receipt.phase == "prepared" and cancelReceipt(tradeId) == nil then
+				return refused("cancel_pending", true)
 			end
 			return settleOwned(tradeId)
 		end
@@ -941,10 +870,10 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				end
 			end
 			if participants == nil then
-				return { ok = false, pending = true, reason = "session_unavailable" }
+				return refused("session_unavailable", true)
 			end
 			local sessions: { [number]: Context | false } = {}
-			for _, participant in (participants or {}) do
+			for _, participant in participants do
 				local context = deps.contextFor(participant)
 				sessions[participant] = if context ~= nil then table.freeze(table.clone(context)) else false
 			end
@@ -954,20 +883,17 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			inFlight[tradeId] = nil
 			recoverySessions[tradeId] = nil
 			cancelRequested[tradeId] = nil
-			return if ok then result else { ok = false, pending = true, reason = "recovery_pending" }
+			return if ok then result else refused("recovery_pending", true)
 		end
 
 		local function settle(tradeId: string, userId: number?): Result
-			if inFlight[tradeId] then
-				return { ok = false, pending = true, reason = "trade_busy" }
-			end
-			return serialized(tradeId, settleOwned, userId)
+			return if inFlight[tradeId] then refused("trade_busy", true) else serialized(tradeId, settleOwned, userId)
 		end
 
 		local function cancelTrade(tradeId: string): Result
 			if inFlight[tradeId] then
 				cancelRequested[tradeId] = true
-				return { ok = false, pending = true, reason = "cancel_pending" }
+				return refused("cancel_pending", true)
 			end
 			return serialized(tradeId, cancelOwned)
 		end
@@ -975,23 +901,23 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		local function admit(userId: number): Result
 			local profile = profileFor(deps, userId)
 			if profile == nil then
-				return { ok = false, pending = true, reason = "session_unavailable" }
+				return refused("session_unavailable", true)
 			end
 			local pointers = accountOf(profile).pending or {}
 			if type(pointers) ~= "table" then
-				return { ok = false, pending = true, reason = "pending_trades_invalid" }
+				return refused("pending_trades_invalid", true)
 			end
 			local outcomes = {}
 			for tradeId, pointer in pointers do
 				if
-					not opaque(tradeId)
+					Value.identifier(tradeId, config.idLimit) == nil
 					or type(pointer) ~= "table"
 					or pointer.tradeId ~= tradeId
 					or type(pointer.receipt) ~= "table"
 					or not validReceipt(Receipt.project(pointer.receipt), tradeId, nil)
 					or (pointer.receipt.players[1] ~= userId and pointer.receipt.players[2] ~= userId)
 				then
-					return { ok = false, pending = true, reason = "pending_trade_invalid" }
+					return refused("pending_trade_invalid", true)
 				end
 				outcomes[tradeId] = settle(tradeId, userId)
 			end
@@ -999,11 +925,9 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		end
 
 		local function playerRemoving(player: Subject): Result
-			local readId, userId = pcall(function(): unknown
-				return if deps.identity ~= nil then deps.identity(player) else (player).UserId
-			end)
-			if not readId or type(userId) ~= "number" or not whole(userId, 1, MAX_USER_ID) then
-				return { ok = false, reason = "actor_invalid" }
+			local userId = actorOf(player)
+			if userId == nil then
+				return refused("actor_invalid")
 			end
 			local tradeId = active[userId]
 			rates[userId] = nil
@@ -1021,174 +945,146 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			return expired
 		end
 
+		local function open(userId: number, raw: Value.Raw): Result
+			local targetId = Value.whole(raw.targetUserId, 1, MAX_USER_ID)
+			local firstProfile = profileFor(deps, userId)
+			local secondProfile: Profile? = if targetId ~= nil then profileFor(deps, targetId) else nil
+			if
+				Value.record(raw, OPEN_FIELDS) == nil
+				or targetId == nil
+				or active[userId] ~= nil
+				or active[targetId] ~= nil
+				or firstProfile == nil
+				or secondProfile == nil
+				or (accountOf(firstProfile).pending ~= nil and type(accountOf(firstProfile).pending) ~= "table")
+				or (accountOf(secondProfile).pending ~= nil and type(accountOf(secondProfile).pending) ~= "table")
+				or next(accountOf(firstProfile).pending or {}) ~= nil
+				or next(accountOf(secondProfile).pending or {}) ~= nil
+				or not present(deps, userId, targetId)
+			then
+				return refused("trade_unavailable")
+			end
+			local tradeId = deps.newId()
+			local initial = TradeCore.empty(tradeId, userId, targetId)
+			if initial == nil then
+				return refused("trade_id_invalid")
+			end
+			local state = hosted(initial, nil)
+			state.expiresAt = deps.clock() + TRADE_TTL_SEC
+			local sessions: { [number]: Context } = {}
+			local characters: { [number]: string } = {}
+			state.sessions, state.characters = sessions, characters
+			for _, id in state.players do
+				local context = deps.contextFor(id)
+				if
+					context == nil
+					or type(context.characterId) ~= "string"
+					or type(context.sessionId) ~= "string"
+					or type(context.acquisitionId) ~= "string"
+					or type(context.leaseRevision) ~= "number"
+				then
+					return refused("session_unavailable")
+				end
+				sessions[id] = table.freeze(table.clone(context))
+				characters[id] = context.characterId
+			end
+			if active[userId] ~= nil or active[targetId] ~= nil then
+				return refused("trade_unavailable")
+			end
+			active[userId], active[targetId] = tradeId, tradeId
+			local existing, readable = receiptRead(deps, tradeId)
+			if not readable or existing ~= nil or trades[tradeId] ~= nil or not liveSessions(state) then
+				for _, id in { userId, targetId } do
+					if active[id] == tradeId then
+						active[id] = nil
+					end
+				end
+				return refused("trade_id_unavailable")
+			end
+			trades[tradeId] = state
+			active[userId], active[targetId] = tradeId, tradeId
+			if type(deps.schedule) == "function" then
+				deps.schedule(TRADE_TTL_SEC, function()
+					if active[userId] == tradeId then
+						cancelTrade(tradeId)
+					end
+				end)
+			end
+			return { ok = true, tradeId = tradeId, state = state }
+		end
+
+		local function lapse(tradeId: string, state: State): Result?
+			local reason = if not liveSessions(state)
+				then "session_replaced"
+				elseif deps.clock() >= state.expiresAt then "trade_expired"
+				else nil
+			if reason == nil then
+				return nil
+			end
+			cancelTrade(tradeId)
+			return refused(reason)
+		end
+
 		local function intent(player: Subject, request: unknown): Result
-			local readId, userId = pcall(function(): unknown
-				return if deps.identity ~= nil then deps.identity(player) else (player).UserId
-			end)
-			if
-				not readId
-				or type(userId) ~= "number"
-				or not whole(userId, 1, MAX_USER_ID)
-				or deps.playerFor(userId) ~= player
-				or not rate(userId)
-			then
-				return { ok = false, reason = "rate_or_actor_invalid" }
+			local userId = actorOf(player)
+			if userId == nil or deps.playerFor(userId) ~= player or not rate(userId) then
+				return refused("rate_or_actor_invalid")
 			end
-			if
-				not exact(request, { kind = true, targetUserId = true, tradeId = true, revision = true, offer = true })
-			then
-				return { ok = false, reason = "request_invalid" }
-			end
-			local raw = Value.raw(request)
+			local raw = Value.record(request, INTENT_FIELDS)
 			if raw == nil then
-				return { ok = false, reason = "request_invalid" }
+				return refused("request_invalid")
 			end
 			if raw.kind == "open" then
-				local firstProfile = profileFor(deps, userId)
-				local secondProfile: Profile? = if type(raw.targetUserId) == "number"
-						and whole(raw.targetUserId, 1, MAX_USER_ID)
-					then profileFor(deps, raw.targetUserId)
-					else nil
-				if
-					not exact(raw, { kind = true, targetUserId = true })
-					or type(raw.targetUserId) ~= "number"
-					or not whole(raw.targetUserId, 1, MAX_USER_ID)
-					or active[userId] ~= nil
-					or active[raw.targetUserId] ~= nil
-					or firstProfile == nil
-					or secondProfile == nil
-					or (accountOf(firstProfile).pending ~= nil and type(accountOf(firstProfile).pending) ~= "table")
-					or (accountOf(secondProfile).pending ~= nil and type(accountOf(secondProfile).pending) ~= "table")
-					or next(accountOf(firstProfile).pending or {}) ~= nil
-					or next(accountOf(secondProfile).pending or {}) ~= nil
-					or not present(deps, userId, raw.targetUserId)
-				then
-					return { ok = false, reason = "trade_unavailable" }
-				end
-				local tradeId = deps.newId()
-				local initial = TradeCore.empty(tradeId, userId, raw.targetUserId)
-				if initial == nil then
-					return { ok = false, reason = "trade_id_invalid" }
-				end
-				local state = hosted(initial, nil)
-				state.expiresAt = deps.clock() + TRADE_TTL_SEC
-				do
-					local sessions: { [number]: Context } = {}
-					local characters: { [number]: string } = {}
-					state.sessions, state.characters = sessions, characters
-					for _, id in state.players do
-						local context = deps.contextFor(id)
-						if
-							context == nil
-							or type(context.characterId) ~= "string"
-							or type(context.sessionId) ~= "string"
-							or type(context.acquisitionId) ~= "string"
-							or type(context.leaseRevision) ~= "number"
-						then
-							return { ok = false, reason = "session_unavailable" }
-						end
-						sessions[id] = table.freeze(table.clone(context))
-						characters[id] = context.characterId
-					end
-				end
-				if active[userId] ~= nil or active[raw.targetUserId] ~= nil then
-					return { ok = false, reason = "trade_unavailable" }
-				end
-				active[userId], active[raw.targetUserId] = tradeId, tradeId
-				local existing, readable = receiptRead(deps, tradeId)
-				if not readable or existing ~= nil or trades[tradeId] ~= nil or not liveSessions(state) then
-					if active[userId] == tradeId then
-						active[userId] = nil
-					end
-					if active[raw.targetUserId] == tradeId then
-						active[raw.targetUserId] = nil
-					end
-					return { ok = false, reason = "trade_id_unavailable" }
-				end
-				trades[tradeId] = state
-				active[userId] = tradeId
-				active[raw.targetUserId] = tradeId
-				if type(deps.schedule) == "function" then
-					deps.schedule(TRADE_TTL_SEC, function()
-						if active[userId] == tradeId then
-							cancelTrade(tradeId)
-						end
-					end)
-				end
-				return { ok = true, tradeId = tradeId, state = state }
+				return open(userId, raw)
 			end
-			if
-				type(raw.tradeId) ~= "string"
-				or not opaque(raw.tradeId)
-				or not exact(raw, {
-					kind = true,
-					tradeId = true,
-					revision = true,
-					offer = true,
-				})
-			then
-				return { ok = false, reason = "request_invalid" }
+			local tradeId = Value.identifier(raw.tradeId, config.idLimit)
+			if tradeId == nil or raw.targetUserId ~= nil then
+				return refused("request_invalid")
 			end
-			local state = trades[raw.tradeId]
-			if state == nil or active[userId] ~= raw.tradeId then
-				return { ok = false, reason = "trade_unknown" }
+			local state = trades[tradeId]
+			if state == nil or active[userId] ~= tradeId then
+				return refused("trade_unknown")
 			end
 			if raw.kind == "cancel" then
 				if raw.offer ~= nil or raw.revision ~= state.revision then
-					return { ok = false, reason = "revision_stale" }
+					return refused("revision_stale")
 				end
-				return cancelTrade(raw.tradeId)
+				return cancelTrade(tradeId)
 			end
-			if not liveSessions(state) then
-				cancelTrade(raw.tradeId)
-				return { ok = false, reason = "session_replaced" }
-			end
-			if deps.clock() >= state.expiresAt then
-				cancelTrade(raw.tradeId)
-				return { ok = false, reason = "trade_expired" }
+			local lapsed = lapse(tradeId, state)
+			if lapsed ~= nil then
+				return lapsed
 			end
 			if not present(deps, state.players[1], state.players[2]) then
-				return { ok = false, reason = "trade_unavailable" }
+				return refused("trade_unavailable")
 			end
-			if active[userId] ~= raw.tradeId or deps.playerFor(userId) ~= player then
-				return { ok = false, reason = "trade_unknown" }
+			if active[userId] ~= tradeId or deps.playerFor(userId) ~= player then
+				return refused("trade_unknown")
 			end
-			if trades[raw.tradeId] ~= state then
-				return { ok = false, reason = "revision_stale" }
+			if trades[tradeId] ~= state then
+				return refused("revision_stale")
 			end
-			if not liveSessions(state) then
-				cancelTrade(raw.tradeId)
-				return { ok = false, reason = "session_replaced" }
-			end
-			if deps.clock() >= state.expiresAt then
-				cancelTrade(raw.tradeId)
-				return { ok = false, reason = "trade_expired" }
+			lapsed = lapse(tradeId, state)
+			if lapsed ~= nil then
+				return lapsed
 			end
 			if raw.kind == "offer" and TradeCore.offer(raw.offer) == nil then
-				return { ok = false, reason = "offer_invalid" }
+				return refused("offer_invalid")
 			end
-			local nextStateValue, reason = TradeCore.step(state, userId, {
-				kind = raw.kind,
-				revision = raw.revision,
-				offer = raw.offer,
-			})
-			if nextStateValue == nil then
-				return { ok = false, reason = reason }
+			local stepped, reason =
+				TradeCore.step(state, userId, { kind = raw.kind, revision = raw.revision, offer = raw.offer })
+			if stepped == nil then
+				return refused(reason)
 			end
-			local nextState = hosted(nextStateValue, state)
+			local nextState = hosted(stepped, state)
 			if nextState.phase == "cancelled" then
-				finish(raw.tradeId, nextState)
+				finish(tradeId, nextState)
 				return { ok = true, state = nextState }
 			end
-			trades[raw.tradeId] = nextState
+			trades[tradeId] = nextState
 			if nextState.phase == "confirmed" then
-				local result = settle(raw.tradeId)
-				return {
-					ok = result.ok,
-					pending = result.pending,
-					reason = result.reason,
-					state = trades[raw.tradeId],
-				}
+				local result = settle(tradeId)
+				return { ok = result.ok, pending = result.pending, reason = result.reason, state = trades[tradeId] }
 			end
 			return { ok = true, state = nextState }
 		end
@@ -1208,8 +1104,6 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		}),
 			nil
 	end
-
-	local INTENT_REMOTE = config.intentRemote or "TradeIntent"
 
 	function TradeService.mount(depsValue: MountDependencies<P, Surface>): (Mounted?, string?)
 		local deps = depsValue
@@ -1231,13 +1125,15 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			return nil, "remote_unavailable"
 		end
 		local paused = deps.paused
-		local disposeRemote = deps.bus.serve(INTENT_REMOTE, function(player: Subject, request: unknown)
-			if paused ~= nil and paused() then
-				deps.result(player, { ok = false, reason = "trade_paused" })
-				return
+		local disposeRemote = deps.bus.serve(
+			config.intentRemote or "TradeIntent",
+			function(player: Subject, request: unknown)
+				deps.result(
+					player,
+					if paused ~= nil and paused() then refused("trade_paused") else service.intent(player, request)
+				)
 			end
-			deps.result(player, service.intent(player, request))
-		end)
+		)
 		local disposeAdmission = deps.onProfileAdmitted(service.admit)
 		local disposeRemoving = deps.onPlayerRemoving(service.playerRemoving)
 		local function dispose()
@@ -1260,18 +1156,8 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 		local replies: { [number]: HubReply } = {}
 		local lastTrades: { [number]: string } = {}
 		local admitting: { [number]: boolean } = {}
-		local function identity(player: Subject): number?
-			return Value.whole(
-				if deps.identity ~= nil then deps.identity(player) else player.UserId,
-				1,
-				config.maxUserId
-			)
-		end
-		local function viewerProfile(userId: number): (Profile?, Context?)
-			return config.profileFor(deps.profiles, deps.contextFor, userId)
-		end
 		local function bind(userId: number): boolean
-			local profile, context = viewerProfile(userId)
+			local profile, context = profileFor(deps, userId)
 			if profile == nil or context == nil then
 				return false
 			end
@@ -1280,8 +1166,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				if contexts[userId] ~= nil and player ~= nil then
 					service.playerRemoving(player)
 				end
-				contexts[userId], replies[userId] = context, nil
-				lastTrades[userId] = nil
+				contexts[userId], replies[userId], lastTrades[userId] = context, nil, nil
 				admitting[userId] = true
 				local ran, result = pcall(service.admit, userId)
 				admitting[userId] = nil
@@ -1303,23 +1188,13 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				confirms = {},
 			}
 			for _, id in state.players do
-				local present = deps.playerFor(id) ~= nil
+				local seated = deps.playerFor(id) ~= nil
+				local name = if seated then nameFor(id) else nil
 				local key = tostring(id)
-				out.players[#out.players + 1] = {
-					userId = id,
-					displayName = if present then nameFor(id) or absentName else absentName,
-				}
+				table.insert(out.players, { userId = id, displayName = name or absentName })
 				local offer = state.offers[id]
-				local items: { HubItem } = {}
-				for _, stack in offer.items do
-					local item = deps.itemFor(stack.itemId)
-					items[#items + 1] = {
-						itemId = stack.itemId,
-						count = stack.count,
-						label = if item ~= nil then item.label else unknownItem,
-					}
-				end
-				out.offers[key] = { coin = offer.coin, items = items }
+				out.offers[key] =
+					{ coin = offer.coin, items = HubSession.stacks(offer.items, deps.itemFor, unknownItem) }
 				out.locks[key], out.confirms[key] = state.locks[id] == true, state.confirms[id] == true
 			end
 			return out
@@ -1328,7 +1203,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			if not bind(userId) then
 				return nil
 			end
-			local profile, context = viewerProfile(userId)
+			local profile, context = profileFor(deps, userId)
 			if profile == nil or contexts[userId] ~= context then
 				return nil
 			end
@@ -1351,54 +1226,45 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			local account = accountOf(profile)
 			local pointers = account.pending
 			local pendingId = if pointers ~= nil then next(pointers) else nil
-			local out: View = {
+			return {
 				viewerUserId = userId,
 				coin = account.coin,
-				items = {},
 				state = if state ~= nil then rendered(state) else false,
 				pendingId = pendingId or false,
 				reply = reply or false,
+				items = HubSession.owned(account.inventory, deps.itemFor, function(itemId: string): boolean
+					return deps.tradeable(userId, profile, itemId, 1)
+				end, function(itemId: string): number
+					return config.unboundCount(profile, itemId)
+				end),
 			}
-			for itemId, count in account.inventory do
-				local item = deps.itemFor(itemId)
-				if item ~= nil and deps.tradeable(userId, profile, itemId, 1) then
-					table.insert(out.items, {
-						itemId = itemId,
-						label = item.label,
-						count = math.min(count, config.unboundCount(profile, itemId)),
-					})
-				end
-			end
-			table.sort(out.items, function(a: HubItem, b: HubItem): boolean
-				return a.itemId < b.itemId
-			end)
-			return out
 		end
-		local function retry(userId: number, request: { [unknown]: unknown }): Result
+		local function retry(userId: number, request: Value.Raw): Result
 			for key in request do
 				if key ~= "kind" and key ~= "tradeId" then
-					return { ok = false, reason = "request_invalid" }
+					return refused("request_invalid")
 				end
 			end
 			local tradeId = request.tradeId
 			if type(tradeId) ~= "string" then
-				return { ok = false, reason = "trade_unknown" }
+				return refused("trade_unknown")
 			end
-			local profile = viewerProfile(userId)
+			local profile = profileFor(deps, userId)
 			local state = service.stateFor(userId)
 			local pending: { [string]: ReceiptTypes.Pointer } = if profile ~= nil
 				then accountOf(profile).pending or {}
 				else {}
 			if not ((state ~= nil and state.tradeId == tradeId) or pending[tradeId] ~= nil) then
-				return { ok = false, reason = "trade_unknown" }
+				return refused("trade_unknown")
 			end
 			return service.recover(tradeId, userId)
 		end
 		local function intent(player: Subject, raw: unknown): Result
 			local request = Value.raw(raw)
-			local userId = identity(player)
+			local userId =
+				Value.whole(if deps.identity ~= nil then deps.identity(player) else player.UserId, 1, MAX_USER_ID)
 			if userId == nil or deps.playerFor(userId) ~= player or not bind(userId) then
-				return { ok = false, reason = "session_unavailable" }
+				return refused("session_unavailable")
 			end
 			local context = deps.contextFor(userId)
 			local ran, received = pcall(function(): Result
@@ -1407,7 +1273,7 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 				end
 				return service.intent(player, raw)
 			end)
-			local result: Result = if ran then received else { ok = false, pending = true, reason = "recovery_pending" }
+			local result: Result = if ran then received else refused("recovery_pending", true)
 			if deps.contextFor(userId) == context then
 				local tradeId = if request ~= nil then request.tradeId else nil
 				local state = if type(tradeId) == "string" then service.state(tradeId) else result.state
@@ -1425,14 +1291,13 @@ local function configure<P, Surface>(config: Config<P, Surface>): Host<P, Surfac
 			intent = intent,
 			forget = function(userId: number, player: Subject)
 				service.playerRemoving(player)
-				contexts[userId], replies[userId] = nil, nil
-				lastTrades[userId] = nil
+				contexts[userId], replies[userId], lastTrades[userId] = nil, nil, nil
 			end,
 		})
 	end
 
-	TradeService.MAX_DISTANCE = MAX_DISTANCE
-	TradeService.RATE_LIMIT = RATE_LIMIT
+	TradeService.MAX_DISTANCE = config.maxDistance
+	TradeService.RATE_LIMIT = config.rateLimit
 	TradeService.TRADE_TTL_SEC = TRADE_TTL_SEC
 	return table.freeze(TradeService)
 end

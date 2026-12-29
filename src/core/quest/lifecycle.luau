@@ -2,6 +2,7 @@
 --!native
 
 local Objectives = require("./objectives")
+local Read = require("../internal/read")
 local Value = require("../../kernel/value")
 
 export type Objective = Objectives.Objective
@@ -21,53 +22,49 @@ export type Config = {
 local System = {}
 function System.lifecycle(config: Config)
 	local catalog = config.catalog
+	local function text(value: unknown): string?
+		return Value.opaque(value, math.huge)
+	end
 	local function projectObjective(value: unknown): Objective?
 		local raw = Value.raw(value)
 		if raw == nil or type(raw.id) ~= "string" or type(raw.kind) ~= "string" then
 			return nil
 		end
 		local targets: Objectives.Targets = {}
-		local explicit = Value.raw(raw[config.targetsField])
-		if explicit ~= nil then
-			for field, entry in explicit do
-				if type(field) == "string" and type(entry) == "string" and entry ~= "" then
-					targets[field] = entry
-				end
-			end
-		end
-		for _, field in config.targetFields do
-			local entry = raw[field]
-			if type(entry) == "string" and entry ~= "" then
+		for field, value in Value.raw(raw[config.targetsField]) or {} do
+			local entry = text(value)
+			if type(field) == "string" and entry ~= nil then
 				targets[field] = entry
 			end
 		end
-		local event = raw[config.eventField]
+		for _, field in config.targetFields do
+			targets[field] = text(raw[field]) or targets[field]
+		end
 		return {
 			id = raw.id,
 			kind = raw.kind,
 			targets = targets,
-			targetId = if type(raw.targetId) == "string" and raw.targetId ~= "" then raw.targetId else nil,
-			event = if type(event) == "string" and event ~= "" then event else nil,
+			targetId = text(raw.targetId),
+			event = text(raw[config.eventField]),
 		}
 	end
 	local function stillnessValid(value: unknown, kind: string, target: unknown): boolean
 		local policy = Value.raw(value)
-		if policy == nil or config.stillnessKinds[kind] ~= true or target ~= 1 then
+		if policy == nil then
 			return false
 		end
 		local position = Value.raw(policy.position)
-		if position == nil then
+		if position == nil or config.stillnessKinds[kind] ~= true or target ~= 1 then
 			return false
 		end
 		for _, field in { "durationSec", "radiusStuds", "maxDriftStuds" } do
-			local entry = policy[field]
-			if type(entry) ~= "number" or entry <= 0 or entry >= math.huge or entry ~= entry then
+			local entry = Read.finite(policy[field])
+			if entry == nil or entry <= 0 then
 				return false
 			end
 		end
 		for _, field in { "x", "y", "z" } do
-			local entry = position[field]
-			if type(entry) ~= "number" or entry <= -math.huge or entry >= math.huge or entry ~= entry then
+			if not Value.finite(position[field]) then
 				return false
 			end
 		end
@@ -102,19 +99,16 @@ function System.lifecycle(config: Config)
 			local fields = Value.raw(explicit)
 			if fields == nil then
 				problem("bad_value", config.targetsField, "eventTargets must be a string-keyed table")
-			else
-				for field, entry in fields do
-					if type(field) ~= "string" or field == "" or type(entry) ~= "string" or entry == "" then
-						problem("bad_value", config.targetsField, "eventTargets must contain non-empty strings")
-					end
+			end
+			for field, entry in fields or {} do
+				if text(field) == nil or text(entry) == nil then
+					problem("bad_value", config.targetsField, "eventTargets must contain non-empty strings")
 				end
 			end
 		end
-		if raw.groupSize ~= nil then
-			local size = raw.groupSize
-			if type(size) ~= "number" or size <= 1 or size ~= math.floor(size) then
-				problem("bad_value", "groupSize", "groupSize must be an integer greater than 1")
-			end
+		local size = raw.groupSize
+		if size ~= nil and (type(size) ~= "number" or size <= 1 or size ~= math.floor(size)) then
+			problem("bad_value", "groupSize", "groupSize must be an integer greater than 1")
 		end
 		for _, field in config.bespokeFields do
 			if raw[field] ~= nil then

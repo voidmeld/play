@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 local Vault = require("../bank/vault")
 
@@ -29,11 +30,7 @@ function System.stacks(config: Config)
 		return config.permanentItems[itemId] == true
 	end
 	local function isValidCount(count: unknown): boolean
-		return type(count) == "number"
-			and count == count
-			and count >= 1
-			and count == math.floor(count)
-			and count < math.huge
+		return Value.whole(count, 1, math.huge) ~= nil
 	end
 
 	local function capacity(bagItem: string?): number
@@ -66,22 +63,19 @@ function System.stacks(config: Config)
 	end
 
 	local function ownedCount(profile: Holdings, itemId: string): number
-		local bankCount = 0
-		if type(profile.bank) == "table" then
-			local items = Value.raw(assert(Value.raw(profile.bank)).items)
-			local count = if items ~= nil then items[itemId] else nil
-			bankCount = if type(count) == "number" then count else 0
-		end
-		return (profile.inventory[itemId] or 0) + equippedCount(profile.equipment, itemId) + bankCount
+		local bank = Value.raw(profile.bank)
+		local items: Value.Raw? = if bank ~= nil then Value.raw(bank.items) else nil
+		local banked = if items ~= nil then Shape.number(items[itemId]) else nil
+		return (profile.inventory[itemId] or 0) + equippedCount(profile.equipment, itemId) + (banked or 0)
 	end
 
 	local function normalizeBindings(raw: unknown, profile: Holdings): Inventory
 		local out: Inventory = {}
 		if raw ~= nil then
-			assert(type(raw) == "table", "invalid item bindings")
-			for id, count in assert(Value.raw(raw)) do
-				assert(type(id) == "string" and isValidCount(count), "invalid item binding")
-				local kept = math.min(assert(Value.whole(count, 1, math.huge)), ownedCount(profile, id))
+			for id, count in assert(Value.raw(raw), "invalid item bindings") do
+				local bound = Value.whole(count, 1, math.huge)
+				assert(type(id) == "string" and bound ~= nil, "invalid item binding")
+				local kept = math.min(bound, ownedCount(profile, id))
 				if kept > 0 then
 					out[id] = kept
 				end

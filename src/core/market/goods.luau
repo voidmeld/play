@@ -89,14 +89,8 @@ function Goods.catalog<T>(config: Config<T>)
 		return config.books[config.defaultCategory], nil
 	end
 	function catalog.tradeableCount(def: unknown, profile: T): number
-		if catalog.bookFor(def) == nil then
-			return 0
-		end
-		local raw = Value.raw(def)
-		if raw == nil or type(raw.id) ~= "string" then
-			return 0
-		end
-		return config.unboundCount(profile, raw.id)
+		local raw = if catalog.bookFor(def) ~= nil then Value.raw(def) else nil
+		return if raw ~= nil and type(raw.id) == "string" then config.unboundCount(profile, raw.id) else 0
 	end
 	function catalog.matches(def: ItemFacts, value: unknown): boolean
 		local filters = Value.raw(value)

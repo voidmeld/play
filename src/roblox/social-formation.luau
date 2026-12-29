@@ -3,6 +3,7 @@
 local FellowshipFormationCoreTypes = require("../core/social/formation")
 local GroupCoreTypes = require("../core/social/group")
 local Homes = require("../core/social/guildhome")
+local Ops = require("./internal/social-ops")
 local RecordsTypes = require("./social-records")
 local SocialHost = require("./social-host")
 local Transfer = require("./profile-transfer")
@@ -62,8 +63,6 @@ local function configure(config: Config): API
 	config = table.freeze(table.clone(config))
 	assert(Value.whole(config.requiredFounders, 1, 9007199254740991) ~= nil, "invalid founder bound")
 	assert(Value.whole(config.fee, 0, 9007199254740991) ~= nil, "invalid formation fee")
-	local GuildHomeCore = { slotFor = config.slotFor }
-	local GroupCore = { admit = config.admit }
 
 	local function create(
 		deps: Dependencies,
@@ -72,18 +71,22 @@ local function configure(config: Config): API
 		newEventId: () -> string,
 		notifyFellowship: (string) -> ()
 	): Service
-		local serially = host.serially
-		local settle = host.settle
-		local membershipOf = host.membershipOf
+		local settle, membershipOf = host.settle, host.membershipOf
 		local formationInviteByUser: { [number]: { formationId: string, proposerId: number } } = {}
 		local formationOfUser: { [number]: string } = {}
 
 		local function formationRefusal(reason: string): FormationResponse
-			return { ok = false, state = nil, replayed = false, reason = reason }
+			return Ops.refused(reason)
 		end
 
 		local function formationReady(): boolean
 			return deps.fellowshipRecords ~= nil and deps.guildFee ~= nil
+		end
+
+		local function whenReady(actorUserId: number, body: () -> FormationResponse): FormationResponse
+			return if formationReady()
+				then host.serially(actorUserId, body)
+				else formationRefusal("formation_unavailable")
 		end
 
 		local function formationApply(formationId: string, event: FellowshipFormationCoreTypes.EventDraft)
@@ -98,6 +101,7 @@ local function configure(config: Config): API
 		local function refundSettled(result: Transfer.Result): boolean
 			return result.ok or (result.outcome == "rejected" and result.reason == "fee_not_held")
 		end
+
 		local function settleFormationFee(formationId: string, state: FormationState): (boolean, FormationState)
 			local fee = assert(deps.guildFee)
 			local proposerId = state.initiatorId
@@ -127,13 +131,7 @@ local function configure(config: Config): API
 		local function seatFounders(state: FormationState)
 			local records = assert(deps.fellowshipRecords)
 			for _, founder in state.founders do
-				local confirmed = records.confirmMembership(founder.userId, state.fellowshipId)
-				if not confirmed.ok and confirmed.reason == "membership_moved" then
-					local reclaimed = records.claimMembership(founder.userId, state.fellowshipId)
-					confirmed = if reclaimed.ok
-						then records.confirmMembership(founder.userId, state.fellowshipId)
-						else reclaimed
-				end
+				local confirmed = Ops.confirmSeat(records, founder.userId, state.fellowshipId)
 				if confirmed.ok and confirmed.membership ~= nil then
 					host.adopt(founder.userId, confirmed.membership)
 				end
@@ -208,17 +206,14 @@ local function configure(config: Config): API
 		end
 
 		local function startFormation(actorUserId: number, nameId: string): FormationResponse
-			if not formationReady() then
-				return formationRefusal("formation_unavailable")
-			end
-			return serially(actorUserId, function(): FormationResponse
+			return whenReady(actorUserId, function(): FormationResponse
 				local realmId = deps.realmFor(actorUserId)
 				local name = memberNameFor(actorUserId)
 				if realmId == nil or name == nil or settle(actorUserId) ~= nil then
 					return formationRefusal("creation_denied")
 				end
 				local slot = if deps.guildHomeCatalog ~= nil
-					then GuildHomeCore.slotFor(deps.guildHomeCatalog(), realmId)
+					then config.slotFor(deps.guildHomeCatalog(), realmId)
 					else nil
 				if slot == nil then
 					return formationRefusal("charter_requires_home_hub")
@@ -296,13 +291,6 @@ local function configure(config: Config): API
 			return pointer.formationId, if read.ok then read.state else nil
 		end
 
-		local function formationRelations(userId: number, others: { number }, nowSec: number): GroupCoreTypes.Relations?
-			if deps.relationsFor == nil then
-				return nil
-			end
-			return deps.relationsFor(userId, others, nowSec)
-		end
-
 		local function admission(
 			formationId: string,
 			state: FormationState,
@@ -310,69 +298,24 @@ local function configure(config: Config): API
 			candidateUserId: number,
 			consenting: boolean
 		): GroupCoreTypes.Decision
-			local nowSec = deps.clock()
-			local memberRelations: { GroupCoreTypes.Relations } = {}
-			local memberIds: { number } = {}
-			local named: number? = nil
-			for _, founder in state.founders do
-				memberIds[#memberIds + 1] = founder.userId
-				local relations = formationRelations(founder.userId, { candidateUserId }, nowSec)
-				if relations ~= nil then
-					memberRelations[#memberRelations + 1] = relations
-					named = named or founder.userId
-				end
-			end
-			local own = formationRelations(candidateUserId, memberIds, nowSec)
-			if consenting and named == nil then
-				if deps.relationsFor == nil then
-					return { ok = true, reason = nil }
-				end
-				if own == nil then
-					return { ok = false, reason = "relations_missing" }
-				end
-				return GroupCoreTypes.subjectAllows(own, candidateUserId, memberIds)
-			end
-			local decision = GroupCore.admit(
-				{ members = memberRelations, subject = own },
-				{
-					groupId = formationId,
-					inviterUserId = if consenting and named ~= nil then named else inviterUserId,
-					candidateUserId = candidateUserId,
-				},
-				nowSec,
-				{
-					validate = function(
-						groupId: string,
-						operation: string,
-						inviter: number,
-						candidate: number,
-						_at: number
-					): boolean
-						if
-							groupId ~= formationId
-							or operation ~= "admit"
-							or deps.realmFor(candidate) ~= state.realmId
-						then
-							return false
-						end
-						if consenting then
-							return true
-						end
-						return inviter == state.initiatorId and deps.realmFor(inviter) == state.realmId
-					end,
-				}
-			)
-			if decision.ok and own ~= nil then
-				return GroupCoreTypes.subjectAllows(own, candidateUserId, memberIds)
-			end
-			return decision
+			return Ops.admission(config.admit, {
+				groupId = formationId,
+				realmId = state.realmId,
+				members = state.founders,
+				inviterUserId = inviterUserId,
+				candidateUserId = candidateUserId,
+				accepting = consenting,
+				nowSec = deps.clock(),
+				realmFor = deps.realmFor,
+				relationsFor = deps.relationsFor,
+				mayInvite = function(inviter: number): boolean
+					return inviter == state.initiatorId
+				end,
+			})
 		end
 
 		local function formationInvite(actorUserId: number, targetUserId: number): FormationResponse
-			if not formationReady() then
-				return formationRefusal("formation_unavailable")
-			end
-			return serially(actorUserId, function(): FormationResponse
+			return whenReady(actorUserId, function(): FormationResponse
 				local formationId, state = formationOfProposer(actorUserId)
 				if formationId == nil or state == nil or state.phase ~= "forming" then
 					return formationRefusal("formation_unknown")
@@ -414,22 +357,11 @@ local function configure(config: Config): API
 			if kind ~= "withdraw" then
 				return invitedTo
 			end
-			local joined = formationOfUser[actorUserId]
-			if joined ~= nil then
-				return joined
-			end
-			local own = formationOfProposer(actorUserId)
-			if own ~= nil then
-				return own
-			end
-			return invitedTo
+			return formationOfUser[actorUserId] or (formationOfProposer(actorUserId)) or invitedTo
 		end
 
 		local function formationAnswer(actorUserId: number, kind: string): FormationResponse
-			if not formationReady() then
-				return formationRefusal("formation_unavailable")
-			end
-			return serially(actorUserId, function(): FormationResponse
+			return whenReady(actorUserId, function(): FormationResponse
 				local formationId = formationRoute(actorUserId, kind)
 				if formationId == nil then
 					return formationRefusal("invite_unknown")
@@ -495,10 +427,7 @@ local function configure(config: Config): API
 		end
 
 		local function completeFormation(actorUserId: number): FormationResponse
-			if not formationReady() then
-				return formationRefusal("formation_unavailable")
-			end
-			return serially(actorUserId, function(): FormationResponse
+			return whenReady(actorUserId, function(): FormationResponse
 				local records = assert(deps.fellowshipRecords)
 				local formationId, state = formationOfProposer(actorUserId)
 				if formationId == nil or state == nil then
@@ -557,8 +486,7 @@ local function configure(config: Config): API
 			local formationId: string? = formationOfUser[userId]
 			local state: FormationState? = nil
 			if formationId == nil then
-				local ownId, ownState = formationOfProposer(userId)
-				formationId, state = ownId, ownState
+				formationId, state = formationOfProposer(userId)
 			else
 				local read = formationRead(formationId)
 				state = if read.ok then read.state else nil

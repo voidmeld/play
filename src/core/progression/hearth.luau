@@ -1,10 +1,10 @@
 --!strict
 --!native
 
-local SocialShape = require("../social/shape")
+local Read = require("../internal/read")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 
-type Raw = { [unknown]: unknown }
 export type Destination = { npcId: string, name: string }
 export type Bind = { zoneId: string, npcId: string }
 export type State = { bind: Bind?, hearthReadyAt: number, returningTo: Bind? }
@@ -23,7 +23,11 @@ function System.hearth(config: Config)
 	local HOME_ZONES = config.homeZones
 	Core.HEARTH_COOLDOWN_SEC = config.cooldownSec
 	Core.BIND_RANGE_STUDS = config.bindRange
-	local finite = Value.finite
+
+	local function nonnegative(value: unknown): number?
+		local number = Read.finite(value)
+		return if number ~= nil and number >= 0 then number else nil
+	end
 
 	function Core.destination(zoneId: unknown, npcId: unknown): Destination?
 		local destinations = if type(zoneId) == "string" then DESTINATIONS[zoneId] else nil
@@ -46,33 +50,30 @@ function System.hearth(config: Config)
 	end
 
 	function Core.normalize(raw: unknown): State
-		local bind = if type(raw) == "table" then assert(SocialShape.raw(raw)).bind else nil
-		local zoneId = if type(bind) == "table" then assert(SocialShape.raw(bind)).zoneId else nil
-		local npcId = if type(bind) == "table" then assert(SocialShape.raw(bind)).npcId else nil
-		local destination = Core.destination(zoneId, npcId)
-		local readyAt = if type(raw) == "table" then assert(SocialShape.raw(raw)).hearthReadyAt else nil
-		local savedBind = if destination ~= nil
-				and (bind == nil or assert(SocialShape.raw(bind)).npcId == destination.npcId)
-			then { zoneId = assert(SocialShape.string(zoneId)), npcId = destination.npcId }
+		local fields: Value.Raw = Value.raw(raw) or {}
+		local bind: Value.Raw = Value.raw(fields.bind) or {}
+		local zoneId, readyAt = Shape.string(bind.zoneId), nonnegative(fields.hearthReadyAt)
+		local destination = Core.destination(zoneId, bind.npcId)
+		local savedBind: Bind? = if zoneId ~= nil
+				and destination ~= nil
+				and bind.npcId == destination.npcId
+			then { zoneId = zoneId, npcId = destination.npcId }
 			else nil
-		local returning = if type(raw) == "table" then assert(SocialShape.raw(raw)).returningTo else nil
-		if returning ~= nil then
+		if fields.returningTo ~= nil then
+			local returning = Value.raw(fields.returningTo)
 			assert(
-				type(returning) == "table"
+				returning ~= nil
 					and savedBind ~= nil
-					and assert(SocialShape.raw(returning)).zoneId == savedBind.zoneId
-					and assert(SocialShape.raw(returning)).npcId == savedBind.npcId
-					and finite(readyAt)
-					and (assert(SocialShape.number(readyAt))) >= 0,
+					and returning.zoneId == savedBind.zoneId
+					and returning.npcId == savedBind.npcId
+					and readyAt ~= nil,
 				"invalid bindstone return intent"
 			)
 		end
 		return {
 			bind = savedBind,
-			hearthReadyAt = if finite(readyAt) and (assert(SocialShape.number(readyAt))) >= 0
-				then assert(SocialShape.number(readyAt))
-				else 0,
-			returningTo = if returning ~= nil then savedBind else nil,
+			hearthReadyAt = readyAt or 0,
+			returningTo = if fields.returningTo ~= nil then savedBind else nil,
 		}
 	end
 
@@ -84,28 +85,21 @@ function System.hearth(config: Config)
 		alive: boolean
 	): (BoundState?, string?)
 		local destination = Core.destination(zoneId, npcId)
-		if destination == nil or type(npcId) ~= "string" then
+		if destination == nil or type(zoneId) ~= "string" or type(npcId) ~= "string" then
 			return nil, "destination_invalid"
 		end
 		if not alive then
 			return nil, "not_alive"
 		end
-		if
-			not finite(distance)
-			or (assert(SocialShape.number(distance))) > Core.BIND_RANGE_STUDS
-			or (assert(SocialShape.number(distance))) < 0
-		then
+		local reach = nonnegative(distance)
+		if reach == nil or reach > Core.BIND_RANGE_STUDS then
 			return nil, "out_of_reach"
 		end
 		local current = Core.normalize(state)
 		if current.returningTo ~= nil then
 			return nil, "return_pending"
 		end
-		return {
-			bind = { zoneId = assert(SocialShape.string(zoneId)), npcId = assert(SocialShape.string(npcId)) },
-			hearthReadyAt = current.hearthReadyAt,
-		},
-			nil
+		return { bind = { zoneId = zoneId, npcId = npcId }, hearthReadyAt = current.hearthReadyAt }, nil
 	end
 
 	function Core.hearth(state: unknown, now: unknown, alive: boolean, inCombat: boolean): (BoundState?, string?)
@@ -122,15 +116,16 @@ function System.hearth(config: Config)
 		if inCombat then
 			return nil, "in_combat"
 		end
-		if not finite(now) or (assert(SocialShape.number(now))) < 0 then
+		local at = nonnegative(now)
+		if at == nil then
 			return nil, "clock_invalid"
 		end
-		if (assert(SocialShape.number(now))) < current.hearthReadyAt then
+		if at < current.hearthReadyAt then
 			return nil, "cooldown"
 		end
 		return {
 			bind = current.bind,
-			hearthReadyAt = (assert(SocialShape.number(now))) + Core.HEARTH_COOLDOWN_SEC,
+			hearthReadyAt = at + Core.HEARTH_COOLDOWN_SEC,
 			returningTo = current.bind,
 		},
 			nil

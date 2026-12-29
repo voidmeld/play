@@ -1,6 +1,8 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
+local Read = require("../internal/read")
 local Value = require("../../kernel/value")
 
 export type Inventory = { [string]: number }
@@ -29,10 +31,11 @@ export type Vault<T> = {
 	read apply: (T, unknown) -> (T?, string?),
 }
 
-type Raw = Value.Raw
+local KINDS: { [string]: "deposit" | "withdraw" } = { deposit = "deposit", withdraw = "withdraw" }
+local REQUEST_FIELDS = Fields.set("kind", "itemId", "count", "bankerId", "requestId")
+local STATE_FIELDS = Fields.set("items", "receipts", "receiptOrder")
 
-local identifier = Value.identifier
-local raw = Value.raw
+local need, check = Read.need, Read.check
 
 local function stackCount(value: unknown, maxStack: number): number?
 	return if type(value) == "number"
@@ -43,8 +46,8 @@ local function stackCount(value: unknown, maxStack: number): number?
 		else nil
 end
 
-local function plain(value: unknown): Raw?
-	return if Value.hasMetatable(value) then nil else raw(value)
+local function plain(value: unknown): Value.Raw?
+	return if Value.hasMetatable(value) then nil else Value.raw(value)
 end
 
 local function sameRequest(first: Request, second: Request): boolean
@@ -77,126 +80,121 @@ function Bank.adjust(
 	end
 	local updated = table.clone(inventory)
 	updated[itemId] = if total > 0 then total else nil
-	if current == 0 and total > 0 then
-		local entries = 0
-		for _ in updated do
-			entries += 1
-		end
-		if entries > maxEntries then
-			return nil, "inventory_full"
-		end
+	if current == 0 and total > 0 and Read.count(updated) > maxEntries then
+		return nil, "inventory_full"
 	end
 	return updated, nil
 end
 
 function Bank.vault<T>(config: Config<T>): Vault<T>
+	local function itemIdOf(value: unknown): string?
+		return Value.identifier(value, config.itemIdLimit)
+	end
+
+	local function requestIdOf(value: unknown): string?
+		return Value.identifier(value, config.requestIdLimit)
+	end
+
+	local function countOf(value: unknown): number?
+		return stackCount(value, config.maxStack)
+	end
+
 	local function items(value: unknown, maxSlots: number): Inventory?
-		local found = plain(value)
-		if found == nil then
-			return nil
-		end
-		local slots = 0
-		local out: Inventory = {}
-		for key, value in found do
-			local itemId = identifier(key, config.itemIdLimit)
-			local count = stackCount(value, config.maxStack)
-			if itemId == nil or count == nil then
-				return nil
-			end
-			slots += 1
-			out[itemId] = count
-		end
-		return if slots <= maxSlots then out else nil
+		return Read.mapOf(plain(value), maxSlots, itemIdOf, countOf)
 	end
 
 	local function request(value: unknown): Request?
-		local found =
-			Value.record(value, { kind = true, itemId = true, count = true, bankerId = true, requestId = true })
-		if found == nil then
-			return nil
-		end
-		local kind = found.kind
-		local itemId = identifier(found.itemId, config.itemIdLimit)
-		local count = stackCount(found.count, config.maxStack)
-		local bankerId = identifier(found.bankerId, config.bankerIdLimit)
-		local requestId = identifier(found.requestId, config.requestIdLimit)
-		if
-			(kind ~= "deposit" and kind ~= "withdraw")
-			or itemId == nil
-			or count == nil
-			or bankerId == nil
-			or requestId == nil
-		then
-			return nil
-		end
-		return { kind = kind, itemId = itemId, count = count, bankerId = bankerId, requestId = requestId }
+		return Read.from(Value.record(value, REQUEST_FIELDS), function(found): Request
+			return {
+				kind = need(Read.lookup(KINDS, found.kind)),
+				itemId = need(itemIdOf(found.itemId)),
+				count = need(countOf(found.count)),
+				bankerId = need(Value.identifier(found.bankerId, config.bankerIdLimit)),
+				requestId = need(requestIdOf(found.requestId)),
+			}
+		end)
 	end
 
 	local function project(value: unknown): State?
 		if value == nil then
 			return default()
 		end
-		local found = Value.record(value, { items = true, receipts = true, receiptOrder = true })
-		if found == nil then
-			return nil
-		end
-		local inventory = items(found.items, config.maxBankSlots)
-		local candidates = plain(found.receipts)
-		local authoredOrder: Raw? = if found.receiptOrder ~= nil then plain(found.receiptOrder) else nil
-		if inventory == nil or candidates == nil or (found.receiptOrder ~= nil and authoredOrder == nil) then
-			return nil
-		end
-		local receipts: { [string]: Request } = {}
-		local order: { string } = {}
-		local rawOrder: { unknown } = {}
-		if authoredOrder == nil then
-			for requestId in candidates do
-				if #rawOrder == config.maxReceipts then
-					break
-				end
-				table.insert(rawOrder, requestId)
-			end
-		else
-			local length = #authoredOrder
-			if length > config.maxReceipts then
-				return nil
-			end
-			local entries = 0
-			for index in authoredOrder do
-				entries += 1
-				if entries > config.maxReceipts or Value.whole(index, 1, length) == nil then
-					return nil
+		return Read.from(Value.record(value, STATE_FIELDS), function(found): State
+			local inventory = need(items(found.items, config.maxBankSlots))
+			local candidates = need(plain(found.receipts))
+			local order: { unknown } = {}
+			if found.receiptOrder ~= nil then
+				order = need(Value.dense(found.receiptOrder, config.maxReceipts))
+				check(Read.count(candidates) == #order)
+			else
+				for requestId in candidates do
+					if #order == config.maxReceipts then
+						break
+					end
+					table.insert(order, requestId)
 				end
 			end
-			if entries ~= length then
-				return nil
+			local receipts: { [string]: Request } = {}
+			local receiptOrder: { string } = {}
+			for index, candidate in order do
+				local requestId = need(requestIdOf(candidate))
+				local normalized = need(request(candidates[requestId]))
+				check(normalized.requestId == requestId and receipts[requestId] == nil)
+				receipts[requestId] = normalized
+				receiptOrder[index] = requestId
 			end
-			for index = 1, length do
-				rawOrder[index] = authoredOrder[index]
-			end
+			return { items = inventory, receipts = receipts, receiptOrder = receiptOrder }
+		end)
+	end
+
+	local function apply(profile: T, value: unknown): (T?, string?)
+		local normalized, found = request(value), Value.raw(config.readProfile(profile))
+		local inventory: Inventory? = if found ~= nil then items(found.inventory, config.maxBagSlots) else nil
+		if normalized == nil or found == nil or inventory == nil then
+			return nil, "bank_request_invalid"
 		end
-		for _, candidate in rawOrder do
-			local requestId = identifier(candidate, config.requestIdLimit)
-			if requestId == nil then
-				return nil
-			end
-			local normalized = request(candidates[requestId])
-			if normalized == nil or normalized.requestId ~= requestId or receipts[requestId] ~= nil then
-				return nil
-			end
-			receipts[requestId] = normalized
-			table.insert(order, requestId)
+		local itemId, count = normalized.itemId, normalized.count
+		if config.permanent(itemId) then
+			return nil, "item_permanent"
 		end
-		if authoredOrder ~= nil then
-			local entries = 0
-			for requestId in candidates do
-				entries += 1
-				if entries > config.maxReceipts or type(requestId) ~= "string" or receipts[requestId] == nil then
-					return nil
-				end
-			end
+		local bank = if found.bank ~= nil then project(found.bank) else nil
+		if bank == nil then
+			return nil, "bank_state_invalid"
 		end
-		return { items = inventory, receipts = receipts, receiptOrder = order }
+		local previous = bank.receipts[normalized.requestId]
+		if previous ~= nil then
+			if sameRequest(previous, normalized) then
+				return profile, nil
+			end
+			return nil, "request_conflict"
+		end
+		local deposit = normalized.kind == "deposit"
+		local source: Inventory, destination: Inventory = bank.items, inventory
+		if deposit then
+			source, destination = inventory, bank.items
+		end
+		if (source[itemId] or 0) < count then
+			return nil, "item_insufficient"
+		end
+		if (destination[itemId] or 0) + count > config.maxStack then
+			return nil, "destination_full"
+		end
+		local remaining = assert(Bank.adjust(source, itemId, -count, config.maxStack, math.huge))
+		local received = assert(Bank.adjust(destination, itemId, count, config.maxStack, math.huge))
+		if
+			items(received, if deposit then config.maxBankSlots else config.maxBagSlots) == nil
+			or not deposit and not config.fits(profile, destination, received)
+		then
+			return nil, "destination_full"
+		end
+		bank.items = if deposit then received else remaining
+		if #bank.receiptOrder == config.maxReceipts then
+			bank.receipts[assert(table.remove(bank.receiptOrder, 1))] = nil
+		end
+		table.insert(bank.receiptOrder, normalized.requestId)
+		bank.receipts[normalized.requestId] = normalized
+		return config.transfer(config.writeProfile(profile, if deposit then remaining else received, bank), normalized),
+			nil
 	end
 
 	return table.freeze({
@@ -204,59 +202,7 @@ function Bank.vault<T>(config: Config<T>): Vault<T>
 		default = default,
 		request = request,
 		project = project,
-		apply = function(profile: T, value: unknown): (T?, string?)
-			local normalized = request(value)
-			local found = raw(config.readProfile(profile))
-			local inventory: Inventory? = if found ~= nil then items(found.inventory, config.maxBagSlots) else nil
-			if normalized == nil or found == nil or inventory == nil then
-				return nil, "bank_request_invalid"
-			end
-			if config.permanent(normalized.itemId) then
-				return nil, "item_permanent"
-			end
-			local bank = if found.bank ~= nil then project(found.bank) else nil
-			if bank == nil then
-				return nil, "bank_state_invalid"
-			end
-			local previous = bank.receipts[normalized.requestId]
-			if previous ~= nil then
-				if sameRequest(previous, normalized) then
-					return profile, nil
-				end
-				return nil, "request_conflict"
-			end
-			local source = if normalized.kind == "deposit" then inventory else bank.items
-			local destination = if normalized.kind == "deposit" then bank.items else inventory
-			local held = source[normalized.itemId] or 0
-			local current = destination[normalized.itemId] or 0
-			if held < normalized.count then
-				return nil, "item_insufficient"
-			end
-			if current + normalized.count > config.maxStack then
-				return nil, "destination_full"
-			end
-			local sourceCopy =
-				assert(Bank.adjust(source, normalized.itemId, -normalized.count, config.maxStack, math.huge))
-			local destinationCopy =
-				assert(Bank.adjust(destination, normalized.itemId, normalized.count, config.maxStack, math.huge))
-			bank.items = if normalized.kind == "deposit" then destinationCopy else sourceCopy
-			local destinationSlots = if normalized.kind == "deposit" then config.maxBankSlots else config.maxBagSlots
-			if
-				items(destinationCopy, destinationSlots) == nil
-				or normalized.kind == "withdraw" and not config.fits(profile, destination, destinationCopy)
-			then
-				return nil, "destination_full"
-			end
-			if #bank.receiptOrder == config.maxReceipts then
-				local evicted = assert(table.remove(bank.receiptOrder, 1))
-				bank.receipts[evicted] = nil
-			end
-			table.insert(bank.receiptOrder, normalized.requestId)
-			bank.receipts[normalized.requestId] = normalized
-			local updated =
-				config.writeProfile(profile, if normalized.kind == "deposit" then sourceCopy else destinationCopy, bank)
-			return config.transfer(updated, normalized), nil
-		end,
+		apply = apply,
 	})
 end
 
