@@ -3,6 +3,8 @@
 local Admission = require("@play/src/roblox/character-admission")
 local Routing = require("@play/src/core/identity/routing")
 
+local Ports = require("../../tools/fixtures/ports")
+
 local FIXTURE_PLACE_303 = 303
 local FIXTURE_UNIVERSE_101 = 101
 
@@ -90,9 +92,7 @@ local dependencies: Admission.Dependencies<Admission.Subject, Profile> = {
 	clear = did("clear"),
 	preflight = did("preflight"),
 	refuse = did("refuse"),
-	clock = function(): number
-		return 0
-	end,
+	clock = Ports.always(0),
 	acquisitionId = function(_userId: number, serial: number): string
 		return "attempt-" .. serial
 	end,
@@ -128,18 +128,14 @@ local dependencies: Admission.Dependencies<Admission.Subject, Profile> = {
 			return profile
 		end,
 		unload = did("unload"),
-		level = function(_context: Admission.Context?): number?
-			return 7
-		end,
+		level = Ports.always(7),
 	},
 	session = { bind = installed("bind"), release = did("unbind") },
 	actor = { admitPlayer = installed("actor"), removePlayer = did("removeActor") },
 	body = { admitPlayer = installed("body"), removePlayer = did("removeBody") },
 	movement = { admitPlayer = installed("movement"), removePlayer = did("removeMovement") },
 	players = {
-		present = function(_player: Admission.Subject): boolean
-			return true
-		end,
+		present = Ports.always(true),
 		getJoinData = function(_player: Admission.Subject): unknown
 			return {}
 		end,

@@ -7,6 +7,10 @@ local Records = require("@play/src/core/persistence/record-store")
 local Sessions = require("@play/src/core/persistence/profile-session")
 local Value = require("@play/src/kernel/value")
 
+local Lobby = require("../../tools/fixtures/lobby")
+local Ports = require("../../tools/fixtures/ports")
+local Scene = require("../../tools/fixtures/persistence/store")
+
 type Record = { zone: string, owner: string, revision: number, coin: number }
 
 local function copyRecord(raw: unknown): (Record?, string?)
@@ -52,47 +56,15 @@ local records = Records.configure({
 	end,
 	maxRevision = 100,
 })
-local leases = Leases.create({
-	schemaVersion = 1,
-	maxRevision = 100,
-	maxTime = 10000,
-	maxFence = 100,
-	characterIdLimit = 32,
-	zoneIdLimit = 32,
-	sessionIdLimit = 32,
-	acquisitionIdLimit = 32,
-	operationIdLimit = 32,
-	fingerprintLimit = 64,
-	migrate = function(raw: unknown): unknown
-		return raw
-	end,
-})
-local leaseStore = LeaseStores.create({ record = leases, identityLimit = 32, zoneIdLimit = 32 })
-local session = Sessions.create({
-	leaseSeconds = 20,
-	renewBeforeSeconds = 5,
-	coalesceSeconds = 2,
-	shutdownSeconds = 5,
-	ordinaryReason = "ordinary",
-	immediateReasons = { payload = true },
-})
+local leases = Leases.create(Lobby.lease)
+local leaseStore = LeaseStores.create({ record = leases, identityLimit = 64, zoneIdLimit = 64 })
+local session = Sessions.create(Lobby.session)
 
-local values: { [string]: unknown } = {}
-local now = 0
+local clock = Ports.always(0)
+local scene = Scene.new(clock)
+local values = scene.values
 local dependencies: LeasedRecords.Dependencies = {
-	store = {
-		read = function(key: string): Records.StoreOutcome
-			return { ok = true, value = values[key] }
-		end,
-		update = function(key: string, transform: (unknown) -> unknown): Records.StoreOutcome
-			local proposed = transform(values[key])
-			if proposed == nil then
-				return { ok = false, reason = "callback_cancelled" }
-			end
-			values[key] = proposed
-			return { ok = true, value = proposed }
-		end,
-	},
+	store = scene.store,
 	leaseKeyFor = function(subject: string): string
 		return "lease:" .. subject
 	end,
@@ -100,9 +72,7 @@ local dependencies: LeasedRecords.Dependencies = {
 		return zone .. ":" .. subject
 	end,
 	leaseZoneFamily = { "hall" },
-	clock = function(): number
-		return now
-	end,
+	clock = clock,
 }
 
 local coordinator = LeasedRecords.configure({

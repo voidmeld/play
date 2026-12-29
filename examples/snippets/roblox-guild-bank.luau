@@ -5,6 +5,8 @@ local GuildBank = require("@play/src/roblox/guild-bank")
 local Ledgers = require("@play/src/core/social/guildledger")
 local Scene = require("../../tools/fixtures/persistence/store")
 
+local Ports = require("../../tools/fixtures/ports")
+
 type Profile = { inventory: { [string]: number }, ledger: Ledgers.Ledger }
 
 local bankRules = Banks.guildbank({
@@ -52,9 +54,7 @@ local config: GuildBank.Config<Profile> = {
 	inventory = function(profile: Profile): { [string]: number }
 		return profile.inventory
 	end,
-	capacity = function(_profile: Profile?): number
-		return 3
-	end,
+	capacity = Ports.always(3),
 	receiptsFor = bankRules.receiptsFor,
 	maxItemCount = 10,
 	maxMove = 10,
@@ -69,9 +69,7 @@ local profiles: { [number]: Profile } = {
 	{ inventory = {}, ledger = ledger.emptyLedger() },
 }
 local sequence = 0
-local function clock(): number
-	return 100
-end
+local clock = Ports.always(100)
 local scene = Scene.new(clock)
 local function keyFor(fellowshipId: string): string
 	return "bank/" .. fellowshipId
@@ -84,9 +82,7 @@ local function profileFor(userId: number): GuildBank.ProfileAccess<Profile>?
 		update = function(apply: (Profile) -> Profile)
 			profiles[userId] = apply(profiles[userId])
 		end,
-		save = function(): boolean
-			return true
-		end,
+		save = Ports.always(true),
 	}
 end
 local function membershipFor(userId: number, _fresh: boolean): (GuildBank.Membership?, string?)

@@ -5,6 +5,9 @@ local Receipt = require("@play/src/core/trade/receipt")
 local Trade = require("@play/src/roblox/trade")
 local Transfer = require("@play/src/roblox/profile-transfer")
 
+local Economy = require("../../tools/fixtures/economy")
+local Ports = require("../../tools/fixtures/ports")
+
 type Profile = { account: Trade.Account, recorded: { [string]: boolean } }
 type Surface = { [number]: Profile }
 
@@ -26,17 +29,7 @@ local profiles: Surface = {
 local first: Trade.Subject = { UserId = 1 }
 local second: Trade.Subject = { UserId = 2 }
 local players = { first, second }
-local contexts: { Trade.Context } = {}
-for userId in players do
-	contexts[userId] = {
-		userId = userId,
-		characterId = "character-" .. userId,
-		key = "profile-" .. userId,
-		sessionId = "session-" .. userId,
-		acquisitionId = "acquisition-" .. userId,
-		leaseRevision = 1,
-	}
-end
+local contexts = { Economy.context(1), Economy.context(2) }
 local stored: { [string]: Receipt.Projected } = {}
 local serial = 0
 
@@ -49,22 +42,12 @@ local policy: Trade.Config<Profile, Surface> = {
 	withAccount = function(profile: Profile, account: Trade.Account): Profile
 		return { account = account, recorded = profile.recorded }
 	end,
-	capacity = function(_profile: Profile): number
-		return 3
-	end,
-	entries = function(bag: { [string]: number }): number
-		local count = 0
-		for _ in bag do
-			count += 1
-		end
-		return count
-	end,
+	capacity = Ports.always(3),
+	entries = Economy.entries,
 	unboundCount = function(profile: Profile, itemId: string): number
 		return profile.account.inventory[itemId] or 0
 	end,
-	related = function(_first: Profile, _second: Profile): boolean
-		return true
-	end,
+	related = Ports.always(true),
 	recorded = function(profile: Profile, transactionId: string): boolean
 		return profile.recorded[transactionId] == true
 	end,
@@ -86,17 +69,9 @@ local policy: Trade.Config<Profile, Surface> = {
 			return { ok = false, outcome = "rejected", reason = "session_replaced" }
 		end
 		local profile = surface[context.userId]
-		if profile.recorded[transactionId] then
-			return { ok = true, outcome = "replayed" }
-		end
-		local nextProfile, reason = effect(profile)
-		if nextProfile == nil then
-			return { ok = false, outcome = "rejected", reason = reason }
-		end
-		local recorded = table.clone(nextProfile.recorded)
-		recorded[transactionId] = true
-		surface[context.userId] = { account = nextProfile.account, recorded = recorded }
-		return { ok = true, outcome = "committed" }
+		return Economy.commit(profile.recorded, transactionId, profile, effect, function(updated: Profile)
+			surface[context.userId] = updated
+		end)
 	end,
 	receiptKey = function(tradeId: string): string
 		return "receipt:" .. tradeId
@@ -139,19 +114,13 @@ local deps: Trade.Dependencies<Profile, Surface> = {
 	positionFor = function(_userId: number): Trade.Location?
 		return { x = 0, y = 0, z = 0 }
 	end,
-	allowed = function(_userId: number): boolean
-		return true
-	end,
-	tradeable = function(_userId: number, _profile: Profile, _itemId: string, _count: number): boolean
-		return true
-	end,
+	allowed = Ports.always(true),
+	tradeable = Ports.always(true),
 	newId = function(): string
 		serial += 1
 		return "exchange-" .. serial
 	end,
-	clock = function(): number
-		return 100
-	end,
+	clock = Ports.always(100),
 }
 
 local trade = assert(Trade.configure(policy).create(deps))

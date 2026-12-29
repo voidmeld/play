@@ -7,61 +7,14 @@ local Roster = require("@play/src/core/identity/roster")
 local Routing = require("@play/src/core/identity/routing")
 local Value = require("@play/src/kernel/value")
 
-local FIXTURE_PLACE_303 = 303
-local FIXTURE_UNIVERSE_101 = 101
+local Lobbies = require("../../tools/fixtures/lobby")
+local Ports = require("../../tools/fixtures/ports")
 
 type State = Accounts.State
 type Player = { UserId: number }
 type Options = { data: unknown }
 
-local routing = Routing.create({
-	realms = { red = "Red", green = "Green", blue = "Blue" },
-	structuralId = function(value: unknown): string?
-		return if type(value) == "string" and string.match(value, "^[a-z][a-z0-9_]*$") ~= nil then value else nil
-	end,
-	namespacedId = function(value: unknown): string?
-		return if type(value) == "string" and string.match(value, "^[a-z]+%.[a-z]+$") ~= nil then value else nil
-	end,
-	idLimit = 64,
-	refusalLineLimit = 64,
-	unroutedStatusLimit = 8,
-	unroutedReasonLimit = 32,
-	unknownRequestId = "missing",
-	invalidBinding = {
-		id = "binding_invalid",
-		recoverable = false,
-		retryable = false,
-		holdsAtDoor = true,
-		line = "Choose another door",
-	},
-})
-local refusals: { Routing.RefusalRow } = {}
-for _, id in routing.REASON_IDS do
-	table.insert(refusals, { id = id, recoverable = true, retryable = true, holdsAtDoor = true, line = id })
-end
-local policy = assert(routing.projectPolicy({
-	binding = {
-		channel = "main",
-		universeId = FIXTURE_UNIVERSE_101,
-		sourcePlaceId = 202,
-		places = { { destinationId = "door.hall", placeId = FIXTURE_PLACE_303 } },
-	},
-	budget = { targetSeconds = 30, maxAttemptsPerSession = 3 },
-	handoff = { freshnessSeconds = 60 },
-	refusals = refusals,
-	destinations = {
-		{
-			id = "door.hall",
-			zoneId = "hall",
-			realm = "Red",
-			isStarter = true,
-			requiresUnlock = false,
-			unlockId = "",
-			minLevel = 1,
-		},
-	},
-	unroutedChannels = {},
-}))
+local routing, policy = Lobbies.routing, Lobbies.policy("door.hall", "hall")
 
 local world = Accounts.new()
 world.commit(101, "character.a", "Example One")
@@ -71,12 +24,8 @@ local marks: { [Player]: string } = {}
 local added: ((Player) -> ())? = nil
 local project: ((boolean, Player, unknown) -> unknown)? = nil
 local disposed = 0
-local function none(...: unknown): nil
-	return nil
-end
-local function yes(...: unknown): boolean
-	return true
-end
+local none = Ports.none
+local yes = Ports.always(true)
 local function quiet(...: unknown) end
 local function subscribe(...: unknown): () -> ()
 	return function() end
@@ -200,9 +149,7 @@ local function portsFor(routes: Routing.Policy): Lobby.Ports<Player, State, Opti
 		operationId = function(userId: number, serial: number): string
 			return "op." .. userId .. "." .. serial
 		end,
-		clock = function(): number
-			return 1000
-		end,
+		clock = Ports.always(1000),
 		registerClose = function(...: unknown): () -> boolean
 			return yes
 		end,

@@ -4,6 +4,8 @@ local PartyRun = require("@play/src/roblox/party-run")
 local Run = require("@play/src/core/quest/run")
 local Value = require("@play/src/kernel/value")
 
+local Ports = require("../../tools/fixtures/ports")
+
 type Record = { characterId: string }
 type Seat = { userId: number, characterId: string }
 type Ready = { members: { Seat } }
@@ -39,9 +41,7 @@ local core = Run.run({
 	wipePhase = function(_, state: Run.RunState): number
 		return state.phaseIndex
 	end,
-	replacementAllowed = function(): boolean
-		return false
-	end,
+	replacementAllowed = Ports.always(false),
 	maxMembers = package.group.maxPlayers,
 })
 
@@ -126,9 +126,7 @@ local function ports(
 		readiness = function(seats: { Seat }): Ready
 			return { members = seats }
 		end,
-		readRows = function(): { Seat }?
-			return nil
-		end,
+		readRows = Ports.none,
 		admit = function(
 			authorityUserId: number,
 			_projection: PartyRun.PartyProjection,

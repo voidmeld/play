@@ -2,6 +2,8 @@
 
 local Character = require("@play/src/core/character")
 
+local Ports = require("../../tools/fixtures/ports")
+
 type Owner = { disposed: boolean, closes: { () -> () } }
 type Job = { at: number, run: () -> (), cancelled: boolean }
 local root: Owner = { disposed = false, closes = {} }
@@ -74,9 +76,7 @@ local deps: Character.RespawnHostDependencies<string, string, string, Owner, str
 	sample = function(): Character.RespawnHostObservation<string>
 		return observation
 	end,
-	stamp = function(): boolean
-		return true
-	end,
+	stamp = Ports.always(true),
 	record = function(_player: string, detail: string)
 		table.insert(records, detail)
 	end,
@@ -91,23 +91,15 @@ local deps: Character.RespawnHostDependencies<string, string, string, Owner, str
 	recordDeath = function() end,
 	onCancel = function() end,
 	onUntrack = function() end,
-	canSchedule = function(): boolean
-		return true
-	end,
-	delaySec = function(): number
-		return 5
-	end,
-	automatic = function(): boolean
-		return true
-	end,
+	canSchedule = Ports.always(true),
+	delaySec = Ports.always(5),
+	automatic = Ports.always(true),
 	respawn = function(): boolean
 		respawns += 1
 		return true
 	end,
 	ready = function() end,
-	isNative = function(): boolean
-		return true
-	end,
+	isNative = Ports.always(true),
 	currentCharacter = function(): string?
 		return body
 	end,
@@ -120,16 +112,12 @@ local deps: Character.RespawnHostDependencies<string, string, string, Owner, str
 	end,
 	prepareHumanoid = function() end,
 	observeDeath = function() end,
-	isDead = function(): boolean
-		return false
-	end,
+	isDead = Ports.always(false),
 	engineDeath = function() end,
 	context = function(): string?
 		return context
 	end,
-	present = function(): boolean
-		return true
-	end,
+	present = Ports.always(true),
 	refreshPending = function() end,
 }
 local function died()

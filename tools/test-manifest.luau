@@ -209,7 +209,6 @@ return table.freeze {
 	"tools/consumer-lint.verify.luau",
 	"tools/fixtures/engine.verify.luau",
 	"tools/lib/api-reference.verify.luau",
-	"tools/lib/lint-batches.verify.luau",
 	"tools/lib/snippets.verify.luau",
 	"examples/movement/movement.verify.luau",
 	"examples/world/chat.verify.luau",

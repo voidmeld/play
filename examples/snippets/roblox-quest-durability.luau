@@ -6,6 +6,10 @@ local Leases = require("@play/src/core/identity/character-lease")
 local ProfileSessions = require("@play/src/core/persistence/profile-session")
 local QuestDurability = require("@play/src/roblox/quest-durability")
 
+local Lobby = require("../../tools/fixtures/lobby")
+local Ports = require("../../tools/fixtures/ports")
+local Scene = require("../../tools/fixtures/persistence/store")
+
 type Snapshot = { exists: boolean, generation: number, encoded: QuestDurability.Quests }
 type Host = {
 	now: number,
@@ -16,30 +20,9 @@ type Host = {
 }
 
 local host: Host = { now = 0, raw = {}, snapshots = {}, saves = {}, renewals = {} }
-local lease = Leases.create({
-	schemaVersion = 1,
-	maxRevision = 10000,
-	maxTime = 10000,
-	maxFence = 10000,
-	characterIdLimit = 64,
-	zoneIdLimit = 64,
-	sessionIdLimit = 64,
-	acquisitionIdLimit = 64,
-	operationIdLimit = 64,
-	fingerprintLimit = 128,
-	migrate = function(value: unknown): unknown
-		return value
-	end,
-})
+local lease = Leases.create(Lobby.lease)
 local leaseStore = LeaseStores.create({ record = lease, identityLimit = 64, zoneIdLimit = 64 })
-local profiles = ProfileSessions.create({
-	leaseSeconds = 20,
-	renewBeforeSeconds = 5,
-	coalesceSeconds = 2,
-	shutdownSeconds = 5,
-	ordinaryReason = "ordinary",
-	immediateReasons = {},
-})
+local profiles = ProfileSessions.create(Lobby.session)
 local journal = Journal.journal({
 	version = 1,
 	maxIdLength = 32,
@@ -58,19 +41,7 @@ local journal = Journal.journal({
 		return true
 	end,
 })
-local store: QuestDurability.OutcomeStore = {
-	read = function(key: string): LeaseStores.StoreOutcome
-		return { ok = true, value = host.raw[key] }
-	end,
-	update = function(key: string, transform: (unknown) -> unknown): LeaseStores.StoreOutcome
-		local value = transform(host.raw[key])
-		if value == nil then
-			return { ok = false, value = nil, reason = "callback_cancelled" }
-		end
-		host.raw[key] = value
-		return { ok = true, value = value }
-	end,
-}
+local store: QuestDurability.OutcomeStore = Scene.new(Ports.always(0)).store
 local session: QuestDurability.SessionPort<Snapshot> = {
 	acquireAndHydrate = function(
 		deps: QuestDurability.SessionDependencies,

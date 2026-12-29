@@ -50,7 +50,7 @@ lute run tools/check-snippets.luau
 
 Every fence opens with `luau`, `sh`, `console`, `json` or `text` and nothing else.
 A fence with no language, a `lua` fence, another spelling and any other language fail.
-Add a language to `LANGUAGES` in the tool before a document uses it.
+Add a language to `languages` in the tool before a document uses it.
 
 Every `luau` fence is one of two kinds. The non-blank line before the fence says which:
 
@@ -62,7 +62,7 @@ Every `luau` fence is one of two kinds. The non-blank line before the fence says
 - An empty `luau` fence fails.
 - Use a fragment that is not run only for code that cannot run under Lute, such as an engine script or a manifest template.
 - Write its line like this: "The engine fragment `engine-host` is not run by the snippet check:".
-- A name is lower-case words joined by hyphens. Add it with its document to `UNRUN` in the tool.
+- A name is lower-case words joined by hyphens. Add it with its document to `unrun` in the tool.
   A listed name that no document uses fails, and so does a name that two fences use.
 - To prove a linked fragment, the check copies its example folder under `.lute`, adds markers to the copy and runs it.
   A snippet runs by itself. Any other example file runs through the `run.luau` beside it. The check removes the copy.
@@ -83,10 +83,10 @@ The check reads the titles from the `it` calls of the file. It does not run the 
 
 The hand-written [API reference](api.md) owns usage, returns and failures.
 The [signature appendix](api-signatures.md) comes from parsed declarations and public operations.
-It lists a type that another module declares on one line, as the alias and the declaration it names.
+It lists a type that another module declares after `Aliases:` on the source line, as the alias and the declaration it names.
 It leaves private imports out and prints the declaration of every exported value.
-Each module has one block: exported types, then functions and values. Indented lines after a factory are the operations it returns.
-A factory whose result type is declared in the same module lists those operations in that type only.
+Each module has one block, with one line for each declaration: exported types, then functions and values. Indented lines after a factory are the operations it returns.
+A factory whose result type is an exported type, in its own module or one it imports, lists those operations in that type only.
 After changing an exported type, function signature or returned operation, refresh that page:
 
 ```sh
