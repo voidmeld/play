@@ -2,13 +2,13 @@ return {
 	exclude = { "LICENSE" },
 	files = {
 		{ match = "CHANGELOG.md", lines = 705 },
-		{ match = "docs/api-signatures.md", lines = 12900 },
+		{ match = "docs/api-signatures.md", lines = 3700 },
 		{ match = "**/*.md", lines = 200 },
 		{ match = "**/*.luau", lines = 500 },
 		{ match = "**", lines = 200 },
 	},
 	ratchets = {
-		["docs/api.md"] = 7871,
+		["docs/api.md"] = 6823,
 		["examples/dungeon-run/run.luau"] = 642,
 		["examples/world/server.luau"] = 908,
 		["examples/world/world.verify.luau"] = 889,
@@ -91,10 +91,8 @@ return {
 		["src/roblox/trade-durability.verify.luau"] = 692,
 		["src/roblox/trade-hub.verify.luau"] = 711,
 		["src/roblox/trade.luau"] = 1440,
-		["tools/lib/snippets.luau"] = 780,
-		["tools/lib/snippets.verify.luau"] = 743,
 	},
-	trees = { ["."] = 175000, docs = 21700, examples = 14900, src = 132000, tools = 5200 },
+	trees = { ["."] = 162000, docs = 11400, examples = 14100, src = 129500, tools = 4800 },
 	literals = { match = { "**/*.luau" }, minLines = 250, share = 0.45 },
 	dates = {
 		match = { "docs/", ".agents/", ".claude/", ".github/", "README.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md" },

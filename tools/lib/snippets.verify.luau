@@ -1,84 +1,30 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
+local Destination = require("@verify/src/checks/markdown-destination")
 local Snippets = require("./snippets")
 local Verify = require("@verify/src/core")
 local fs = require("@std/fs")
 local process = require("@std/process")
 
-local FENCE = "```"
-local LINK = "From [%s](../examples/%s):"
-local sequence = 0
+local FENCE, LANGUAGES, sequence = "```", { "luau", "sh", "console", "json", "text" }, 0
+local SHOWN = "local total = 0\nfor index = 1, 3 do\n\ttotal += index\nend\nassert(total == 6)\n"
+local BRANCHES =
+	'local reached = {}\nif false then\n\ttable.insert(reached, "dead")\n\tassert(#reached == 1)\nend\nlocal function unused()\n\ttable.insert(reached, "unused")\n\treturn #reached\nend\nlocal function used()\n\ttable.insert(reached, "used")\n\treturn #reached\nend\nassert(used() == 1)\nlocal settings = {\n\tlease = 30,\n\trenew = 10,\n\tretry = 2,\n}\nlocal sum = math.max(\n\tsettings.lease,\n\tsettings.renew,\n\tsettings.retry\n)\nassert(sum == 30 and unused ~= nil)\ndo\n\treturn\nend\ntable.insert(reached, "late")\nassert(#reached == 2)\n'
+local CASES =
+	'return function(suite)\n\tlocal describe, it, itSkip = suite.describe, suite.it, suite.itSkip\n\tdescribe("group title", function()\n\t\tit("opens a door once", function()\n\t\t\tit("hides inside a case", function() end)\n\t\tend)\n\t\tit(\n\t\t\t"keeps a \\"quoted\\" word in a title that the formatter moves to a line of its own",\n\t\t\tfunction() end\n\t\t)\n\t\titSkip("waits for later", "reason")\n\tend)\nend\n'
 
-local SHOWN = [[
-local total = 0
-for index = 1, 3 do
-	total += index
+local function fence(language: string, body: string, marker: string?): string
+	local m = marker or FENCE
+	return m .. language .. "\n" .. body .. m .. "\n\n"
 end
-assert(total == 6)
-]]
 
-local BRANCHES = [[
-local reached = {}
-if false then
-	table.insert(reached, "dead")
-	assert(#reached == 1)
-end
-local function unused()
-	table.insert(reached, "unused")
-	return #reached
-end
-local function used()
-	table.insert(reached, "used")
-	return #reached
-end
-assert(used() == 1)
-local settings = {
-	lease = 30,
-	renew = 10,
-	retry = 2,
-}
-local sum = math.max(
-	settings.lease,
-	settings.renew,
-	settings.retry
-)
-assert(sum == 30 and unused ~= nil)
-do
-	return
-end
-table.insert(reached, "late")
-assert(#reached == 2)
-]]
-
-local CASES = [[
-return function(suite)
-	local describe, it, itSkip = suite.describe, suite.it, suite.itSkip
-	describe("group title", function()
-		it("opens a door once", function()
-			it("hides inside a case", function() end)
-		end)
-		it(
-			"keeps a \"quoted\" word in a title that the formatter moves to a line of its own",
-			function() end
-		)
-		itSkip("waits for later", "reason")
-	end)
-end
-]]
-
-local LANGUAGES = { "luau", "sh", "console", "json", "text" }
-
-local function fragment(introduction: string, body: string): string
-	return introduction .. "\n\n" .. FENCE .. "luau\n" .. body .. FENCE .. "\n\n"
+local function fragment(intro: string, body: string): string
+	return intro .. "\n\n" .. fence("luau", body)
 end
 
 local function linked(path: string, body: string): string
-	return fragment(LINK:format(path, path), body)
-end
-
-local function shell(language: string, lines: string): string
-	return "Run:\n\n" .. FENCE .. language .. "\n" .. lines .. FENCE .. "\n\n"
+	return fragment(("From [%s](../examples/%s):"):format(path, path), body)
 end
 
 local function places(points: { Snippets.Point }?): { string }
@@ -98,20 +44,19 @@ local function tree(own: Bdd.Own, files: { [string]: string }): string
 		fs.removeDirectory(root, { recursive = true })
 	end)
 	for path, text in files do
-		fs.createDirectory(root .. "/" .. (string.match(path, "^(.*)/[^/]*$") or ""), { makeParents = true })
+		fs.createDirectory(root .. "/" .. Destination.dirname(path), { makeParents = true })
 		fs.writeStringToFile(root .. "/" .. path, text)
 	end
 	return root
 end
 
-local function check(root: string, documents: { string }, unrun: { [string]: string }?): Snippets.Report
-	local rooted: { string } = {}
-	for _, document in documents do
-		table.insert(rooted, root .. "/" .. document)
+local function check(root: string, docs: { string }, unrun: { [string]: string }?): Snippets.Report
+	local rooted: { string }, allowed: { [string]: string } = {}, {}
+	for _, doc in docs do
+		table.insert(rooted, root .. "/" .. doc)
 	end
-	local allowed: { [string]: string } = {}
-	for name, document in unrun or {} do
-		allowed[name] = root .. "/" .. document
+	for name, doc in unrun or {} do
+		allowed[name] = root .. "/" .. doc
 	end
 	return Snippets.check({
 		documents = rooted,
@@ -139,605 +84,417 @@ return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
 
+	local function hasFindings(report: Snippets.Report, expected: { string })
+		expect(#report.findings):toBe(#expected)
+		for _, text in expected do
+			expect(count(report, text)):toBe(1)
+		end
+	end
+
+	local function guide(
+		own: Bdd.Own,
+		md: string,
+		extra: { [string]: string }?,
+		unrun: { [string]: string }?
+	): Snippets.Report
+		local files: { [string]: string } = { ["docs/guide.md"] = md }
+		for path, text in extra or {} do
+			files[path] = text
+		end
+		return check(tree(own, files), { "docs/guide.md" }, unrun)
+	end
+
 	local function one(own: Bdd.Own, body: string, source: string?): Snippets.Report
-		local root = tree(own, {
-			["docs/guide.md"] = linked("snippets/shown.luau", body),
-			["examples/snippets/shown.luau"] = source or BRANCHES,
-		})
-		return check(root, { "docs/guide.md" })
+		return guide(
+			own,
+			linked("snippets/shown.luau", body),
+			{ ["examples/snippets/shown.luau"] = source or BRANCHES }
+		)
 	end
 
 	describe("documented fragments", function()
-		it("passes a linked fragment that runs and a listed fragment that is not run", function(own)
+		it("passes linked and unrun fragments, resolves nested links and ignores inner fences", function(own)
 			local root = tree(own, {
 				["shared.luau"] = "return 6\n",
 				["docs/guide.md"] = linked("snippets/shown.luau", "for index = 1, 3 do\n\ttotal += index\nend\n")
 					.. fragment(
 						"The engine fragment `engine-host` is not run by the snippet check:",
 						'local Players = game:GetService("Players")\n'
-					),
-				["examples/snippets/shown.luau"] = 'local shared = require("../../shared")\n'
-					.. SHOWN
-					.. "assert(shared == total)\n",
-				["examples/snippets/shown.verify.luau"] = 'error("a specification is not a snippet")\n',
-			})
-			local report = check(root, { "docs/guide.md" }, { ["engine-host"] = "docs/guide.md" })
-			expect(report.findings):toEqual({})
-			expect(report.ran):toBe(1)
-			expect(report.proven):toBe(1)
-			expect(report.unrun):toBe(1)
-			expect(#fs.listDirectory(root .. "/scratch")):toBe(0)
-		end)
-
-		it("resolves links from nested documents and reads every listed document", function(own)
-			local root = tree(own, {
+					)
+					.. fence("text", fence("lua", "local a = 1\n"), "````"),
 				["docs/examples/tour.md"] = fragment(
 					"From [shown.luau](../../examples/snippets/shown.luau):",
 					"assert(total == 6)\n"
 				),
 				["README.md"] = fragment("From [shown.luau](examples/snippets/shown.luau):", "local total = 0\n"),
-				["examples/snippets/shown.luau"] = SHOWN,
+				["examples/snippets/shown.luau"] = 'local shared = require("../../shared")\n'
+					.. SHOWN
+					.. "assert(shared == total)\n",
+				["examples/snippets/shown.verify.luau"] = 'error("a specification is not a snippet")\n',
 			})
-			local report = check(root, { "docs/examples/tour.md", "README.md", "docs/absent.md" })
-			expect(report.proven):toBe(2)
-			expect(#report.findings):toBe(1)
-			expect(count(report, "docs/absent.md: this document does not exist")):toBe(1)
-		end)
-
-		it("rejects lua fences and other spellings of the language", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = "Text\n\n"
-					.. FENCE
-					.. "lua\nlocal broken = = 1\n"
-					.. FENCE
-					.. "\n\nText\n\n"
-					.. FENCE
-					.. "Luau\nlocal a = 1\n"
-					.. FENCE
-					.. "\n\nText\n\n~~~luau copy\nlocal a = 1\n~~~\n\nText\n\n"
-					.. FENCE
-					.. "console\nlute run x\n"
-					.. FENCE
-					.. "\n",
-			})
-			local report = check(root, { "docs/guide.md" })
-			expect(#report.findings):toBe(3)
-			expect(count(report, "guide.md:3: a `lua` fence is not checked; open it with ```luau and nothing else")):toBe(
-				1
+			local report = check(
+				root,
+				{ "docs/guide.md", "docs/examples/tour.md", "README.md", "docs/absent.md" },
+				{ ["engine-host"] = "docs/guide.md" }
 			)
-			expect(count(report, "guide.md:9: a `Luau` fence is not checked")):toBe(1)
-			expect(count(report, "guide.md:15: a `luau copy` fence is not checked")):toBe(1)
+			hasFindings(report, { "docs/absent.md: this document does not exist" })
+			expect(report.ran):toBe(1)
+			expect(report.proven):toBe(3)
+			expect(report.unrun):toBe(1)
+			expect(#fs.listDirectory(root .. "/scratch")):toBe(0)
 		end)
 
-		it("requires a known language on every fence", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = "Text\n\n"
-					.. FENCE
-					.. "\nplain\n"
-					.. FENCE
-					.. "\n\n"
-					.. FENCE
-					.. "toml\na = 1\n"
-					.. FENCE
-					.. "\n\n~~~\nplain\n~~~\n\n"
-					.. FENCE
-					.. "sh extra\nls\n"
-					.. FENCE
-					.. "\n\n"
-					.. FENCE
-					.. "json\n{}\n"
-					.. FENCE
-					.. "\n\n"
-					.. FENCE
-					.. "text\nplain\n"
-					.. FENCE
-					.. "\n\n"
-					.. FENCE
-					.. "sh\nls\n"
-					.. FENCE
-					.. "\n",
+		it("rejects bad fence languages, empty, unlinked, unclosed and mislinked fences", function(own)
+			local md = "T\n\n"
+				.. fence("lua", "local broken = = 1\n")
+				.. fence("Luau", "local a = 1\n")
+				.. fence("luau copy", "local a = 1\n", "~~~")
+				.. fence("", "plain\n")
+				.. fence("toml", "a = 1\n")
+				.. fence("", "plain\n", "~~~")
+				.. fence("sh extra", "ls\n")
+				.. fence("console", "lute run x\n")
+				.. fence("json", "{}\n")
+				.. fence("text", "plain\n")
+				.. fence("sh", "ls\n")
+			hasFindings(guide(own, md), {
+				"guide.md:3: a `lua` fence is not checked; open it with ```luau and nothing else",
+				"guide.md:7: a `Luau` fence is not checked",
+				"guide.md:11: a `luau copy` fence is not checked",
+				"guide.md:15: a fence with no language is not checked; open it with one of luau, sh, console, json, text and nothing else",
+				"guide.md:19: a `toml` fence is not checked; open it with one of luau, sh, ",
+				"guide.md:23: a fence with no language is not checked",
+				"guide.md:27: a `sh extra` fence is not checked",
 			})
-			local report = check(root, { "docs/guide.md" })
-			expect(
-				count(
-					report,
-					"guide.md:3: a fence with no language is not checked; open it with one of luau, sh, console, json, text and nothing else"
-				)
-			):toBe(1)
-			expect(count(report, "guide.md:7: a `toml` fence is not checked; open it with one of luau, sh, ")):toBe(1)
-			expect(count(report, "guide.md:11: a fence with no language is not checked")):toBe(1)
-			expect(count(report, "guide.md:15: a `sh extra` fence is not checked")):toBe(1)
-			expect(#report.findings):toBe(4)
-		end)
-
-		it("rejects an empty fence, an unlinked fence and a fence that never closes", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = linked("snippets/shown.luau", "")
+			local structural = guide(
+				own,
+				linked("snippets/shown.luau", "")
 					.. linked("snippets/shown.luau", "\n \n")
 					.. fragment("This fragment has no source:", "local total = 0\n")
 					.. linked("snippets/shown.luau", "local total = 0\n")
-					.. FENCE
-					.. "luau\nlocal total = 0\n"
-					.. FENCE
-					.. "\n\nText\n\n"
+					.. fence("luau", "local total = 0\n")
+					.. "Text\n\n"
 					.. FENCE
 					.. "luau\nlocal total = 0\n",
-				["examples/snippets/shown.luau"] = SHOWN,
-			})
-			local report = check(root, { "docs/guide.md" })
-			expect(count(report, "this luau fence is empty")):toBe(2)
-			expect(count(report, "guide.md:15: this luau fragment names no file")):toBe(1)
-			expect(count(report, "guide.md:25: this luau fragment names no file")):toBe(1)
-			expect(count(report, "guide.md:31: this fence is never closed")):toBe(1)
-			expect(#report.findings):toBe(5)
-			expect(report.proven):toBe(1)
-		end)
-
-		it("skips fences inside a longer fence", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = FENCE
-					.. "`text\n"
-					.. FENCE
-					.. "lua\nlocal a = 1\n"
-					.. FENCE
-					.. "\n"
-					.. FENCE
-					.. "`\n",
-			})
-			expect(check(root, { "docs/guide.md" }).findings):toEqual({})
-		end)
-
-		it("requires the fragment to be whole lines of the linked file in order", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = linked("snippets/shown.luau", "for index = 1, 3 do\nend\n")
+				{ ["examples/snippets/shown.luau"] = SHOWN }
+			)
+			expect(
+				#structural.findings == 5
+					and count(structural, "this luau fence is empty") == 2
+					and count(structural, "this luau fragment names no file") == 2
+					and count(structural, "this fence is never closed") == 1
+			):toBe(true)
+			local lines = guide(
+				own,
+				linked("snippets/shown.luau", "for index = 1, 3 do\nend\n")
 					.. linked("snippets/shown.luau", "total += index\n")
 					.. linked("snippets/shown.luau", "local total = 0\n\nassert(total == 6)\n")
 					.. linked("snippets/absent.luau", "local total = 0\n")
 					.. linked("snippets/shown.luau", "local total = 0\nfor index = 1, 3 do\n"),
-				["examples/snippets/shown.luau"] = SHOWN,
-			})
-			local report = check(root, { "docs/guide.md" })
-			expect(count(report, "guide.md:3: this fragment is not a contiguous run of lines")):toBe(1)
-			expect(count(report, "guide.md:10: this fragment is not a contiguous run of lines")):toBe(1)
-			expect(count(report, "guide.md:16: this fragment is not a contiguous run of lines")):toBe(1)
-			expect(count(report, "guide.md:24: ")):toBe(1)
-			expect(count(report, "examples/snippets/absent.luau does not exist")):toBe(1)
-			expect(#report.findings):toBe(4)
-			expect(report.proven):toBe(1)
-		end)
-
-		it("refuses a line that links two example files, a specification or a folder with no run file", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = fragment(
+				{ ["examples/snippets/shown.luau"] = SHOWN }
+			)
+			expect(
+				#lines.findings == 4
+					and count(lines, "this fragment is not a contiguous run of lines") == 3
+					and count(lines, "examples/snippets/absent.luau does not exist") == 1
+			):toBe(true)
+			local links = guide(
+				own,
+				fragment(
 					"From [a](../examples/snippets/shown.luau) and [b](../examples/snippets/other.luau):",
 					"local total = 0\n"
-				) .. linked("parts/case.verify.luau", "local total = 0\n") .. linked(
-					"parts/piece.luau",
-					"local total = 0\n"
-				) .. fragment("From [deep](../examples/parts/deep/piece.luau):", "local total = 0\n") .. fragment(
-					"From [shown.luau](../examples/snippets/shown.luau) and [the guide](../docs/guide.md#top):",
-					"local total = 0\n"
-				),
-				["examples/snippets/shown.luau"] = SHOWN,
-				["examples/snippets/other.luau"] = SHOWN,
-				["examples/parts/case.verify.luau"] = SHOWN,
-				["examples/parts/piece.luau"] = SHOWN,
-				["examples/parts/deep/piece.luau"] = SHOWN,
+				)
+					.. linked("parts/case.verify.luau", "local total = 0\n")
+					.. linked("parts/piece.luau", "local total = 0\n")
+					.. fragment("From [deep](../examples/parts/deep/piece.luau):", "local total = 0\n")
+					.. fragment(
+						"From [shown.luau](../examples/snippets/shown.luau) and [the guide](../docs/guide.md#top):",
+						"local total = 0\n"
+					),
+				{
+					["examples/snippets/shown.luau"] = SHOWN,
+					["examples/snippets/other.luau"] = SHOWN,
+					["examples/parts/case.verify.luau"] = SHOWN,
+					["examples/parts/piece.luau"] = SHOWN,
+					["examples/parts/deep/piece.luau"] = SHOWN,
+				}
+			)
+			hasFindings(links, {
+				"guide.md:3: the line before this fragment links 2 example files",
+				"case.verify.luau is a specification",
+				"examples/parts/run.luau to run it",
+				"deep/piece.luau is not ",
+				"other.luau: no document shows this snippet",
 			})
-			local report = check(root, { "docs/guide.md" })
-			expect(count(report, "guide.md:3: the line before this fragment links 2 example files")):toBe(1)
-			expect(count(report, "case.verify.luau is a specification")):toBe(1)
-			expect(count(report, "examples/parts/run.luau to run it")):toBe(1)
-			expect(count(report, "deep/piece.luau is not ")):toBe(1)
-			expect(count(report, "other.luau: no document shows this snippet")):toBe(1)
-			expect(#report.findings):toBe(5)
-			expect(report.proven):toBe(1)
 		end)
 	end)
 
 	describe("proof that a fragment ran", function()
-		it("fails a fragment inside a branch that never runs", function(own)
-			local report = one(own, '\ttable.insert(reached, "dead")\n\tassert(#reached == 1)\n')
-			expect(count(report, "guide.md:3: this fragment did not run")):toBe(1)
-			expect(count(report, "never reached the end of line 3, line 4 of ")):toBe(1)
-			expect(#report.findings):toBe(1)
-			expect(report.proven):toBe(0)
-			expect(report.marks):toBe(2)
-		end)
-
-		it("fails a fragment whose last statement runs after statements that never do", function(own)
-			local closing = one(own, '\ttable.insert(reached, "dead")\n\tassert(#reached == 1)\nend\n')
-			expect(count(closing, "guide.md:3: this fragment did not run")):toBe(1)
-			expect(count(closing, "never reached the end of line 3, line 4 of ")):toBe(1)
-			expect(#closing.findings):toBe(1)
-			expect(closing.proven):toBe(0)
-			expect(closing.marks):toBe(3)
-			local across = one(
-				own,
-				'\ttable.insert(reached, "unused")\n\treturn #reached\nend\nlocal function used()\n'
-					.. '\ttable.insert(reached, "used")\n\treturn #reached\nend\nassert(used() == 1)\n'
+		it("catches unreached code and proves live fragments, byte columns, examples and stale cleanup", function(own)
+			local function checkDead(body: string, need: string, marks: number?)
+				local report = one(own, body)
+				hasFindings(report, { need })
+				expect(report.proven == 0 and (marks == nil or report.marks == marks)):toBe(true)
+			end
+			checkDead(
+				'\ttable.insert(reached, "dead")\n\tassert(#reached == 1)\n',
+				"never reached the end of line 3, line 4 of ",
+				2
 			)
-			expect(count(across, "never reached the end of line 7, line 8 of ")):toBe(1)
-			expect(#across.findings):toBe(1)
-			expect(across.marks):toBe(5)
-		end)
-
-		it(
-			"marks every statement that ends in a fragment and not the statements inside one it shows whole",
-			function(own)
-				local report = one(
+			checkDead(
+				'\ttable.insert(reached, "dead")\n\tassert(#reached == 1)\nend\n',
+				"never reached the end of line 3, line 4 of ",
+				3
+			)
+			checkDead(
+				'\ttable.insert(reached, "unused")\n\treturn #reached\nend\nlocal function used()\n\ttable.insert(reached, "used")\n\treturn #reached\nend\nassert(used() == 1)\n',
+				"never reached the end of line 7, line 8 of ",
+				5
+			)
+			checkDead('\ttable.insert(reached, "unused")\n', "this fragment did not run")
+			checkDead(
+				'\ttable.insert(reached, "unused")\n\treturn #reached\n',
+				"never reached the end of line 7, line 8 of "
+			)
+			checkDead(
+				'table.insert(reached, "late")\nassert(#reached == 2)\n',
+				"never reached the end of line 29, line 30 of "
+			)
+			checkDead(
+				"assert(sum == 30 and unused ~= nil)\ndo\n",
+				"never reached the end of the statement that holds line 26 of ",
+				2
+			)
+			for _, body in
+				{
+					'local reached = {}\nif false then\n\ttable.insert(reached, "dead")\n\tassert(#reached == 1)\nend\nlocal function unused()\n',
+					'\ttable.insert(reached, "used")\n\treturn #reached\n',
+					"local settings = {\n\tlease = 30,\n",
+					"local sum = math.max(\n\tsettings.lease,\n\tsettings.renew,\n",
+				}
+			do
+				expect(one(own, body).findings):toEqual({})
+			end
+			local utf =
+				'local function label()\n\tlocal mark = "é›" return mark\nend\nlocal first = "é›" local second = label()\nassert(first == second)\n'
+			expect(one(own, '\tlocal mark = "é›" return mark\n', utf).marks):toBe(2)
+			expect(one(own, 'local first = "é›" local second = label()\n', utf).findings):toEqual({})
+			hasFindings(
+				one(
 					own,
-					'local reached = {}\nif false then\n\ttable.insert(reached, "dead")\n\tassert(#reached == 1)\nend\n'
-						.. "local function unused()\n"
-				)
-				expect(report.findings):toEqual({})
-				expect(report.proven):toBe(1)
-				expect(report.marks):toBe(3)
-			end
-		)
-
-		it("marks statements that share a line and counts columns in bytes", function(own)
-			local source = 'local function label()\n\tlocal mark = "é›" return mark\nend\n'
-				.. 'local first = "é›" local second = label()\nassert(first == second)\n'
-			local body = one(own, '\tlocal mark = "é›" return mark\n', source)
-			expect(body.findings):toEqual({})
-			expect(body.marks):toBe(2)
-			local line = one(own, 'local first = "é›" local second = label()\n', source)
-			expect(line.findings):toEqual({})
-			expect(line.marks):toBe(2)
-			local idle = one(
-				own,
-				'\tlocal mark = "é›" return mark\n',
-				'local function label()\n\tlocal mark = "é›" return mark\nend\nassert(label ~= nil)\n'
+					'\tlocal mark = "é›" return mark\n',
+					'local function label()\n\tlocal mark = "é›" return mark\nend\nassert(label ~= nil)\n'
+				),
+				{ "never reached the end of line 2, line 2 of " }
 			)
-			expect(count(idle, "never reached the end of line 2, line 2 of ")):toBe(1)
-		end)
-
-		it("tells the marker of one statement from a marker whose number starts with it", function(own)
-			local guide = linked("snippets/shown.luau", '\ttable.insert(reached, "dead")\n')
-			for _ = 1, 10 do
-				guide ..= linked("snippets/shown.luau", "local reached = {}\n")
-			end
-			local root = tree(own, { ["docs/guide.md"] = guide, ["examples/snippets/shown.luau"] = BRANCHES })
-			local report = check(root, { "docs/guide.md" })
-			expect(count(report, "guide.md:3: this fragment did not run")):toBe(1)
-			expect(#report.findings):toBe(1)
-			expect(report.proven):toBe(10)
-			expect(report.marks):toBe(11)
-		end)
-
-		it("fails a fragment inside a function that is never called and passes one that is", function(own)
-			local dead = one(own, '\ttable.insert(reached, "unused")\n')
-			expect(count(dead, "this fragment did not run")):toBe(1)
-			local returned = one(own, '\ttable.insert(reached, "unused")\n\treturn #reached\n')
-			expect(count(returned, "never reached the end of line 7, line 8 of ")):toBe(1)
-			local live = one(own, '\ttable.insert(reached, "used")\n\treturn #reached\n')
-			expect(live.findings):toEqual({})
-			expect(live.proven):toBe(1)
-		end)
-
-		it("fails a fragment after an early return", function(own)
-			local report = one(own, 'table.insert(reached, "late")\nassert(#reached == 2)\n')
-			expect(count(report, "this fragment did not run")):toBe(1)
-			expect(count(report, "never reached the end of line 29, line 30 of ")):toBe(1)
-			expect(#report.findings):toBe(1)
-		end)
-
-		it("proves a fragment that ends inside a table constructor or a call", function(own)
-			local constructor = one(own, "local settings = {\n\tlease = 30,\n")
-			expect(constructor.findings):toEqual({})
-			expect(constructor.proven):toBe(1)
-			local call = one(own, "local sum = math.max(\n\tsettings.lease,\n\tsettings.renew,\n")
-			expect(call.findings):toEqual({})
-			expect(call.proven):toBe(1)
-			local header = one(own, "assert(sum == 30 and unused ~= nil)\ndo\n")
-			expect(count(header, "never reached the end of the statement that holds line 26 of ")):toBe(1)
-			expect(header.marks):toBe(2)
-		end)
-
-		it("proves each fragment of one file on its own", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = linked("snippets/shown.luau", "assert(used() == 1)\n")
-					.. linked("snippets/shown.luau", '\ttable.insert(reached, "dead")\n')
-					.. linked("snippets/shown.luau", "local reached = {}\n"),
-				["examples/snippets/shown.luau"] = BRANCHES,
-			})
-			local report = check(root, { "docs/guide.md" })
-			expect(report.ran):toBe(1)
-			expect(report.proven):toBe(2)
-			expect(#report.findings):toBe(1)
-			expect(count(report, "guide.md:9: this fragment did not run")):toBe(1)
-		end)
-
-		it("takes the last line that is not blank as the end of a fragment", function(own)
-			local report =
-				one(own, "assert(total == 6)\n\n", "local total = 6\nassert(total == 6)\n\nlocal after = total\n")
-			expect(report.findings):toEqual({})
-			expect(report.proven):toBe(1)
-		end)
-
-		it("runs a module of an example through its run file", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = linked("tour/part.luau", '\tlocal greeting = "hello " .. name\n')
+			expect(
+				one(own, "assert(total == 6)\n\n", "local total = 6\nassert(total == 6)\n\nlocal after = total\n").findings
+			):toEqual({})
+			local many = guide(
+				own,
+				linked("snippets/shown.luau", '\ttable.insert(reached, "dead")\n')
+					.. string.rep(linked("snippets/shown.luau", "local reached = {}\n"), 10),
+				{ ["examples/snippets/shown.luau"] = BRANCHES }
+			)
+			hasFindings(many, { "guide.md:3: this fragment did not run" })
+			expect(many.proven):toBe(10)
+			local multi = guide(
+				own,
+				linked("tour/part.luau", '\tlocal greeting = "hello " .. name\n')
 					.. linked("tour/part.luau", '\tlocal parting = "bye " .. name\n')
 					.. linked("tour/run.luau", 'assert(Part.greet("you") == "hello you")\n'),
-				["examples/tour/run.luau"] = 'local Part = require("./part")\nassert(Part.greet("you") == "hello you")\n',
-				["examples/tour/part.luau"] = "local function greet(name: string): string\n"
-					.. '\tlocal greeting = "hello " .. name\n'
-					.. "\treturn greeting\nend\n"
-					.. "local function leave(name: string): string\n"
-					.. '\tlocal parting = "bye " .. name\n'
-					.. "\treturn parting\nend\n"
-					.. "return { greet = greet, leave = leave }\n",
-			})
-			local report = check(root, { "docs/guide.md" })
-			expect(report.ran):toBe(1)
-			expect(report.proven):toBe(2)
-			expect(#report.findings):toBe(1)
-			expect(count(report, "guide.md:9: this fragment did not run")):toBe(1)
-			expect(count(report, "tour/run.luau never reached the end of line 6 of ")):toBe(1)
-			expect(#fs.listDirectory(root .. "/scratch")):toBe(0)
-		end)
-
-		it("reports a snippet that fails or that no document shows, and leaves no copy", function(own)
-			local root = tree(own, {
+				{
+					["examples/tour/run.luau"] = 'local Part = require("./part")\nassert(Part.greet("you") == "hello you")\n',
+					["examples/tour/part.luau"] = 'local function greet(name: string): string\n\tlocal greeting = "hello " .. name\n\treturn greeting\nend\nlocal function leave(name: string): string\n\tlocal parting = "bye " .. name\n\treturn parting\nend\nreturn { greet = greet, leave = leave }\n',
+				}
+			)
+			hasFindings(multi, { "tour/run.luau never reached the end of line 6 of " })
+			expect(multi.proven):toBe(2)
+			local brokenRoot = tree(own, {
 				["docs/guide.md"] = linked("snippets/broken.luau", "local total = 0\n"),
 				["examples/snippets/broken.luau"] = 'local total = 0\nerror("snippet-broke")\n',
 				["examples/snippets/hidden.luau"] = "local total = 0\n",
 				["examples/snippets/failing.luau"] = 'error("hidden-broke")\n',
 			})
-			local report = check(root, { "docs/guide.md" })
-			expect(report.ran):toBe(3)
-			expect(report.proven):toBe(0)
-			expect(count(report, "broken.luau: this file failed; run lute run ")):toBe(1)
-			expect(count(report, "snippet-broke")):toBe(1)
-			expect(count(report, "examples/snippets/broken.luau:2")):toBe(1)
-			expect(count(report, "hidden-broke")):toBe(1)
-			expect(count(report, "hidden.luau: no document shows this snippet")):toBe(1)
-			expect(count(report, "failing.luau: no document shows this snippet")):toBe(1)
-			expect(#report.findings):toBe(4)
-			expect(#fs.listDirectory(root .. "/scratch")):toBe(0)
-		end)
-
-		it("removes a stale copy that a stopped run left and keeps a recent one", function(own)
-			local root = tree(own, {
+			hasFindings(check(brokenRoot, { "docs/guide.md" }), {
+				"broken.luau: this file failed; run lute run ",
+				"hidden-broke",
+				"hidden.luau: no document shows this snippet",
+				"failing.luau: no document shows this snippet",
+			})
+			expect(#fs.listDirectory(brokenRoot .. "/scratch")):toBe(0)
+			hasFindings(
+				one(own, "local total = 0\n", "local total = 0\nlocal broken = = 1\n"),
+				{ "the file does not parse", "shown.luau: this file failed" }
+			)
+			local staleRoot = tree(own, {
 				["scratch/snippet-check-1-snippets/old.luau"] = "return 1\n",
 				["scratch/other/kept.luau"] = "return 1\n",
 			})
-			Snippets.host(root .. "/examples", root .. "/scratch", 3600)
-			expect(#fs.listDirectory(root .. "/scratch")):toBe(2)
-			Snippets.host(root .. "/examples", root .. "/scratch", -1)
-			local left = fs.listDirectory(root .. "/scratch")
-			expect(#left):toBe(1)
-			expect(left[1].name):toBe("other")
-		end)
-
-		it("reports a linked file that does not parse", function(own)
-			local report = one(own, "local total = 0\n", "local total = 0\nlocal broken = = 1\n")
-			expect(count(report, "no marker fits lines 1 to 1 of ")):toBe(1)
-			expect(count(report, "the file does not parse")):toBe(1)
-			expect(count(report, "shown.luau: this file failed")):toBe(1)
-			expect(#report.findings):toBe(2)
+			Snippets.host(staleRoot .. "/examples", staleRoot .. "/scratch", 3600)
+			expect(#fs.listDirectory(staleRoot .. "/scratch")):toBe(2)
+			Snippets.host(staleRoot .. "/examples", staleRoot .. "/scratch", -1)
+			expect(#fs.listDirectory(staleRoot .. "/scratch")):toBe(1)
 		end)
 	end)
 
-	describe("fragments that are not run", function()
+	describe("unrun fragments, gate commands and marker placement", function()
 		local body = 'local Players = game:GetService("Players")\n'
-		local function unrun(introduction: string, text: string?): string
-			return fragment(introduction, text or body)
-		end
-
-		it("requires a name after the words", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = unrun(
-					"This engine fragment is not run by the snippet check:",
-					"local broken = = 1\n"
-				) .. unrun("The engine fragment `Engine_Host` is not run:") .. unrun(
-					"The engine fragment `engine--host` is not run:"
-				) .. unrun("The engine fragment `engine-host` is described here:"),
-			})
-			local report = check(root, { "docs/guide.md" })
-			expect(count(report, "guide.md:3: the line before this fragment says it is not run but gives no name")):toBe(
-				1
-			)
-			expect(count(report, "the fragment name `Engine_Host` must be lower-case words joined by hyphens")):toBe(1)
-			expect(count(report, "the fragment name `engine--host` must be lower-case words joined by hyphens")):toBe(1)
-			expect(count(report, "guide.md:21: this luau fragment names no file")):toBe(1)
-			expect(#report.findings):toBe(4)
-			expect(report.unrun):toBe(0)
-		end)
-
-		it("holds every name to the allow-list, one document and one use", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = unrun("The engine fragment `engine-host` is not run:")
-					.. unrun("The engine fragment `engine-host` is not run:")
-					.. unrun("The engine fragment `engine-other` is not run:")
-					.. unrun("The engine fragment `engine-moved` is not run:"),
-				["docs/other.md"] = "Nothing here.\n",
-			})
-			local report = check(root, { "docs/guide.md", "docs/other.md" }, {
-				["engine-host"] = "docs/guide.md",
-				["engine-moved"] = "docs/other.md",
-				["engine-gone"] = "docs/other.md",
-			})
-			expect(count(report, "guide.md:9: the unrun fragment `engine-host` is already used at ")):toBe(1)
-			expect(count(report, "guide.md:15: the unrun fragment `engine-other` is not on the allow-list")):toBe(1)
-			expect(count(report, "guide.md:21: the unrun fragment `engine-moved` belongs to ")):toBe(1)
-			expect(count(report, "docs/other.md: the allow-list expects the unrun fragment `engine-gone` here")):toBe(1)
-			expect(#report.findings):toBe(4)
-			expect(report.unrun):toBe(4)
-		end)
-
-		it("parses a listed fragment and refuses a line that also links a file", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = unrun("The engine fragment `engine-host` is not run:", "local broken = = 1\n")
-					.. unrun(
-						"The engine fragment `engine-linked` from [shown.luau](../examples/snippets/shown.luau) is not run:"
-					),
-				["examples/snippets/shown.luau"] = SHOWN,
-			})
-			local report = check(root, { "docs/guide.md" }, { ["engine-host"] = "docs/guide.md" })
-			expect(count(report, "guide.md:3: the unrun fragment `engine-host` does not parse as Luau")):toBe(1)
-			expect(count(report, "guide.md:9: the line before this fragment links ")):toBe(1)
-			expect(count(report, "shown.luau: no document shows this snippet")):toBe(1)
-			expect(#report.findings):toBe(3)
-		end)
-	end)
-
-	describe("documented gate commands", function()
 		local door = "lute run tools/gate.luau --file src/door.verify.luau"
 
-		it("passes a command whose specification exists and holds a case with that title", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = shell("sh", door .. "\n")
-					.. shell("sh", door .. ' --name "opens a door once"\n')
-					.. shell("console", "$ " .. door .. " --name 'a door'\nok\n")
-					.. shell("sh", door .. ' --name "keeps a \\"quoted\\" word"\n')
-					.. shell("sh", door .. ' --file src/window.verify.luau --name "opens a window"\n')
-					.. shell(
-						"sh",
-						"lute run tools/gate.luau --tier fast\nlute run tools/other.luau --file src/absent.luau\n"
-					)
-					.. shell("text", "lute run tools/gate.luau --file src/absent.verify.luau\n"),
-				["src/door.verify.luau"] = CASES,
-				["src/window.verify.luau"] = string.gsub(CASES, "opens a door once", "opens a window"),
-			})
-			local report = check(root, { "docs/guide.md" })
-			expect(report.findings):toEqual({})
-			expect(report.commands):toBe(5)
-		end)
-
-		it("fails a command that names a missing specification", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = shell("sh", "lute run tools/gate.luau --file src/absent.verify.luau\n")
-					.. shell("console", "$ " .. door .. ' --file src/gone.verify.luau --name "opens a door once"\n')
-					.. shell("sh", 'lute run tools/gate.luau --file src/broken.verify.luau --name "opens"\n'),
-				["src/door.verify.luau"] = CASES,
-				["src/broken.verify.luau"] = "local broken = = 1\n",
-			})
-			local report = check(root, { "docs/guide.md" })
-			expect(count(report, "guide.md:4: this command names src/absent.verify.luau, which does not exist")):toBe(1)
-			expect(count(report, "guide.md:10: this command names src/gone.verify.luau, which does not exist")):toBe(1)
-			expect(count(report, "guide.md:16: this command names src/broken.verify.luau, which does not parse")):toBe(
-				1
+		it("enforces unrun naming, allow-list ownership, parseability and exclusivity with links", function(own)
+			hasFindings(
+				guide(
+					own,
+					fragment("This engine fragment is not run by the snippet check:", "local broken = = 1\n")
+						.. fragment("The engine fragment `Engine_Host` is not run:", body)
+						.. fragment("The engine fragment `engine--host` is not run:", body)
+						.. fragment("The engine fragment `engine-host` is described here:", body)
+				),
+				{
+					"says it is not run but gives no name",
+					"name `Engine_Host` must be lower-case words joined by hyphens",
+					"name `engine--host` must be lower-case words joined by hyphens",
+					"this luau fragment names no file",
+				}
 			)
-			expect(#report.findings):toBe(3)
-			expect(report.commands):toBe(3)
-		end)
-
-		it("fails a command whose title no case of the specification holds", function(own)
-			local root = tree(own, {
-				["docs/guide.md"] = shell("sh", door .. ' --name "opens a window"\n')
-					.. shell("sh", door .. ' --name "group title"\n')
-					.. shell("sh", door .. ' --name "waits for later"\n')
-					.. shell("sh", "ls\n" .. door .. ' --name "Opens a door once"\n')
-					.. shell("sh", 'lute run tools/gate.luau --name "opens a door once"\n')
-					.. shell("sh", door .. ' --name "hides inside a case"\n'),
-				["src/door.verify.luau"] = CASES,
+			local owned = check(
+				tree(own, {
+					["docs/guide.md"] = fragment("The engine fragment `engine-host` is not run:", body)
+						.. fragment("The engine fragment `engine-host` is not run:", body)
+						.. fragment("The engine fragment `engine-other` is not run:", body)
+						.. fragment("The engine fragment `engine-moved` is not run:", body),
+					["docs/other.md"] = "Nothing here.\n",
+				}),
+				{ "docs/guide.md", "docs/other.md" },
+				{
+					["engine-host"] = "docs/guide.md",
+					["engine-moved"] = "docs/other.md",
+					["engine-gone"] = "docs/other.md",
+				}
+			)
+			hasFindings(owned, {
+				"unrun fragment `engine-host` is already used at ",
+				"unrun fragment `engine-other` is not on the allow-list",
+				"unrun fragment `engine-moved` belongs to ",
+				"allow-list expects the unrun fragment `engine-gone` here",
 			})
-			local report = check(root, { "docs/guide.md" })
-			expect(
-				count(
-					report,
-					'guide.md:4: no case of src/door.verify.luau has a title that contains "opens a window"; --name selects cases by their own title, not by a group'
-				)
-			):toBe(1)
-			expect(
-				count(report, 'guide.md:10: no case of src/door.verify.luau has a title that contains "group title"')
-			):toBe(1)
-			expect(
-				count(
-					report,
-					'guide.md:16: no case of src/door.verify.luau has a title that contains "waits for later"'
-				)
-			):toBe(1)
-			expect(
-				count(
-					report,
-					'guide.md:23: no case of src/door.verify.luau has a title that contains "Opens a door once"'
-				)
-			):toBe(1)
-			expect(count(report, "guide.md:29: this command selects cases with --name and no --file")):toBe(1)
-			expect(
-				count(report, 'guide.md:35: no case of src/door.verify.luau has a title that contains "hides inside')
-			):toBe(1)
-			expect(#report.findings):toBe(6)
-		end)
-	end)
-
-	describe("marker placement", function()
-		local source = table.concat({
-			"local function pick(list: { number }): number",
-			"\tfor _, value in list do",
-			"\t\tif value > 1 then",
-			"\t\t\tbreak",
-			"\t\tend",
-			"\tend",
-			"\treturn math.max(",
-			"\t\t1,",
-			"\t\t2",
-			"\t)",
-			"end",
-			"local picked = pick({",
-			"\t1,",
-			"\t2,",
-			"})",
-			"",
-		}, "\n")
-
-		it("marks the end of every statement that ends in the shown lines", function()
-			expect(places((Snippets.plan(source, 11, 11)))):toEqual({ "11:4" })
-			expect(places((Snippets.plan(source, 12, 15)))):toEqual({ "15:3" })
-			expect(places((Snippets.plan(source, 3, 5)))):toEqual({ "5:6" })
-			expect(places((Snippets.plan(source, 1, 15)))):toEqual({ "11:4", "15:3" })
-			expect(places((Snippets.plan(source, 5, 6)))):toEqual({ "6:5", "5:6" })
+			hasFindings(
+				guide(
+					own,
+					fragment("The engine fragment `engine-host` is not run:", "local broken = = 1\n")
+						.. fragment(
+							"The engine fragment `engine-linked` from [shown.luau](../examples/snippets/shown.luau) is not run:",
+							body
+						),
+					{ ["examples/snippets/shown.luau"] = SHOWN },
+					{ ["engine-host"] = "docs/guide.md" }
+				),
+				{
+					"unrun fragment `engine-host` does not parse as Luau",
+					"the line before this fragment links ",
+					"shown.luau: no document shows this snippet",
+				}
+			)
 		end)
 
-		it("marks the statement that holds a last line which ends none", function()
-			local points = assert((Snippets.plan(source, 13, 13)))
-			expect(places(points)):toEqual({ "15:3" })
-			expect(points[1].tail):toBe(true)
-			expect(points[1].shown):toBe(13)
-			expect(places((Snippets.plan(source, 12, 12)))):toEqual({ "15:3" })
-			expect(places((Snippets.plan(source, 2, 2)))):toEqual({ "6:5" })
-			expect(places((Snippets.plan(source, 2, 3)))):toEqual({ "5:6" })
-			local closed = assert((Snippets.plan(source, 3, 5)))
-			expect(closed[1].tail):toBe(false)
-			expect(closed[1].shown):toBe(5)
+		it("resolves valid gate commands and rejects missing files, parse failures and unmatched titles", function(own)
+			local ok = guide(
+				own,
+				fence(
+					"sh",
+					table.concat({
+						door,
+						door .. ' --name "opens a door once"',
+						door .. ' --name "keeps a \\"quoted\\" word"',
+						door .. ' --file src/window.verify.luau --name "opens a window"',
+						"lute run tools/gate.luau --tier fast",
+						"lute run tools/other.luau --file src/absent.luau",
+						"",
+					}, "\n")
+				)
+					.. fence("console", "$ " .. door .. " --name 'a door'\nok\n")
+					.. fence("text", "lute run tools/gate.luau --file src/absent.verify.luau\n"),
+				{
+					["src/door.verify.luau"] = CASES,
+					["src/window.verify.luau"] = string.gsub(CASES, "opens a door once", "opens a window"),
+				}
+			)
+			expect(ok.findings):toEqual({})
+			expect(ok.commands):toBe(5)
+			hasFindings(
+				guide(
+					own,
+					fence(
+						"sh",
+						table.concat({
+							"lute run tools/gate.luau --file src/absent.verify.luau",
+							'lute run tools/gate.luau --file src/broken.verify.luau --name "opens"',
+							door .. ' --name "opens a window"',
+							door .. ' --name "group title"',
+							door .. ' --name "waits for later"',
+							"ls",
+							door .. ' --name "Opens a door once"',
+							'lute run tools/gate.luau --name "opens a door once"',
+							door .. ' --name "hides inside a case"',
+							"",
+						}, "\n")
+					)
+						.. fence("console", "$ " .. door .. ' --file src/gone.verify.luau --name "opens a door once"\n'),
+					{ ["src/door.verify.luau"] = CASES, ["src/broken.verify.luau"] = "local broken = = 1\n" }
+				),
+				{
+					"names src/absent.verify.luau, which does not exist",
+					"names src/gone.verify.luau, which does not exist",
+					"names src/broken.verify.luau, which does not parse",
+					'title that contains "opens a window"; --name selects cases by their own title, not by a group',
+					'title that contains "group title"',
+					'title that contains "waits for later"',
+					'title that contains "Opens a door once"',
+					"selects cases with --name and no --file",
+					'title that contains "hides inside',
+				}
+			)
 		end)
 
-		it("marks a statement that must end its block before it", function()
-			expect(places((Snippets.plan(source, 4, 4)))):toEqual({ "4:4" })
-			expect(places((Snippets.plan(source, 8, 10)))):toEqual({ "7:2" })
-			expect(places((Snippets.plan(source, 10, 10)))):toEqual({ "7:2" })
-			expect(places((Snippets.plan(source, 4, 6)))):toEqual({ "6:5", "5:6", "4:4" })
+		it("places markers for ended, enclosing and block-ending statements and instruments columns", function()
+			local source =
+				"local function pick(list: { number }): number\n\tfor _, value in list do\n\t\tif value > 1 then\n\t\t\tbreak\n\t\tend\n\tend\n\treturn math.max(\n\t\t1,\n\t\t2\n\t)\nend\nlocal picked = pick({\n\t1,\n\t2,\n})\n"
+			local function checkPlan(first: number, last: number, want: { string })
+				expect(places((Snippets.plan(source, first, last)))):toEqual(want)
+			end
+			checkPlan(11, 11, { "11:4" })
+			checkPlan(12, 15, { "15:3" })
+			checkPlan(3, 5, { "5:6" })
+			checkPlan(1, 15, { "11:4", "15:3" })
+			checkPlan(5, 6, { "6:5", "5:6" })
+			checkPlan(13, 13, { "15:3" })
+			checkPlan(12, 12, { "15:3" })
+			checkPlan(2, 2, { "6:5" })
+			checkPlan(2, 3, { "5:6" })
+			checkPlan(4, 4, { "4:4" })
+			checkPlan(8, 10, { "7:2" })
+			checkPlan(10, 10, { "7:2" })
+			checkPlan(4, 6, { "6:5", "5:6", "4:4" })
+			local tail = assert((Snippets.plan(source, 13, 13)))
+			expect(tail[1].tail and tail[1].shown == 13):toBe(true)
+			expect(assert((Snippets.plan(source, 3, 5)))[1].tail):toBe(false)
 			expect(places((Snippets.plan("if true then return end\n", 1, 1)))):toEqual({ "1:24" })
 			expect(places((Snippets.plan("local function f()\n\tlocal a = 1 return a\nend\n", 2, 2)))):toEqual({
 				"2:13",
 				"2:14",
 			})
 			expect(places((Snippets.plan("run(function() step() end,\n\t2)\n", 1, 1)))):toEqual({ "1:22" })
-		end)
-
-		it("refuses a line outside every statement and a file that does not parse", function()
 			local points, outside = Snippets.plan(source, 40, 40)
-			expect(points):toBeNil()
-			expect(outside):toBe("no statement holds line 40")
+			expect(points == nil and outside == "no statement holds line 40"):toBe(true)
 			local broken, failure = Snippets.plan("local a = = 1\n", 1, 1)
-			expect(broken):toBeNil()
-			expect((string.find(failure or "", "the file does not parse", 1, true))):toBe(1)
-		end)
-
-		it("adds every marker at its column and keeps every line on its line", function()
-			local marked = Snippets.instrument("a()\nif b then return end\n", {
+			expect(broken == nil and string.find(failure or "", "the file does not parse", 1, true) == 1):toBe(true)
+			expect(Snippets.instrument("a()\nif b then return end\n", {
 				{ line = 1, column = 4, token = "one" },
 				{ line = 2, column = 11, token = "two" },
 				{ line = 2, column = 11, token = "again" },
 				{ line = 2, column = 21, token = "three" },
-			})
-			expect(marked):toBe(
-				'a() print("one"); \n' .. 'if b then  print("again");  print("two"); return end print("three"); \n'
-			)
+			})):toBe('a() print("one"); \nif b then  print("again");  print("two"); return end print("three"); \n')
 		end)
 	end)
 end

@@ -7,9 +7,10 @@ local Policy = require("./checks-policy")
 local Provenance = require("@verify/src/checks/provenance")
 local Repository = require("@verify/src/checks/repository")
 local Surface = require("@verify/src/checks/surface")
+local Walk = require("@verify/src/checks/walk")
 local process = require("@std/process")
 
-local Walk = require("@verify/src/checks/walk")
+local SIGNATURES = "docs/api-signatures.md"
 
 local function writeRequested(): boolean
 	local write = false
@@ -49,7 +50,6 @@ local function manifest(): Manifest.Config
 	}
 end
 
-local SIGNATURES = "docs/api-signatures.md"
 local packages: { Surface.Package } = {}
 for _, file in Walk.paths("src", { ".luau" }) do
 	if string.match(file, "%.verify%.luau$") == nil and string.find(file, "/internal/", 1, true) == nil then
@@ -66,84 +66,70 @@ for _, file in Walk.paths("src", { ".luau" }) do
 	end
 end
 
-local config: {
-	boundary: Repository.Boundary,
-	canon: Repository.Boundary,
-	canonExamples: Repository.Boundary,
-	leakage: Repository.Scan,
-	provenance: Provenance.Config,
-	comments: () -> Comments.Config,
-	manifest: () -> Manifest.Config,
-	publicSurface: Surface.Config,
-	signatures: string,
-	reference: string,
-	cleanClone: Clone.Config,
-	noAny: Repository.Selection,
-	specStyle: Repository.Selection,
-} =
-	{
-		boundary = {
-			root = "src/core",
-			allowMissing = true,
-			exclude = "%.verify%.luau$",
-			rules = Policy.boundary,
-		},
-		canon = { root = "src", rules = Policy.canon },
-		canonExamples = { root = "examples/world", rules = Policy.canon },
-		leakage = {
-			untracked = true,
-			suffixes = { ".luau", ".lua", ".md", ".json", ".toml", ".txt", ".yml", ".yaml" },
-			exclude = { [Policy.selfPath] = true, LICENSE = true },
-			rules = Policy.leakage,
-			allowedLiterals = {},
-		},
-		provenance = {
-			forbiddenPaths = {
-				"vendor",
-				"third_party",
-				"third-party",
-				"node_modules",
-				"Packages",
-				"DevPackages",
-				"bench/frameworks",
-			},
-			license = "LICENSE",
-			licensePrefix = "MIT License\n",
-			licenseFragments = {
-				"Copyright (c) 2026 voidmeld",
-				"Permission is hereby granted, free of charge, to any person obtaining a copy",
-			},
-			lock = "pkg.lock.luau",
-			dependencyCommand = { "lute", "pkg", "install", "--locked" },
-			root = ".",
-			skip = { ".git/", "build/", "bench/results/", ".lute/", ".lpm/" },
-			suffixes = { ".luau", ".lua", ".md", ".toml", ".json", ".yml", ".yaml", ".sh", ".py" },
-			descriptors = {
-				"manifest.json",
-				"package.json",
-				"package-lock.json",
-				"wally.toml",
-				"wally.lock",
-				"rotriever.toml",
-			},
-			noticeNames = { "LICENSE", "LICENCE", "LICENSE.md", "LICENCE.md", "COPYING", "NOTICE", "NOTICE.md" },
-			expectedNotices = { LICENSE = "Play's MIT license grant" },
-			scriptExceptions = {},
-			forbiddenSuffixes = { ".py" },
-			justifiedSuffixes = { ".sh" },
-		},
-		comments = comments,
-		manifest = manifest,
-		publicSurface = { docs = SIGNATURES, packages = packages, includeTypes = true },
-		signatures = SIGNATURES,
-		reference = "docs/api.md",
-		cleanClone = {
-			prefix = "play-clean-clone",
-			command = { "lute", "run", "tools/gate.luau", "--tier", "fast" },
-			requiredPaths = { "pkg.lock.luau" },
-		},
-		noAny = { untracked = true, exclude = { ["pkg.lock.luau"] = true } },
-		specStyle = { untracked = true },
-	}
+local boundary: Repository.Boundary = {
+	root = "src/core",
+	allowMissing = true,
+	exclude = "%.verify%.luau$",
+	rules = Policy.boundary,
+}
+local canon: Repository.Boundary = { root = "src", rules = Policy.canon }
+local canonExamples: Repository.Boundary = { root = "examples/world", rules = Policy.canon }
+local leakage: Repository.Scan = {
+	untracked = true,
+	suffixes = { ".luau", ".lua", ".md", ".json", ".toml", ".txt", ".yml", ".yaml" },
+	exclude = { [Policy.selfPath] = true, LICENSE = true },
+	rules = Policy.leakage,
+	allowedLiterals = {},
+}
+local provenance: Provenance.Config = {
+	forbiddenPaths = {
+		"vendor",
+		"third_party",
+		"third-party",
+		"node_modules",
+		"Packages",
+		"DevPackages",
+		"bench/frameworks",
+	},
+	license = "LICENSE",
+	licensePrefix = "MIT License\n",
+	licenseFragments = {
+		"Copyright (c) 2026 voidmeld",
+		"Permission is hereby granted, free of charge, to any person obtaining a copy",
+	},
+	lock = "pkg.lock.luau",
+	dependencyCommand = { "lute", "pkg", "install", "--locked" },
+	root = ".",
+	skip = { ".git/", "build/", "bench/results/", ".lute/", ".lpm/" },
+	suffixes = { ".luau", ".lua", ".md", ".toml", ".json", ".yml", ".yaml", ".sh", ".py" },
+	descriptors = { "manifest.json", "package.json", "package-lock.json", "wally.toml", "wally.lock", "rotriever.toml" },
+	noticeNames = { "LICENSE", "LICENCE", "LICENSE.md", "LICENCE.md", "COPYING", "NOTICE", "NOTICE.md" },
+	expectedNotices = { LICENSE = "Play's MIT license grant" },
+	scriptExceptions = {},
+	forbiddenSuffixes = { ".py" },
+	justifiedSuffixes = { ".sh" },
+}
+local publicSurface: Surface.Config = { docs = SIGNATURES, packages = packages, includeTypes = true }
+local cleanClone: Clone.Config = {
+	prefix = "play-clean-clone",
+	command = { "lute", "run", "tools/gate.luau", "--tier", "fast" },
+	requiredPaths = { "pkg.lock.luau" },
+}
+local noAny: Repository.Selection = { untracked = true, exclude = { ["pkg.lock.luau"] = true } }
+local specStyle: Repository.Selection = { untracked = true }
 
-return config
+return {
+	boundary = boundary,
+	canon = canon,
+	canonExamples = canonExamples,
+	leakage = leakage,
+	provenance = provenance,
+	comments = comments,
+	manifest = manifest,
+	publicSurface = publicSurface,
+	signatures = SIGNATURES,
+	reference = "docs/api.md",
+	cleanClone = cleanClone,
+	noAny = noAny,
+	specStyle = specStyle,
+}

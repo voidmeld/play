@@ -4,6 +4,9 @@ local Bank = require("@play/src/roblox/bank")
 local Transfer = require("@play/src/roblox/profile-transfer")
 local Vault = require("@play/src/core/bank/vault")
 
+local Economy = require("../../tools/fixtures/economy")
+local Ports = require("../../tools/fixtures/ports")
+
 type Profile = { inventory: Vault.Inventory, bank: Vault.State, recorded: { [string]: boolean } }
 type Store = { value: Profile }
 
@@ -21,12 +24,8 @@ local vault = Vault.vault({
 	writeProfile = function(profile: Profile, inventory: Vault.Inventory, bank: Vault.State): Profile
 		return { inventory = inventory, bank = bank, recorded = profile.recorded }
 	end,
-	permanent = function(_id: string): boolean
-		return false
-	end,
-	fits = function(_profile: Profile, _before: Vault.Inventory, _after: Vault.Inventory): boolean
-		return true
-	end,
+	permanent = Ports.always(false),
+	fits = Ports.always(true),
 	transfer = function(profile: Profile, _request: Vault.Request): Profile
 		return profile
 	end,
@@ -45,17 +44,9 @@ local config: Bank.Config<Profile, string, Store> = {
 		id: string,
 		apply: (Profile) -> (Profile?, string?)
 	): Transfer.Result
-		if profiles.value.recorded[id] then
-			return { ok = true, outcome = "replayed" }
-		end
-		local updated, reason = apply(profiles.value)
-		if updated == nil then
-			return { ok = false, outcome = "rejected", reason = reason }
-		end
-		updated.recorded = table.clone(updated.recorded)
-		updated.recorded[id] = true
-		profiles.value = updated
-		return { ok = true, outcome = "committed" }
+		return Economy.commit(profiles.value.recorded, id, profiles.value, apply, function(updated: Profile)
+			profiles.value = updated
+		end)
 	end,
 	bank = function(profile: Profile): unknown
 		return profile.bank
@@ -70,9 +61,7 @@ local config: Bank.Config<Profile, string, Store> = {
 }
 local dependencies: Bank.Dependencies<Profile, string, Store> = {
 	profiles = store,
-	contextFor = function(_userId: number): string?
-		return "session-1"
-	end,
+	contextFor = Ports.always("session-1"),
 	playerFor = function(_userId: number): Bank.Subject?
 		return player
 	end,
@@ -85,9 +74,7 @@ local dependencies: Bank.Dependencies<Profile, string, Store> = {
 	canBank = function(_userId: number, _profile: Profile, itemId: string, _kind: string): boolean
 		return itemId ~= "soulbound_key"
 	end,
-	clock = function(): number
-		return 100
-	end,
+	clock = Ports.always(100),
 }
 local function deposit(requestId: string, itemId: string)
 	return { kind = "deposit", requestId = requestId, bankerId = "banker-1", itemId = itemId, count = 1 }

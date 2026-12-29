@@ -2,47 +2,27 @@
 
 local Finish = require("./lib/check-result")
 local Snippets = require("./lib/snippets")
-local fs = require("@std/fs")
+local Walk = require("@verify/src/checks/walk")
 local process = require("@std/process")
 
-local EXAMPLES = "examples"
-local SCRATCH = ".lute"
-local STALE = 3600
-local ROOTS = { "README.md", ".agents/skills/play/SKILL.md" }
-local TREE = "docs"
-local GENERATED: { [string]: boolean } = { ["docs/api-signatures.md"] = true }
-local GATE = "tools/gate.luau"
-local LANGUAGES = { "luau", "sh", "console", "json", "text" }
-local UNRUN: { [string]: string } = {
-	["consumer-manifest"] = "README.md",
-	["hit-pause-host"] = "docs/api.md",
-}
-
 local documents: { string } = {}
-local function gather(directory: string)
-	for _, entry in fs.listDirectory(directory) do
-		local path = directory .. "/" .. entry.name
-		if entry.type == "dir" then
-			gather(path)
-		elseif entry.type == "file" and string.sub(entry.name, -3) == ".md" and not GENERATED[path] then
-			table.insert(documents, path)
-		end
+for _, path in Walk.paths("docs", { ".md" }) do
+	if path ~= "docs/api-signatures.md" then
+		table.insert(documents, path)
 	end
 end
-gather(TREE)
-table.sort(documents)
-table.move(ROOTS, 1, #ROOTS, #documents + 1, documents)
+table.move({ "README.md", ".agents/skills/play/SKILL.md" }, 1, 2, #documents + 1, documents)
 
 local report = Snippets.check({
 	documents = documents,
-	examples = EXAMPLES,
+	examples = "examples",
 	snippets = "snippets",
-	unrun = UNRUN,
+	unrun = { ["consumer-manifest"] = "README.md", ["hit-pause-host"] = "docs/api.md" },
 	nonce = ("%d-%d"):format(process.pid(), os.time()),
-	languages = LANGUAGES,
-	gate = GATE,
+	languages = { "luau", "sh", "console", "json", "text" },
+	gate = "tools/gate.luau",
 	root = "",
-}, Snippets.host(EXAMPLES, SCRATCH, STALE))
+}, Snippets.host("examples", ".lute", 3600))
 
 Finish(
 	("check-snippets (%d documents, %d files run, %d fragments run through %d marked statements, %d fragments not run, %d gate commands resolved)"):format(

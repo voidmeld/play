@@ -4,6 +4,9 @@ local Mail = require("@play/src/roblox/mail")
 local Mailbox = require("@play/src/core/mail/mailbox")
 local Transfer = require("@play/src/roblox/profile-transfer")
 
+local Economy = require("../../tools/fixtures/economy")
+local Ports = require("../../tools/fixtures/ports")
+
 type Profile = {
 	character: string,
 	coin: number,
@@ -17,17 +20,7 @@ local profiles: Surface = {
 	[1] = { character = "character-1", coin = 20, bag = { ore = 3 }, pending = {}, recorded = {} },
 	[2] = { character = "character-2", coin = 10, bag = {}, pending = {}, recorded = {} },
 }
-local contexts: { [number]: Mail.Context } = {}
-for id, profile in profiles do
-	contexts[id] = {
-		userId = id,
-		characterId = profile.character,
-		key = "profile:" .. id,
-		sessionId = "session:" .. id,
-		acquisitionId = "acquisition:" .. id,
-		leaseRevision = 1,
-	}
-end
+local contexts = { Economy.context(1), Economy.context(2) }
 local envelopes: { [string]: Mail.Envelope } = {}
 local now = 100
 
@@ -50,9 +43,7 @@ local core = Mailbox.mailbox({
 		updated.coin, updated.bag = account.coin, account.inventory
 		return updated
 	end,
-	capacity = function(_profile: Profile): number
-		return 3
-	end,
+	capacity = Ports.always(3),
 	entries = function(bag: Mailbox.Inventory): number
 		local count = 0
 		for _ in bag do
@@ -77,18 +68,9 @@ local config: Mail.Config<Profile, Surface> = {
 		effect: Mail.Effect<Profile>
 	): Transfer.Result
 		local profile = surface[context.userId]
-		if profile.recorded[id] then
-			return { ok = true, outcome = "replayed" }
-		end
-		local updated, reason = effect(profile)
-		if updated == nil then
-			return { ok = false, outcome = "rejected", reason = reason }
-		end
-		updated = table.clone(updated)
-		updated.recorded = table.clone(updated.recorded)
-		updated.recorded[id] = true
-		surface[context.userId] = updated
-		return { ok = true, outcome = "committed" }
+		return Economy.commit(profile.recorded, id, profile, effect, function(updated: Profile)
+			surface[context.userId] = updated
+		end)
 	end,
 	update = function(surface: Surface, context: Mail.Context, apply: (Profile) -> Profile)
 		surface[context.userId] = apply(surface[context.userId])
@@ -144,15 +126,11 @@ local dependencies: Mail.Dependencies<Profile, Surface> = {
 	tradeable = function(_id: number, _profile: Profile, item: string, _count: number): boolean
 		return item ~= "bound"
 	end,
-	allowed = function(_sender: number, _recipient: number): boolean
-		return true
-	end,
+	allowed = Ports.always(true),
 	reserveInbox = function(_id: number, _key: string, _envelope: Mail.Envelope): (boolean, string?)
 		return true, nil
 	end,
-	releaseInbox = function(_id: number, _key: string, _envelope: Mail.Envelope): boolean
-		return true
-	end,
+	releaseInbox = Ports.always(true),
 	clock = function(): number
 		return now
 	end,

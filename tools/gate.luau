@@ -1,16 +1,12 @@
 --!strict
 
-local process = require("@std/process")
-
 local fs = require("@std/fs")
+local process = require("@std/process")
 
 local USAGE =
 	"usage: lute run tools/gate.luau [--only producer]... [--tier name]... [--case id]... [--file spec]... [--name text] [--rerun] [--explain id] [--list]"
 local DIRECTORY = ".lute/tmp/play-gate"
-local flags: { string } = {}
-for index = 2, #process.args do
-	table.insert(flags, process.args[index])
-end
+local flags: { string } = { table.unpack(process.args, 2) }
 
 if #flags == 0 then
 	local status = process.run({ "git", "status", "--porcelain" })
@@ -22,8 +18,7 @@ if #flags == 0 then
 	end
 end
 
-local Lock = require("../pkg.lock")
-local locked = Lock.devDependencies
+local locked = require("../pkg.lock").devDependencies
 if
 	not fs.exists(".lpm/" .. locked.verify)
 	or not fs.exists(".lpm/" .. locked.compose)
@@ -38,17 +33,13 @@ end
 local Gate = require("@verify/src/gate")
 local Lute = require("@verify/src/lute")
 local Packages = require("./lib/packages")
+local Repository = require("@verify/src/checks/repository")
 
-local listed = process.run({ "git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.luau" })
-assert(listed.ok, listed.stderr)
-local luauFiles: { string } = {}
-for path in string.gmatch(listed.stdout, "[^\r\n]+") do
-	if fs.exists(path) and path ~= "pkg.lock.luau" then
-		table.insert(luauFiles, path)
-	end
-end
-table.sort(luauFiles)
-
+local luauFiles = Repository.selected({
+	untracked = true,
+	suffixes = { ".luau" },
+	exclude = { ["pkg.lock.luau"] = true },
+})
 local specs = require("./test-manifest")
 assert(#specs > 0, "test corpus is empty")
 
@@ -61,10 +52,8 @@ local analyze: { string } = {
 	"--ignore=**/.lpm/**",
 }
 local format: { string } = { "stylua", "--check" }
-for _, path in luauFiles do
-	table.insert(analyze, path)
-	table.insert(format, path)
-end
+table.move(luauFiles, 1, #luauFiles, #analyze + 1, analyze)
+table.move(luauFiles, 1, #luauFiles, #format + 1, format)
 
 local function command(id: string, argv: { string }): Gate.ProducerDraft
 	return { id = id, kind = "command", argv = argv, tier = "fast" }

@@ -5,17 +5,7 @@ local Social = require("../../tools/fixtures/social")
 local SocialWarband = require("@play/src/roblox/social-warband")
 local Warband = require("@play/src/core/social/warband")
 
-local core = Warband.warband({
-	maxParties = 20,
-	inviteSeconds = 60,
-	transferSeconds = 30,
-	successionSeconds = 60,
-	orders = { Regroup = true },
-	realms = { realm_a = true },
-	maxId = 128,
-	maxInteger = 9007199254740991,
-	maxAssistants = 2,
-})
+local core = Warband.warband(Social.warband)
 local membership = Membership.membership({
 	maxMembers = 4,
 	minimumPartyMembers = 2,

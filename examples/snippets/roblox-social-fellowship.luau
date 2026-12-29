@@ -6,50 +6,12 @@ local Homes = require("@play/src/core/social/guildhome")
 local Social = require("../../tools/fixtures/social")
 local SocialHost = require("@play/src/roblox/social-host")
 
-local group = Groups.group({
-	recoveryTtlSec = 100,
-	relationsMaxAgeSec = 15,
-	maxTickets = 4,
-	maxRoster = 8,
-	maxRevision = 10000,
-	maxTime = 1000000000000,
-	maxId = 128,
-	maxFingerprint = 512,
-})
-local homes = Homes.guildhome({ maxIdLength = 128, maxLabelLength = 32, maxSlots = 3, realms = { realm_a = true } })
-local catalog = { slots = { { id = "home", hubId = "hall", realmId = "realm_a", label = "Hall" } } }
-local records, _values, counters = Social.rig(nil, { requiredFounders = 2, fee = 7 })
-local serial = 0
-local notified: { string } = {}
-local function clock(): number
-	return counters.clock
-end
-local function eventId(): string
-	serial += 1
-	return "event-" .. serial
-end
-local function nameFor(userId: number): string?
-	return "player-" .. userId
-end
-local function realmFor(userId: number): string?
-	return if userId == 3 then "realm_b" else "realm_a"
-end
-local function relationsFor(userId: number, _others: { number }, at: number): Groups.Relations?
-	return {
-		readAtSec = at,
-		memberUserId = userId,
-		moderationEligible = true,
-		blockedUserIds = {},
-		moderationDeniedUserIds = {},
-		optedOutUserIds = {},
-	}
-end
-local function homeCatalog(): unknown
-	return catalog
-end
-local function notify(fellowshipId: string)
-	table.insert(notified, fellowshipId)
-end
+local group = Groups.group(Social.group)
+local homes = Homes.guildhome(Social.homes)
+local scene = Social.scene()
+local records, notified = scene.records, scene.notified
+local clock, realmFor, homeCatalog, relationsFor = scene.clock, scene.realmFor, scene.homeCatalog, scene.relationsFor
+local nameFor, eventId, notify = scene.nameFor, scene.eventId, scene.notify
 local function prefixed(id: string): string
 	return "fellowship:" .. id
 end

@@ -5,6 +5,8 @@ local Professions = require("@play/src/roblox/professions")
 local Skills = require("@play/src/core/professions/skills")
 local Stacks = require("@play/src/core/inventory/stacks")
 
+local Ports = require("../../tools/fixtures/ports")
+
 type Profile = {
 	inventory: { [string]: number },
 	gold: number,
@@ -50,9 +52,7 @@ local policy: Professions.Policy<Profile, number> = {
 		kind = function(id)
 			return if id == "node" then Catalog.node else nil
 		end,
-		skinFor = function(_id)
-			return nil
-		end,
+		skinFor = Ports.none,
 		GATHER_RANGE_STUDS = 4,
 		CORPSE_RANGE_STUDS = 4,
 		CRAFT_SEC = 1,
@@ -60,12 +60,8 @@ local policy: Professions.Policy<Profile, number> = {
 	recipes = Catalog.recipes,
 	trainers = {
 		LEARN_COST = 2,
-		group = function(_id)
-			return nil
-		end,
-		groupOfProfession = function(_id)
-			return nil
-		end,
+		group = Ports.none,
+		groupOfProfession = Ports.none,
 		supplyPrice = function(_group, id)
 			return if id == "ore" then 2 else nil
 		end,
@@ -81,18 +77,10 @@ local policy: Professions.Policy<Profile, number> = {
 	itemName = function(id)
 		return id
 	end,
-	recipeAllowed = function(_profile, _recipe)
-		return true
-	end,
-	recordProgress = function(_profile, _kind, _receipt, _color)
-		return 0
-	end,
-	progress = function(_profile)
-		return 0
-	end,
-	repairQuote = function(_profile)
-		return 0
-	end,
+	recipeAllowed = Ports.always(true),
+	recordProgress = Ports.always(0),
+	progress = Ports.always(0),
+	repairQuote = Ports.always(0),
 	repair = function(current, _price)
 		return current, nil
 	end,
@@ -130,9 +118,7 @@ local deps: Professions.Deps<number, number, Profile, number> = {
 	clock = function()
 		return host.at
 	end,
-	rng = function()
-		return 0
-	end,
+	rng = Ports.always(0),
 	world = {
 		node = function(_id)
 			return { kindId = "node", x = 0, z = 0 }
@@ -143,15 +129,9 @@ local deps: Professions.Deps<number, number, Profile, number> = {
 		stations = function(_player)
 			return { bench = true }
 		end,
-		trainerGroup = function(_player)
-			return "repair"
-		end,
-		nearWater = function(_player)
-			return true
-		end,
-		corpse = function(_player)
-			return nil
-		end,
+		trainerGroup = Ports.always("repair"),
+		nearWater = Ports.always(true),
+		corpse = Ports.none,
 	},
 	send = function(_player: number, message: Professions.Message<number>)
 		if message.kind == "result" then

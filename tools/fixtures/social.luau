@@ -2,6 +2,9 @@
 
 local Fellowship = require("../../src/core/social/fellowship")
 local Formation = require("../../src/core/social/formation")
+local Groups = require("../../src/core/social/group")
+local Homes = require("../../src/core/social/guildhome")
+local Ports = require("./ports")
 local Records = require("../../src/roblox/social-records")
 local Warband = require("../../src/core/social/warband")
 
@@ -57,7 +60,7 @@ local formationSettings: Formation.Config = {
 	maxFingerprint = 512,
 }
 
-local warbandCore = Warband.warband({
+local warbandSettings: Warband.Config = {
 	maxParties = 20,
 	inviteSeconds = 60,
 	transferSeconds = 30,
@@ -67,7 +70,26 @@ local warbandCore = Warband.warband({
 	maxId = 128,
 	maxInteger = 9007199254740991,
 	maxAssistants = 2,
-})
+}
+local warbandCore = Warband.warband(warbandSettings)
+
+local homeSlots = { slots = { { id = "home", hubId = "hall", realmId = "realm_a", label = "Hall" } } }
+
+Social.fellowship = fellowshipSettings
+Social.formation = formationSettings
+Social.warband = warbandSettings
+Social.group = {
+	recoveryTtlSec = 100,
+	relationsMaxAgeSec = 15,
+	maxTickets = 4,
+	maxRoster = 8,
+	maxRevision = 10000,
+	maxTime = 1000000000000,
+	maxId = 128,
+	maxFingerprint = 512,
+}
+local homes: Homes.Config = { maxIdLength = 128, maxLabelLength = 32, maxSlots = 3, realms = { realm_a = true } }
+Social.homes = homes
 
 export type Options = { requiredFounders: number?, fee: number?, store: Records.Store? }
 
@@ -126,6 +148,40 @@ function Social.rig(
 	})
 	assert(service ~= nil)
 	return service, values, counters
+end
+
+function Social.scene()
+	local records, _values, counters = Social.rig(nil, { requiredFounders = 2, fee = 7 })
+	local notified: { string } = {}
+	return {
+		records = records,
+		counters = counters,
+		notified = notified,
+		eventId = Ports.serial("event-"),
+		homeCatalog = Ports.always(homeSlots),
+		clock = function(): number
+			return counters.clock
+		end,
+		nameFor = function(userId: number): string?
+			return "player-" .. userId
+		end,
+		realmFor = function(userId: number): string?
+			return if userId == 3 then "realm_b" else "realm_a"
+		end,
+		relationsFor = function(userId: number, _others: { number }, at: number): Groups.Relations?
+			return {
+				readAtSec = at,
+				memberUserId = userId,
+				moderationEligible = true,
+				blockedUserIds = {},
+				moderationDeniedUserIds = {},
+				optedOutUserIds = {},
+			}
+		end,
+		notify = function(fellowshipId: string)
+			table.insert(notified, fellowshipId)
+		end,
+	}
 end
 
 return table.freeze(Social)

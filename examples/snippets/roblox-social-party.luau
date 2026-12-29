@@ -5,9 +5,12 @@ local Party = require("@play/src/roblox/party")
 local Rally = require("@play/src/core/social/rally")
 local SocialParty = require("@play/src/roblox/social-party")
 
-type Host = { values: { [string]: unknown }, membership: { [string]: string }, now: number, refusals: { string } }
+local Ports = require("../../tools/fixtures/ports")
+local Scene = require("../../tools/fixtures/persistence/store")
 
-local host: Host = { values = {}, membership = {}, now = 100, refusals = {} }
+type Host = { membership: { [string]: string }, refusals: { string } }
+
+local host: Host = { membership = {}, refusals = {} }
 local core = Membership.membership({
 	maxMembers = 3,
 	minimumPartyMembers = 2,
@@ -38,19 +41,7 @@ local mounted = Party.party({ core = core, schemaVersion = 2, maxText = 64 }).mo
 		return partyId
 	end,
 	readMembership = membershipFor,
-	store = {
-		read = function(key: string): Party.StoreOutcome
-			return { ok = true, value = host.values[key] }
-		end,
-		update = function(key: string, apply: (unknown) -> unknown): Party.StoreOutcome
-			local value = apply(host.values[key])
-			if value == nil then
-				return { ok = false, value = host.values[key], reason = "callback_cancelled" }
-			end
-			host.values[key] = value
-			return { ok = true, value = value }
-		end,
-	},
+	store = Scene.new(Ports.always(100)).store,
 })
 local parties = assert(mounted.service)
 local deps: SocialParty.Dependencies = {
@@ -74,9 +65,7 @@ local deps: SocialParty.Dependencies = {
 	displayNameFor = function(userId: number): string?
 		return "player-" .. userId
 	end,
-	clock = function(): number
-		return host.now
-	end,
+	clock = Ports.always(100),
 	projectRallyJoin = function(_userId: number, _objectiveId: string?) end,
 	objectiveRows = function(): unknown
 		return {}

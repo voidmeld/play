@@ -3,13 +3,13 @@
 local Consumables = require("@play/src/core/progression/consumables")
 local Host = require("@play/src/roblox/consumables")
 
+local Ports = require("../../tools/fixtures/ports")
+
 local core = Consumables.create({
 	maxBuffStat = 40,
 	maxBuffSeconds = 3600,
 	movementToleranceSquared = 0.25,
-	drinksMana = function(): boolean
-		return true
-	end,
+	drinksMana = Ports.always(true),
 	consumedCue = "consumed",
 	channelCue = "resting",
 	finishedCue = "finished",
@@ -58,27 +58,19 @@ local dependencies: Host.Dependencies<string, string, string> = {
 	present = function(player: string): boolean
 		return player == "player-1"
 	end,
-	contextFor = function(_player: string): string?
-		return "session-1"
-	end,
-	characterFor = function(_player: string): string?
-		return "body-1"
-	end,
+	contextFor = Ports.always("session-1"),
+	characterFor = Ports.always("body-1"),
 	snapshotFor = function(_player: string): Host.Snapshot?
 		return snapshot
 	end,
-	characterIdFor = function(_context: string): string
-		return "character-1"
-	end,
+	characterIdFor = Ports.always("character-1"),
 	alive = function(_player: string): boolean
 		return actor.hp > 0
 	end,
 	stationary = function(_player: string): boolean
 		return not moving
 	end,
-	profilePresent = function(_context: string): boolean
-		return true
-	end,
+	profilePresent = Ports.always(true),
 	recorded = function(_context: string, receipt: string): boolean
 		return receipts[receipt] == true
 	end,
