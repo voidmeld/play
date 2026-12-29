@@ -3,6 +3,14 @@
 Play follows [semantic versioning](https://semver.org). While the version is `0.x`, a minor
 release may change a public contract.
 
+## 0.47.0
+
+- No public module path, signature, result or saved schema changes. The repository has about 28,900 fewer lines.
+- `core` record readers, the character creation and deletion steps, and the `roblox` account, economy, social, hub and lease hosts share `internal` helpers instead of repeating them. `core/internal/chronicle-read`, `fellowship-read` and `season-read` are gone; their types are now declared in `social.chronicle`, `social.fellowship` and `progression.season`.
+- `docs/api.md` and `docs/api-signatures.md` are shorter. Long declarations are now on one line, and a factory lists its operations once when its result type comes from an imported module.
+- `tools/fixtures`, which are for verification only: `cast`, `diminishing`, `effects` and `vendor` are gone.
+- Updated development dependencies to Verify `v0.32.1` and Compose `v0.14.1`. Facet stays at `v0.26.1`.
+
 ## 0.46.2
 
 - No public module path, signature, result or saved schema changes.

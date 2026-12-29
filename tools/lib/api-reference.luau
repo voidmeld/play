@@ -455,10 +455,7 @@ local function entries(reference: string): { string }
 			local name = string.match(line, "^export type ([%w_]+)")
 				or string.match(line, "^function [%w_.]-([%w_]+)[<(]")
 				or string.match(line, "^([%w_]+) = ")
-			local alias = string.match(line, "^%- `([%w_.%-]+)` = ")
-			if alias ~= nil then
-				table.insert(out, alias)
-			elseif prefix ~= nil and name ~= nil then
+			if prefix ~= nil and name ~= nil then
 				table.insert(out, prefix .. "." .. name)
 			end
 		end

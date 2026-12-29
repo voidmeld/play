@@ -7,7 +7,6 @@ local parser = require("@std/syntax/parser")
 local process = require("@std/process")
 
 export type Run = { read ok: boolean, read output: string }
-export type Workspace = { read run: (entry: string) -> Run, read close: () -> () }
 export type Host = {
 	read read: (path: string) -> string?,
 	read list: (directory: string) -> { string },

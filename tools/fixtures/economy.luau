@@ -7,7 +7,6 @@ local Spec = require("./spec")
 local Transfer = require("../../src/roblox/profile-transfer")
 local Wallets = require("../../src/core/market/wallet")
 
-export type Goods = { [string]: number }
 export type Access = {
 	read: () -> Wallets.State?,
 	write: (Wallets.State) -> boolean,
