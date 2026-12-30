@@ -12,7 +12,7 @@ release may change a public contract.
 - `kernel.codec.equalData` and `kernel.store.transactor` compare records without copying both sides. The movement intake step allocates nothing for a moving player, and `social-panel` builds only the pane it shows.
 - `docs/api.md` and `docs/api-signatures.md` are shorter. Long declarations are now on one line, and a factory lists its operations once when its result type comes from an imported module.
 - `tools/fixtures`, which are for verification only: `cast`, `diminishing`, `effects` and `vendor` are gone.
-- Updated development dependencies to Verify `v0.32.1` and Compose `v0.14.1`. Facet stays at `v0.26.1`.
+- Updated development dependencies to Verify `v0.35.0`, Compose `v0.15.2` and Facet `v0.27.0`.
 
 ## 0.46.2
 

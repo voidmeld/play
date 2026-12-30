@@ -29,17 +29,17 @@ return {
 			verify = {
 				sourceKind = "github",
 				source = "https://github.com/voidmeld/verify",
-				rev = "v0.32.1",
+				rev = "v0.35.0",
 			},
 			compose = {
 				sourceKind = "github",
 				source = "https://github.com/voidmeld/compose",
-				rev = "v0.14.1",
+				rev = "v0.15.2",
 			},
 			facet = {
 				sourceKind = "github",
 				source = "https://github.com/josha/Facet",
-				rev = "v0.26.1",
+				rev = "v0.27.0",
 			},
 		},
 	},
