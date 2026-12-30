@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Labels = require("./screen-labels")
 
@@ -200,31 +201,26 @@ function Nameplates.model(config: ModelConfig): Model
 			returning: boolean?
 		): DistanceView
 			local toneStyle = style(tone)
-			local maxDistance = toneStyle.maxDistance
 			if type(distanceStuds) ~= "number" or distanceStuds <= 0 then
 				return { visible = true, transparency = 0 }
 			end
-			local unfocused = toneStyle.unfocusedRange
+			local unfocused, fadeStart = toneStyle.unfocusedRange, nil
+			local cutoff, clear = toneStyle.maxDistance, false
 			if unfocused ~= nil then
-				local cutoff = if returning == true and toneStyle.returningRange ~= nil
-					then toneStyle.returningRange
-					elseif focused == true then maxDistance
-					else unfocused
-				if returning == true and distanceStuds < cutoff then
-					return { visible = true, transparency = 0 }
+				fadeStart = toneStyle.unfocusedFadeStart
+				if returning == true and toneStyle.returningRange ~= nil then
+					cutoff = toneStyle.returningRange
+				elseif focused ~= true then
+					cutoff = unfocused
 				end
-				if distanceStuds >= cutoff then
-					return { visible = false, transparency = 1 }
-				end
-				if focused == true then
-					return { visible = true, transparency = 0 }
-				end
-				return Nameplates.fade(distanceStuds, toneStyle.unfocusedFadeStart or cutoff * FADE_START_RATIO, cutoff)
+				clear = focused == true or (returning == true and distanceStuds < cutoff)
 			end
-			if distanceStuds >= maxDistance then
+			if distanceStuds >= cutoff then
 				return { visible = false, transparency = 1 }
 			end
-			return Nameplates.fade(distanceStuds, maxDistance * FADE_START_RATIO, maxDistance)
+			return if clear
+				then { visible = true, transparency = 0 }
+				else Nameplates.fade(distanceStuds, fadeStart or cutoff * FADE_START_RATIO, cutoff)
 		end,
 		beyondEveryRange = function(distanceStuds: number): boolean
 			return distanceStuds > reach

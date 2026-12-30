@@ -36,7 +36,8 @@ sessions, renewal, restart and uncertain writes.
 | [content.luau](../../examples/world/content.luau) | Replaceable roster, XP, items, objectives, loot, recipe, trade and market policy. |
 | [state.luau](../../examples/world/state.luau) | Saved-world decoder, character creation and committed-readback configuration. |
 | [protocol.luau](../../examples/world/protocol.luau) | Exact intentions and public projections, decoded in both directions. |
-| [server.luau](../../examples/world/server.luau) | Authority: leases, transactions, progression, inventory, quests, contact, crafting, market, trade and chat. |
+| [server.luau](../../examples/world/server.luau) | Authority: leases, transactions, market and trade, and the intents that reach the three files below. |
+| [profiles.luau](../../examples/world/profiles.luau), [combat.luau](../../examples/world/combat.luau), [chat.luau](../../examples/world/chat.luau) | Progression, inventory, quests and crafting on a profile; contact and the shared enemy; chat delivery. |
 | [roblox-server.luau](../../examples/world/roblox-server.luau) | Storage, staged character admission and remote admission in front of the typed request event. |
 | [roblox-client.luau](../../examples/world/roblox-client.luau) | Intent sending, response admission, bounded chat and presentation subscriptions. |
 | [ui.luau](../../examples/world/ui.luau) | Example-only Compose state and Facet controls. |
@@ -63,8 +64,8 @@ The [checkpoint recovery specification](../../examples/world/recovery.verify.lua
 
 This bounded example keeps at most eight accounts and its market book in one world record.
 Trade and market settlement can therefore commit all touched inventories, balances and receipts
-atomically. For separate profile records, use the documented [trade](../api.md#roblox-trade) and
-[market settlement](../api.md#roblox-market-settlement) recovery adapters.
+atomically. For separate profile records, use the documented [trade](../api/roblox-mail-trade.md#roblox-trade) and
+[market settlement](../api/roblox-market-settlement.md#roblox-market-settlement) recovery adapters.
 
 The server owns recipe inputs, output, attack damage and reward amounts. Clients send only an
 intention. Combat admits a Play contact plan, waits through anticipation, then rechecks the session,
@@ -74,7 +75,7 @@ Integer wall time serves saved records and leases; an injected elapsed clock ser
 Chat gathers bounded platform-filtered text before delivery.
 A native filter exception reports `chat_unavailable` without partial delivery or raw-text fallback.
 
-Every inbound request passes [remote admission](../api.md#roblox-remote-admission) before the
+Every inbound request passes [remote admission](../api/roblox-remote.md#roblox-remote-admission) before the
 authority sees it. The server keys senders by user id, spends one aggregate channel token per
 request and bounds the payload to one argument before `Protocol.decode`.
 A refusal sends that sender one `rate_limited`, `busy` or `request_invalid` reply per refusal window.
@@ -85,7 +86,7 @@ Budgets, payload bounds and the refusal window are configuration in `roblox-serv
 Because the host supplies `spawn`, one sender's requests can overlap whenever a handler yields.
 The authority yields in three places: the store, the text filter and the contact observation.
 Its `request` operation therefore runs one request per sender at a time through
-[`Transfer.exclusive`](../api.md#roblox-profile-transfer), keyed by user id.
+[`Transfer.exclusive`](../api/roblox-profile-transactions.md#roblox-profile-transfer), keyed by user id.
 An overlapping request spends its rate token and is answered `busy` without running; other
 senders proceed.
 Saved changes also pass a server-wide gate, because every account shares one world record.

@@ -3,6 +3,7 @@
 local Codec = require("../../kernel/codec")
 local Fields = require("../internal/fields")
 local Read = require("../internal/read")
+local Trust = require("../internal/trust")
 local Value = require("../../kernel/value")
 export type EventKind = string
 
@@ -56,7 +57,6 @@ export type Config = {
 	increasingIncrements: boolean,
 	firstGrantReachesRank: boolean,
 }
-type Context = { rows: { Event }, byId: { [string]: Event }, lastAt: number }
 
 local EVENT_FIELDS = Fields.set("eventId", "kind", "accountId", "realmId", "seasonId", "units", "at")
 local STATE_FIELDS = Fields.set("events")
@@ -70,16 +70,6 @@ local function eventsEqual(a: Event, b: Event): boolean
 		and a.seasonId == b.seasonId
 		and a.units == b.units
 		and a.at == b.at
-end
-
-local function admit(ctx: Context, row: Event): boolean
-	if row.at < ctx.lastAt then
-		return false
-	end
-	table.insert(ctx.rows, row)
-	ctx.byId[row.eventId] = row
-	ctx.lastAt = row.at
-	return true
 end
 
 local function rankOf(thresholds: { number }, points: number): number
@@ -129,7 +119,7 @@ function Reputation.create(config: Config)
 		return Value.freezeDeep(event), reason
 	end
 
-	local function projectLadder(value: unknown): (Ladder?, string?)
+	local function decodeLadder(value: unknown): (Ladder?, string?)
 		local source = Value.record(value, LADDER_FIELDS, false, false)
 		if source == nil then
 			return nil, "ladder_shape_invalid"
@@ -166,8 +156,7 @@ function Reputation.create(config: Config)
 			local kind, rate = Read.known(KINDS, key), Value.whole(candidate, 1, MAX_POINTS_PER_UNIT)
 			if kind == nil then
 				return nil, "rates_incomplete"
-			end
-			if rate == nil then
+			elseif rate == nil then
 				return nil, "rate_invalid"
 			end
 			pointsPerUnit[kind] = rate
@@ -190,8 +179,7 @@ function Reputation.create(config: Config)
 			local realmId, rows = Read.known(REALMS, key), Value.dense(ladder, math.huge, false)
 			if realmId == nil then
 				return nil, "rank_names_incomplete"
-			end
-			if rows ~= nil and #rows ~= #thresholds then
+			elseif rows ~= nil and #rows ~= #thresholds then
 				return nil, "rank_names_length_mismatch"
 			end
 			local names = Read.uniqueStrings(rows, math.huge, MAX_TEXT)
@@ -206,39 +194,50 @@ function Reputation.create(config: Config)
 			end
 		end
 
-		return Value.freezeDeep({
+		return {
 			seasonId = seasonId,
 			thresholds = thresholds,
 			pointsPerUnit = pointsPerUnit,
 			rankNames = rankNames,
-		}),
+		},
 			nil
 	end
 
-	local function project(value: unknown): (Context?, string?)
-		local ctx = Read.attempt(function(needed): Context
-			local source = needed(Value.record(value, STATE_FIELDS, false, false), "state_invalid")
-			local decoded: Context = { rows = {}, byId = {}, lastAt = 0 }
-			for _, entry in needed(Value.dense(source.events, math.huge, false), "state_invalid") do
-				local row = decodeEvent(entry, needed)
-				Read.demand(needed, decoded.byId[row.eventId] == nil and admit(decoded, row), "state_invalid")
-			end
-			return decoded
-		end)
-		return ctx, if ctx == nil then "state_invalid" else nil
+	local knownLadder = Trust(function(value: unknown): Ladder?
+		return (decodeLadder(value))
+	end)
+
+	local function projectLadder(value: unknown): (Ladder?, string?)
+		local ladder = knownLadder(value)
+		return ladder, if ladder == nil then select(2, decodeLadder(value)) else nil
 	end
 
-	local function open(stateValue: unknown, ladderValue: unknown): (Context?, Ladder?, string?)
-		local ctx, stateReason = project(stateValue)
-		if ctx == nil then
-			return nil, nil, stateReason
+	local project, admit = Trust(function(value: unknown): State?
+		return (
+			Read.attempt(function(needed): State
+				local source = needed(Value.record(value, STATE_FIELDS, false, false), "state_invalid")
+				local rows: { Event }, seen: { [string]: boolean }, lastAt = {}, {}, 0
+				for index, entry in needed(Value.dense(source.events, math.huge, false), "state_invalid") do
+					local row = decodeEvent(entry, needed)
+					Read.demand(needed, not seen[row.eventId] and row.at >= lastAt, "state_invalid")
+					rows[index], seen[row.eventId], lastAt = row, true, row.at
+				end
+				return { events = rows }
+			end)
+		)
+	end)
+
+	local function open(stateValue: unknown, ladderValue: unknown): (State?, Ladder?, string?)
+		local state = project(stateValue)
+		if state == nil then
+			return nil, nil, "state_invalid"
 		end
 		local ladder, ladderReason = projectLadder(ladderValue)
-		return ctx, ladder, ladderReason
+		return state, ladder, ladderReason
 	end
 
-	local function applied(ctx: Context, replayed: boolean, points: number): ApplyResult
-		return Value.freezeDeep({ state = { events = ctx.rows }, replayed = replayed, points = points })
+	local function applied(state: State, replayed: boolean, points: number): ApplyResult
+		return Value.freezeDeep({ state = state, replayed = replayed, points = points })
 	end
 
 	local Ledger = {}
@@ -252,11 +251,8 @@ function Reputation.create(config: Config)
 	end
 
 	function Ledger.projectState(value: unknown): (State?, string?)
-		local ctx, reason = project(value)
-		if ctx == nil then
-			return nil, reason
-		end
-		return Value.freezeDeep({ events = ctx.rows }), nil
+		local state = project(value)
+		return state, if state == nil then "state_invalid" else nil
 	end
 
 	function Ledger.projectLadder(value: unknown): (Ladder?, string?)
@@ -280,43 +276,47 @@ function Reputation.create(config: Config)
 	end
 
 	function Ledger.apply(stateValue: unknown, eventValue: unknown, ladderValue: unknown): (ApplyResult?, string?)
-		local ctx, ladder, reason = open(stateValue, ladderValue)
-		if ctx == nil or ladder == nil then
+		local state, ladder, reason = open(stateValue, ladderValue)
+		if state == nil or ladder == nil then
 			return nil, reason
 		end
 		local row, eventReason = projectEvent(eventValue)
 		if row == nil then
 			return nil, eventReason
 		end
-		local existing = ctx.byId[row.eventId]
-		if existing ~= nil then
-			if not eventsEqual(existing, row) then
-				return nil, "event_id_conflict"
+		for _, existing in state.events do
+			if existing.eventId == row.eventId then
+				if not eventsEqual(existing, row) then
+					return nil, "event_id_conflict"
+				end
+				return applied(state, true, 0), nil
 			end
-			return applied(ctx, true, 0), nil
 		end
-		if not admit(ctx, row) then
+		local latest = state.events[#state.events]
+		if latest ~= nil and row.at < latest.at then
 			return nil, "time_regressed"
 		end
-		return applied(ctx, false, ladder.pointsPerUnit[row.kind] * row.units), nil
+		local events = table.clone(state.events)
+		table.insert(events, row)
+		table.freeze(events)
+		return applied(admit({ events = events }), false, ladder.pointsPerUnit[row.kind] * row.units), nil
 	end
 
 	function Ledger.standings(stateValue: unknown, ladderValue: unknown): ({ Standing }?, string?)
-		local ctx, ladder, reason = open(stateValue, ladderValue)
-		if ctx == nil or ladder == nil then
+		local state, ladder, reason = open(stateValue, ladderValue)
+		if state == nil or ladder == nil then
 			return nil, reason
 		end
 
 		local keys: { string } = {}
 		local byKey: { [string]: Standing } = {}
 		local lifetimeByRealmKey: { [string]: number } = {}
-		for _, row in ctx.rows do
+		for _, row in state.events do
 			local points = ladder.pointsPerUnit[row.kind] * row.units
 			local realmKey = row.accountId .. "\0" .. row.realmId
 			local key = realmKey .. "\0" .. row.seasonId
-			if byKey[key] == nil then
-				table.insert(keys, key)
-				byKey[key] = {
+			local standing: Standing = byKey[key]
+				or {
 					accountId = row.accountId,
 					realmId = row.realmId,
 					seasonId = row.seasonId,
@@ -324,8 +324,11 @@ function Reputation.create(config: Config)
 					rank = 0,
 					lifetimePoints = 0,
 				}
+			if byKey[key] == nil then
+				table.insert(keys, key)
+				byKey[key] = standing
 			end
-			byKey[key].points += points
+			standing.points += points
 			lifetimeByRealmKey[realmKey] = (lifetimeByRealmKey[realmKey] or 0) + points
 		end
 		table.sort(keys)

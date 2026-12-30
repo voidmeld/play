@@ -76,7 +76,8 @@ end
 function System.exactHash(key: string): number
 	local hash = 2166136261
 	for index = 1, #key do
-		hash = multiply(bit32.bxor(hash, string.byte(key, index)), 16777619)
+		hash = bit32.bxor(hash, string.byte(key, index))
+		hash = (hash % 256 * 16777216 + hash * 403) % WORD
 	end
 	hash = multiply(bit32.bxor(hash, bit32.rshift(hash, 16)), 2246822507)
 	hash = multiply(bit32.bxor(hash, bit32.rshift(hash, 13)), 3266489909)

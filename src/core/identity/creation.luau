@@ -107,25 +107,8 @@ local function create(policy: Policy.Policy)
 		committed = "release_lease",
 		rolling_back = "rollback_precommit",
 	}
-	local KNOWN_STATE_FIELDS: { [string]: boolean } = Fields.set(
-		"schemaVersion",
-		"userId",
-		"operationId",
-		"fingerprint",
-		"characterId",
-		"displayName",
-		"realmId",
-		"peopleId",
-		"classId",
-		"appearancePresetId",
-		"createdAtUnix",
-		"phase",
-		"revision",
-		"fence",
-		"leaseRevision",
-		"initialFence",
-		"initialLeaseRevision",
-		"rollbackNeedsNameRelease"
+	local KNOWN_STATE_FIELDS = Transition.fields(
+		Fields.set("realmId", "peopleId", "classId", "appearancePresetId", "createdAtUnix", "rollbackNeedsNameRelease")
 	)
 
 	local need = Read.need
@@ -139,27 +122,30 @@ local function create(policy: Policy.Policy)
 		return Transition.newcomer(state, rosterRules.MIN_LEVEL)
 	end
 
+	local function id(field: unknown): string
+		return need(Value.opaque(field, MAX_ID_BYTES))
+	end
+
+	local function preparedOf(raw: Value.Raw): Prepared
+		local nameOk, displayName = policy.validateName(raw.displayName)
+		Read.check(nameOk)
+		return {
+			userId = need(Value.whole(raw.userId, 1, MAX_SAFE_INTEGER)),
+			displayName = need(displayName),
+			createdAtUnix = need(Value.whole(raw.createdAtUnix, 0, MAX_SAFE_INTEGER)),
+			fence = need(Value.whole(raw.fence, 1, MAX_FENCE)),
+			leaseRevision = need(Value.whole(raw.leaseRevision, 1, MAX_REVISION)),
+			operationId = id(raw.operationId),
+			characterId = id(raw.characterId),
+			realmId = id(raw.realmId),
+			peopleId = id(raw.peopleId),
+			classId = id(raw.classId),
+			appearancePresetId = id(raw.appearancePresetId),
+		}
+	end
+
 	local function readPrepared(value: unknown): Prepared?
-		return Read.from(Value.raw(value), function(raw): Prepared
-			local nameOk, displayName = policy.validateName(raw.displayName)
-			Read.check(nameOk)
-			local function id(field: unknown): string
-				return need(Value.opaque(field, MAX_ID_BYTES))
-			end
-			return {
-				userId = need(Value.whole(raw.userId, 1, MAX_SAFE_INTEGER)),
-				displayName = need(displayName),
-				createdAtUnix = need(Value.whole(raw.createdAtUnix, 0, MAX_SAFE_INTEGER)),
-				fence = need(Value.whole(raw.fence, 1, MAX_FENCE)),
-				leaseRevision = need(Value.whole(raw.leaseRevision, 1, MAX_REVISION)),
-				operationId = id(raw.operationId),
-				characterId = id(raw.characterId),
-				realmId = id(raw.realmId),
-				peopleId = id(raw.peopleId),
-				classId = id(raw.classId),
-				appearancePresetId = id(raw.appearancePresetId),
-			}
-		end)
+		return Read.from(Value.raw(value), preparedOf)
 	end
 
 	local function mark(prepared: Prepared): string
@@ -183,19 +169,13 @@ local function create(policy: Policy.Policy)
 	end
 
 	local function validCharacter(state: State, stored: boolean?): boolean
-		local ok = pcall(function()
-			local roster = { schemaVersion = rosterRules.SCHEMA_VERSION, userId = state.userId, characters = {} }
-			if stored == true then
-				rosterRules.validateStored({
-					schemaVersion = roster.schemaVersion,
-					userId = roster.userId,
-					characters = { character(state) },
-				})
-			else
-				rosterRules.add(roster, character(state))
-			end
-		end)
-		return ok
+		return (
+			pcall(if stored == true then rosterRules.validateStored else rosterRules.validate, {
+				schemaVersion = rosterRules.SCHEMA_VERSION,
+				userId = state.userId,
+				characters = { character(state) },
+			})
+		)
 	end
 
 	local function assemble(prepared: Prepared, held: Transition.Custodies, phase: Phase, rollback: boolean): State
@@ -223,10 +203,9 @@ local function create(policy: Policy.Policy)
 
 	local function validate(candidate: unknown, stored: boolean?): State?
 		return Read.from(Value.record(candidate, KNOWN_STATE_FIELDS, false, false), function(raw): State
-			local phase, held = need(Read.lookup(PHASES, raw.phase)), need(Transition.custodies(raw))
-			local source = table.clone(raw)
-			source.fence, source.leaseRevision = held.initialFence, held.initialLeaseRevision
-			local prepared, rollback = need(readPrepared(source)), need(Shape.boolean(raw.rollbackNeedsNameRelease))
+			local phase, held = need(Read.lookup(PHASES, raw.phase)), Transition.custodies(raw)
+			raw.fence, raw.leaseRevision = held.initialFence, held.initialLeaseRevision
+			local prepared, rollback = preparedOf(raw), need(Shape.boolean(raw.rollbackNeedsNameRelease))
 			Read.check(
 				raw.schemaVersion == SCHEMA_VERSION
 					and prepared.displayName == raw.displayName
@@ -268,14 +247,7 @@ local function create(policy: Policy.Policy)
 		if prepared == nil then
 			return nil
 		end
-		local state = assemble(prepared, {
-			fingerprint = mark(prepared),
-			revision = 0,
-			fence = prepared.fence,
-			leaseRevision = prepared.leaseRevision,
-			initialFence = prepared.fence,
-			initialLeaseRevision = prepared.leaseRevision,
-		}, "prepared", false)
+		local state = assemble(prepared, Transition.opening(mark(prepared), prepared), "prepared", false)
 		return if validCharacter(state) then state else nil
 	end
 

@@ -4,6 +4,7 @@ local Bdd = require("@verify/src/bdd")
 local Chronicle = require("./chronicle")
 local Shape = require("./shape")
 local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 local settings: Chronicle.Config = {
@@ -27,29 +28,8 @@ local definitions: { Chronicle.Definition } = {
 		abandonedOutcomeId = "vow.left",
 	},
 }
-local policy: Chronicle.AccessPolicy = {
-	allows = function(
-		_action: string,
-		_actor: string?,
-		_holder: string,
-		_counterpart: string,
-		_witness: string?
-	): unknown
-		return true
-	end,
-}
-local authority: Chronicle.ContributionAuthority = {
-	validate = function(
-		_receipt: string,
-		_definition: string,
-		_holder: string,
-		_counterpart: string,
-		_witness: string?,
-		_outcome: string
-	): unknown
-		return true
-	end,
-}
+local policy: Chronicle.AccessPolicy = { allows = Spec.always(true) }
+local authority: Chronicle.ContributionAuthority = { validate = Spec.always(true) }
 
 local function stateOf(result: Chronicle.Result): Chronicle.State
 	assert(result.ok, if not result.ok then result.reason else "")
@@ -178,19 +158,10 @@ return function(suite: Verify.Harness)
 			local malformed = table.clone(definitions[1])
 			malformed.id = "Bad..id"
 			expect(core.projectState(state, { malformed })):toBeNil()
-			local cfg = table.clone(settings)
-			cfg.maxRevision = 1
-			local bounded = Chronicle.chronicle(cfg)
-			expect(bounded.projectState(state, definitions)):toBeNil()
-			cfg = table.clone(settings)
-			cfg.maxTime = 1
-			expect(Chronicle.chronicle(cfg).projectState(state, definitions)):toBeNil()
-			cfg = table.clone(settings)
-			cfg.maxId = 1
-			expect(Chronicle.chronicle(cfg).projectState(state, definitions)):toBeNil()
-			cfg = table.clone(settings)
-			cfg.maxFingerprint = 1
-			expect(Chronicle.chronicle(cfg).projectState(state, definitions)):toBeNil()
+			for _, key in { "maxRevision", "maxTime", "maxId", "maxFingerprint" } do
+				local bounded = Chronicle.chronicle(Tuned(settings, { [key] = 1 }))
+				expect(bounded.projectState(state, definitions)):toBeNil()
+			end
 		end)
 	end)
 end

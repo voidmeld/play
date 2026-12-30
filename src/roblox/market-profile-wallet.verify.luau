@@ -1,6 +1,7 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
+local Economy = require("../../tools/fixtures/economy")
 local Host = require("./market-profile-wallet")
 local Spec = require("../../tools/fixtures/spec")
 local Stacks = require("../core/inventory/stacks")
@@ -8,16 +9,7 @@ local Verify = require("@verify/src/core")
 local Wallets = require("../core/market/wallet")
 
 type Profile = { coin: number, bag: Host.Inventory, ledger: Wallets.Ledger, bound: boolean }
-local wallet = Wallets.wallet({
-	claimedWindow = 10,
-	healRetentionSec = 100,
-	maxPending = 4,
-	maxId = 32,
-	maxCount = 100,
-	maxCoin = 1000,
-	maxTime = 10000,
-	realms = { north = true },
-})
+local wallet = Wallets.wallet(Economy.wallet)
 local stacks = Stacks.stacks({ maxStack = 10, baseCapacity = 2, permanentItems = {}, bagBonus = {} })
 local configured = Host.configure({
 	wallet = wallet,
@@ -37,9 +29,7 @@ local configured = Host.configure({
 	withAccount = function(profile: Profile, coin: number, bag: Host.Inventory, ledger: Wallets.Ledger): Profile
 		return { coin = coin, bag = bag, ledger = ledger, bound = profile.bound }
 	end,
-	capacity = function(_profile: Profile): number
-		return 2
-	end,
+	capacity = Spec.always(2),
 	entries = stacks.entries,
 	fits = stacks.fits,
 	unboundCount = function(profile: Profile, id: string): number

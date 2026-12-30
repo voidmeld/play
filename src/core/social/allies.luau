@@ -2,6 +2,7 @@
 --!native
 
 local Fields = require("../internal/fields")
+local Ledger = require("./internal/ledger")
 local Read = require("../internal/read")
 local Receipts = require("../internal/receipts")
 local SocialShape = require("./shape")
@@ -114,10 +115,8 @@ local System = {}
 
 function System.allies(config: Config)
 	local SCHEMA_VERSION = 1
-	local RETENTION_SEC = config.retentionSec
-	local MAX_ALLIES = config.maxAllies
-	local MAX_REVISION = config.maxRevision
-	local MAX_TIME = config.maxTime
+	config = table.clone(config)
+	local RETENTION_SEC, MAX_REVISION, MAX_TIME = config.retentionSec, config.maxRevision, config.maxTime
 	local QUALIFICATION_KINDS = table.freeze(table.clone(config.qualificationKinds))
 
 	local freezeDeep = SocialShape.freezeDeep
@@ -146,7 +145,7 @@ function System.allies(config: Config)
 			local ownerId, clock = need(userId(raw.userId)), need(Value.whole(raw.lastClockSec, 0, MAX_TIME))
 			local entries: { Entry } = {}
 			local seen: { [number]: boolean } = {}
-			for index, row in need(Value.dense(raw.entries, MAX_ALLIES, false)) do
+			for index, row in need(Value.dense(raw.entries, config.maxAllies, false)) do
 				local entry, prior = readEntry(row), entries[index - 1]
 				check(
 					entry.allyUserId ~= ownerId
@@ -210,7 +209,7 @@ function System.allies(config: Config)
 		end)
 	end
 
-	local function prune(state: State, nowSec: number, policy: Standing)
+	local function pruned(state: State, nowSec: number, policy: Standing): { Entry }
 		local entries: { Entry } = {}
 		if not policy.ownerOptedOut and policy.ownerModerationEligible then
 			for _, entry in state.entries do
@@ -219,8 +218,7 @@ function System.allies(config: Config)
 				end
 			end
 		end
-		state.entries = entries
-		state.policyRevision = policy.revision
+		return entries
 	end
 
 	local function authorityValid(authority: Authority?, event: QualifyEvent, ownerId: number, nowSec: number): boolean
@@ -237,16 +235,20 @@ function System.allies(config: Config)
 		) == true
 	end
 
-	local function outcome(state: State?, replayed: boolean, reason: string?): Result
-		local result: Result = { ok = reason == nil, state = state, replayed = replayed, reason = reason }
-		return freezeDeep(result)
-	end
-
 	local function rejected(state: State?, reason: string): Result
-		return outcome(state, false, reason)
+		return Ledger.outcome(state, false, reason)
 	end
 
-	local RecentAlliesCore = {}
+	local project, admit = Ledger.trust(config, copyState)
+
+	local RecentAlliesCore = {
+		SCHEMA_VERSION = SCHEMA_VERSION,
+		RETENTION_SEC = RETENTION_SEC,
+		MAX_ALLIES = config.maxAllies,
+		MAX_REVISION = MAX_REVISION,
+		MAX_TIME = MAX_TIME,
+		QUALIFICATION_KINDS = QUALIFICATION_KINDS,
+	}
 
 	function RecentAlliesCore.emptyState(userId: unknown): State?
 		local ownerId = Value.whole(userId, 1, MAX_TIME)
@@ -265,7 +267,8 @@ function System.allies(config: Config)
 	end
 
 	function RecentAlliesCore.projectState(value: unknown): State?
-		return freezeDeep(copyState(value))
+		local state = copyState(value)
+		return if state == nil then nil else admit(state)
 	end
 
 	function RecentAlliesCore.projectPrivate(
@@ -274,7 +277,7 @@ function System.allies(config: Config)
 		requesterUserId: unknown,
 		nowSecValue: unknown
 	): { Entry }?
-		local state, policy = copyState(value), readPolicy(policyValue)
+		local state, policy = project(value), readPolicy(policyValue)
 		if state == nil or policy == nil then
 			return nil
 		end
@@ -282,8 +285,7 @@ function System.allies(config: Config)
 		if nowSec == nil or requesterUserId ~= state.userId or policy.revision < state.policyRevision then
 			return nil
 		end
-		prune(state, nowSec, policy)
-		return freezeDeep(state.entries)
+		return freezeDeep(pruned(state, nowSec, policy))
 	end
 
 	function RecentAlliesCore.transition(
@@ -293,24 +295,24 @@ function System.allies(config: Config)
 		policyValue: unknown,
 		qualificationAuthority: Authority?
 	): Result
-		local state = copyState(previousStateValue)
-		if state == nil then
+		local current = project(previousStateValue)
+		if current == nil then
 			return rejected(nil, "invalid_state")
 		end
 		local event = readEvent(eventValue)
 		if event == nil then
-			return rejected(state, "invalid_event")
+			return rejected(current, "invalid_event")
 		end
 		local policy = readPolicy(policyValue)
 		if policy == nil then
-			return rejected(state, "invalid_policy")
+			return rejected(current, "invalid_policy")
 		end
-		if policy.revision < state.policyRevision then
-			return rejected(state, "stale_policy")
+		if policy.revision < current.policyRevision then
+			return rejected(current, "stale_policy")
 		end
-		local nowSec = Value.whole(nowSecValue, state.lastClockSec, MAX_TIME)
+		local nowSec = Value.whole(nowSecValue, current.lastClockSec, MAX_TIME)
 		if nowSec == nil then
-			return rejected(state, "invalid_clock")
+			return rejected(current, "invalid_clock")
 		end
 		local mark = Receipts.fingerprint(
 			event.kind,
@@ -319,16 +321,18 @@ function System.allies(config: Config)
 			event.qualificationKind,
 			event.qualificationReceiptId
 		)
-		local prior = state.receipts[event.eventId]
+		local prior = current.receipts[event.eventId]
 		if prior ~= nil then
-			return if prior ~= mark then rejected(state, "receipt_conflict") else outcome(state, true)
+			return if prior ~= mark then rejected(current, "receipt_conflict") else Ledger.outcome(current, true)
 		end
-		if event.expectedRevision ~= state.revision then
-			return rejected(state, "revision_conflict")
+		if event.expectedRevision ~= current.revision then
+			return rejected(current, "revision_conflict")
 		end
-		if state.revision >= MAX_REVISION then
-			return rejected(state, "revision_exhausted")
+		if current.revision >= MAX_REVISION then
+			return rejected(current, "revision_exhausted")
 		end
+		local state = table.clone(current)
+		state.policyRevision = policy.revision
 		if event.kind == "qualify" then
 			local qualified: QualifyEvent = event
 			local allyUserId = qualified.allyUserId
@@ -338,15 +342,15 @@ function System.allies(config: Config)
 				or allyUserId == state.userId
 				or policy.denied[allyUserId]
 			then
-				return rejected(state, "privacy_denied")
+				return rejected(current, "privacy_denied")
 			end
 			if not authorityValid(qualificationAuthority, qualified, state.userId, nowSec) then
-				return rejected(state, "qualification_denied")
+				return rejected(current, "qualification_denied")
 			end
 			if nowSec + RETENTION_SEC > MAX_TIME then
-				return rejected(state, "invalid_clock")
+				return rejected(current, "invalid_clock")
 			end
-			prune(state, nowSec, policy)
+			state.entries = pruned(state, nowSec, policy)
 			local index = Read.indexOf(state.entries, function(entry: Entry): boolean
 				return entry.allyUserId == allyUserId
 			end)
@@ -358,24 +362,18 @@ function System.allies(config: Config)
 				expiresAtSec = nowSec + RETENTION_SEC,
 			}
 			table.sort(state.entries, entryBefore)
-			if #state.entries > MAX_ALLIES then
+			if #state.entries > config.maxAllies then
 				table.remove(state.entries)
 			end
 		else
-			prune(state, nowSec, policy)
+			state.entries = pruned(state, nowSec, policy)
 		end
 		state.revision += 1
 		state.lastClockSec = nowSec
+		state.receipts = table.clone(state.receipts)
 		state.receipts[event.eventId] = mark
-		return outcome(state, false)
+		return Ledger.outcome(if #mark <= config.maxFingerprint then admit(state) else state, false)
 	end
-
-	RecentAlliesCore.SCHEMA_VERSION = SCHEMA_VERSION
-	RecentAlliesCore.RETENTION_SEC = RETENTION_SEC
-	RecentAlliesCore.MAX_ALLIES = MAX_ALLIES
-	RecentAlliesCore.MAX_REVISION = MAX_REVISION
-	RecentAlliesCore.MAX_TIME = MAX_TIME
-	RecentAlliesCore.QUALIFICATION_KINDS = QUALIFICATION_KINDS
 
 	return freezeDeep(RecentAlliesCore)
 end

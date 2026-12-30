@@ -48,17 +48,21 @@ function Read.recordWith(
 	optional: { [string]: boolean }?,
 	plain: boolean?
 ): Raw?
-	local raw = Value.raw(value)
-	if raw == nil then
+	if plain ~= false and Value.hasMetatable(value) then
 		return nil
 	end
-	local fields = table.clone(required)
-	for name in optional or {} do
-		if raw[name] ~= nil then
-			fields[name] = true
+	local raw = Value.raw(value)
+	local missing = Read.count(required)
+	for key in raw or {} do
+		if type(key) ~= "string" then
+			return nil
+		elseif required[key] == true then
+			missing -= 1
+		elseif optional == nil or optional[key] == nil then
+			return nil
 		end
 	end
-	return Value.record(value, fields, true, plain)
+	return if missing > 0 then nil else raw
 end
 
 function Read.attempt<T>(build: (Codec.RequireField) -> T): (T?, string?)
@@ -141,11 +145,21 @@ function Read.uniqueArrayOf<T>(
 end
 
 function Read.uniqueStrings(value: unknown, maximum: number, limit: number, plain: boolean?): { string }?
-	return Read.uniqueArrayOf(value, maximum, function(row: unknown): string?
-		return Value.opaque(row, limit)
-	end, function(row: string): unknown
-		return row
-	end, plain)
+	local rows = Value.dense(value, maximum, plain)
+	if rows == nil then
+		return nil
+	end
+	local out: { string } = table.create(#rows, "")
+	local seen: { [string]: boolean } = {}
+	for index, row in rows do
+		local text = Value.opaque(row, limit)
+		if text == nil or seen[text] then
+			return nil
+		end
+		seen[text] = true
+		out[index] = text
+	end
+	return out
 end
 
 function Read.sortedUniqueStrings(value: unknown, maximum: number, limit: number, plain: boolean?): { string }?

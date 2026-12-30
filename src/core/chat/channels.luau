@@ -58,12 +58,11 @@ function Channels.consume(bucket: Bucket?, budget: Budget, now: number, cost: nu
 end
 
 function Channels.trim<T>(lines: { T }, limit: number): { T }
-	local dropped: { T } = {}
-	while #lines > 0 and #lines > limit do
-		local oldest = table.remove(lines, 1)
-		if oldest ~= nil then
-			table.insert(dropped, oldest)
-		end
+	local size = #lines
+	local excess = if limit < size then math.min(size, math.ceil(size - limit)) else 0
+	local dropped: { T } = table.move(lines, 1, excess, 1, {})
+	if excess > 0 then
+		table.move(lines, excess + 1, size + excess, 1)
 	end
 	return dropped
 end

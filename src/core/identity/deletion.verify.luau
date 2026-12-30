@@ -5,6 +5,7 @@ local Deletion = require("./deletion")
 local NameRegistry = require("./name-claims")
 local Policy = require("../../../tools/fixtures/identity")
 local Roster = require("./roster")
+local Sagas = require("./internal/specs/sagas")
 local Spec = require("../../../tools/fixtures/spec")
 local Value = require("../../kernel/value")
 local Verify = require("@verify/src/core")
@@ -16,64 +17,13 @@ type Raw = Value.Raw
 
 type Result = Deletion.Result
 type State = Deletion.State
-type Plan = Deletion.Plan
 
-type Patch = { [string]: unknown }
-type Refusal = { read patch: Patch, read reason: string }
-
-local function event(state: State, patch: Patch?): { [unknown]: unknown }
-	return Spec.rawPatch({ expectedRevision = state.revision, expectedFence = state.fence }, patch or {})
-end
-
-local function receipt(state: State, flag: string, patch: Patch?): { [unknown]: unknown }
-	return Spec.rawPatch({
-		operationId = state.operationId,
-		fingerprint = state.fingerprint,
-		characterId = state.characterId,
-		revision = state.revision,
-		fence = state.fence,
-		[flag] = true,
-	}, patch or {})
-end
-
-local function claim(state: State, patch: Patch?): { [unknown]: unknown }
-	return Spec.rawPatch({
-		displayName = state.displayName,
-		userId = state.userId,
-		characterId = state.characterId,
-		claimedAtUnix = 50,
-		schemaVersion = 1,
-	}, patch or {})
-end
-
-local function receiptRefusals(state: State, flag: string): { Refusal }
-	return {
-		{ patch = { operationId = "operation.other" }, reason = "foreign_collision" },
-		{ patch = { characterId = "character.other" }, reason = "foreign_collision" },
-		{ patch = { revision = state.revision + 1 }, reason = "future_readback" },
-		{ patch = { fence = state.fence + 1 }, reason = "future_readback" },
-		{ patch = { revision = state.revision - 1 }, reason = "readback_mismatch" },
-		{ patch = { [flag] = false }, reason = "readback_mismatch" },
-	}
-end
-
-local function acquired(state: State, leaseRevision: number): { [unknown]: unknown }
-	local fence = state.fence + 1
-	local readback = receipt(state, "acquired", {
-		revision = state.revision + 1,
-		fence = fence,
-		leaseRevision = leaseRevision,
-	})
-	return event(state, { fence = fence, leaseRevision = leaseRevision, readback = readback })
-end
+local event, receipt, claim, acquired = Sagas.event, Sagas.receipt, Sagas.claim, Sagas.acquired
+local receiptRefusals = Sagas.receiptRefusals
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
-
-	local function planOf(plan: Plan?): Plan
-		return assert(plan, "transaction plan missing")
-	end
 
 	local function stateOf(result: Result): State
 		return assert(result.state, "transaction state missing")
@@ -100,34 +50,27 @@ return function(suite: Verify.Harness)
 		return accepted(deletion.prepare(nil, request("delete.1")))
 	end
 
-	local function character(state: State)
+	local function card(id: string, name: string, realm: string, people: string, at: number): Roster.CharacterIdentity
 		return {
-			characterId = state.characterId,
-			displayName = state.displayName,
-			realmId = "red",
-			peopleId = "first",
+			characterId = id,
+			displayName = name,
+			realmId = realm,
+			peopleId = people,
 			classId = "fighter",
 			appearancePresetId = "preset.issued",
-			createdAtUnix = 50,
-			lastPlayedAtUnix = 60,
+			createdAtUnix = at,
+			lastPlayedAtUnix = at + 10,
 			level = roster.MIN_LEVEL,
 			lastDestinationId = roster.NEVER_DEPARTED,
 		}
 	end
 
+	local function character(state: State): Roster.CharacterIdentity
+		return card(state.characterId, state.displayName, "red", "first", 50)
+	end
+
 	local function other(): Roster.CharacterIdentity
-		return {
-			characterId = "character.b",
-			displayName = "Berwyn Ash",
-			realmId = "green",
-			peopleId = "second",
-			classId = "shifter",
-			appearancePresetId = "preset.issued",
-			createdAtUnix = 51,
-			lastPlayedAtUnix = 61,
-			level = roster.MIN_LEVEL,
-			lastDestinationId = roster.NEVER_DEPARTED,
-		}
+		return card("character.b", "Berwyn Ash", "green", "second", 51)
 	end
 
 	local function rosterOf(state: State, characters: { Roster.CharacterIdentity }): Roster.Roster
@@ -190,7 +133,7 @@ return function(suite: Verify.Harness)
 			assert(validated ~= nil, "expected valid deletion transaction")
 			validated.displayName = "Changed"
 			expect(state.displayName):toBe("Alden Vale")
-			expect(planOf(deletion.plan(state)).kind):toBe("remove_roster")
+			expect(assert(deletion.plan(state)).kind):toBe("remove_roster")
 		end)
 	end)
 
@@ -202,8 +145,8 @@ return function(suite: Verify.Harness)
 			expect(deletion.observeRoster(state, stale).reason):toBe("readback_mismatch")
 			local value = rosterRemoved(state)
 			expect(value.phase):toBe("roster_removed")
-			expect(planOf(deletion.plan(value)).kind):toBe("release_name")
-			expect(assert(planOf(deletion.plan(value)).release, "release plan missing").displayName):toBe("Alden Vale")
+			expect(assert(deletion.plan(value)).kind):toBe("release_name")
+			expect(assert(assert(deletion.plan(value)).release, "release plan missing").displayName):toBe("Alden Vale")
 		end)
 
 		it("frees the realm slot so the removal readback admits a replacement character", function()
@@ -225,7 +168,7 @@ return function(suite: Verify.Harness)
 			renamedRow.displayName = "Alden Stone"
 			local renamed = roster.add(rosterOf(state, {}), renamedRow)
 			local future = Spec.rawPatch(rosterOf(state, {}), { schemaVersion = roster.SCHEMA_VERSION + 1 })
-			local cases: { Refusal } = {
+			local cases: { Sagas.Refusal } = {
 				{ patch = { base = absent, readback = absent }, reason = "character_absent" },
 				{ patch = { base = foreign, readback = foreign }, reason = "foreign_collision" },
 				{
@@ -254,7 +197,7 @@ return function(suite: Verify.Harness)
 				readback = claim(state, { userId = 202, characterId = "character.new" }),
 			})
 			expect(accepted(deletion.observeNameRelease(state, reclaimed)).phase):toBe("name_released")
-			expect(planOf(deletion.plan(nameReleased(state))).kind):toBe("release_lease")
+			expect(assert(deletion.plan(nameReleased(state))).kind):toBe("release_lease")
 		end)
 
 		it("rejects wrong-key, malformed, and future name readbacks distinctly", function()
@@ -306,7 +249,7 @@ return function(suite: Verify.Harness)
 			local requestAbort = event(untouched, { readback = receipt(untouched, "acknowledged") })
 			local rolling = accepted(deletion.requestRollback(untouched, requestAbort))
 			expect(rolling.phase):toBe("rolling_back")
-			expect(planOf(deletion.plan(rolling)).kind):toBe("rollback_deletion")
+			expect(assert(deletion.plan(rolling)).kind):toBe("rollback_deletion")
 			local finish = event(rolling, { readback = receipt(rolling, "aborted") })
 			local aborted = accepted(deletion.observeRollback(rolling, finish))
 			Spec.is(aborted.phase, "aborted", deletion.plan(aborted), nil)

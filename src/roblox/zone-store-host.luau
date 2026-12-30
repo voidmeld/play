@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 local Atomic = require("../kernel/store")
 local Codec = require("../kernel/codec")
@@ -62,9 +63,11 @@ type Pending<E> = { id: string, event: E }
 type Entry<S, E> = {
 	zoneId: string,
 	subjectId: string,
+	token: string,
 	snapshot: Records.Accepted<Envelope<S>>,
 	journaled: { [string]: boolean },
 	pending: { Pending<E> },
+	queued: { [string]: boolean },
 	state: S,
 	dueAt: number?,
 	failures: number,
@@ -77,6 +80,17 @@ type Entry<S, E> = {
 local MAX = 9007199254740991
 local MAX_JOURNAL = 100000
 local FIELDS = { schemaVersion = true, zoneId = true, subjectId = true, revision = true, state = true, journal = true }
+
+local function envelope<S>(zoneId: string, subjectId: string, revision: number, state: S, journal: { string }): Envelope<S>
+	return {
+		schemaVersion = 1,
+		zoneId = zoneId,
+		subjectId = subjectId,
+		revision = revision,
+		state = state,
+		journal = journal,
+	}
+end
 
 local function configure<S, E>(config: Config<S, E>): Service<S, E>
 	config = table.freeze(table.clone(config))
@@ -104,15 +118,7 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 		if state == nil then
 			return nil, reason or "state_invalid"
 		end
-		return {
-			schemaVersion = 1,
-			zoneId = zoneId,
-			subjectId = subjectId,
-			revision = revision,
-			state = state,
-			journal = journal,
-		},
-			nil
+		return envelope(zoneId, subjectId, revision, state, journal), nil
 	end
 
 	local records = Records.configure<<Envelope<S>>>({
@@ -133,15 +139,7 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 			end,
 		},
 		empty = function(zoneId: string, subjectId: string): (Envelope<S>?, string?)
-			return {
-				schemaVersion = 1,
-				zoneId = zoneId,
-				subjectId = subjectId,
-				revision = 0,
-				state = config.empty(zoneId, subjectId),
-				journal = {},
-			},
-				nil
+			return envelope(zoneId, subjectId, 0, config.empty(zoneId, subjectId), {}), nil
 		end,
 		view = function(envelope: Envelope<S>): Records.View
 			return { partitionId = envelope.zoneId, subjectId = envelope.subjectId, revision = envelope.revision }
@@ -163,15 +161,18 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 	end
 
 	local function new(deps: Deps<E>): Handle<S, E>
-		local entries: { [string]: Entry<S, E> } = {}
+		local zones: { [string]: { [string]: Entry<S, E> } } = {}
+		local waiting: { [Entry<S, E>]: boolean? } = {}
 		local draining = false
 
-		local function tokenOf(zoneId: string, subjectId: string): string
-			return ("%d:%s%s"):format(#zoneId, zoneId, subjectId)
+		local function find(zoneId: string, subjectId: string): Entry<S, E>?
+			local zone = zones[zoneId]
+			return if zone ~= nil then zone[subjectId] else nil
 		end
 
-		local function find(zoneId: string, subjectId: string): Entry<S, E>?
-			return entries[tokenOf(zoneId, subjectId)]
+		local function schedule(entry: Entry<S, E>, dueAt: number?)
+			entry.dueAt = dueAt
+			waiting[entry] = if dueAt ~= nil then true else nil
 		end
 
 		local function rebase(entry: Entry<S, E>, snapshot: Records.Accepted<Envelope<S>>, lost: { Dropped<E> })
@@ -180,7 +181,7 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 				journaled[id] = true
 			end
 			local state = snapshot.value.state
-			local kept: { Pending<E> } = {}
+			local kept: { Pending<E> }, queued: { [string]: boolean } = {}, {}
 			for _, pending in entry.pending do
 				if not journaled[pending.id] then
 					local projected = project(state, pending.event)
@@ -195,29 +196,23 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 					else
 						state = projected.value
 						table.insert(kept, pending)
+						queued[pending.id] = true
 					end
 				end
 			end
 			entry.snapshot, entry.journaled, entry.pending, entry.state = snapshot, journaled, kept, state
-			entry.stale = false
+			entry.queued, entry.stale = queued, false
 		end
 
 		local function desired(entry: Entry<S, E>): Envelope<S>
 			local base = entry.snapshot.value
-			local total = #base.journal + #entry.pending
-			local journal: { string } = {}
-			for index = math.max(1, total - config.journalLimit + 1), total do
-				local id = base.journal[index]
-				table.insert(journal, if id ~= nil then id else entry.pending[index - #base.journal].id)
+			local saved, pending = #base.journal, entry.pending
+			local first = math.max(1, saved + #pending - config.journalLimit + 1)
+			local journal = table.move(base.journal, first, saved, 1, {})
+			for index = math.max(1, first - saved), #pending do
+				table.insert(journal, pending[index].id)
 			end
-			return {
-				schemaVersion = 1,
-				zoneId = entry.zoneId,
-				subjectId = entry.subjectId,
-				revision = base.revision,
-				state = entry.state,
-				journal = journal,
-			}
+			return envelope(entry.zoneId, entry.subjectId, base.revision, entry.state, journal)
 		end
 
 		local function write(entry: Entry<S, E>, lost: { Dropped<E> }): string?
@@ -264,11 +259,11 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 			entry.flushing = false
 			if reason == nil then
 				entry.failures, entry.reason = 0, nil
-				entry.dueAt = if #entry.pending > 0 then deps.clock() + config.flushDelay else nil
+				schedule(entry, if #entry.pending > 0 then deps.clock() + config.flushDelay else nil)
 			else
 				entry.failures += 1
 				entry.reason = reason
-				entry.dueAt = deps.clock() + math.max(0, config.backoff(entry.failures))
+				schedule(entry, deps.clock() + math.max(0, config.backoff(entry.failures)))
 			end
 			for _, dropped in lost do
 				deps.dropped(dropped)
@@ -308,9 +303,11 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 			local entry: Entry<S, E> = {
 				zoneId = zoneId,
 				subjectId = subjectId,
+				token = ("%d:%s%s"):format(#zoneId, zoneId, subjectId),
 				snapshot = snapshot,
 				journaled = {},
 				pending = {},
+				queued = {},
 				state = snapshot.value.state,
 				dueAt = nil,
 				failures = 0,
@@ -320,7 +317,9 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 				closing = false,
 			}
 			rebase(entry, snapshot, {})
-			entries[tokenOf(zoneId, subjectId)] = entry
+			local zone = zones[zoneId] or {}
+			zone[subjectId] = entry
+			zones[zoneId] = zone
 			return Result.ok(entry.state)
 		end
 
@@ -336,13 +335,8 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 			if entry == nil then
 				return refused("not_loaded")
 			end
-			if entry.journaled[eventId] then
+			if entry.journaled[eventId] or entry.queued[eventId] then
 				return { status = "replayed" }
-			end
-			for _, pending in entry.pending do
-				if pending.id == eventId then
-					return { status = "replayed" }
-				end
 			end
 			if draining or entry.closing then
 				return refused(if draining then "draining" else "unloading")
@@ -356,8 +350,9 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 			end
 			entry.state = projected.value
 			table.insert(entry.pending, { id = eventId, event = event })
+			entry.queued[eventId] = true
 			if entry.dueAt == nil then
-				entry.dueAt = deps.clock() + config.flushDelay
+				schedule(entry, deps.clock() + config.flushDelay)
 			end
 			return { status = "accepted" }
 		end
@@ -365,7 +360,7 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 		local function due(includeFresh: boolean): { Entry<S, E> }
 			local now = deps.clock()
 			local out: { Entry<S, E> } = {}
-			for _, entry in entries do
+			for entry in waiting do
 				local dueAt = entry.dueAt
 				if
 					dueAt ~= nil
@@ -378,10 +373,7 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 			end
 			table.sort(out, function(left: Entry<S, E>, right: Entry<S, E>): boolean
 				local a, b = left.dueAt or 0, right.dueAt or 0
-				if a ~= b then
-					return a < b
-				end
-				return tokenOf(left.zoneId, left.subjectId) < tokenOf(right.zoneId, right.subjectId)
+				return if a ~= b then a < b else left.token < right.token
 			end)
 			return out
 		end
@@ -399,7 +391,7 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 
 		local function remaining(): number
 			local total = 0
-			for _, entry in entries do
+			for entry in waiting do
 				if #entry.pending > 0 or entry.flushing then
 					total += 1
 				end
@@ -442,7 +434,11 @@ local function configure<S, E>(config: Config<S, E>): Service<S, E>
 				entry.closing = true
 				local outcome = flushEntry(entry)
 				if outcome.ok then
-					entries[tokenOf(zoneId, subjectId)] = nil
+					zones[zoneId][subjectId] = nil
+					waiting[entry] = nil
+					if next(zones[zoneId]) == nil then
+						zones[zoneId] = nil
+					end
 				else
 					entry.closing = false
 				end

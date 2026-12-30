@@ -1,6 +1,7 @@
 --!strict
 
 local PhraseNoteCore = require("../core/social/notes")
+local Read = require("../core/internal/read")
 local Records = require("./social-records")
 
 export type Response = { ok: boolean, reason: string? }
@@ -34,6 +35,7 @@ export type Service = {
 	read forget: (number) -> (),
 }
 
+type Phrase = PhraseNoteCore.Phrase
 type NoteRow = { read id: string, read fromName: string, read text: string, read read: boolean }
 export type Config = {
 	read phrases: (unknown) -> { PhraseNoteCore.Phrase }?,
@@ -100,15 +102,18 @@ local function configure(config: Config): API
 			return rows
 		end
 
-		local function noteInboxRefresh(userId: number): Response
-			if deps.phraseNotes == nil then
-				return refuse("notes_unavailable")
-			end
-			local outcome = deps.phraseNotes.inbox(userId)
+		local function settled(userId: number, outcome: Records.InboxResult): Response
 			if outcome.ok then
 				inboxCache[userId] = outcome.notes
 			end
 			return { ok = outcome.ok, reason = outcome.reason }
+		end
+
+		local function noteInboxRefresh(userId: number): Response
+			if deps.phraseNotes == nil then
+				return refuse("notes_unavailable")
+			end
+			return settled(userId, deps.phraseNotes.inbox(userId))
 		end
 
 		local function noteSend(actorUserId: number, targetUserId: number, phraseId: string): Response
@@ -125,25 +130,19 @@ local function configure(config: Config): API
 				return refuse("note_cooldown")
 			end
 			lastNoteSentAtByUser[actorUserId] = nowSec
-			local known = false
-			for _, recipient in noteRecipients(actorUserId) do
-				if recipient.userId == targetUserId then
-					known = true
-					break
-				end
-			end
-			if not known then
+			local known = Read.indexOf(noteRecipients(actorUserId), function(recipient: Recipient): boolean
+				return recipient.userId == targetUserId
+			end)
+			if known == nil then
 				return refuse("recipient_unknown")
 			end
 			local senderName = memberNameFor(actorUserId)
 			if senderName == nil then
 				return refuse("name_unavailable")
 			end
-			if deps.notePermitted ~= nil then
-				local refusal = deps.notePermitted(actorUserId, targetUserId)
-				if refusal ~= nil then
-					return refuse(refusal)
-				end
+			local denied = if deps.notePermitted ~= nil then deps.notePermitted(actorUserId, targetUserId) else nil
+			if denied ~= nil then
+				return refuse(denied)
 			end
 			if deps.filterPreset == nil then
 				return refuse("notes_unavailable")
@@ -170,65 +169,55 @@ local function configure(config: Config): API
 			end
 			local cached = inboxCache[userId]
 			if cached ~= nil then
-				local found = false
-				for _, note in cached do
-					if note.id == noteId then
-						found = true
-						if note.read then
-							return { ok = true, reason = nil }
-						end
-					end
-				end
-				if not found then
+				local index = Read.indexOf(cached, function(note: PhraseNoteCore.Note): boolean
+					return note.id == noteId
+				end)
+				if index == nil then
 					return refuse("note_unknown")
+				elseif cached[index].read then
+					return { ok = true, reason = nil }
 				end
 			end
-			local outcome = deps.phraseNotes.markRead(userId, noteId)
-			if outcome.ok then
-				inboxCache[userId] = outcome.notes
-			end
-			return { ok = outcome.ok, reason = outcome.reason }
+			return settled(userId, deps.phraseNotes.markRead(userId, noteId))
+		end
+
+		local function shown(hidden: boolean, loaded: boolean, notes: { NoteRow }, phrases: { Phrase }): Projection
+			local view: Projection = {
+				available = true,
+				hidden = hidden,
+				loaded = loaded,
+				notes = notes,
+				phrases = phrases,
+				label = config.presetLabel,
+			}
+			return table.freeze(view)
 		end
 
 		local function notesProjection(userId: number): Projection
 			if deps.phraseNotes == nil then
-				return table.freeze({
-					available = false,
-					hidden = false,
-					loaded = false,
-					notes = noNotes,
-					phrases = {},
-				})
+				local none: Projection =
+					{ available = false, hidden = false, loaded = false, notes = noNotes, phrases = {} }
+				return table.freeze(none)
 			end
 			local phrases = phraseCatalog()
 			if deps.canReadNotes ~= nil and not deps.canReadNotes(userId) then
-				return table.freeze({
-					available = true,
-					hidden = true,
-					loaded = false,
-					notes = noNotes,
-					phrases = phrases,
-					label = config.presetLabel,
-				})
+				return shown(true, false, noNotes, phrases)
 			end
 			local cached = inboxCache[userId]
-			local stored: { PhraseNoteCore.Note } = if cached ~= nil then config.live(cached, deps.clock()) else {}
-			local notes = {}
-			for _, note in stored do
-				local text = phraseText(note.phraseId)
+			local notes: { NoteRow }, texts: { [string]: string } = {}, {}
+			for _, phrase in phrases do
+				texts[phrase.id] = texts[phrase.id] or phrase.text
+			end
+			for _, note in if cached ~= nil then config.live(cached, deps.clock()) else {} do
+				local text = texts[note.phraseId]
 				if text ~= nil then
-					notes[#notes + 1] =
+					table.insert(
+						notes,
 						table.freeze({ id = note.id, fromName = note.fromName, text = text, read = note.read })
+					)
 				end
 			end
-			return table.freeze({
-				available = true,
-				hidden = false,
-				loaded = cached ~= nil,
-				notes = table.freeze(notes),
-				phrases = phrases,
-				label = config.presetLabel,
-			})
+			return shown(false, cached ~= nil, table.freeze(notes), phrases)
 		end
 
 		return table.freeze({

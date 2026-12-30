@@ -2,13 +2,12 @@
 
 local Bdd = require("@verify/src/bdd")
 local Books = require("../core/market/book")
-local Conservation = require("../core/market/conservation")
-local Economy = require("../../tools/fixtures/economy")
 local Host = require("./market")
 local Lockers = require("../core/market/locker")
-local Scene = require("../../tools/fixtures/persistence/store")
+local Scene = require("./internal/specs/market-scene")
 local Settlement = require("./market-settlement")
 local Spec = require("../../tools/fixtures/spec")
+local Stores = require("../../tools/fixtures/persistence/store")
 local Verify = require("@verify/src/core")
 local Wallets = require("../core/market/wallet")
 
@@ -16,24 +15,9 @@ local OWNER, BUYER = 11, 12
 local FIRST, SECOND, PROCEEDS = "character:first", "character:second", "buy:proceeds:1"
 local BOOK_KEY, LOCKER_KEY = "book/north/ore", "locker/north/11"
 
-local bookConfig, walletConfig = table.clone(Economy.book), table.clone(Economy.wallet)
-bookConfig.listingTtlSec, bookConfig.operationRetentionSec, bookConfig.actorWindowSec, bookConfig.settledRetentionSec =
-	3600, 50000, 5000, 10
-bookConfig.maxOperations, bookConfig.maxOperationsPerActor, bookConfig.maxParcels, bookConfig.maxListingsPerSeller =
-	400, 200, 2, 20
-bookConfig.maxCount, bookConfig.maxPrice, bookConfig.maxTime, bookConfig.maxCoin, bookConfig.maxReceipts =
-	1000, 1000, 100000000, 100000000, 20
-walletConfig.claimedWindow, walletConfig.healRetentionSec, walletConfig.maxPending = 40, 40000, 16
-walletConfig.maxCount, walletConfig.maxCoin, walletConfig.maxTime = 1000, 100000000, 100000000
-local book, wallet = Books.book(bookConfig), Wallets.wallet(walletConfig)
-local locker = Lockers.locker({
-	projectReceipt = book.projectReceipt,
-	maxRows = 100,
-	maxBooks = 4,
-	maxId = 64,
-	maxTime = 100000000,
-	realms = Economy.book.realms,
-})
+local book, wallet, locker, audit = Scene.market(function(config)
+	config.settledRetentionSec, config.maxReceipts, config.maxParcels = 10, 20, 2
+end)
 local coordinator = Settlement.configure({
 	wallet = wallet,
 	receiptsFor = book.receiptsFor,
@@ -77,20 +61,7 @@ local function world(place: Place, saved: Books.State)
 		end
 		return nil
 	end
-	local books = assert(Settlement.bookLedger(book, {
-		store = fs.store,
-		keyFor = function(r: string, id: string): string
-			return "book/" .. r .. "/" .. id
-		end,
-		clock = clock,
-	}))
-	local lockers = assert(Settlement.lockerLedger(locker, {
-		store = fs.store,
-		keyFor = function(r: string, u: number): string
-			return "locker/" .. r .. "/" .. u
-		end,
-		clock = clock,
-	}))
+	local books, lockers = Scene.books(book, fs.store, clock), Scene.lockers(locker, fs.store, clock)
 	if place == "locker" then
 		local st = saved
 		while #assert(book.receiptsFor(st, OWNER)) > 0 do
@@ -171,10 +142,8 @@ return function(suite: Verify.Harness)
 			local r1, r2 =
 				assert(book.receiptsFor(sold(FIRST), OWNER))[1], assert(book.receiptsFor(returned(FIRST), OWNER))[1]
 			local r3 = assert(book.receiptsFor(exp, OWNER))[1]
-			equal(
-				{ st.listings[1].sellerCharacterId, r1.ownerCharacterId, r2.ownerCharacterId, r3.ownerCharacterId },
-				{ FIRST, FIRST, FIRST, FIRST }
-			)
+			is(st.listings[1].sellerCharacterId, FIRST, r1.ownerCharacterId, FIRST, r2.ownerCharacterId, FIRST)
+			is(r3.ownerCharacterId, FIRST)
 			local forged, listing = table.clone(st), table.clone(st.listings[1])
 			listing.sellerCharacterId = ""
 			forged.listings = { listing }
@@ -185,14 +154,10 @@ return function(suite: Verify.Harness)
 				local c = { kind = "cancel", opId = "cancel", actorId = OWNER, characterId = cid, listingId = "sell" }
 				return book.apply(st, c, 102)
 			end
-			equal(
-				{ cxl(listed(FIRST), SECOND).reason, cxl(listed(FIRST), nil).reason },
-				{ "listing_not_owned", "listing_not_owned" }
-			)
-			equal(
-				{ cxl(listed(FIRST), FIRST).ok, assert(cxl(listed(nil), SECOND).receipts)[1].ownerCharacterId },
-				{ true, SECOND }
-			)
+			is(cxl(listed(FIRST), SECOND).reason, "listing_not_owned")
+			is(cxl(listed(FIRST), nil).reason, "listing_not_owned")
+			is(cxl(listed(FIRST), FIRST).ok, true)
+			is(assert(cxl(listed(nil), SECOND).receipts)[1].ownerCharacterId, SECOND)
 		end)
 		it("acknowledges and settles in one command for the named character only", function()
 			local function ack(cid: string?): Books.Result
@@ -248,34 +213,24 @@ return function(suite: Verify.Harness)
 				assert(book.receiptsFor(crossed.state, OWNER))[1].ownerCharacterId,
 				#assert(bind(sold(nil), 99, SECOND).receipts),
 			}, { FIRST, 0 })
-			equal(
-				{ bind(sold(nil), OWNER, nil).reason, bind(sold(nil), OWNER, "").reason },
-				{ "command_invalid", "command_invalid" }
-			)
+			is(bind(sold(nil), OWNER, nil).reason, "command_invalid")
+			is(bind(sold(nil), OWNER, "").reason, "command_invalid")
 		end)
 		it("keeps an unnamed or foreign receipt out of a character's wallet", function()
 			local account = assert(wallet.emptyState(OWNER, 0, {}))
 			local u, n = assert(book.receiptsFor(sold(nil), OWNER))[1], assert(book.receiptsFor(sold(FIRST), OWNER))[1]
-			equal(
-				{ wallet.claim(account, u, "ore", FIRST).reason, wallet.claim(account, u, "ore").ok },
-				{ "receipt_unbound", true }
-			)
-			equal(
-				{ wallet.claim(account, n, "ore", FIRST).ok, wallet.claim(account, n, "ore", SECOND).reason },
-				{ true, "receipt_not_owned" }
-			)
+			is(wallet.claim(account, u, "ore", FIRST).reason, "receipt_unbound")
+			is(wallet.claim(account, u, "ore").ok, true)
+			is(wallet.claim(account, n, "ore", FIRST).ok, true)
+			is(wallet.claim(account, n, "ore", SECOND).reason, "receipt_not_owned")
 			is(wallet.claim(account, n, "ore").reason, "receipt_not_owned")
 		end)
 	end)
 	describe("market character binding in the locker", function()
 		it("lets only the named character remove a row and only the first character bind one", function()
 			local function held(cid: string?): Lockers.State
-				local dlv = {
-					kind = "deliver",
-					bookId = "ore",
-					serial = 1,
-					receipts = assert(book.receiptsFor(sold(cid), OWNER)),
-				}
+				local rs = assert(book.receiptsFor(sold(cid), OWNER))
+				local dlv = { kind = "deliver", bookId = "ore", serial = 1, receipts = rs }
 				return assert(locker.apply(locker.emptyState("north", OWNER), dlv).state)
 			end
 			local function send(st: Lockers.State?, kind: string, cid: string?): Lockers.Result
@@ -287,18 +242,10 @@ return function(suite: Verify.Harness)
 				#assert(send(held(FIRST), "ack", nil).receipts),
 				#assert(send(held(FIRST), "ack", FIRST).receipts),
 			}, { 0, 0, 1 })
-			equal(
-				{ assert(b.receipts)[1].ownerCharacterId, assert(b.state).rows[1].receipt.ownerCharacterId },
-				{ FIRST, FIRST }
-			)
-			equal(
-				{ #assert(send(b.state, "bind", FIRST).receipts), #assert(send(b.state, "bind", SECOND).receipts) },
-				{ 1, 0 }
-			)
-			equal(
-				{ send(held(nil), "bind", nil).reason, send(held(nil), "ack", "").reason },
-				{ "command_invalid", "command_invalid" }
-			)
+			is(assert(b.receipts)[1].ownerCharacterId, FIRST, assert(b.state).rows[1].receipt.ownerCharacterId, FIRST)
+			is(#assert(send(b.state, "bind", FIRST).receipts), 1, #assert(send(b.state, "bind", SECOND).receipts), 0)
+			is(send(held(nil), "bind", nil).reason, "command_invalid")
+			is(send(held(nil), "ack", "").reason, "command_invalid")
 		end)
 	end)
 	for _, place in PLACES do
@@ -311,24 +258,17 @@ return function(suite: Verify.Harness)
 			it("pays an unnamed receipt once and clears it", function()
 				local w = world(place, sold(nil))
 				expect(w.rows()[1].ownerCharacterId):toBeNil()
-				equal(
-					{ w.claim(FIRST), w.p[FIRST].state.coin, #w.rows(), w.claim(SECOND), w.coin() },
-					{ true, 19, 0, true, 19 }
-				)
+				is(w.claim(FIRST), true, w.p[FIRST].state.coin, 19, #w.rows(), 0, w.claim(SECOND), true, w.coin(), 19)
 			end)
 			for _, fault in FAULTS do
 				it("never pays a second character when the acknowledgement is lost by " .. fault, function()
 					local w = world(place, sold(nil))
 					table.insert(w.f, "none")
 					table.insert(w.f, fault)
-					equal(
-						{ w.claim(FIRST), w.p[FIRST].state.coin, w.claim(SECOND), w.p[SECOND].state.coin },
-						{ false, 19, true, 0 }
-					)
-					equal(
-						{ #w.rows(), w.claim(FIRST), w.coin(), #w.rows() },
-						{ if fault == "fail_before" then 1 else 0, true, 19, 0 }
-					)
+					is(w.claim(FIRST), false, w.p[FIRST].state.coin, 19, w.claim(SECOND), true)
+					is(w.p[SECOND].state.coin, 0)
+					is(#w.rows(), if fault == "fail_before" then 1 else 0, w.claim(FIRST), true, w.coin(), 19)
+					is(#w.rows(), 0)
 				end)
 				it("pays nobody until a stamp lost by " .. fault .. " is confirmed", function()
 					local w = world(place, sold(nil))
@@ -336,10 +276,7 @@ return function(suite: Verify.Harness)
 					equal({ w.claim(FIRST), w.coin(), w.p[FIRST].saves }, { false, 0, 0 })
 					is(w.rows()[1].ownerCharacterId, if fault == "commit_then_fail" then FIRST else nil)
 					local win = if fault == "commit_then_fail" then FIRST else SECOND
-					equal(
-						{ w.claim(SECOND), w.claim(FIRST), w.coin(), w.p[win].state.coin, #w.rows() },
-						{ true, true, 19, 19, 0 }
-					)
+					is(w.claim(SECOND), true, w.claim(FIRST), true, w.coin(), 19, w.p[win].state.coin, 19, #w.rows(), 0)
 				end)
 			end
 			it("pays only the winner when both characters read a receipt before either stamps it", function()
@@ -349,18 +286,14 @@ return function(suite: Verify.Harness)
 					table.insert(w.f, "fail_before")
 					is(w.claim(SECOND), false)
 				end
-				equal(
-					{ w.claim(FIRST), w.p[FIRST].state.coin, w.p[SECOND].state.coin, w.rows()[1].ownerCharacterId },
-					{ true, 0, 19, SECOND }
-				)
+				is(w.claim(FIRST), true, w.p[FIRST].state.coin, 0, w.p[SECOND].state.coin, 19)
+				is(w.rows()[1].ownerCharacterId, SECOND)
 			end)
 			it("keeps a stamped receipt for its character when the wallet save fails", function()
 				local w = world(place, sold(nil))
 				w.p[FIRST].refusals = 1
-				equal(
-					{ w.claim(FIRST), w.claim(SECOND), w.coin(), w.claim(FIRST), w.p[FIRST].state.coin },
-					{ false, true, 0, true, 19 }
-				)
+				is(w.claim(FIRST), false, w.claim(SECOND), true, w.coin(), 0, w.claim(FIRST), true)
+				is(w.p[FIRST].state.coin, 19)
 			end)
 			it("leaves returned goods open to the account when the collecting character has no room", function()
 				local w = world(place, returned(nil))
@@ -374,14 +307,10 @@ return function(suite: Verify.Harness)
 	end
 	it("counts waiting locker receipts for the listing character only", function()
 		local w = world("locker", sold(FIRST))
-		equal(
-			{ w.enter(FIRST).consign("north", "flax", 1, 5).reason, w.enter(SECOND).consign("north", "flax", 1, 5).ok },
-			{ "receipts_unclaimed", true }
-		)
+		is(w.enter(FIRST).consign("north", "flax", 1, 5).reason, "receipts_unclaimed")
+		is(w.enter(SECOND).consign("north", "flax", 1, 5).ok, true)
 	end)
 	it("audits two wallets of one account by everything either has claimed", function()
-		local audit =
-			Conservation.conservation({ projectBook = book.projectState, projectWallet = wallet.projectState })
 		local st = sold(FIRST)
 		local r = assert(book.receiptsFor(st, OWNER))[1]
 		local a = assert(wallet.claim(wallet.emptyState(OWNER, 0, {}), r, "ore", FIRST).state)
@@ -397,13 +326,7 @@ return function(suite: Verify.Harness)
 			["character:buyer"] = assert(wallet.emptyState(2, 100, {})),
 		}
 		local clock = Spec.always(1000)
-		local books = assert(Settlement.bookLedger(book, {
-			store = Scene.new(clock).store,
-			keyFor = function(r: string, id: string): string
-				return r .. "/" .. id
-			end,
-			clock = clock,
-		}))
+		local books = Scene.books(book, Stores.new(clock).store, clock)
 		local service = assert(Host.configure({
 			items = { get = Spec.none },
 			goods = {
@@ -457,10 +380,8 @@ return function(suite: Verify.Harness)
 		local own = service.projection(1).materials[1].own
 		is(#own, 1)
 		chars[1] = SECOND
-		equal(
-			{ #service.projection(1).materials[1].own, service.cancel(1, "ore", own[1].listingId).reason },
-			{ 0, "listing_not_owned" }
-		)
+		is(#service.projection(1).materials[1].own, 0)
+		is(service.cancel(1, "ore", own[1].listingId).reason, "listing_not_owned")
 		equal({ service.buy(2, "ore", 1, 5).ok, service.refresh(1).ok, ws[SECOND].coin }, { true, true, 0 })
 		chars[1] = FIRST
 		equal({

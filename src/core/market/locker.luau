@@ -5,6 +5,7 @@ local Book = require("./book")
 local Codec = require("../../kernel/codec")
 local Fields = require("../internal/fields")
 local Read = require("../internal/read")
+local Trust = require("../internal/trust")
 local Value = require("../../kernel/value")
 
 export type Row = { bookId: string, receipt: Book.Receipt }
@@ -40,7 +41,7 @@ export type Config = {
 	realms: { [string]: boolean },
 }
 
-type Change = { replayed: boolean, receipts: { Book.Receipt } }
+type Change = { replayed: boolean, receipts: { Book.Receipt }, storable: boolean }
 
 local SCHEMA_VERSION = 1
 local STATE_FIELDS = Fields.set("schemaVersion", "realmId", "ownerId", "rows", "applied")
@@ -61,7 +62,7 @@ function Lockers.locker(config: Config)
 		return Value.whole(value, 1, config.maxTime)
 	end
 
-	local function copyState(value: unknown): State?
+	local project, admit = Trust(function(value: unknown): State?
 		return Read.from(Value.record(value, STATE_FIELDS), function(raw): State
 			check(raw.schemaVersion == SCHEMA_VERSION)
 			local realmId, ownerId = need(Read.known(config.realms, raw.realmId)), need(serialOf(raw.ownerId))
@@ -82,7 +83,7 @@ function Lockers.locker(config: Config)
 				applied = applied,
 			}
 		end)
-	end
+	end)
 
 	local function deliver(state: State, command: Value.Raw, needed: Codec.RequireField): Change
 		local bookId = needed(identity(command.bookId), "command_invalid")
@@ -96,7 +97,7 @@ function Lockers.locker(config: Config)
 			receipts[index] = receipt
 		end
 		if serial <= (state.applied[bookId] or 0) then
-			return { replayed = true, receipts = {} }
+			return { replayed = true, receipts = {}, storable = false }
 		end
 		demand(
 			needed,
@@ -108,13 +109,14 @@ function Lockers.locker(config: Config)
 		for _, row in state.rows do
 			held[row.receipt.receiptId] = true
 		end
+		state.rows, state.applied = table.clone(state.rows), table.clone(state.applied)
 		for _, receipt in receipts do
 			demand(needed, not held[receipt.receiptId], "receipt_conflict")
 			held[receipt.receiptId] = true
 			table.insert(state.rows, { bookId = bookId, receipt = receipt })
 		end
 		state.applied[bookId] = serial
-		return { replayed = false, receipts = receipts }
+		return { replayed = false, receipts = receipts, storable = true }
 	end
 
 	local function claim(state: State, command: Value.Raw, needed: Codec.RequireField): Change
@@ -129,8 +131,7 @@ function Lockers.locker(config: Config)
 		for _, id in needed(ids, "command_invalid") do
 			wanted[id] = true
 		end
-		local claimed: { Book.Receipt } = {}
-		local rows: { Row } = {}
+		local claimed: { Book.Receipt }, rows: { Row }, storable = {}, {}, true
 		for _, row in state.rows do
 			local receipt = row.receipt
 			local owner = receipt.ownerCharacterId
@@ -141,38 +142,29 @@ function Lockers.locker(config: Config)
 			if binding then
 				receipt = table.clone(receipt)
 				receipt.ownerCharacterId = characterId
+				storable = storable and config.projectReceipt(receipt) ~= nil
 				table.insert(rows, { bookId = row.bookId, receipt = receipt })
 			end
 			table.insert(claimed, receipt)
 		end
-		state.rows = rows
-		return { replayed = #claimed == 0, receipts = claimed }
+		state.rows = if #claimed > 0 then rows else state.rows
+		return { replayed = #claimed == 0, receipts = claimed, storable = storable }
 	end
 
 	local Locker = {}
 
 	function Locker.emptyState(realmId: unknown, ownerId: unknown): State?
-		local realmName, owner = Read.known(config.realms, realmId), serialOf(ownerId)
-		if realmName == nil or owner == nil then
-			return nil
-		end
-		return freezeDeep({
-			schemaVersion = SCHEMA_VERSION,
-			realmId = realmName,
-			ownerId = owner,
-			rows = {},
-			applied = {},
-		})
+		return project({ schemaVersion = SCHEMA_VERSION, realmId = realmId, ownerId = ownerId, rows = {}, applied = {} })
 	end
 
 	function Locker.projectState(value: unknown): State?
-		return freezeDeep(copyState(value))
+		return project(value)
 	end
 
 	function Locker.apply(previous: unknown, commandValue: unknown): Result
 		local state: State? = nil
 		local change, reason = Read.attempt(function(needed): Change
-			local opened = needed(copyState(previous), "state_invalid")
+			local opened = table.clone(needed(project(previous), "state_invalid"))
 			state = opened
 			local deliverable = Value.record(commandValue, DELIVER_FIELDS, true)
 			if deliverable ~= nil and deliverable.kind == "deliver" then
@@ -180,6 +172,9 @@ function Lockers.locker(config: Config)
 			end
 			return claim(opened, needed(Value.record(commandValue, CLAIM_FIELDS), "command_invalid"), needed)
 		end)
+		if state ~= nil and change ~= nil and change.storable then
+			admit(state)
+		end
 		local result: Result = if change == nil
 			then { ok = false, state = nil, replayed = false, reason = reason, receipts = nil }
 			else { ok = true, state = state, replayed = change.replayed, reason = nil, receipts = change.receipts }

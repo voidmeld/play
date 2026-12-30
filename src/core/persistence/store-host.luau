@@ -1,7 +1,9 @@
 --!strict
 --!native
 local Codec = require("../../kernel/codec")
+local Tagged = require("./internal/tagged-update")
 local Value = require("../../kernel/value")
+local WriteQueue = require("./internal/write-queue")
 export type Outcome = { ok: boolean, value: unknown, reason: string? }
 export type DrainOutcome = { ok: boolean, flushed: number, remaining: number, reason: string? }
 export type Operation = "Get" | "Set" | "Update"
@@ -15,27 +17,10 @@ export type Observation = {
 }
 export type Observer = (Observation) -> ()
 export type BudgetKind = "get" | "set" | "update"
-export type QueuedWrite = { id: string, storeName: string, key: string, nextAttemptAt: number }
-export type Circuit = {
-	success: () -> (),
-	failure: (number, unknown) -> (),
-	canAttempt: (number) -> boolean,
-	begin: (number) -> (),
-	enqueue: (
-		{ storeName: string, key: string, kind: "set" | "update", payload: unknown },
-		number
-	) -> (boolean, string?, QueuedWrite?),
-	markFailure: (string, number, unknown) -> (),
-	markSuccess: (string) -> (),
-	hasQueued: (string, string) -> boolean,
-	isReadOnly: () -> boolean,
-	list: () -> { QueuedWrite },
-}
-export type RawKeyInfo = {
-	read GetUserIds: (RawKeyInfo) -> { number },
-	read GetMetadata: (RawKeyInfo) -> { [string]: unknown },
-}
-export type RawTransform = (unknown, RawKeyInfo?) -> (unknown, ...unknown)
+export type QueuedWrite = WriteQueue.QueuedWrite
+export type Circuit = WriteQueue.Circuit
+export type RawKeyInfo = Tagged.RawKeyInfo
+export type RawTransform = Tagged.RawTransform
 export type RawStore = {
 	GetAsync: (RawStore, string, unknown?) -> unknown,
 	SetAsync: (RawStore, string, unknown, { number }?) -> (),
@@ -85,24 +70,6 @@ export type Config = {
 	warning: (string) -> (),
 }
 local StoreHost = {}
-type Settled = { completed: boolean, ok: boolean, result: unknown }
-type QueuedRun = {
-	execute: () -> (boolean, unknown),
-	retainOnFailure: boolean,
-	finish: ((boolean, unknown) -> ())?,
-}
-local queuedRunsByState: { [unknown]: { [string]: QueuedRun } } = setmetatable({}, { __mode = "k" })
-local inFlightByState: { [unknown]: { [string]: boolean } } = setmetatable({}, { __mode = "k" })
-
-local function heldFor<T>(byState: { [unknown]: { [string]: T } }, state: unknown): { [string]: T }
-	local held = byState[state]
-	if held == nil then
-		held = {}
-		byState[state] = held
-	end
-	return held
-end
-
 local function drainQueuedWrites(
 	flush: () -> number,
 	remaining: () -> number,
@@ -157,12 +124,27 @@ function StoreHost.create(config: Config)
 		return nil
 	end
 
-	local function elapsedMs(from: number, to: number): number
-		return math.floor((to - from) * 1000 + 0.5)
-	end
-
-	local function notify(observer: Observer, observation: Observation): boolean
-		return (pcall(observer, Value.freezeDeep(observation)))
+	local function report(
+		observer: Observer,
+		store: string,
+		operation: Operation,
+		startedAt: number,
+		budgetedAt: number,
+		endedAt: number,
+		sleeps: number,
+		attempts: number
+	)
+		pcall(
+			observer,
+			Value.freezeDeep({
+				store = store,
+				operation = operation,
+				durationMs = math.floor((endedAt - startedAt) * 1000 + 0.5),
+				budgetWaitMs = math.floor((budgetedAt - startedAt) * 1000 + 0.5),
+				budgetSleeps = sleeps,
+				retries = math.max(attempts - 1, 0),
+			})
+		)
 	end
 
 	local function copied(value: unknown): Outcome
@@ -171,11 +153,10 @@ function StoreHost.create(config: Config)
 	end
 
 	local function makeMemoryStore(store: MemoryStore, options: TestOptions?, observerOf: () -> Observer?): Store
-		local function boundedKey(key: string): string
+		local function boundedKey(key: string)
 			if #key > config.maxKeyBytes then
 				error(("data store key exceeds %d bytes"):format(config.maxKeyBytes), 2)
 			end
-			return key
 		end
 		local rerun = options ~= nil and options.rerun == true
 		local fault = if options ~= nil then options.fault else nil
@@ -192,14 +173,7 @@ function StoreHost.create(config: Config)
 			end
 			local startedAt = config.clock()
 			local value = run()
-			notify(observer, {
-				store = store.name,
-				operation = operation,
-				durationMs = elapsedMs(startedAt, config.clock()),
-				budgetWaitMs = 0,
-				budgetSleeps = 0,
-				retries = 0,
-			})
+			report(observer, store.name, operation, startedAt, startedAt, config.clock(), 0, 0)
 			return value
 		end
 
@@ -280,19 +254,6 @@ function StoreHost.create(config: Config)
 		return table.freeze(facade)
 	end
 
-	local function tagsOf(keyInfo: RawKeyInfo?): ({ number }?, { [string]: unknown }?)
-		if keyInfo == nil then
-			return nil, nil
-		end
-		local listed, userIds = pcall(function(): { number }
-			return keyInfo:GetUserIds()
-		end)
-		local described, metadata = pcall(function(): { [string]: unknown }
-			return keyInfo:GetMetadata()
-		end)
-		return if listed then userIds else nil, if described then metadata else nil
-	end
-
 	local function makeRealStore(name: string, state: unknown, circuit: Circuit, dependencies: RealDependencies): Store
 		local raw, sleep, jitter = dependencies.raw, dependencies.sleep, dependencies.jitter
 		local now, clock = dependencies.now, dependencies.clock
@@ -311,21 +272,11 @@ function StoreHost.create(config: Config)
 		local waitForBudget = dependencies.waitForBudget or awaitBudget
 		local observerOf = dependencies.observer or noObserver
 		local userIdsOf = dependencies.userIdsOf
-		local queuedRuns = heldFor(queuedRunsByState, state)
-		local inFlight = heldFor(inFlightByState, state)
 
-		local function tagged(key: string, transform: (unknown) -> unknown): RawTransform
-			return function(current: unknown, keyInfo: RawKeyInfo?): (unknown, ...unknown)
-				local nextValue = transform(current)
-				if nextValue == nil then
-					return nil
-				end
-				local userIds, metadata = tagsOf(keyInfo)
-				userIds = (if userIdsOf ~= nil then userIdsOf(key, nextValue) else nil) or userIds
-				if userIds == nil and metadata == nil then
-					return nextValue
-				end
-				return nextValue, userIds, metadata
+		local function updating(key: string, transform: (unknown) -> unknown): WriteQueue.Call
+			local tagged = Tagged.transform(key, transform, userIdsOf)
+			return function(): ...unknown
+				return raw:UpdateAsync(key, tagged)
 			end
 		end
 
@@ -349,14 +300,7 @@ function StoreHost.create(config: Config)
 				end, sleep, jitter)
 			end
 			if observer ~= nil then
-				notify(observer, {
-					store = name,
-					operation = operation,
-					durationMs = elapsedMs(startedAt, clock()),
-					budgetWaitMs = elapsedMs(startedAt, budgetedAt),
-					budgetSleeps = sleeps or 0,
-					retries = math.max(attempts - 1, 0),
-				})
+				report(observer, name, operation, startedAt, budgetedAt, clock(), sleeps or 0, attempts)
 			end
 			return budgeted, ok, result
 		end
@@ -365,114 +309,20 @@ function StoreHost.create(config: Config)
 			return circuit.canAttempt(now())
 		end
 
-		local function enqueueWrite(
-			key: string,
-			kind: "set" | "update",
-			payload: unknown,
-			allowed: boolean,
-			retainOnFailure: boolean,
-			call: () -> ...unknown
-		): (Settled?, string?)
-			local queued, reason, item =
-				circuit.enqueue({ storeName = name, key = key, kind = kind, payload = payload }, now())
-			if not queued then
-				emitWarning(
-					string.format("[DataStoreResource] %s:%s(%s) queue failed: %s", name, kind, key, tostring(reason))
-				)
-				return nil, reason
-			end
-			if item == nil then
-				return nil, "queue_item_missing"
-			end
-			local settled: Settled = { completed = false, ok = false, result = nil }
-			queuedRuns[item.id] = {
-				execute = function(): (boolean, unknown)
-					local budgeted, ok, result = perform(if kind == "set" then "Set" else "Update", kind, true, call)
-					if not budgeted then
-						return false, "budget_exhausted"
-					end
-					return ok, result
-				end,
-				retainOnFailure = retainOnFailure,
-				finish = function(ok: boolean, result: unknown)
-					settled.completed, settled.ok, settled.result = true, ok, result
-				end,
-			}
-			if not allowed then
-				circuit.markFailure(item.id, now(), "datastore_circuit_open")
-			end
-			return settled, nil
-		end
-
-		local function flushQueuedWrites(targetKey: string?): number
-			local currentTime = now()
-			if not circuit.canAttempt(currentTime) then
-				return 0
-			end
-			circuit.begin(currentTime)
-			local flushed = 0
-			local attempted = 0
-			local blockedKeys: { [string]: boolean } = {}
-			for _, queued in table.clone(circuit.list()) do
-				local id, key = queued.id, queued.key
-				if queued.storeName ~= name or (targetKey ~= nil and key ~= targetKey) or blockedKeys[key] then
-					continue
+		local enqueueWrite, flushQueuedWrites = WriteQueue.create(
+			name,
+			state,
+			circuit,
+			now,
+			function(kind: WriteQueue.Kind, call: WriteQueue.Call): (boolean, unknown)
+				local budgeted, ok, result = perform(if kind == "set" then "Set" else "Update", kind, true, call)
+				if not budgeted then
+					return false, "budget_exhausted"
 				end
-				if inFlight[id] or queued.nextAttemptAt > currentTime then
-					blockedKeys[key] = true
-					continue
-				end
-				if attempted >= 10 then
-					break
-				end
-				attempted += 1
-				local queuedRun = queuedRuns[id]
-				if queuedRun == nil then
-					circuit.markFailure(id, currentTime, "queued_callback_missing")
-					circuit.failure(now(), "queued_callback_missing")
-					emitWarning(string.format("[DataStoreResource] %s queued write callback missing", name))
-					blockedKeys[key] = true
-					continue
-				end
-				inFlight[id] = true
-				local executed, ok, result = pcall(queuedRun.execute)
-				inFlight[id] = nil
-				if not executed then
-					ok, result = false, ok
-				end
-				if ok then
-					queuedRuns[id] = nil
-					circuit.markSuccess(id)
-					circuit.success()
-					if queuedRun.finish ~= nil then
-						queuedRun.finish(true, result)
-					end
-					flushed += 1
-					continue
-				end
-				if queuedRun.retainOnFailure then
-					circuit.markFailure(id, now(), result)
-				else
-					queuedRuns[id] = nil
-					circuit.markSuccess(id)
-				end
-				if result ~= "budget_exhausted" then
-					circuit.failure(now(), result)
-				end
-				if queuedRun.finish ~= nil then
-					queuedRun.finish(false, result)
-					queuedRun.finish = nil
-				end
-				if result ~= "budget_exhausted" then
-					emitWarning(string.format("[DataStoreResource] %s queued write failed: %s", name, tostring(result)))
-				end
-				blockedKeys[key] = true
-				if not circuit.canAttempt(currentTime) then
-					break
-				end
-			end
-			return flushed
-		end
+				return ok, result
+			end,
+			emitWarning
+		)
 
 		local function writeFailure(result: unknown): Outcome
 			return failure(if result == "budget_exhausted" then "budget_exhausted" else "retry_exhausted")
@@ -534,7 +384,7 @@ function StoreHost.create(config: Config)
 				return getOutcome(key, true)
 			end,
 			set = function(key: string, value): Outcome
-				local function write(allowed: boolean): (Settled?, string?)
+				local function write(allowed: boolean): (WriteQueue.Run?, string?)
 					return enqueueWrite(key, "set", value, allowed, true, function()
 						local userIds = if userIdsOf ~= nil then userIdsOf(key, value) else nil
 						if userIds == nil then
@@ -547,7 +397,7 @@ function StoreHost.create(config: Config)
 				local allowed = canAttempt()
 				local settled, refusal = write(allowed)
 				if settled == nil and refusal == "queue_full" then
-					flushQueuedWrites()
+					flushQueuedWrites(nil)
 					allowed = canAttempt()
 					settled, refusal = write(allowed)
 				end
@@ -564,11 +414,9 @@ function StoreHost.create(config: Config)
 			end,
 			update = function(key: string, transform: (unknown) -> unknown): unknown
 				local allowed = canAttempt()
-				local settled = enqueueWrite(key, "update", transform, allowed, true, function(): ...unknown
-					return raw:UpdateAsync(key, tagged(key, transform))
-				end)
+				local settled = enqueueWrite(key, "update", transform, allowed, true, updating(key, transform))
 				if allowed then
-					flushQueuedWrites()
+					flushQueuedWrites(nil)
 				end
 				return if settled ~= nil and settled.ok then settled.result else nil
 			end,
@@ -579,9 +427,7 @@ function StoreHost.create(config: Config)
 				if not canAttempt() then
 					return failure("circuit_open")
 				end
-				local settled, refusal = enqueueWrite(key, "update", transform, true, false, function(): ...unknown
-					return raw:UpdateAsync(key, tagged(key, transform))
-				end)
+				local settled, refusal = enqueueWrite(key, "update", transform, true, false, updating(key, transform))
 				if settled == nil then
 					return failure(refusal or "queue_failed")
 				end

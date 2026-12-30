@@ -14,10 +14,7 @@ export type Service = {
 	read close: (number) -> { number },
 }
 
-export type Config = {
-	read pairName: (number, number) -> string,
-	read memberFallback: (number) -> string,
-}
+export type Config = { read pairName: (number, number) -> string, read memberFallback: (number) -> string }
 export type API = { read create: (Dependencies, (number) -> string?) -> Service }
 local function configure(config: Config): API
 	config = table.freeze(table.clone(config))

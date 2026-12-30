@@ -1,6 +1,7 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
+local Fees = require("./internal/specs/fellowship-fee")
 local Fellowship = require("../core/social/fellowship")
 local Fellowships = require("./social-fellowship")
 local Formations = require("./social-formation")
@@ -9,17 +10,11 @@ local Homes = require("../core/social/guildhome")
 local Social = require("../../tools/fixtures/social")
 local SocialHost = require("./social-host")
 local Spec = require("../../tools/fixtures/spec")
-local Transfer = require("./profile-transfer")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 
 local group = Groups.group(Social.group)
-local homes = Homes.guildhome({
-	maxIdLength = 128,
-	maxLabelLength = 32,
-	maxSlots = 3,
-	realms = { realm_a = true, realm_b = true },
-})
+local homes = Homes.guildhome(Social.homes)
 local catalog = { slots = { { id = "home", hubId = "hub", realmId = "realm_a", label = "Home" } } }
 
 local function rig(rejectFormation: boolean?)
@@ -41,12 +36,8 @@ local function rig(rejectFormation: boolean?)
 	end
 	local records, _values, counters = Social.rig(readback, { requiredFounders = 2, fee = 7 })
 	local host = SocialHost.fellowships(records)
-	local balances: { [number]: number } = { [1] = 50 }
-	local held: { [string]: boolean } = {}
-	local committed: { [string]: boolean } = {}
-	local refunded: { [string]: boolean } = {}
+	local fees = Fees()
 	local blocked: { [number]: { number } } = {}
-	local faults: { hold: boolean, commit: boolean, refund: string? } = { hold = false, commit = false }
 	local eventId = Spec.serial("event-")
 	local nameless: { [number]: boolean } = {}
 	local function nameFor(id: number): string?
@@ -99,49 +90,6 @@ local function rig(rejectFormation: boolean?)
 			return "Member " .. id
 		end,
 	}).create(deps, host, nameFor, eventId, function(_id: string) end)
-	local fee: Formations.FeePort = {
-		hold = function(id: number, key: string): Transfer.Result
-			if held[key] then
-				return { ok = true, outcome = "replayed" }
-			end
-			if (balances[id] or 0) < 7 then
-				return { ok = false, outcome = "rejected", reason = "coin_insufficient" }
-			end
-			balances[id] -= 7
-			held[key] = true
-			if faults.hold then
-				return { ok = false, outcome = "not_durable", reason = "save_failed" }
-			end
-			return { ok = true, outcome = "committed" }
-		end,
-		commit = function(_id: number, key: string): Transfer.Result
-			if faults.commit then
-				return { ok = false, outcome = "not_durable", reason = "save_failed" }
-			end
-			if not held[key] then
-				return { ok = false, outcome = "rejected", reason = "fee_not_held" }
-			end
-			committed[key] = true
-			return { ok = true, outcome = "committed" }
-		end,
-		refund = function(id: number, key: string): Transfer.Result
-			if faults.refund ~= nil then
-				return { ok = false, outcome = "not_durable", reason = faults.refund }
-			end
-			if refunded[key] then
-				return { ok = true, outcome = "replayed" }
-			end
-			if not held[key] then
-				return { ok = false, outcome = "rejected", reason = "fee_not_held" }
-			end
-			if committed[key] then
-				return { ok = false, outcome = "rejected", reason = "fee_committed" }
-			end
-			balances[id] += 7
-			refunded[key] = true
-			return { ok = true, outcome = "committed" }
-		end,
-	}
 	local formations = Formations.configure({
 		slotFor = homes.slotFor,
 		admit = group.admit,
@@ -154,14 +102,14 @@ local function rig(rejectFormation: boolean?)
 		clock = deps.clock,
 		guildHomeCatalog = deps.guildHomeCatalog,
 		relationsFor = deps.relationsFor,
-		guildFee = fee,
+		guildFee = fees.port,
 	}, host, nameFor, eventId, function(_id: string) end)
 	return {
 		guilds = guilds,
 		formations = formations,
 		records = records,
 		counters = counters,
-		balances = balances,
+		balances = fees.balances,
 		blocked = blocked,
 		inviters = inviters,
 		moved = moved,
@@ -174,7 +122,7 @@ local function rig(rejectFormation: boolean?)
 		afterNextWrite = function(run: () -> ())
 			afterWrite = run
 		end,
-		faults = faults,
+		faults = fees.faults,
 	}
 end
 

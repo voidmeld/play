@@ -1,6 +1,7 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
+local Economy = require("../../tools/fixtures/economy")
 local Host = require("./bank")
 local Spec = require("../../tools/fixtures/spec")
 local Transfer = require("./profile-transfer")
@@ -84,16 +85,12 @@ local host = Host.configure({
 	): Transfer.Result
 		local w = surface.world()
 		assert(context == w.context, "a replaced session must not receive an old write")
-		local outcome: Transfer.Outcome = "replayed"
-		if not w.profile.recorded[id] then
-			local updated, reason = effect(w.profile)
-			if updated == nil then
-				return { ok = false, outcome = "rejected", reason = reason }
-			end
-			updated.recorded = table.clone(updated.recorded)
-			updated.recorded[id] = true
-			w.profile = updated
-			outcome = "committed"
+		local recorded = table.clone(w.profile.recorded)
+		local result = Economy.commit(recorded, id, w.profile, effect, function(updated: Profile)
+			updated.recorded, w.profile = recorded, updated
+		end)
+		if not result.ok then
+			return result
 		end
 		w.saves += 1
 		local saved = w.profile
@@ -107,7 +104,7 @@ local host = Host.configure({
 		if w.saveFault == "after" then
 			return { ok = false, outcome = "not_durable", reason = "profile_write_failed" }
 		end
-		return { ok = true, outcome = outcome }
+		return result
 	end,
 	bank = function(profile: Profile): unknown
 		return profile.bank
@@ -191,9 +188,7 @@ local function world(): World
 		context = Spec.context(11, "first"),
 		position = { placeId = "harbor", position = { x = 0, y = 0, z = 0 } },
 		bankerPosition = { x = 12, y = 0, z = 0 },
-		saveFault = nil,
 		saves = 0,
-		onSave = nil,
 		hub = hub,
 	}
 	w = built

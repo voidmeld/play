@@ -3,6 +3,7 @@
 local Atomic = require("./character-lease-store")
 local Bdd = require("@verify/src/bdd")
 local Lease = require("./character-lease")
+local Leases = require("./internal/specs/leases")
 local Result = require("../../kernel/result")
 local Scene = require("../../../tools/fixtures/character-leases")
 local Spec = require("../../../tools/fixtures/spec")
@@ -10,76 +11,12 @@ local Value = require("../../kernel/value")
 local Verify = require("@verify/src/core")
 
 local C, S, A = "character", "session", "acquisition"
-local function idFn(v: unknown): unknown
-	return v
-end
-local function config(schema: number?, mig: ((unknown) -> unknown)?): Lease.Config
-	return {
-		schemaVersion = schema or 7,
-		maxRevision = 100,
-		maxTime = 10000,
-		maxFence = 100,
-		characterIdLimit = 32,
-		zoneIdLimit = 16,
-		sessionIdLimit = 32,
-		acquisitionIdLimit = 32,
-		operationIdLimit = 32,
-		fingerprintLimit = 64,
-		migrate = mig or idFn,
-	}
-end
-local record = Lease.create(config())
-local function own(r: number?, e: number?, c: string?): Lease.Record
-	local o = assert((record.create(c or C)))
-	o.revision, o.sessionId, o.acquisitionId, o.expiresAt = r or 4, S, A, e or 280
-	return o
-end
-local function witness(n: number, o: string?, f: string?, c: string?): Lease.Witness
-	return { characterId = c or C, operationId = o or "delete", fingerprint = f or "identity", fence = n, atUnix = 900 }
-end
-local function claim(n: number, r: number?, s: string?, a: string?, t: number?): Lease.Claim
-	local c: Lease.Claim =
-		{ characterId = C, sessionId = s or S, acquisitionId = a or A, revision = r or 4, fence = n, atUnix = t or 900 }
-	return c
-end
-local function keyFor(id: string): string
-	return "lease:" .. id
-end
-local function noRead(): Result.Result<unknown>
-	error("unexpected readback")
-end
-local function port(
-	rd: (string) -> Result.Result<unknown>,
-	up: (string, (unknown) -> unknown) -> Result.Result<unknown>
-): Atomic.Store
-	return { read = rd, update = up }
-end
-local function valueOf(r: Atomic.Outcome): Lease.Record
-	assert(r.ok, if not r.ok then r.reason else nil)
-	return r.value
-end
-local function raw(state: Atomic.Store): unknown
-	return Result.unwrap(state.read(keyFor(C)))
-end
+local config, keyFor, noRead, port, valueOf = Leases.config, Leases.keyFor, Leases.noRead, Leases.port, Leases.valueOf
+local actor = Leases.create({ id = C, session = S, acquisition = A, operation = "delete", ttl = 180 })
+local record, own, witness, claim, raw = actor.record, actor.own, actor.witness, actor.claim, actor.raw
+local acquire, renew, release = actor.acquire, actor.renew, actor.release
 local function r2(_a: unknown, b: unknown): unknown
 	return b
-end
-local function acquire(r: Atomic.API, state: Atomic.Store, now: number?, ttl: number?, s: string?, a: string?)
-	return r.acquire(state, keyFor, C, s or S, a or A, now or 100, ttl or 180)
-end
-local function renew(
-	r: Atomic.API,
-	state: Atomic.Store,
-	rev: number?,
-	now: number?,
-	ttl: number?,
-	s: string?,
-	a: string?
-)
-	return r.renew(state, keyFor, C, s or S, a or A, rev or 4, now or 100, ttl or 180)
-end
-local function release(r: Atomic.API, state: Atomic.Store, rev: number?, s: string?, a: string?)
-	return r.release(state, keyFor, C, s or S, a or A, rev or 4)
 end
 
 return function(suite: Verify.Harness)
@@ -91,7 +28,7 @@ return function(suite: Verify.Harness)
 		is(r.ok, false, r.reason, why)
 	end
 	local function fresh(opts: Scene.Options?)
-		local scene = Scene.new(config(), opts)
+		local scene = Scene.new(config({}), opts)
 		return scene, scene.repository, scene.store
 	end
 	local function copied(p: { [string]: unknown }): unknown
@@ -162,13 +99,16 @@ return function(suite: Verify.Harness)
 			is(copied({ acquisitionId = Spec.NIL }), "lease_invalid")
 		end)
 		it("keeps migration in the caller and still validates the projected result", function()
-			local mig = Lease.create(config(9, function(v)
-				local m = Value.raw(v)
-				if m ~= nil and m.schemaVersion == 7 then
-					m.schemaVersion = 9
-				end
-				return m
-			end))
+			local mig = Lease.create(config({
+				schema = 9,
+				migrate = function(v)
+					local m = Value.raw(v)
+					if m ~= nil and m.schemaVersion == 7 then
+						m.schemaVersion = 9
+					end
+					return m
+				end,
+			}))
 			local prior = own()
 			is(assert((mig.copy(prior))).schemaVersion, 9, prior.schemaVersion, 7)
 			is(r2(mig.copy(Spec.rawPatch(prior, { arrival = Spec.NIL }))), "arrival_absent")

@@ -2,6 +2,7 @@
 --!native
 local Fields = require("../internal/fields")
 local MapRead = require("../internal/map-read")
+local Pair = require("../internal/pair")
 local Read = require("../internal/read")
 local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
@@ -44,24 +45,7 @@ type Index = MapRead.Index
 local markerFields = Fields.set("zoneId", "poiId", "displayName", "kind", "position", "hub")
 local poiFields = Fields.set("zoneId", "poiId", "position")
 local observationFields = Fields.set("zoneId", "position")
-local identityFields = Fields.set("zoneId", "poiId")
-local need, check = Read.need, Read.check
 local text, claim, readState = MapRead.text, MapRead.claim, MapRead.explored
-
-local function readIdentity(value: unknown): Identity?
-	return Read.from(Value.record(value, identityFields, false, false), function(raw): Identity
-		return { zoneId = need(text(raw.zoneId)), poiId = need(text(raw.poiId)) }
-	end)
-end
-
-local function reveal(state: ExploredState, zoneId: string, poiId: string)
-	local zone = state[zoneId]
-	if zone == nil then
-		zone = {}
-		state[zoneId] = zone
-	end
-	zone[poiId] = true
-end
 
 local function readPois(value: unknown): ({ Poi }?, Index?, string?)
 	local raw = Value.raw(value)
@@ -127,13 +111,10 @@ end
 local function discover(
 	previous: unknown,
 	observationValue: unknown,
-	poiValues: unknown,
+	rows: { Poi },
+	index: Index,
 	radius: number
 ): (ExploredState?, { Identity }, string?)
-	local rows, index, rowReason = readPois(poiValues)
-	if rows == nil or index == nil then
-		return nil, {}, rowReason
-	end
 	local state, stateReason = readState(previous, index)
 	if state == nil then
 		return nil, {}, stateReason
@@ -143,20 +124,22 @@ local function discover(
 		return nil, {}, observationReason
 	end
 	local discoveries: { Identity } = {}
-	local zone = state[observation.zoneId]
+	local zoneId, at = observation.zoneId, observation.position
+	local zone = state[zoneId] or {}
 	for _, row in rows do
-		if row.zoneId == observation.zoneId and (zone == nil or zone[row.poiId] ~= true) then
-			local dx, dz = observation.position.x - row.position.x, observation.position.z - row.position.z
+		if row.zoneId == zoneId and zone[row.poiId] ~= true then
+			local dx, dz = at.x - row.position.x, at.z - row.position.z
 			local distance = Read.finite(dx * dx + dz * dz)
 			if distance == nil then
 				return nil, {}, "nonfinite_distance"
 			elseif distance <= radius * radius then
-				table.insert(discoveries, { zoneId = row.zoneId, poiId = row.poiId })
+				table.insert(discoveries, { zoneId = zoneId, poiId = row.poiId })
 			end
 		end
 	end
 	for _, row in discoveries do
-		reveal(state, row.zoneId, row.poiId)
+		zone[row.poiId] = true
+		state[zoneId] = zone
 	end
 	return state, discoveries, nil
 end
@@ -174,45 +157,61 @@ function Exploration.new<K>(config: { read readKind: (unknown) -> K?, read revea
 	type Catalog = CatalogValue<K>
 	type Marker = Record<K>
 	local function readMarker(value: unknown): Marker?
-		return Read.from(Value.record(value, markerFields, false, false), function(raw): Marker
-			local kind = need(config.readKind(raw.kind))
-			check(type(raw.kind) == "string" and kind == raw.kind)
-			return {
-				zoneId = need(text(raw.zoneId)),
-				poiId = need(text(raw.poiId)),
-				displayName = need(text(raw.displayName)),
-				kind = kind,
-				position = need(MapRead.uv(raw.position)),
-				hub = Read.optional(raw.hub, Shape.boolean),
-			}
-		end)
+		local raw = Value.record(value, markerFields, false, false)
+		if raw == nil then
+			return nil
+		end
+		local kind = config.readKind(raw.kind)
+		if kind == nil or type(raw.kind) ~= "string" or kind ~= raw.kind then
+			return nil
+		end
+		local zoneId, poiId, displayName = text(raw.zoneId), text(raw.poiId), text(raw.displayName)
+		local position, hub = MapRead.uv(raw.position), Shape.boolean(raw.hub)
+		if zoneId == nil or poiId == nil or displayName == nil or position == nil or hub ~= raw.hub then
+			return nil
+		end
+		return {
+			zoneId = zoneId,
+			poiId = poiId,
+			displayName = displayName,
+			kind = kind,
+			position = position,
+			hub = hub,
+		}
 	end
-	local function readCatalog(value: unknown): (Catalog?, Index)
-		local byZone: { [string]: { Marker } } = {}
+	local function readCatalog(value: unknown): ({ Marker }?, Index)
 		local index: Index = {}
-		local records = Read.arrayOf(value, math.huge, function(row: unknown): Marker?
+		return Read.arrayOf(value, math.huge, function(row: unknown): Marker?
 			local record = readMarker(row)
-			if record == nil or not claim(index, record.zoneId, record.poiId) then
-				return nil
-			end
+			return if record ~= nil and claim(index, record.zoneId, record.poiId) then record else nil
+		end, false),
+			index
+	end
+	local function normalize(value: unknown): Catalog?
+		local records = readCatalog(value)
+		if records == nil then
+			return nil
+		end
+		local byZone: { [string]: { Marker } } = {}
+		for _, record in records do
 			local bucket = byZone[record.zoneId] or {}
 			local copy = table.clone(record)
 			copy.position = table.clone(record.position)
 			table.insert(bucket, copy)
 			byZone[record.zoneId] = bucket
-			return record
-		end, false)
-		return if records == nil then nil else { records = records, byZone = byZone }, index
-	end
-	local function normalize(value: unknown): Catalog?
-		return (readCatalog(value))
+		end
+		return { records = records, byZone = byZone }
 	end
 	local function transitionReveal(
 		previous: ExploredState,
 		observationValue: Observation,
 		poiValues: { Poi }
 	): RevealResult
-		local state, discoveries, reason = discover(previous, observationValue, poiValues, config.revealRadius)
+		local rows, index, reason = readPois(poiValues)
+		local state: ExploredState?, discoveries: { Identity } = nil, {}
+		if rows ~= nil and index ~= nil then
+			state, discoveries, reason = discover(previous, observationValue, rows, index, config.revealRadius)
+		end
 		return if state == nil
 			then { ok = false, reason = reason, state = previous, discoveries = {} }
 			else { ok = true, state = state, discoveries = discoveries }
@@ -245,7 +244,7 @@ function Exploration.new<K>(config: { read readKind: (unknown) -> K?, read revea
 			return nil
 		end
 		local result: { Identity } = {}
-		for _, row in catalog.records do
+		for _, row in catalog do
 			local zone = state[row.zoneId]
 			if zone ~= nil and zone[row.poiId] then
 				table.insert(result, { zoneId = row.zoneId, poiId = row.poiId })
@@ -253,22 +252,19 @@ function Exploration.new<K>(config: { read readKind: (unknown) -> K?, read revea
 		end
 		return result
 	end
-	local function presentations(values: unknown, markerRows: unknown): { Presentation<K> }?
-		local catalog = normalize(markerRows)
-		if catalog == nil then
-			return nil
-		end
+	local function present(values: unknown, catalog: { Marker }): { Presentation<K> }?
 		local seen: Index = {}
 		return Read.arrayOf(values, math.huge, function(value: unknown): Presentation<K>?
-			local row = readIdentity(value)
-			if row == nil or not claim(seen, row.zoneId, row.poiId) then
+			local rawZone, rawPoi = Pair(value, "zoneId", "poiId")
+			local zoneId, poiId = text(rawZone), text(rawPoi)
+			if zoneId == nil or poiId == nil or not claim(seen, zoneId, poiId) then
 				return nil
 			end
-			for _, marker in catalog.byZone[row.zoneId] or {} do
-				if marker.poiId == row.poiId then
+			for _, marker in catalog do
+				if marker.poiId == poiId and marker.zoneId == zoneId then
 					return {
-						zoneId = row.zoneId,
-						poiId = row.poiId,
+						zoneId = zoneId,
+						poiId = poiId,
 						name = marker.displayName,
 						kind = marker.kind,
 						hub = marker.hub,
@@ -278,6 +274,10 @@ function Exploration.new<K>(config: { read readKind: (unknown) -> K?, read revea
 			return nil
 		end, false)
 	end
+	local function presentations(values: unknown, markerRows: unknown): { Presentation<K> }?
+		local catalog = readCatalog(markerRows)
+		return if catalog == nil then nil else present(values, catalog)
+	end
 	local function transition(
 		previousValue: unknown,
 		observationValue: unknown,
@@ -285,8 +285,8 @@ function Exploration.new<K>(config: { read readKind: (unknown) -> K?, read revea
 		markerRows: unknown
 	): Transition<K>?
 		local catalog, expected = readCatalog(markerRows)
-		local pois = readPois(poiValues)
-		if catalog == nil or pois == nil or #pois ~= #catalog.records then
+		local pois, index = readPois(poiValues)
+		if catalog == nil or pois == nil or index == nil or #pois ~= #catalog then
 			return nil
 		end
 		for _, poi in pois do
@@ -295,8 +295,8 @@ function Exploration.new<K>(config: { read readKind: (unknown) -> K?, read revea
 				return nil
 			end
 		end
-		local state, discoveries = discover(previousValue, observationValue, pois, config.revealRadius)
-		local projected = if state == nil then nil else presentations(discoveries, markerRows)
+		local state, discoveries = discover(previousValue, observationValue, pois, index, config.revealRadius)
+		local projected = if state == nil then nil else present(discoveries, catalog)
 		if state == nil or projected == nil then
 			return nil
 		end

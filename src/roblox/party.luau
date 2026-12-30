@@ -2,6 +2,7 @@
 local Codec = require("../kernel/codec")
 local Fields = require("../core/internal/fields")
 local Membership = require("../core/social/membership")
+local Ops = require("./internal/account-ops")
 local Result = require("../kernel/result")
 local Store = require("../kernel/store")
 local Value = require("../kernel/value")
@@ -132,11 +133,8 @@ function System.party(config: Config)
 	function PartyService.mount(dependencies: Dependencies?): MountResult
 		if
 			type(dependencies) ~= "table"
-			or type(dependencies.store) ~= "table"
-			or type(dependencies.store.update) ~= "function"
-			or type(dependencies.store.read) ~= "function"
-			or type(dependencies.keyForParty) ~= "function"
-			or type(dependencies.readMembership) ~= "function"
+			or not Ops.methods(dependencies.store, { "read", "update" })
+			or not Ops.methods(dependencies, { "keyForParty", "readMembership" })
 		then
 			return mounted({ ok = false, service = nil, reason = "dependencies_malformed" })
 		end
@@ -162,31 +160,18 @@ function System.party(config: Config)
 				else refused("readback_mismatch")
 		end
 
-		local function commit(partyId: string, transform: (CoreState) -> (CoreState?, boolean, string?)): PartyOutcome
+		local function commit(partyId: string, decide: (unknown) -> (CoreState?, boolean, string?)): PartyOutcome
 			local replayed = false
-			local transformFail: string? = nil
+			local refusal: string? = nil
 			local expected: StoreOutcome = Result.fail("store_failure")
 			local result = deps.store.update(deps.keyForParty(partyId), function(current)
-				replayed = false
-				transformFail = nil
-				expected = Result.fail("store_failure")
-				if current == nil then
-					transformFail = "party_missing"
-					return nil
-				end
-				local state, migrateReason = readRecord(current, partyId)
-				if state == nil then
-					transformFail = migrateReason
-					return nil
-				end
-				local nextState, wasReplayed, reason = transform(state)
-				if nextState == nil then
-					transformFail = reason
-					return nil
-				end
-				replayed = wasReplayed and nextState.lastAt == state.lastAt
+				replayed, refusal, expected = false, nil, Result.fail("store_failure")
+				local nextState, unchanged, reason = decide(current)
+				replayed, refusal = unchanged, reason
 				if replayed then
 					expected = Codec.copyData(current)
+				end
+				if nextState == nil or replayed then
 					return nil
 				end
 				local desired = buildRecord(nextState)
@@ -199,7 +184,7 @@ function System.party(config: Config)
 					return refused(result.reason)
 				end
 				if not replayed then
-					return refused(transformFail or "store_failure")
+					return refused(refusal or "store_failure")
 				end
 				observed = Store.confirm(deps.store, deps.keyForParty(partyId), expected)
 			end
@@ -232,24 +217,12 @@ function System.party(config: Config)
 			if not expected.ok then
 				return refused(expected.reason)
 			end
-			local transformFail: string? = nil
-			local produced = false
-			local outcome = deps.store.update(deps.keyForParty(partyId), function(current)
-				transformFail = nil
-				produced = false
+			return commit(partyId, function(current: unknown): (CoreState?, boolean, string?)
 				if current ~= nil then
-					transformFail = "party_exists"
-					return nil
+					return nil, false, "party_exists"
 				end
-				local desired = buildRecord(fresh)
-				produced = desired.ok
-				return if desired.ok then desired.value else nil
+				return fresh, false, nil
 			end)
-			if not outcome.ok then
-				local cancelled = outcome.reason == "callback_cancelled"
-				return refused((if cancelled then transformFail else outcome.reason) or "store_failure")
-			end
-			return landed(partyId, outcome.value, if produced then expected else Result.fail("store_failure"), false)
 		end
 
 		local function command(
@@ -274,12 +247,19 @@ function System.party(config: Config)
 					end
 					request[groupedField] = held ~= nil and held ~= partyId
 				end
-				return commit(partyId, function(state)
+				return commit(partyId, function(current: unknown): (CoreState?, boolean, string?)
+					if current == nil then
+						return nil, false, "party_missing"
+					end
+					local state, invalid = readRecord(current, partyId)
+					if state == nil then
+						return nil, false, invalid
+					end
 					local result, reason = apply(state, request)
 					if result == nil then
 						return nil, false, "core_refused: " .. tostring(reason)
 					end
-					return result.state, result.replayed, nil
+					return result.state, result.replayed and result.state.lastAt == state.lastAt, nil
 				end)
 			end
 		end

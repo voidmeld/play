@@ -100,27 +100,69 @@ local function state(record: Lease): Kernel.State
 		expiresAt = record.expiresAtUnix,
 	}
 end
-local function withState(record: Lease, nextState: Kernel.State): Lease
+local function withState(record: Lease, nextState: Kernel.State, fence: number): Lease
 	local nextRecord = table.clone(record)
+	nextRecord.fence = fence
 	nextRecord.revision = nextState.revision
 	nextRecord.sessionId = nextState.sessionId or false
 	nextRecord.acquisitionId = nextState.acquisitionId or false
 	nextRecord.expiresAtUnix = nextState.expiresAt
-	return nextRecord
+	return Value.freezeDeep(nextRecord)
 end
 
+local REASONS: { [string]: string } = {
+	identity_invalid = "invalid",
+	time_invalid = "invalid",
+	revision_invalid = "invalid",
+	lease_held = "held",
+	lease_not_owned = "not_owned",
+	lease_stale = "stale",
+	lease_expired = "expired",
+	revision_max = "exhausted",
+}
+
 local function reason(result: Result.Failure): string
-	local mapped = {
-		identity_invalid = "invalid",
-		time_invalid = "invalid",
-		revision_invalid = "invalid",
-		lease_held = "held",
-		lease_not_owned = "not_owned",
-		lease_stale = "stale",
-		lease_expired = "expired",
-		revision_max = "exhausted",
-	}
-	return mapped[result.reason] or "record_invalid"
+	return REASONS[result.reason] or "record_invalid"
+end
+
+type Request = { sessionId: string, acquisitionId: string, revision: number, now: number, ttl: number }
+
+local function requested(
+	userId: unknown,
+	sessionIdValue: unknown,
+	acquisitionIdValue: unknown,
+	revisionValue: unknown,
+	fence: unknown,
+	nowValue: unknown,
+	ttlValue: unknown
+): Request?
+	local sessionId = Value.opaque(sessionIdValue, Record.MAX_ID_BYTES)
+	local acquisitionId = Value.opaque(acquisitionIdValue, Record.MAX_ID_BYTES)
+	local revision = Value.whole(revisionValue, 0, Record.MAX_REVISION)
+	local now = Value.whole(nowValue, 0, Record.MAX_SAFE_INTEGER)
+	local ttl = Value.whole(ttlValue, 1, Record.MAX_SAFE_INTEGER)
+	if
+		Value.whole(userId, 1, Record.MAX_SAFE_INTEGER) == nil
+		or Value.whole(fence, 1, Record.MAX_FENCE) == nil
+		or sessionId == nil
+		or acquisitionId == nil
+		or revision == nil
+		or now == nil
+		or ttl == nil
+		or now > Record.MAX_SAFE_INTEGER - ttl
+	then
+		return nil
+	end
+	return { sessionId = sessionId, acquisitionId = acquisitionId, revision = revision, now = now, ttl = ttl }
+end
+
+local function owned(currentRaw: unknown, userId: unknown, fence: unknown): (Lease?, string?)
+	local current = Record.validate(currentRaw)
+	if current == nil then
+		return nil, if currentRaw == nil then "absent" else "record_invalid"
+	end
+	return current,
+		if current.userId ~= userId then "identity_mismatch" elseif current.fence ~= fence then "not_owned" else nil
 end
 
 function Record.acquire(
@@ -131,30 +173,18 @@ function Record.acquire(
 	nowValue: unknown,
 	ttlValue: unknown
 ): (Lease?, string)
-	local userId = Value.whole(userIdValue, 1, Record.MAX_SAFE_INTEGER)
-	local sessionId = Value.opaque(sessionIdValue, Record.MAX_ID_BYTES)
-	local acquisitionId = Value.opaque(acquisitionIdValue, Record.MAX_ID_BYTES)
-	local now = Value.whole(nowValue, 0, Record.MAX_SAFE_INTEGER)
-	local ttl = Value.whole(ttlValue, 1, Record.MAX_SAFE_INTEGER)
-	if
-		userId == nil
-		or sessionId == nil
-		or acquisitionId == nil
-		or now == nil
-		or ttl == nil
-		or now > Record.MAX_SAFE_INTEGER - ttl
-	then
+	local request = requested(userIdValue, sessionIdValue, acquisitionIdValue, 0, 1, nowValue, ttlValue)
+	if request == nil then
 		return nil, "invalid"
 	end
-	local current = if currentRaw == nil then Record.empty(userId) else Record.validate(currentRaw)
+	local current = if currentRaw == nil then Record.empty(userIdValue) else Record.validate(currentRaw)
 	if current == nil then
 		return nil, "record_invalid"
 	end
-	if current.userId ~= userId then
+	if current.userId ~= userIdValue then
 		return current, "identity_mismatch"
 	end
-	local acquired =
-		kernel.acquire(state(current), { sessionId = sessionId, acquisitionId = acquisitionId, now = now, ttl = ttl })
+	local acquired = kernel.acquire(state(current), request)
 	if not acquired.ok then
 		return current, reason(acquired)
 	end
@@ -164,9 +194,7 @@ function Record.acquire(
 	if current.fence >= Record.MAX_FENCE then
 		return current, "exhausted"
 	end
-	local nextRecord = withState(current, acquired.value.state)
-	nextRecord.fence += 1
-	return Record.validate(nextRecord), "acquired"
+	return withState(current, acquired.value.state, current.fence + 1), "acquired"
 end
 
 function Record.renew(
@@ -179,43 +207,27 @@ function Record.renew(
 	nowValue: unknown,
 	ttlValue: unknown
 ): (Lease?, string)
-	local userId = Value.whole(userIdValue, 1, Record.MAX_SAFE_INTEGER)
-	local sessionId = Value.opaque(sessionIdValue, Record.MAX_ID_BYTES)
-	local acquisitionId = Value.opaque(acquisitionIdValue, Record.MAX_ID_BYTES)
-	local expectedRevision = Value.whole(expectedRevisionValue, 0, Record.MAX_REVISION)
-	local expectedFence = Value.whole(expectedFenceValue, 1, Record.MAX_FENCE)
-	local now = Value.whole(nowValue, 0, Record.MAX_SAFE_INTEGER)
-	local ttl = Value.whole(ttlValue, 1, Record.MAX_SAFE_INTEGER)
-	if
-		userId == nil
-		or sessionId == nil
-		or acquisitionId == nil
-		or expectedRevision == nil
-		or expectedFence == nil
-		or now == nil
-		or ttl == nil
-		or now > Record.MAX_SAFE_INTEGER - ttl
-	then
+	local request = requested(
+		userIdValue,
+		sessionIdValue,
+		acquisitionIdValue,
+		expectedRevisionValue,
+		expectedFenceValue,
+		nowValue,
+		ttlValue
+	)
+	if request == nil then
 		return nil, "invalid"
 	end
-	local current = Record.validate(currentRaw)
-	if current == nil then
-		return nil, if currentRaw == nil then "absent" else "record_invalid"
+	local current, refusal = owned(currentRaw, userIdValue, expectedFenceValue)
+	if current == nil or refusal ~= nil then
+		return current, refusal or "record_invalid"
 	end
-	if current.userId ~= userId then
-		return current, "identity_mismatch"
-	end
-	if current.fence ~= expectedFence then
-		return current, "not_owned"
-	end
-	local renewed = kernel.renew(
-		state(current),
-		{ sessionId = sessionId, acquisitionId = acquisitionId, revision = expectedRevision, now = now, ttl = ttl }
-	)
+	local renewed = kernel.renew(state(current), request)
 	if not renewed.ok then
 		return current, reason(renewed)
 	end
-	return Record.validate(withState(current, renewed.value.state)), "renewed"
+	return withState(current, renewed.value.state, current.fence), "renewed"
 end
 
 function Record.release(
@@ -226,35 +238,23 @@ function Record.release(
 	expectedRevisionValue: unknown,
 	expectedFenceValue: unknown
 ): (Lease?, string)
-	local userId = Value.whole(userIdValue, 1, Record.MAX_SAFE_INTEGER)
-	local sessionId = Value.opaque(sessionIdValue, Record.MAX_ID_BYTES)
-	local acquisitionId = Value.opaque(acquisitionIdValue, Record.MAX_ID_BYTES)
-	local expectedRevision = Value.whole(expectedRevisionValue, 0, Record.MAX_REVISION)
-	local expectedFence = Value.whole(expectedFenceValue, 1, Record.MAX_FENCE)
-	if userId == nil or sessionId == nil or acquisitionId == nil or expectedRevision == nil or expectedFence == nil then
+	local request =
+		requested(userIdValue, sessionIdValue, acquisitionIdValue, expectedRevisionValue, expectedFenceValue, 0, 1)
+	if request == nil then
 		return nil, "invalid"
 	end
-	local current = Record.validate(currentRaw)
-	if current == nil then
-		return nil, if currentRaw == nil then "absent" else "record_invalid"
-	end
-	if current.userId ~= userId then
-		return current, "identity_mismatch"
-	end
-	if current.fence ~= expectedFence then
-		return current, "not_owned"
+	local current, refusal = owned(currentRaw, userIdValue, expectedFenceValue)
+	if current == nil or refusal ~= nil then
+		return current, refusal or "record_invalid"
 	end
 	if current.sessionId == false then
-		return current, if current.revision == expectedRevision + 1 then "absent" else "stale"
+		return current, if current.revision == request.revision + 1 then "absent" else "stale"
 	end
-	local released = kernel.release(
-		state(current),
-		{ sessionId = sessionId, acquisitionId = acquisitionId, revision = expectedRevision }
-	)
+	local released = kernel.release(state(current), request)
 	if not released.ok then
 		return current, reason(released)
 	end
-	return Record.validate(withState(current, released.value.state)), "released"
+	return withState(current, released.value.state, current.fence), "released"
 end
 
 local function readback(outcome: unknown): (Lease?, string?)

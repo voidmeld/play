@@ -2,175 +2,31 @@
 
 local Bdd = require("@verify/src/bdd")
 local Exchange = require("../core/trade/exchange")
-local Receipt = require("../core/trade/receipt")
+local Scene = require("./internal/specs/trade-scene")
 local Spec = require("../../tools/fixtures/spec")
 local Trade = require("./trade")
 local TradeHost = require("../../tools/fixtures/trade-host")
-local Transfer = require("./profile-transfer")
 local Verify = require("@verify/src/core")
 
-type Profile = TradeHost.Profile
-type Change = (Receipt.Projected?) -> Receipt.Projected?
-type Read = (string) -> Trade.ReceiptOutcome
-type Write = (string, Change) -> Trade.ReceiptOutcome
-type Update = (Trade.Context, (Profile) -> Profile?) -> ()
-type World = {
-	now: number,
-	sequence: number,
-	profiles: { [number]: Profile },
-	durable: { [number]: Profile },
-	contexts: { [number]: Trade.Context? },
-	players: { [number]: Trade.Subject? },
-	receipts: { [string]: Receipt.Projected },
-	fail: boolean,
-	onSave: ((number) -> ())?,
-	policy: (number) -> boolean,
-	clock: () -> number,
-	read: Read,
-	write: Write,
-	update: Update,
-	hub: Trade.Hub,
-}
+type World = Scene.World
 
 local CAPACITY = TradeHost.CAPACITY
-local host = TradeHost.host
-local UNREAD: Trade.ReceiptOutcome = { ok = false, value = nil }
-
-local function copy(profile: Profile): Profile
-	local pending: { [string]: Receipt.Pointer } = {}
-	for id, pointer in profile.account.pending or {} do
-		pending[id] = pointer
-	end
-	return {
-		account = { coin = profile.account.coin, inventory = table.clone(profile.account.inventory), pending = pending },
-		recorded = table.clone(profile.recorded),
-		group = profile.group,
-	}
-end
-
-local function leased(w: World, context: Trade.Context): boolean
-	return Transfer.sameSession(w.contexts[context.userId], context)
-end
+local copy, world, UNREAD = Scene.copy, Scene.world, Scene.UNREAD
 
 local function replaced(w: World, userId: number)
 	local prior = assert(w.contexts[userId])
 	w.contexts[userId] = Spec.context(userId, prior.characterId, "replacement", prior.leaseRevision + 1)
 end
 
-local function hubFor(current: () -> World): Trade.Hub
-	return host.hub({
-		profiles = {
-			profileOf = function(target: Trade.Context): Profile?
-				local w = current()
-				return if leased(w, target) then w.profiles[target.userId] else nil
-			end,
-			update = function(target: Trade.Context, apply: (Profile) -> Profile?)
-				current().update(target, apply)
-			end,
-			save = function(target: Trade.Context): boolean
-				local w = current()
-				w.durable[target.userId] = copy(w.profiles[target.userId])
-				local hook = w.onSave
-				if hook ~= nil then
-					hook(target.userId)
-				end
-				return not w.fail
-			end,
-		},
-		receipts = {
-			getOutcome = function(key: string): Trade.ReceiptOutcome
-				return current().read(key)
-			end,
-			updateOutcome = function(key: string, apply: Change): Trade.ReceiptOutcome
-				return current().write(key, apply)
-			end,
-		},
-		contextFor = function(id: number): Trade.Context?
-			return current().contexts[id]
-		end,
-		playerFor = function(id: number): Trade.Subject?
-			return current().players[id]
-		end,
-		positionFor = function(id: number): Trade.Location?
-			return if current().players[id] ~= nil then { x = id - 11, y = 0, z = 0 } else nil
-		end,
-		allowed = function(id: number): boolean
-			return current().policy(id)
-		end,
-		tradeable = function(_id: number, _profile: Profile, itemId: string, _count: number): boolean
-			return itemId == "ore" or itemId == "wood"
-		end,
-		itemFor = function(itemId: string): { read label: string }?
-			return { label = itemId }
-		end,
-		nameFor = function(id: number): string?
-			return "Player " .. id
-		end,
-		clock = function(): number
-			return current().clock()
-		end,
-		newId = function(): string
-			local w = current()
-			w.sequence += 1
-			return "exchange-" .. w.sequence
-		end,
-		schedule = function() end,
-	})
-end
-
-local function world(): World
-	local w: World
-	local hub = hubFor(function(): World
-		return w
-	end)
-	local built: World = {
-		now = 100,
-		sequence = 0,
-		profiles = { [11] = TradeHost.profile(100, { ore = 3 }), [20] = TradeHost.profile(100, { wood = 2 }) },
-		durable = {},
-		contexts = { [11] = Spec.context(11), [20] = Spec.context(20) },
-		players = { [11] = { UserId = 11 }, [20] = { UserId = 20 } },
-		receipts = {},
-		fail = false,
-		onSave = nil,
-		policy = Spec.always(true),
-		clock = function(): number
-			return w.now
-		end,
-		read = function(key: string): Trade.ReceiptOutcome
-			return { ok = true, value = w.receipts[key] }
-		end,
-		write = function(key: string, apply: Change): Trade.ReceiptOutcome
-			local nextValue = apply(w.receipts[key])
-			if nextValue == nil then
-				return { ok = false, value = nil, reason = "callback_cancelled" }
-			end
-			w.receipts[key] = nextValue
-			return { ok = true, value = nextValue }
-		end,
-		update = function(target: Trade.Context, apply: (Profile) -> Profile?)
-			assert(leased(w, target), "stale lease must not update")
-			w.profiles[target.userId] = apply(w.profiles[target.userId]) or w.profiles[target.userId]
-		end,
-		hub = hub,
-	}
-	w = built
-	return built
-end
-
-local function restart(w: World): World
-	local fresh = world()
-	fresh.profiles, fresh.durable, fresh.contexts = w.profiles, w.durable, w.contexts
-	fresh.players, fresh.receipts, fresh.sequence = w.players, w.receipts, w.sequence
-	fresh.now, fresh.read, fresh.write = w.now, w.read, w.write
-	return fresh
+local function restart(w: World)
+	w.hub = Scene.hub(w.deps)
 end
 
 local function panel(w: World, id: number): Trade.View
 	return assert(w.hub.projection(id))
 end
 
-local function snapshot(w: World): { Profile }
+local function snapshot(w: World): { Scene.Profile }
 	return { copy(w.profiles[11]), copy(w.profiles[20]) }
 end
 
@@ -226,9 +82,9 @@ return function(suite: Verify.Harness)
 	end
 
 	local function holdUnsaved(w: World)
-		w.fail = true
+		w.unconfirmed = true
 		expect(call(w, 20, "confirm").pending):toBe(true)
-		w.fail = false
+		w.unconfirmed = false
 	end
 
 	local function conserved(w: World)
@@ -240,7 +96,7 @@ return function(suite: Verify.Harness)
 	local function suspended(w: World, tradeId: string): () -> ()
 		local actor, revision = assert(w.players[20]), stateOf(w, 20).revision
 		local waiting = true
-		w.policy = function(_id: number): boolean
+		w.deps.allowed = function(_id: number): boolean
 			if waiting then
 				waiting = false
 				coroutine.yield("policy check")
@@ -416,9 +272,9 @@ return function(suite: Verify.Harness)
 
 		it("reserves both participants before a yielding receipt lookup and refuses a concurrent invite", function()
 			local w = world()
-			local read = w.read
+			local read = w.deps.receipts.getOutcome
 			local first = true
-			w.read = function(key: string): Trade.ReceiptOutcome
+			w.deps.receipts.getOutcome = function(key: string): Trade.ReceiptOutcome
 				if first then
 					first = false
 					coroutine.yield("receipt read")
@@ -437,12 +293,12 @@ return function(suite: Verify.Harness)
 
 		it("never delivers a committed offer into the other character on the same account", function()
 			local w = world()
-			local read, write = w.read, w.write
+			local read, write = w.deps.receipts.getOutcome, w.deps.receipts.updateOutcome
 			local crashed = false
-			w.read = function(key: string): Trade.ReceiptOutcome
+			w.deps.receipts.getOutcome = function(key: string): Trade.ReceiptOutcome
 				return if crashed then UNREAD else read(key)
 			end
-			w.write = function(key: string, apply: Change): Trade.ReceiptOutcome
+			w.deps.receipts.updateOutcome = function(key: string, apply: Scene.Change): Trade.ReceiptOutcome
 				local result = write(key, apply)
 				local value = TradeHost.receipts.project(result.value)
 				if result.ok and value ~= nil and value.phase == "committed" then
@@ -457,8 +313,8 @@ return function(suite: Verify.Harness)
 			w.contexts[20] = Spec.context(20, "character-20-alt", "other-character")
 			local unrelated = TradeHost.profile(0, {})
 			w.profiles[20] = unrelated
-			w.read, w.write = read, write
-			w = restart(w)
+			w.deps.receipts.getOutcome, w.deps.receipts.updateOutcome = read, write
+			restart(w)
 			w.hub.projection(11)
 			Spec.is(w.profiles[20], unrelated, w.profiles[20].account.inventory.ore, nil)
 			w.contexts[20], w.profiles[20] = original, held
@@ -476,7 +332,7 @@ return function(suite: Verify.Harness)
 			for userId, profile in w.durable do
 				w.profiles[userId] = copy(profile)
 			end
-			w = restart(w)
+			restart(w)
 			w.hub.projection(11)
 			conserved(w)
 			local before = snapshot(w)
@@ -487,30 +343,30 @@ return function(suite: Verify.Harness)
 		it("releases recovery ownership after unavailable reads and unexpected account failures", function()
 			local w, id = started()
 			holdUnsaved(w)
-			local read = w.read
+			local read = w.deps.receipts.getOutcome
 			local unavailable = true
-			w.read = function(key: string): Trade.ReceiptOutcome
+			w.deps.receipts.getOutcome = function(key: string): Trade.ReceiptOutcome
 				return if unavailable then UNREAD else read(key)
 			end
-			w = restart(w)
+			restart(w)
 			w.hub.projection(11)
 			local function retry(): Trade.Result
 				return act(w, 11, "retry", id)
 			end
 			expect(retry().reason):toBe("receipt_unavailable")
 			unavailable = false
-			local update = w.update
-			w.update = function(): ()
+			local update = w.deps.profiles.update
+			w.deps.profiles.update = function(): ()
 				error("profile update failed")
 			end
 			expect(retry().reason):toBe("hold_pending")
-			w.update = update
-			local clock = w.clock
-			w.clock = function(): number
+			w.deps.profiles.update = update
+			local clock = w.deps.clock
+			w.deps.clock = function(): number
 				error("clock failed")
 			end
 			expect(retry().reason):toBe("recovery_pending")
-			w.clock = clock
+			w.deps.clock = clock
 			expect(retry().ok):toBe(true)
 			conserved(w)
 		end)
@@ -518,9 +374,9 @@ return function(suite: Verify.Harness)
 		it("serializes cancellation before its read and refunds a prepared hold once", function()
 			local w, id = started()
 			holdUnsaved(w)
-			local read = w.read
+			local read = w.deps.receipts.getOutcome
 			local suspend = true
-			w.read = function(key: string): Trade.ReceiptOutcome
+			w.deps.receipts.getOutcome = function(key: string): Trade.ReceiptOutcome
 				local result = read(key)
 				if suspend then
 					suspend = false

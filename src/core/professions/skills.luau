@@ -77,22 +77,17 @@ function Skills.create(config: Config)
 		end
 		local rawSkills = Value.raw(fields.skills)
 		local primaries = 0
-		for _, row in if rawSkills ~= nil then CATALOGUE else {} do
-			local skill = Value.whole(assert(rawSkills)[row.id], START_SKILL, SKILL_CAP)
+		for _, row in CATALOGUE do
+			local skill = if rawSkills ~= nil then Value.whole(rawSkills[row.id], START_SKILL, SKILL_CAP) else nil
 			if skill ~= nil and (not row.primary or primaries < PRIMARY_SLOTS) then
 				out.skills[row.id] = skill
 				primaries += if row.primary then 1 else 0
 			end
 		end
 		for recipeId, flag in Value.raw(fields.recipes) or {} do
-			local recipe = Recipes.get(recipeId)
-			if
-				type(recipeId) == "string"
-				and flag == true
-				and recipe ~= nil
-				and out.skills[recipe.profession] ~= nil
-			then
-				out.recipes[assert(Recipes.get(recipeId)).id] = true
+			local recipe = if type(recipeId) == "string" and flag == true then Recipes.get(recipeId) else nil
+			if recipe ~= nil and out.skills[recipe.profession] ~= nil then
+				out.recipes[recipe.id] = true
 			end
 		end
 		out.questInputs = config.questInputs(raw)
@@ -233,13 +228,11 @@ function Skills.create(config: Config)
 			return false, "unknown_recipe"
 		elseif state.skills[recipe.profession] == nil then
 			return false, "profession_not_known"
-		end
-		if state.recipes[recipe.id] == true then
+		elseif state.recipes[recipe.id] == true then
 			return false, "already_known"
 		elseif via == "trainer" and recipe.trainerCost == nil then
 			return false, "not_taught_by_trainer"
-		end
-		if via == "item" and recipe.source == "trainer" then
+		elseif via == "item" and recipe.source == "trainer" then
 			return false, "no_recipe_item"
 		elseif state.skills[recipe.profession] < recipe.requiredSkill then
 			return false, "skill_too_low"

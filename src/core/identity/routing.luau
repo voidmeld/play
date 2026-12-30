@@ -1,58 +1,27 @@
 --!strict
 --!native
 
+local Codec = require("../../kernel/codec")
 local Fields = require("../internal/fields")
+local Policies = require("./internal/routing-policy")
 local Read = require("../internal/read")
 local Shape = require("../internal/shape")
+local Trust = require("../internal/trust")
 local Value = require("../../kernel/value")
 
-export type DestinationProjection = {
-	read id: string,
-	read zoneId: string,
-	read realm: string,
-	read isStarter: boolean,
-	read requiresUnlock: boolean,
-	read unlockId: string,
-	read minLevel: number,
-}
+export type DestinationProjection = Policies.DestinationProjection
 
-export type PlaceBinding = {
-	read destinationId: string,
-	read placeId: number,
-}
+export type PlaceBinding = Policies.PlaceBinding
 
-export type Binding = {
-	read channel: string,
-	read universeId: number,
-	read sourcePlaceId: number,
-	read places: { PlaceBinding },
-}
+export type Binding = Policies.Binding
 
-export type Budget = {
-	read targetSeconds: number,
-	read maxAttemptsPerSession: number,
-}
+export type Budget = Policies.Budget
 
-export type RefusalRow = {
-	read id: string,
-	read recoverable: boolean,
-	read retryable: boolean,
-	read holdsAtDoor: boolean,
-	read line: string,
-}
+export type RefusalRow = Policies.RefusalRow
 
-export type Handoff = {
-	read freshnessSeconds: number,
-}
+export type Handoff = Policies.Handoff
 
-export type Policy = {
-	read binding: Binding,
-	read budget: Budget,
-	read handoff: Handoff,
-	read refusals: { [string]: RefusalRow },
-	read destinations: { [string]: DestinationProjection },
-	read placeByDestinationId: { [string]: number },
-}
+export type Policy = Policies.Policy
 
 export type Session = {
 	read sessionId: string,
@@ -126,17 +95,7 @@ export type Arrival = {
 	read characterId: string,
 }
 
-export type Config = {
-	read realms: { [string]: string },
-	read structuralId: (unknown) -> string?,
-	read namespacedId: (unknown) -> string?,
-	read idLimit: number,
-	read refusalLineLimit: number,
-	read unroutedStatusLimit: number,
-	read unroutedReasonLimit: number,
-	read unknownRequestId: string,
-	read invalidBinding: RefusalRow,
-}
+export type Config = Policies.Config
 export type API = {
 	read projectPolicy: (unknown) -> Policy?,
 	read refuse: (unknown, unknown, unknown, unknown) -> Decision,
@@ -163,7 +122,6 @@ local function create(config: Config): API
 		"invalid binding refusal"
 	)
 
-	local MAX_SAFE_INTEGER = 9007199254740991
 	local UNKNOWN_REQUEST_ID = config.unknownRequestId
 
 	local REASON_IDS: { string } = {
@@ -186,22 +144,8 @@ local function create(config: Config): API
 
 	local BINDING_INVALID = table.freeze(table.clone(config.invalidBinding))
 
-	local BINDING_FIELDS: { [string]: boolean } = Fields.set("channel", "universeId", "sourcePlaceId", "places")
-
-	local PLACE_FIELDS: { [string]: boolean } = Fields.set("destinationId", "placeId")
-
-	local BUDGET_FIELDS: { [string]: boolean } = Fields.set("targetSeconds", "maxAttemptsPerSession")
-
-	local HANDOFF_FIELDS: { [string]: boolean } = Fields.set("freshnessSeconds")
-
-	local REFUSAL_FIELDS: { [string]: boolean } = Fields.set("id", "recoverable", "retryable", "holdsAtDoor", "line")
-
-	local UNROUTED_FIELDS: { [string]: boolean } = Fields.set("channel", "routedFromGate", "reason")
-
 	local SESSION_FIELDS: { [string]: boolean } = Fields.set("sessionId", "acquisitionId", "leaseRevision")
-
 	local CHARACTER_FIELDS: { [string]: boolean } = Fields.set("characterId", "realmId", "level")
-
 	local REQUEST_FIELDS: { [string]: boolean } = Fields.set(
 		"channel",
 		"universeId",
@@ -231,35 +175,8 @@ local function create(config: Config): API
 	local REALMS = table.freeze(table.clone(config.realms))
 
 	local need, text = Read.need, Value.opaque
+	local plainRaw, record, whole = Policies.plainRaw, Policies.record, Policies.whole
 	local structuralId, namespacedId = config.structuralId, config.namespacedId
-
-	local function plainRaw(value: unknown): Value.Raw?
-		return if Value.hasMetatable(value) then nil else Value.raw(value)
-	end
-
-	local function record<T>(value: unknown, fields: { [string]: boolean }, build: (Value.Raw) -> T): T?
-		return Read.from(Value.record(value, fields, true), build)
-	end
-
-	local function whole(value: unknown, minimum: number): number?
-		return Value.whole(value, minimum, MAX_SAFE_INTEGER)
-	end
-
-	local function indexed<T>(source: unknown, decode: Read.Decode<T>, keyOf: (T) -> string): { [string]: T }?
-		local rows = Read.arrayOf(source, MAX_SAFE_INTEGER, decode)
-		if rows == nil then
-			return nil
-		end
-		local out: { [string]: T } = {}
-		for _, row in rows do
-			local key = keyOf(row)
-			if out[key] ~= nil then
-				return nil
-			end
-			out[key] = row
-		end
-		return table.freeze(out)
-	end
 
 	local function sessionOf(value: unknown): Session?
 		return record(value, SESSION_FIELDS, function(raw): Session
@@ -289,145 +206,14 @@ local function create(config: Config): API
 		end)
 	end
 
-	local function refusalRowOf(value: unknown): RefusalRow?
-		return record(value, REFUSAL_FIELDS, function(raw): RefusalRow
-			return table.freeze({
-				id = need(structuralId(raw.id)),
-				recoverable = need(Shape.boolean(raw.recoverable)),
-				retryable = need(Shape.boolean(raw.retryable)),
-				holdsAtDoor = need(Shape.boolean(raw.holdsAtDoor)),
-				line = need(text(raw.line, config.refusalLineLimit)),
-			})
-		end)
-	end
-
-	local function destinationOf(value: unknown): DestinationProjection?
-		return Read.from(plainRaw(value), function(raw): DestinationProjection
-			return table.freeze({
-				id = need(namespacedId(raw.id)),
-				zoneId = need(structuralId(raw.zoneId)),
-				realm = need(Shape.string(raw.realm)),
-				isStarter = need(Shape.boolean(raw.isStarter)),
-				requiresUnlock = need(Shape.boolean(raw.requiresUnlock)),
-				unlockId = need(Shape.string(raw.unlockId)),
-				minLevel = need(whole(raw.minLevel, 1)),
-			})
-		end)
-	end
-
-	local function unroutedChannelOf(value: unknown): string?
-		return record(value, UNROUTED_FIELDS, function(raw): string
-			need(text(raw.routedFromGate, config.unroutedStatusLimit))
-			need(text(raw.reason, config.unroutedReasonLimit))
-			return need(structuralId(raw.channel))
-		end)
-	end
-
-	local function budgetOf(value: unknown): Budget?
-		return record(value, BUDGET_FIELDS, function(raw): Budget
-			return table.freeze({
-				targetSeconds = need(whole(raw.targetSeconds, 1)),
-				maxAttemptsPerSession = need(whole(raw.maxAttemptsPerSession, 1)),
-			})
-		end)
-	end
-
-	local function handoffOf(value: unknown, minimum: number): Handoff?
-		return record(value, HANDOFF_FIELDS, function(raw): Handoff
-			return table.freeze({ freshnessSeconds = need(whole(raw.freshnessSeconds, minimum)) })
-		end)
-	end
-
-	local function placeOf(value: unknown): PlaceBinding?
-		return record(value, PLACE_FIELDS, function(raw): PlaceBinding
-			return table.freeze({
-				destinationId = need(namespacedId(raw.destinationId)),
-				placeId = need(whole(raw.placeId, 1)),
-			})
-		end)
-	end
-
-	local function projectBinding(
-		source: unknown,
-		destinations: { [string]: DestinationProjection },
-		unrouted: { [string]: string }
-	): Binding?
-		return record(source, BINDING_FIELDS, function(raw): Binding
-			local channel = need(structuralId(raw.channel))
-			local universeId, sourcePlaceId = need(whole(raw.universeId, 1)), need(whole(raw.sourcePlaceId, 1))
-			local places = need(Read.arrayOf(raw.places, MAX_SAFE_INTEGER, placeOf))
-			Read.check(unrouted[channel] == nil and #places > 0)
-			local seen: { [string | number]: boolean } = { [sourcePlaceId] = true }
-			for _, place in places do
-				local destinationId, placeId = place.destinationId, place.placeId
-				Read.check(destinations[destinationId] ~= nil and not seen[destinationId] and not seen[placeId])
-				seen[destinationId], seen[placeId] = true, true
-			end
-			return table.freeze({
-				channel = channel,
-				universeId = universeId,
-				sourcePlaceId = sourcePlaceId,
-				places = table.freeze(places),
-			})
-		end)
-	end
+	local policies = Policies.create(config, REASON_IDS)
+	local policyOf, admit = Trust(policies.read)
 
 	local Routing = {}
 
 	function Routing.projectPolicy(source: unknown): Policy?
-		return Read.from(plainRaw(source), function(raw): Policy
-			local destinations = need(indexed(raw.destinations, destinationOf, function(row): string
-				return row.id
-			end))
-			local unrouted = need(indexed(raw.unroutedChannels, unroutedChannelOf, function(channel): string
-				return channel
-			end))
-			local refusals = need(indexed(raw.refusals, refusalRowOf, function(row): string
-				return row.id
-			end))
-			Read.check(next(destinations) ~= nil)
-			for _, reason in REASON_IDS do
-				need(refusals[reason])
-			end
-			local budget = need(budgetOf(raw.budget))
-			local handoff = need(handoffOf(raw.handoff, budget.targetSeconds))
-			local binding = need(projectBinding(raw.binding, destinations, unrouted))
-			local placeByDestinationId: { [string]: number } = {}
-			for _, place in binding.places do
-				placeByDestinationId[place.destinationId] = place.placeId
-			end
-			return table.freeze({
-				binding = binding,
-				budget = budget,
-				handoff = handoff,
-				refusals = refusals,
-				destinations = destinations,
-				placeByDestinationId = table.freeze(placeByDestinationId),
-			})
-		end)
-	end
-
-	local function policyOf(value: unknown): Policy?
-		return Read.from(plainRaw(value), function(raw): Policy
-			local refusals = need(Shape.map(raw.refusals, Shape.string, refusalRowOf))
-			for _, reason in REASON_IDS do
-				Read.check(need(refusals[reason]).id == reason)
-			end
-			local binding = need(plainRaw(raw.binding))
-			return {
-				binding = {
-					channel = need(Shape.string(binding.channel)),
-					universeId = need(Shape.number(binding.universeId)),
-					sourcePlaceId = need(Shape.number(binding.sourcePlaceId)),
-					places = need(Shape.array(binding.places, placeOf)),
-				},
-				budget = need(budgetOf(raw.budget)),
-				handoff = need(handoffOf(raw.handoff, 1)),
-				refusals = refusals,
-				destinations = need(Shape.map(raw.destinations, Shape.string, destinationOf)),
-				placeByDestinationId = need(Shape.map(raw.placeByDestinationId, Shape.string, Shape.number)),
-			}
-		end)
+		local policy = policies.project(source)
+		return if policy ~= nil and Codec.equalData(policy, policies.read(policy)) then admit(policy) else policy
 	end
 
 	local function refused(policy: Policy?, requestId: unknown, reason: string, attempt: unknown): Decision
@@ -599,6 +385,9 @@ local function create(config: Config): API
 		if arrivalFields == nil then
 			return refused(resolved, nil, "intent_malformed", nil)
 		end
+		local function refuse(reason: string): Decision
+			return refused(resolved, nil, reason, nil)
+		end
 		local binding = resolved.binding
 		if
 			arrivalFields.channel ~= binding.channel
@@ -606,21 +395,15 @@ local function create(config: Config): API
 			or arrivalFields.sourceUniverseId ~= binding.universeId
 			or arrivalFields.sourcePlaceId ~= binding.sourcePlaceId
 		then
-			return refused(resolved, nil, "channel_unrouted", nil)
+			return refuse("channel_unrouted")
 		end
 		local destinationPlaceId = resolved.placeByDestinationId[arrivalFields.destinationId]
 		if destinationPlaceId == nil then
-			return refused(
-				resolved,
-				nil,
-				if resolved.destinations[arrivalFields.destinationId] == nil
-					then "destination_unknown"
-					else "destination_unbound",
-				nil
-			)
+			local known = resolved.destinations[arrivalFields.destinationId] ~= nil
+			return refuse(if known then "destination_unbound" else "destination_unknown")
 		end
 		if destinationPlaceId ~= arrivalFields.placeId then
-			return refused(resolved, nil, "destination_unknown", nil)
+			return refuse("destination_unknown")
 		end
 		local destination = resolved.destinations[arrivalFields.destinationId]
 		return table.freeze({

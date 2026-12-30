@@ -4,6 +4,7 @@ local Bdd = require("@verify/src/bdd")
 local Module = require("./patron")
 local Shape = require("../social/shape")
 local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("../social/internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -169,27 +170,10 @@ return function(suite: Verify.Harness)
 	end)
 
 	it("uses configured catalog bounds, calendar anchor, receipt window and time limit", function()
-		local changes: { (Module.Config) -> () } = {
-			function(cfg)
-				cfg.maxOrders = 1
-			end,
-			function(cfg)
-				cfg.maxCount = 1
-			end,
-			function(cfg)
-				cfg.maxCoin = 100
-			end,
-			function(cfg)
-				cfg.maxId = 1
-			end,
-			function(cfg)
-				cfg.realms = { elsewhere = true }
-			end,
-		}
-		for _, change in changes do
-			local cfg: Module.Config = table.clone(settings)
-			change(cfg)
-			expect((Module.patron(cfg).catalog(Orders))):toBeNil()
+		local patches: { { [string]: unknown } } =
+			{ { maxOrders = 1 }, { maxCount = 1 }, { maxCoin = 100 }, { maxId = 1 }, { realms = { elsewhere = true } } }
+		for _, patch in patches do
+			expect((Module.patron(Tuned(settings, patch)).catalog(Orders))):toBeNil()
 		end
 		local cfg: Module.Config = table.clone(settings)
 		cfg.weekSec, cfg.weekAnchorSec, cfg.receiptWindow, cfg.maxTime = 2, 1, 1, 10

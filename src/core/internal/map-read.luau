@@ -1,16 +1,22 @@
 --!strict
 --!native
 
-local Fields = require("./fields")
+local Pair = require("./pair")
 local Read = require("./read")
 local Value = require("../../kernel/value")
 
+export type NormalizedPoint = {
+	u: number,
+	v: number,
+}
+
+export type WorldPoint = {
+	x: number,
+	z: number,
+}
+
 export type Index = { [string]: { [string]: boolean } }
 export type Explored = { [string]: { [string]: true } }
-
-local UV_FIELDS = Fields.set("u", "v")
-local XZ_FIELDS = Fields.set("x", "z")
-local need = Read.need
 
 local MapRead = {}
 
@@ -23,17 +29,17 @@ function MapRead.fraction(value: unknown): number?
 	return if amount ~= nil and amount >= 0 and amount <= 1 then amount else nil
 end
 
-function MapRead.uv(value: unknown, axis: Read.Decode<number>?): { u: number, v: number }?
+function MapRead.uv(value: unknown, axis: Read.Decode<number>?): NormalizedPoint?
 	local decode = axis or MapRead.fraction
-	return Read.from(Value.record(value, UV_FIELDS, false, false), function(raw): { u: number, v: number }
-		return { u = need(decode(raw.u)), v = need(decode(raw.v)) }
-	end)
+	local rawU, rawV = Pair(value, "u", "v")
+	local u, v = decode(rawU), decode(rawV)
+	return if u == nil or v == nil then nil else { u = u, v = v }
 end
 
-function MapRead.xz(value: unknown): { x: number, z: number }?
-	return Read.from(Value.record(value, XZ_FIELDS, false, false), function(raw): { x: number, z: number }
-		return { x = need(Read.finite(raw.x)), z = need(Read.finite(raw.z)) }
-	end)
+function MapRead.xz(value: unknown): WorldPoint?
+	local rawX, rawZ = Pair(value, "x", "z")
+	local x, z = Read.finite(rawX), Read.finite(rawZ)
+	return if x == nil or z == nil then nil else { x = x, z = z }
 end
 
 function MapRead.claim(index: Index, zoneId: string, poiId: string): boolean

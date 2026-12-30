@@ -17,7 +17,7 @@ local report = Snippets.check({
 	documents = documents,
 	examples = "examples",
 	snippets = "snippets",
-	unrun = { ["consumer-manifest"] = "README.md", ["hit-pause-host"] = "docs/api.md" },
+	unrun = { ["consumer-manifest"] = "README.md", ["hit-pause-host"] = "docs/api/roblox-camera.md" },
 	nonce = ("%d-%d"):format(process.pid(), os.time()),
 	languages = { "luau", "sh", "console", "json", "text" },
 	gate = "tools/gate.luau",

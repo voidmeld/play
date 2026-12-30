@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Built = require("./internal/built-catalogs")
 local Objectives = require("./objectives")
 export type Config = { catalog: Objectives.Catalog, quests: { Objectives.Quest } }
 export type TargetBinding = { questId: string, objectiveId: string, targetId: string }
@@ -16,6 +17,9 @@ function System.index(config: Config)
 		return out
 	end
 	local function bindingsForEvent(event: Objectives.Event): { Objectives.Binding }
+		if Built[config.catalog] then
+			return config.catalog.bindingsFor(config.quests, event)
+		end
 		local out: { Objectives.Binding } = {}
 		for _, binding in objectiveBindings() do
 			if config.catalog.matches(event, binding) then

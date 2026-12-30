@@ -1,207 +1,22 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
-local Formations = require("./social-formation")
-local Groups = require("../core/social/group")
-local Homes = require("../core/social/guildhome")
-local Records = require("./social-records")
-local Social = require("../../tools/fixtures/social")
+local Scene = require("./internal/specs/formation-scene")
 local SocialHost = require("./social-host")
 local Spec = require("../../tools/fixtures/spec")
-local Transfer = require("./profile-transfer")
-local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 
-type Faults = {
-	before: ((string, number) -> string?)?,
-	lost: ((string, number) -> boolean)?,
-	unread: { [string]: boolean },
-}
+type S = Scene.World
 
+local rig, inviters, charter, pointer, membership =
+	Scene.rig, Scene.inviters, Scene.charter, Scene.pointer, Scene.membership
+local no, incoming, forming, failKey, settled = Scene.no, Scene.incoming, Scene.forming, Scene.failKey, Scene.settled
 local CHARTER_KEY, FELLOWSHIP_KEY = "fellowship/formation:event-1", "fellowship/fellowship:event-1"
 local EMPTY = { active = false, incoming = false, feeCopper = 7 }
 local OK_EMPTY = { ok = true, state = nil, replayed = false, reason = nil }
 local HELD, REFUNDED, COMMITTED =
 	{ "hold 1 event-1" }, { "hold 1 event-1", "refund 1 event-1" }, { "hold 1 event-1", "commit 1 event-1" }
 local FOUNDED = { "fellowship:event-1" }
-local group = Groups.group(Social.group)
-local homeConfig = table.clone(Social.homes)
-homeConfig.realms = { realm_a = true, realm_b = true }
-local homes = Homes.guildhome(homeConfig)
-local catalog = { slots = { { id = "home", hubId = "hub", realmId = "realm_a", label = "Home" } } }
-local inviters: { unknown } = {}
-
-local function admit(adm: unknown, reqv: unknown, at: unknown, auth: Groups.Authority?): Groups.Decision
-	local raw = Value.raw(reqv)
-	table.insert(inviters, if raw ~= nil then raw.inviterUserId else nil)
-	return group.admit(adm, reqv, at, auth)
-end
-local function no(r: string)
-	return { ok = false, state = nil, replayed = false, reason = r }
-end
-local function incoming(id: string, g: string, p: string)
-	return { active = false, incoming = { formationId = id, nameId = g, proposerName = p }, feeCopper = 7 }
-end
-local function forming(id: string, g: string, pId: number, pName: string)
-	return {
-		active = true,
-		phase = "forming",
-		formationId = id,
-		nameId = g,
-		invitedCount = 0,
-		needed = 0,
-		founders = { { userId = pId, displayName = pName }, { userId = 2, displayName = "Two" } },
-		expiresAtSec = 700,
-		feeCopper = 7,
-		feeState = "held",
-		isProposer = false,
-		canComplete = false,
-		incoming = false,
-	}
-end
-local function rig(founders: number?)
-	local values: { [string]: unknown }, updates: { [string]: number } = {}, {}
-	local faults: Faults = { unread = {} }
-	local store: Records.Store = {
-		read = function(k: string): Records.Outcome
-			return if faults.unread[k]
-				then { ok = false, value = nil, reason = "store_unavailable" }
-				else { ok = true, value = values[k], reason = nil }
-		end,
-		update = function(k: string, tx: (unknown) -> unknown): Records.Outcome
-			local n = (updates[k] or 0) + 1
-			updates[k] = n
-			local ref = if faults.before ~= nil then faults.before(k, n) else nil
-			if ref ~= nil then
-				return { ok = false, value = nil, reason = ref }
-			end
-			local written = tx(values[k])
-			if written == nil then
-				return { ok = false, value = nil, reason = "callback_cancelled" }
-			end
-			values[k] = written
-			return if faults.lost ~= nil and faults.lost(k, n)
-				then { ok = false, value = nil, reason = "store_unavailable" }
-				else { ok = true, value = written, reason = nil }
-		end,
-	}
-	local requiredFounders = founders or 2
-	local records, _v, counters = Social.rig(nil, { requiredFounders = requiredFounders, fee = 7, store = store })
-	local host, seq = SocialHost.fellowships(records), Spec.serial("event-")
-	local balances: { [number]: number } = { [1] = 50, [2] = 50, [4] = 50, [5] = 3 }
-	local held: { [string]: boolean }, committed: { [string]: boolean }, refunded: { [string]: boolean } = {}, {}, {}
-	local blocked: { [number]: { number } }, unread: { [number]: boolean }, ineligible: { [number]: boolean } =
-		{}, {}, {}
-	local realms: { [number]: string } = { "realm_a", "realm_a", "realm_b", "realm_a", "realm_a", [7] = "realm_a" }
-	local names: { [number]: string } = { "One", "Two", "Three", "Four", "Five", "Six" }
-	local ledger: { string }, notified: { string } = {}, {}
-	local fee: Formations.FeePort = {
-		hold = function(u: number, k: string): Transfer.Result
-			table.insert(ledger, `hold {u} {k}`)
-			if (balances[u] or 0) < 7 then
-				return { ok = false, outcome = "rejected", reason = "coin_insufficient" }
-			end
-			balances[u], held[k] = balances[u] - 7, true
-			return { ok = true, outcome = "committed" }
-		end,
-		commit = function(u: number, k: string): Transfer.Result
-			table.insert(ledger, `commit {u} {k}`)
-			if not held[k] then
-				return { ok = false, outcome = "rejected", reason = "fee_not_held" }
-			end
-			committed[k] = true
-			return { ok = true, outcome = "committed" }
-		end,
-		refund = function(u: number, k: string): Transfer.Result
-			table.insert(ledger, `refund {u} {k}`)
-			if refunded[k] then
-				return { ok = true, outcome = "replayed" }
-			end
-			if not held[k] or committed[k] then
-				return { ok = false, outcome = "rejected", reason = "fee_not_held" }
-			end
-			balances[u], refunded[k] = balances[u] + 7, true
-			return { ok = true, outcome = "committed" }
-		end,
-	}
-	local relationsFor: ((number, { number }, number) -> Groups.Relations?)? = function(
-		u: number,
-		_o: { number },
-		at: number
-	): Groups.Relations?
-		return if unread[u] then nil else Social.relations(u, at, blocked[u], not ineligible[u])
-	end
-	local deps = {
-		fellowshipRecords = records,
-		guildHomeCatalog = Spec.always(catalog),
-		guildFee = fee,
-		realmFor = function(u: number): string?
-			return realms[u]
-		end,
-		clock = function(): number
-			return counters.clock
-		end,
-		relationsFor = relationsFor,
-	}
-	local api = Formations.configure({
-		slotFor = homes.slotFor,
-		admit = admit,
-		requiredFounders = requiredFounders,
-		fee = 7,
-		proposerFallback = "Founder",
-	})
-	local function serviceFor(h: SocialHost.Host): Formations.Service
-		return api.create(
-			deps,
-			h,
-			function(u: number): string?
-				return names[u]
-			end,
-			seq,
-			function(id: string)
-				table.insert(notified, id)
-			end
-		)
-	end
-	local users = { blocked = blocked, unread = unread, ineligible = ineligible, realms = realms, names = names }
-	return {
-		service = serviceFor(host),
-		records = records,
-		host = host,
-		faults = faults,
-		counters = counters,
-		balances = balances,
-		ledger = ledger,
-		notified = notified,
-		users = users,
-		deps = deps,
-		serviceFor = serviceFor,
-	}
-end
-type S = typeof(rig())
-local function charter(s: S, id: string?)
-	local r = s.records.readFormation(id or "event-1")
-	assert(r.ok)
-	return r.state
-end
-local function pointer(s: S, u: number)
-	return s.records.readProposerFormation(u).formationId
-end
-local function membership(s: S, u: number)
-	return s.records.readMembership(u).membership
-end
-local function failKey(s: S, k: string, at: number?, unreadableKey: string?)
-	s.faults.before = function(key: string, n: number): string?
-		if key == k and (at == nil or n == at) then
-			if unreadableKey ~= nil then
-				s.faults.unread[unreadableKey] = true
-			end
-			return "store_unavailable"
-		end
-		return nil
-	end
-end
-
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
@@ -235,18 +50,16 @@ return function(suite: Verify.Harness)
 			eq(s.service.projection(1), EMPTY)
 			is(s.balances[1], 50, pointer(s, 1), nil, charter(s).phase, "cancelled")
 			is(charter(s).feeState, "none")
-			local ret = s.service.start(1, "group_b")
-			assert(ret.ok and ret.state ~= nil)
-			is(ret.state.feeState, "held", s.balances[1], 43)
+			local ret = settled(s.service.start(1, "group_b"))
+			is(ret.feeState, "held", s.balances[1], 43)
 		end)
 		spec("opens the charter when the fee mark landed and only its answer was lost", "", function(s)
 			s.faults.lost = function(k: string, n: number): boolean
 				return k == CHARTER_KEY and n == 2
 			end
-			local st = s.service.start(1, "group_a")
-			assert(st.ok and st.state ~= nil)
+			local st = settled(s.service.start(1, "group_a"))
 			eq(s.ledger, HELD)
-			is(st.state.phase, "forming", st.state.feeState, "held", s.balances[1], 43)
+			is(st.phase, "forming", st.feeState, "held", s.balances[1], 43)
 			is(s.service.invite(1, 2).ok, true, s.service.answer(2, "consent").ok, true)
 			is(s.service.answer(1, "withdraw").ok, true, s.balances[1], 50)
 		end)
@@ -254,7 +67,7 @@ return function(suite: Verify.Harness)
 			failKey(s, CHARTER_KEY, 2, CHARTER_KEY)
 			eq(s.service.start(1, "group_a"), no("store_unavailable"))
 			eq(s.ledger, HELD)
-			s.faults.unread[CHARTER_KEY], s.faults.before = nil, nil
+			s.unreadable[CHARTER_KEY], s.faults.before = nil, nil
 			eq(s.service.start(1, "group_b"), no("formation_active"))
 			is(s.service.answer(1, "withdraw").ok, true, s.balances[1], 50)
 		end)
@@ -402,12 +215,11 @@ return function(suite: Verify.Harness)
 			ok(s.service.invite(1, 4).ok)
 		end, 3)
 		spec("keeps the formation rules' reason for a consent already recorded, blocked or not", "s", function(s)
-			local iv = s.service.invite(1, 2)
-			assert(iv.ok and iv.state ~= nil)
+			local iv = settled(s.service.invite(1, 2))
 			local ev = {
 				kind = "consent",
 				eventId = "elsewhere",
-				expectedRevision = iv.state.revision,
+				expectedRevision = iv.revision,
 				actorUserId = 2,
 				actorRealmId = "realm_a",
 				actorName = "Two",
@@ -436,20 +248,18 @@ return function(suite: Verify.Harness)
 				local s = rig()
 				assert(s.service.start(1, "group_a").ok and s.service.invite(1, 2).ok)
 				s.counters.clock = 700
-				local e = s.service.answer(a.u, a.k)
-				assert(e.ok and e.state ~= nil)
-				is(e.state.phase, "cancelled", e.state.feeState, "refunded", s.balances[1], 50)
+				local e = settled(s.service.answer(a.u, a.k))
+				is(e.phase, "cancelled", e.feeState, "refunded", s.balances[1], 50)
 				is(pointer(s, 1), nil)
 			end
 		end)
 		spec("cancels the charter on a decline, refunds the fee once and frees the proposer", "o", function(s)
-			local d = s.service.answer(2, "decline")
-			assert(d.ok and d.state ~= nil)
+			local d = settled(s.service.answer(2, "decline"))
 			eq(
 				{ s.ledger, s.service.projection(1), s.service.projection(2), s.service.settle(1) },
 				{ REFUNDED, EMPTY, EMPTY, OK_EMPTY }
 			)
-			is(d.state.phase, "cancelled", d.state.feeState, "refunded", d.state.formationId, "event-1")
+			is(d.phase, "cancelled", d.feeState, "refunded", d.formationId, "event-1")
 			is(s.balances[1], 50, pointer(s, 1), nil, s.service.start(1, "group_b").ok, true)
 		end)
 		it("cancels and refunds when a consenting founder or the proposer withdraws", function()
@@ -458,9 +268,8 @@ return function(suite: Verify.Harness)
 				assert(
 					s.service.start(1, "group_a").ok and s.service.invite(1, 2).ok and s.service.answer(2, "consent").ok
 				)
-				local w = s.service.answer(leaver, "withdraw")
-				assert(w.ok and w.state ~= nil)
-				is(w.state.phase, "cancelled", w.state.feeState, "refunded", s.balances[1], 50)
+				local w = settled(s.service.answer(leaver, "withdraw"))
+				is(w.phase, "cancelled", w.feeState, "refunded", s.balances[1], 50)
 				is(pointer(s, 1), nil)
 				eq(s.service.complete(1), no("formation_unknown"))
 			end
@@ -474,25 +283,22 @@ return function(suite: Verify.Harness)
 		spec("lets the proposer withdraw on a host that never saw the charter start", "s", function(s)
 			local o = s.serviceFor(SocialHost.fellowships(s.records))
 			eq(o.answer(2, "withdraw"), no("invite_unknown"))
-			local w = o.answer(1, "withdraw")
-			assert(w.ok and w.state ~= nil)
+			local w = settled(o.answer(1, "withdraw"))
 			eq(s.ledger, REFUNDED)
-			is(w.state.phase, "cancelled", s.balances[1], 50, pointer(s, 1), nil)
+			is(w.phase, "cancelled", s.balances[1], 50, pointer(s, 1), nil)
 		end)
 		spec("keeps a founder's own charter when they decline another charter's invitation", "c", function(s)
 			assert(s.service.start(4, "group_b").ok and s.service.invite(4, 2).ok)
-			local d = s.service.answer(2, "decline")
-			assert(d.ok and d.state ~= nil)
+			local d = settled(s.service.answer(2, "decline"))
 			eq(s.service.projection(2), forming("event-1", "group_a", 1, "One"))
-			is(d.state.formationId, "event-5", s.balances[4], 50, s.service.answer(2, "withdraw").ok, true)
+			is(d.formationId, "event-5", s.balances[4], 50, s.service.answer(2, "withdraw").ok, true)
 			is(s.balances[1], 50)
 		end)
 		spec("keeps another charter's invitation when the invited founder withdraws from their own", "c", function(s)
 			assert(s.service.start(4, "group_b").ok and s.service.invite(4, 2).ok)
-			local w = s.service.answer(2, "withdraw")
-			assert(w.ok and w.state ~= nil)
+			local w = settled(s.service.answer(2, "withdraw"))
 			eq(s.service.projection(2), incoming("event-5", "group_b", "Four"))
-			is(w.state.formationId, "event-1", s.balances[1], 50, s.service.answer(2, "consent").ok, true)
+			is(w.formationId, "event-1", s.balances[1], 50, s.service.answer(2, "consent").ok, true)
 		end)
 		spec("leaves a founder's newer charter in view when an older charter of theirs settles", "c", function(s)
 			assert(s.service.start(4, "group_b").ok and s.service.invite(4, 2).ok and s.service.answer(2, "consent").ok)
@@ -583,7 +389,7 @@ return function(suite: Verify.Harness)
 				local c = assert(membership(s, u))
 				is(c.fellowshipId, FOUNDED[1], c.pending, true)
 			end
-			s.faults.before, s.faults.unread[CHARTER_KEY] = nil, nil
+			s.faults.before, s.unreadable[CHARTER_KEY] = nil, nil
 			ok(s.service.complete(1).ok)
 			eq(s.notified, FOUNDED)
 		end)
@@ -616,14 +422,12 @@ return function(suite: Verify.Harness)
 	describe("formation host settlement", function()
 		spec("keeps a charter forming until its expiry second, then cancels and refunds it", "s", function(s)
 			s.counters.clock = 699
-			local e = s.service.settle(1)
-			assert(e.ok and e.state ~= nil)
-			is(e.state.phase, "forming", s.balances[1], 43)
+			local e = settled(s.service.settle(1))
+			is(e.phase, "forming", s.balances[1], 43)
 			s.counters.clock = 700
-			local sw = s.service.settle(1)
-			assert(sw.ok and sw.state ~= nil)
+			local sw = settled(s.service.settle(1))
 			eq({ s.ledger, s.service.settle(1), s.ledger }, { REFUNDED, OK_EMPTY, REFUNDED })
-			is(sw.state.phase, "cancelled", sw.state.feeState, "refunded", s.balances[1], 50)
+			is(sw.phase, "cancelled", sw.feeState, "refunded", s.balances[1], 50)
 			is(pointer(s, 1), nil)
 		end)
 		spec(
@@ -638,10 +442,9 @@ return function(suite: Verify.Harness)
 				eq({ s.service.start(1, "group_b"), s.notified }, { no("formation_settling"), {} })
 				is(pointer(s, 1), "event-1", membership(s, 1), nil)
 				s.faults.before = nil
-				local st = s.service.settle(1)
-				assert(st.ok and st.state ~= nil)
+				local st = settled(s.service.settle(1))
 				eq({ s.ledger, s.notified }, { COMMITTED, FOUNDED })
-				is(st.state.phase, "completed", s.records.read(FOUNDED[1]).ok, true, pointer(s, 1), nil)
+				is(st.phase, "completed", s.records.read(FOUNDED[1]).ok, true, pointer(s, 1), nil)
 				for _, u in { 1, 2 } do
 					local m, a = assert(membership(s, u)), assert(s.host.cachedMembership(u))
 					is(m.fellowshipId, FOUNDED[1], not m.pending, true, not a.pending, true)
@@ -652,10 +455,10 @@ return function(suite: Verify.Harness)
 		spec("commits no fee while it cannot read whether the fellowship exists", "c", function(s)
 			failKey(s, FELLOWSHIP_KEY)
 			eq(s.service.complete(1), no("store_unavailable"))
-			s.faults.before, s.faults.unread[FELLOWSHIP_KEY] = nil, true
+			s.faults.before, s.unreadable[FELLOWSHIP_KEY] = nil, true
 			eq({ s.service.settle(1), s.ledger }, { no("store_unavailable"), HELD })
 			is(pointer(s, 1), "event-1")
-			s.faults.unread[FELLOWSHIP_KEY] = nil
+			s.unreadable[FELLOWSHIP_KEY] = nil
 			is(s.service.settle(1).ok, true, s.records.read(FOUNDED[1]).ok, true, pointer(s, 1), nil)
 			eq(s.ledger, COMMITTED)
 		end)
@@ -675,14 +478,12 @@ return function(suite: Verify.Harness)
 		spec("keeps the proposer pointer until the refund is recorded on the charter", "s", function(s)
 			s.counters.clock = 700
 			failKey(s, CHARTER_KEY, 4)
-			local sw = s.service.settle(1)
-			assert(sw.ok and sw.state ~= nil)
-			is(sw.state.phase, "cancelled", sw.state.feeState, "held", s.balances[1], 50)
+			local sw = settled(s.service.settle(1))
+			is(sw.phase, "cancelled", sw.feeState, "held", s.balances[1], 50)
 			is(pointer(s, 1), "event-1")
 			s.faults.before = nil
-			local st = s.service.settle(1)
-			assert(st.ok and st.state ~= nil)
-			is(st.state.feeState, "refunded", s.balances[1], 50, pointer(s, 1), nil)
+			local st = settled(s.service.settle(1))
+			is(st.feeState, "refunded", s.balances[1], 50, pointer(s, 1), nil)
 		end)
 	end)
 end

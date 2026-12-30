@@ -8,11 +8,11 @@ Run it with `lute run examples/rts/run.luau`; the source is [examples/rts/run.lu
 
 | Step | Family | What the game gets |
 | --- | --- | --- |
-| Bound each order before the server reads it | [`net` payload](../api.md#net) | Oversized or malformed orders are refused with a reason |
-| Limit how fast one player can send orders | [`net` rate limit](../api.md#net) | A burst of sixty orders admits twenty, and the budget refills over time |
+| Bound each order before the server reads it | [`net` payload](../api/persistence.md#net) | Oversized or malformed orders are refused with a reason |
+| Limit how fast one player can send orders | [`net` rate limit](../api/persistence.md#net) | A burst of sixty orders admits twenty, and the budget refills over time |
 | Map grid hotkeys and controller buttons to commands | [`input-bindings`](../api.md#host-operations) | Each command panel has its own context, and a controller chord reaches a second page |
-| March a squad along a route in formation | [`actors` group and route](../api.md#actors) | Six slots follow the leader and turn with the route |
-| Pair attackers with rivals and resolve a clash | [`actors` engagement](../api.md#actors) | Targets spread across rivals, and each side loses strength in the clash |
+| March a squad along a route in formation | [`actors` group and route](../api/actors.md#actors) | Six slots follow the leader and turn with the route |
+| Pair attackers with rivals and resolve a clash | [`actors` engagement](../api/actors.md#actors) | Targets spread across rivals, and each side loses strength in the clash |
 
 ## What the game supplies
 

@@ -50,9 +50,15 @@ function Engagement.assignTargets(
 	local cap = math.ceil(#attackers / #rivals)
 	local load: { [string]: number } = {}
 	local byId: { [string]: Fighter } = {}
+	local suitors: { [string]: { Fighter } } = {}
 	for _, rival in rivals do
 		load[rival.id] = 0
 		byId[rival.id] = rival
+		if rival.targetId ~= nil then
+			local held = suitors[rival.targetId] or {}
+			suitors[rival.targetId] = held
+			table.insert(held, rival)
+		end
 	end
 	local ordered: { Fighter } = {}
 	for _, attacker in attackers do
@@ -68,14 +74,11 @@ function Engagement.assignTargets(
 	local pending: { Fighter } = {}
 	for _, mob in ordered do
 		local suitor: Fighter? = nil
-		for _, rival in rivals do
-			if
-				rival.targetId == mob.id
-				and load[rival.id] < cap
-				and Route.distance(mob.pos, rival.pos) < senseStuds
-				and (suitor == nil or Route.distance(mob.pos, rival.pos) < Route.distance(mob.pos, suitor.pos))
-			then
-				suitor = rival
+		local closest = senseStuds
+		for _, rival in suitors[mob.id] or {} do
+			local away = Route.distance(mob.pos, rival.pos)
+			if load[rival.id] < cap and away < closest then
+				suitor, closest = rival, away
 			end
 		end
 		local current = if mob.targetId ~= nil then byId[mob.targetId] else nil

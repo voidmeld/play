@@ -3,10 +3,12 @@
 
 local Creation = require("./creation")
 local Fields = require("../internal/fields")
+local Modes = require("./internal/modes")
 local Policy = require("./policy")
 local Read = require("../internal/read")
 local Roster = require("./roster")
 local Transition = require("../internal/transition")
+local Trust = require("../internal/trust")
 local Value = require("../../kernel/value")
 
 export type Seed = {
@@ -83,7 +85,7 @@ local function create(policy: Policy.Policy)
 		return need(Value.opaque(value, Record.MAX_ID_BYTES))
 	end
 
-	local function validate(candidate: unknown, stored: boolean?): Seed?
+	local validate = Modes(function(candidate: unknown, stored: boolean): Seed?
 		return Read.from(Value.record(candidate, SEED_FIELDS, true), function(raw): Seed
 			Read.check(raw.schemaVersion == Record.SCHEMA_VERSION)
 			local displayName, fingerprint = raw.displayName, raw.fingerprint
@@ -104,14 +106,30 @@ local function create(policy: Policy.Policy)
 				leaseRevision = need(Value.whole(raw.leaseRevision, 1, Record.MAX_REVISION)),
 			}
 			Read.check(creation.fingerprint(seed) == fingerprint)
-			Read.check((pcall(if stored == true then rosterRules.validateStored else rosterRules.validate, {
+			Read.check((pcall(if stored then rosterRules.validateStored else rosterRules.validate, {
 				schemaVersion = rosterRules.SCHEMA_VERSION,
 				userId = seed.userId,
 				characters = { Transition.newcomer(seed, rosterRules.MIN_LEVEL) },
 			})))
-			return Value.freezeDeep(seed)
+			return seed
 		end)
-	end
+	end)
+
+	local validateReceipt = Trust(function(candidate: unknown): Receipt?
+		return Read.from(Value.record(candidate, RECEIPT_FIELDS, true), function(raw): Receipt
+			Read.check(raw.schemaVersion == Record.SCHEMA_VERSION)
+			return {
+				schemaVersion = Record.SCHEMA_VERSION,
+				userId = need(Value.whole(raw.userId, 1, Record.MAX_SAFE_INTEGER)),
+				operationId = id(raw.operationId),
+				fingerprint = need(Value.opaque(raw.fingerprint, Record.MAX_FINGERPRINT_BYTES)),
+				characterId = id(raw.characterId),
+				committedRevision = need(Value.whole(raw.committedRevision, 0, Record.MAX_REVISION)),
+				fence = need(Value.whole(raw.fence, 1, Record.MAX_FENCE)),
+				leaseRevision = need(Value.whole(raw.leaseRevision, 1, Record.MAX_REVISION)),
+			}
+		end)
+	end)
 
 	local function transaction(raw: unknown, phase: Creation.Phase): Creation.State?
 		local state = if Value.hasMetatable(raw) then nil else creation.validate(raw)
@@ -154,19 +172,7 @@ local function create(policy: Policy.Policy)
 	end
 
 	function Record.validateReceipt(candidate: unknown): Receipt?
-		return Read.from(Value.record(candidate, RECEIPT_FIELDS, true), function(raw): Receipt
-			Read.check(raw.schemaVersion == Record.SCHEMA_VERSION)
-			return Value.freezeDeep({
-				schemaVersion = Record.SCHEMA_VERSION,
-				userId = need(Value.whole(raw.userId, 1, Record.MAX_SAFE_INTEGER)),
-				operationId = id(raw.operationId),
-				fingerprint = need(Value.opaque(raw.fingerprint, Record.MAX_FINGERPRINT_BYTES)),
-				characterId = id(raw.characterId),
-				committedRevision = need(Value.whole(raw.committedRevision, 0, Record.MAX_REVISION)),
-				fence = need(Value.whole(raw.fence, 1, Record.MAX_FENCE)),
-				leaseRevision = need(Value.whole(raw.leaseRevision, 1, Record.MAX_REVISION)),
-			})
-		end)
+		return validateReceipt(candidate)
 	end
 
 	function Record.copyReceipt(raw: unknown): Receipt?
@@ -191,7 +197,7 @@ local function create(policy: Policy.Policy)
 	end
 
 	function Record.receiptMatchesSeed(receiptRaw: unknown, seedRaw: unknown, stored: boolean?): boolean
-		local receipt = Record.validateReceipt(receiptRaw)
+		local receipt = validateReceipt(receiptRaw)
 		local seed = validate(seedRaw, stored)
 		return receipt ~= nil
 			and seed ~= nil

@@ -18,6 +18,21 @@ local Core = Membership.membership({
 	defaultLootMode = "need_greed",
 })
 local Host = Party.party({ core = Core, schemaVersion = 2, maxText = 128 })
+local OPEN = { partyId = "party", realmId = "realm", founderId = "a", at = 0 }
+local INVITE = { partyId = "party", accountId = "b", invitedBy = "a", targetRealmId = "realm", at = 1 }
+
+local function mount(store: Party.Store): Party.Service
+	local mounted = Host.mount({
+		keyForParty = function(id: string): string
+			return id
+		end,
+		readMembership = Spec.none,
+		store = store,
+	})
+	assert(mounted.ok)
+	return assert(mounted.service)
+end
+
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
@@ -27,49 +42,34 @@ return function(suite: Verify.Harness)
 				local value: unknown = nil
 				local shadow: unknown = nil
 				local armed = false
-				local mounted = Host.mount({
-					keyForParty = function(id: string): string
-						return id
+				local service = mount({
+					read = function(): Party.StoreOutcome
+						return { ok = true, value = value }
 					end,
-					readMembership = function(): unknown
-						return nil
+					update = function(_key: string, transform: (unknown) -> unknown): Party.StoreOutcome
+						local proposed = transform(if armed and mode ~= "divergent_reply" then shadow else value)
+						if proposed == nil then
+							return { ok = false, value = nil, reason = "callback_cancelled" }
+						end
+						if armed and mode == "divergent_reply" then
+							local record = assert(Value.raw(proposed))
+							local state = assert(Value.raw(record.party))
+							state.lootMode = "round_robin"
+							record.party = state
+							proposed = record
+						end
+						value = proposed
+						return { ok = true, value = value }
 					end,
-					store = {
-						read = function(): Party.StoreOutcome
-							return { ok = true, value = value }
-						end,
-						update = function(_key: string, transform: (unknown) -> unknown): Party.StoreOutcome
-							local proposed = transform(if armed and mode ~= "divergent_reply" then shadow else value)
-							if proposed == nil then
-								return { ok = false, value = nil, reason = "callback_cancelled" }
-							end
-							if armed and mode == "divergent_reply" then
-								local record = assert(Value.raw(proposed))
-								local state = assert(Value.raw(record.party))
-								state.lootMode = "round_robin"
-								record.party = state
-								proposed = record
-							end
-							value = proposed
-							return { ok = true, value = value }
-						end,
-					},
 				})
-				local service = assert(mounted.service)
-				expect(service.open({ partyId = "party", realmId = "realm", founderId = "a", at = 0 }).ok):toBe(true)
+				expect(service.open(OPEN).ok):toBe(true)
 				armed = true
 				shadow = value
 				if mode ~= "divergent_reply" then
 					value = nil
 				end
 				local outcome = if mode == "divergent_reply"
-					then service.invite({
-						partyId = "party",
-						accountId = "b",
-						invitedBy = "a",
-						targetRealmId = "realm",
-						at = 1,
-					})
+					then service.invite(INVITE)
 					elseif mode == "replay_shadow" then service.markPresent({
 						partyId = "party",
 						accountId = "a",
@@ -82,35 +82,24 @@ return function(suite: Verify.Harness)
 		it("retries pure transforms and refuses old schemas without rewriting them", function()
 			local values: { [string]: unknown } = {}
 			local writes = 0
-			local mounted = Host.mount({
-				keyForParty = function(id: string): string
-					return id
+			local service = mount({
+				read = function(key: string): Party.StoreOutcome
+					return { ok = true, value = values[key] }
 				end,
-				readMembership = function(_: string): unknown
-					return nil
+				update = function(key: string, transform: (unknown) -> unknown): Party.StoreOutcome
+					transform(values[key])
+					local next = transform(values[key])
+					if next == nil then
+						return { ok = false, value = values[key], reason = "callback_cancelled" }
+					end
+					values[key] = next
+					writes += 1
+					return { ok = true, value = next }
 				end,
-				store = {
-					read = function(key: string): Party.StoreOutcome
-						return { ok = true, value = values[key] }
-					end,
-					update = function(key: string, transform: (unknown) -> unknown): Party.StoreOutcome
-						transform(values[key])
-						local next = transform(values[key])
-						if next == nil then
-							return { ok = false, value = values[key], reason = "callback_cancelled" }
-						end
-						values[key] = next
-						writes += 1
-						return { ok = true, value = next }
-					end,
-				},
 			})
-			assert(mounted.ok and mounted.service)
-			local service = mounted.service
-			local opened = service.open({ partyId = "party", realmId = "realm", founderId = "a", at = 0 })
+			local opened = service.open(OPEN)
 			expect(opened.ok):toBe(true)
-			local invited =
-				service.invite({ partyId = "party", accountId = "b", invitedBy = "a", targetRealmId = "realm", at = 1 })
+			local invited = service.invite(INVITE)
 			Spec.is(invited.ok, true, writes, 2)
 			local read = service.read("party")
 			Spec.is(read.ok, true, writes, 2)

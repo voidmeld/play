@@ -70,21 +70,7 @@ local function create(policy: Policy.Policy)
 		name_released = "release_lease",
 		rolling_back = "rollback_deletion",
 	}
-	local KNOWN_STATE_FIELDS: { [string]: boolean } = Fields.set(
-		"schemaVersion",
-		"userId",
-		"operationId",
-		"fingerprint",
-		"characterId",
-		"displayName",
-		"requestedAtUnix",
-		"phase",
-		"revision",
-		"fence",
-		"leaseRevision",
-		"initialFence",
-		"initialLeaseRevision"
-	)
+	local KNOWN_STATE_FIELDS = Transition.fields(Fields.set("requestedAtUnix"))
 
 	local need = Read.need
 	local futureVersion = Transition.futureVersion
@@ -93,20 +79,22 @@ local function create(policy: Policy.Policy)
 		return table.clone(state)
 	end
 
+	local function preparedOf(raw: Value.Raw): Prepared
+		local nameOk, displayName = policy.validateName(raw.displayName)
+		Read.check(nameOk and raw.characterId ~= displayName)
+		return {
+			userId = need(Value.whole(raw.userId, 1, MAX_SAFE_INTEGER)),
+			displayName = need(displayName),
+			requestedAtUnix = need(Value.whole(raw.requestedAtUnix, 0, MAX_SAFE_INTEGER)),
+			fence = need(Value.whole(raw.fence, 1, MAX_FENCE)),
+			leaseRevision = need(Value.whole(raw.leaseRevision, 1, MAX_REVISION)),
+			operationId = need(Value.opaque(raw.operationId, MAX_ID_BYTES)),
+			characterId = need(Value.opaque(raw.characterId, MAX_ID_BYTES)),
+		}
+	end
+
 	local function readPrepared(value: unknown): Prepared?
-		return Read.from(Value.raw(value), function(raw): Prepared
-			local nameOk, displayName = policy.validateName(raw.displayName)
-			Read.check(nameOk and raw.characterId ~= displayName)
-			return {
-				userId = need(Value.whole(raw.userId, 1, MAX_SAFE_INTEGER)),
-				displayName = need(displayName),
-				requestedAtUnix = need(Value.whole(raw.requestedAtUnix, 0, MAX_SAFE_INTEGER)),
-				fence = need(Value.whole(raw.fence, 1, MAX_FENCE)),
-				leaseRevision = need(Value.whole(raw.leaseRevision, 1, MAX_REVISION)),
-				operationId = need(Value.opaque(raw.operationId, MAX_ID_BYTES)),
-				characterId = need(Value.opaque(raw.characterId, MAX_ID_BYTES)),
-			}
-		end)
+		return Read.from(Value.raw(value), preparedOf)
 	end
 
 	local function mark(prepared: Prepared): string
@@ -145,10 +133,9 @@ local function create(policy: Policy.Policy)
 
 	local function validate(candidate: unknown): State?
 		return Read.from(Value.record(candidate, KNOWN_STATE_FIELDS, false, false), function(raw): State
-			local phase, held = need(Read.lookup(PHASES, raw.phase)), need(Transition.custodies(raw))
-			local source = table.clone(raw)
-			source.fence, source.leaseRevision = held.initialFence, held.initialLeaseRevision
-			local prepared = need(readPrepared(source))
+			local phase, held = need(Read.lookup(PHASES, raw.phase)), Transition.custodies(raw)
+			raw.fence, raw.leaseRevision = held.initialFence, held.initialLeaseRevision
+			local prepared = preparedOf(raw)
 			Read.check(
 				raw.schemaVersion == SCHEMA_VERSION
 					and prepared.displayName == raw.displayName
@@ -180,14 +167,7 @@ local function create(policy: Policy.Policy)
 		local prepared = readPrepared(request)
 		return if prepared == nil
 			then nil
-			else assemble(prepared, {
-				fingerprint = mark(prepared),
-				revision = 0,
-				fence = prepared.fence,
-				leaseRevision = prepared.leaseRevision,
-				initialFence = prepared.fence,
-				initialLeaseRevision = prepared.leaseRevision,
-			}, "prepared")
+			else assemble(prepared, Transition.opening(mark(prepared), prepared), "prepared")
 	end
 
 	local function plan(raw: unknown): Plan?

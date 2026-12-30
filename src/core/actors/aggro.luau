@@ -73,22 +73,20 @@ function System.rules(config: Config): Rules
 		if pack == nil then
 			return nil
 		end
-		local ids: { string } = {}
-		for key in members do
-			table.insert(ids, key)
-		end
-		table.sort(ids)
-		for _, key in ids do
-			local candidate = members[key]
+		local first: string?, nearby: T? = nil, nil
+		for key, candidate in members do
+			if first ~= nil and key > first then
+				continue
+			end
 			local candidateId, candidatePack, candidatePosition, available = view(candidate)
 			if candidateId ~= id and available and candidatePack == pack then
 				local dx, dz = candidatePosition.x - position.x, candidatePosition.z - position.z
 				if math.sqrt(dx * dx + dz * dz) <= within then
-					return candidate
+					first, nearby = key, candidate
 				end
 			end
 		end
-		return nil
+		return nearby
 	end
 
 	return table.freeze({

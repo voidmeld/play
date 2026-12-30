@@ -156,8 +156,8 @@ function System.grants(config: Config)
 		local providers: { [string]: { unknown } } = {}
 		local abilityOwners: { [string]: { [string]: boolean } } = {}
 
-		local function addProblem(problem: string)
-			problemSet[problem] = true
+		local function addProblem(message: string, ...: string | number)
+			problemSet[message:format(...)] = true
 		end
 
 		if #expectedClassIds == 0 then
@@ -167,7 +167,7 @@ function System.grants(config: Config)
 			if type(classId) ~= "string" or classId == "" then
 				addProblem("expected class id must be a nonempty string")
 			elseif expected[classId] then
-				addProblem(("expected class id %q is repeated"):format(classId))
+				addProblem("expected class id %q is repeated", classId)
 			else
 				expected[classId] = true
 			end
@@ -189,44 +189,42 @@ function System.grants(config: Config)
 				providers[classId] = bucket
 				table.insert(bucket, grants)
 				if not expected[classId] then
-					addProblem(("unexpected class %q"):format(classId))
+					addProblem("unexpected class %q", classId)
 				end
 			end
 		end
 
 		for classId, classProviders in providers do
 			if #classProviders > 1 then
-				addProblem(("class %q has %d providers"):format(classId, #classProviders))
+				addProblem("class %q has %d providers", classId, #classProviders)
 			end
 			for _, provided in classProviders do
 				local grants = Value.raw(provided)
 				if grants == nil then
-					addProblem(("class %q grants must be an array table"):format(classId))
+					addProblem("class %q grants must be an array table", classId)
 					continue
 				end
 				local entryCount = Read.count(grants)
 				if entryCount ~= SLOT_COUNT then
-					addProblem(
-						("class %q must contain exactly %d grants; found %d"):format(classId, SLOT_COUNT, entryCount)
-					)
+					addProblem("class %q must contain exactly %d grants; found %d", classId, SLOT_COUNT, entryCount)
 				end
 				for key in grants do
 					if type(key) ~= "number" or key ~= math.floor(key) or key < 1 then
-						addProblem(("class %q grants must use positive whole array indexes"):format(classId))
+						addProblem("class %q grants must use positive whole array indexes", classId)
 					end
 				end
 				local seenAbilityIds: { [string]: boolean } = {}
 				for index = 1, SLOT_COUNT do
 					local grant = Value.raw(grants[index])
 					if grant == nil then
-						addProblem(("class %q grant %d must be a table"):format(classId, index))
+						addProblem("class %q grant %d must be a table", classId, index)
 						continue
 					end
 					local abilityId = grant.abilityId
 					if type(abilityId) ~= "string" or abilityId == "" then
-						addProblem(("class %q grant %d abilityId must be a nonempty string"):format(classId, index))
+						addProblem("class %q grant %d abilityId must be a nonempty string", classId, index)
 					elseif seenAbilityIds[abilityId] then
-						addProblem(("class %q repeats abilityId %q"):format(classId, abilityId))
+						addProblem("class %q repeats abilityId %q", classId, abilityId)
 					else
 						seenAbilityIds[abilityId] = true
 						abilityOwners[abilityId] = abilityOwners[abilityId] or {}
@@ -234,11 +232,9 @@ function System.grants(config: Config)
 					end
 					local level = Shape.number(grant.level)
 					if level == nil or not isWholeLevel(level) then
-						addProblem(("class %q grant %d level must be a finite whole number"):format(classId, index))
+						addProblem("class %q grant %d level must be a finite whole number", classId, index)
 					elseif level ~= index then
-						addProblem(
-							("class %q grant %d must unlock at level %d; found %d"):format(classId, index, index, level)
-						)
+						addProblem("class %q grant %d must unlock at level %d; found %d", classId, index, index, level)
 					end
 				end
 			end
@@ -247,13 +243,13 @@ function System.grants(config: Config)
 		local expectedIds = sortedKeys(expected)
 		for _, classId in expectedIds do
 			if providers[classId] == nil then
-				addProblem(("class %q is missing a provider"):format(classId))
+				addProblem("class %q is missing a provider", classId)
 			end
 		end
 		for abilityId, owners in abilityOwners do
 			local ownerIds = sortedKeys(owners)
 			if #ownerIds > 1 then
-				addProblem(("abilityId %q collides across classes %s"):format(abilityId, table.concat(ownerIds, ",")))
+				addProblem("abilityId %q collides across classes %s", abilityId, table.concat(ownerIds, ","))
 			end
 		end
 

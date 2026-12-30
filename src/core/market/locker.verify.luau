@@ -2,32 +2,12 @@
 
 local Bdd = require("@verify/src/bdd")
 local Books = require("./book")
+local Economy = require("../../../tools/fixtures/economy")
 local Lockers = require("./locker")
 local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
-local book = Books.book({
-	listingTtlSec = 50,
-	minFeeBps = 0,
-	maxFeeBps = 1000,
-	defaultFeeBps = 500,
-	maxListings = 10,
-	maxReceipts = 10,
-	operationRetentionSec = 1000,
-	actorWindowSec = 100,
-	maxReceiptsPerOwner = 10,
-	maxOperations = 50,
-	maxOperationsPerActor = 50,
-	maxListingsPerSeller = 10,
-	maxCount = 100,
-	maxPrice = 100,
-	maxId = 64,
-	maxTime = 100000,
-	maxCoin = 10000,
-	categoryPrefix = "category.",
-	maxSearch = 10,
-	realms = { north = true },
-})
+local book = Books.book(Economy.book)
 local Locker = Lockers.locker({
 	projectReceipt = book.projectReceipt,
 	maxRows = 4,

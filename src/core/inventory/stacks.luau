@@ -22,6 +22,18 @@ export type Config = {
 		[string]: number,
 	},
 }
+
+local function field(value: unknown, name: string): unknown
+	if type(value) == "table" then
+		for key, entry in value do
+			if key == name then
+				return entry
+			end
+		end
+	end
+	return nil
+end
+
 local System = {}
 function System.stacks(config: Config)
 	local MAX_STACK = config.maxStack
@@ -62,20 +74,19 @@ function System.stacks(config: Config)
 		return count
 	end
 
-	local function ownedCount(profile: Holdings, itemId: string): number
-		local bank = Value.raw(profile.bank)
-		local items: Value.Raw? = if bank ~= nil then Value.raw(bank.items) else nil
-		local banked = if items ~= nil then Shape.number(items[itemId]) else nil
-		return (profile.inventory[itemId] or 0) + equippedCount(profile.equipment, itemId) + (banked or 0)
+	local function ownedCount(profile: Holdings, itemId: string, banked: unknown): number
+		local stored = Shape.number(banked) or 0
+		return (profile.inventory[itemId] or 0) + equippedCount(profile.equipment, itemId) + stored
 	end
 
 	local function normalizeBindings(raw: unknown, profile: Holdings): Inventory
 		local out: Inventory = {}
 		if raw ~= nil then
+			local banked = Value.raw(field(profile.bank, "items")) or {}
 			for id, count in assert(Value.raw(raw), "invalid item bindings") do
 				local bound = Value.whole(count, 1, math.huge)
 				assert(type(id) == "string" and bound ~= nil, "invalid item binding")
-				local kept = math.min(bound, ownedCount(profile, id))
+				local kept = math.min(bound, ownedCount(profile, id, banked[id]))
 				if kept > 0 then
 					out[id] = kept
 				end
@@ -99,7 +110,8 @@ function System.stacks(config: Config)
 		end
 		local bound = math.max((profile.boundItems or {})[itemId] or 0, equippedCount(profile.equipment, itemId))
 		local worn = if profile.itemWear ~= nil then #(profile.itemWear.bag[itemId] or {}) else 0
-		return math.max(0, math.min((profile.inventory[itemId] or 0) - worn, ownedCount(profile, itemId) - bound))
+		local owned = ownedCount(profile, itemId, field(field(profile.bank, "items"), itemId))
+		return math.max(0, math.min((profile.inventory[itemId] or 0) - worn, owned - bound))
 	end
 
 	local function addToBag(bag: Inventory, itemId: string, count: number): Inventory

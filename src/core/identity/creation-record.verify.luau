@@ -47,25 +47,10 @@ local function without(source: Raw, key: string): Raw
 end
 
 local function stateOf(key: string?, value: unknown): Raw
-	local state: Raw = {
-		schemaVersion = 1,
-		userId = 7,
-		operationId = "create",
-		characterId = "actor-a",
-		displayName = "Example",
-		realmId = "red",
-		peopleId = "first",
-		classId = "role",
-		appearancePresetId = "preset",
-		createdAtUnix = 10,
-		phase = "committed",
-		revision = 50,
-		fence = 99,
-		leaseRevision = 99,
-		initialFence = 2,
-		initialLeaseRevision = 1,
-		rollbackNeedsNameRelease = false,
-	}
+	local state = without(identity(), "preparedRevision")
+	state.phase, state.revision, state.rollbackNeedsNameRelease = "committed", 50, false
+	state.fence, state.leaseRevision = 99, 99
+	state.initialFence, state.initialLeaseRevision = 2, 1
 	if key ~= nil then
 		state[key] = value
 	end

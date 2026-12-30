@@ -1,6 +1,8 @@
 --!strict
 --!native
 
+local Built = require("./internal/built-catalogs")
+
 export type Targets = { [string]: string }
 
 export type KindSpec = {
@@ -79,6 +81,11 @@ function Objectives.catalog(config: Config): Catalog
 		return if spec ~= nil then spec.event else nil
 	end
 
+	local function aliasField(objective: Objective): string
+		local spec = kinds[objective.kind]
+		return if spec ~= nil and spec.targetIdField ~= nil then spec.targetIdField else "targetId"
+	end
+
 	local function targetsOf(objective: Objective): Targets
 		local targets: Targets = {}
 		for field, value in objective.targets do
@@ -88,8 +95,7 @@ function Objectives.catalog(config: Config): Catalog
 		end
 		local targetId = objective.targetId
 		if targetId ~= nil and targetId ~= "" then
-			local spec = kinds[objective.kind]
-			local field = if spec ~= nil and spec.targetIdField ~= nil then spec.targetIdField else "targetId"
+			local field = aliasField(objective)
 			if targets[field] == nil then
 				targets[field] = targetId
 			end
@@ -149,7 +155,20 @@ function Objectives.catalog(config: Config): Catalog
 		return true
 	end
 
-	return table.freeze({
+	local function concerns(event: Event, objective: Objective): boolean
+		if eventOf(objective) ~= event.kind or event.objectiveId ~= nil and event.objectiveId ~= objective.id then
+			return false
+		end
+		for field, expected in objective.targets do
+			if field ~= "" and expected ~= "" and not targetMatches(event, field, expected) then
+				return false
+			end
+		end
+		local targetId, field = objective.targetId or "", aliasField(objective)
+		return targetId == "" or (objective.targets[field] or "") ~= "" or targetMatches(event, field, targetId)
+	end
+
+	local catalog = table.freeze({
 		kinds = function(): { string }
 			return table.clone(order)
 		end,
@@ -217,15 +236,21 @@ function Objectives.catalog(config: Config): Catalog
 		bindingsFor = function(quests: { Quest }, event: Event): { Binding }
 			local out: { Binding } = {}
 			for _, quest in quests do
-				for _, candidate in bindings(quest) do
-					if matches(event, candidate) then
-						table.insert(out, candidate)
+				if event.questId ~= nil and event.questId ~= quest.id then
+					continue
+				end
+				for _, objective in quest.objectives do
+					local found = if concerns(event, objective) then binding(quest.id, objective) else nil
+					if found ~= nil and matches(event, found) then
+						table.insert(out, found)
 					end
 				end
 			end
 			return out
 		end,
 	})
+	Built[catalog] = true
+	return catalog
 end
 
 export type RoomProgress = { characterId: string, cycleId: string, cleared: { [string]: boolean } }

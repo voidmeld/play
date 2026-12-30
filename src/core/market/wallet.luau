@@ -6,6 +6,7 @@ local Fields = require("../internal/fields")
 local Read = require("../internal/read")
 local Receipts = require("../internal/receipts")
 local Shape = require("../internal/shape")
+local Trust = require("../internal/trust")
 local Value = require("../../kernel/value")
 
 export type Pending = {
@@ -80,17 +81,6 @@ local function pendingAt(state: State, opId: unknown): (Pending?, string)
 	return state.pending[id], id
 end
 
-local function ledgerFrom(state: State?): Ledger?
-	if state == nil then
-		return nil
-	end
-	return freezeDeep({
-		schemaVersion = state.schemaVersion,
-		pending = state.pending,
-		claimedOrder = state.claimedOrder,
-	})
-end
-
 local Wallets = {}
 
 function Wallets.wallet(config: Config)
@@ -115,52 +105,82 @@ function Wallets.wallet(config: Config)
 		end)
 	end
 
-	local function copyState(value: unknown): State?
-		return Read.from(Value.record(value, STATE_FIELDS), function(raw): State
+	local projectLedger, admitLedger = Trust(function(value: unknown): Ledger?
+		return Read.from(Value.record(value, LEDGER_FIELDS), function(raw): Ledger
 			Read.check(raw.schemaVersion == SCHEMA_VERSION)
 			return {
 				schemaVersion = SCHEMA_VERSION,
-				userId = need(Value.whole(raw.userId, 1, config.maxTime)),
-				coin = need(Value.whole(raw.coin, 0, config.maxCoin)),
-				goods = need(Read.mapOf(Value.raw(raw.goods), math.huge, identity, function(count: unknown): number?
-					return Value.whole(count, 1, config.maxCount)
-				end)),
 				pending = need(Read.mapOf(Value.raw(raw.pending), config.maxPending, identity, decodePending)),
 				claimedOrder = need(Read.uniqueStrings(raw.claimedOrder, config.claimedWindow, config.maxId * 2)),
 			}
 		end)
+	end)
+
+	local function openState(userId: unknown, coin: unknown, goods: unknown, ledgerValue: unknown): State?
+		return Read.from(Value.raw(goods), function(raw): State
+			local ledger = need(projectLedger(ledgerValue))
+			return {
+				schemaVersion = SCHEMA_VERSION,
+				userId = need(Value.whole(userId, 1, config.maxTime)),
+				coin = need(Value.whole(coin, 0, config.maxCoin)),
+				goods = need(Read.mapOf(raw, math.huge, identity, function(count: unknown): number?
+					return Value.whole(count, 1, config.maxCount)
+				end)),
+				pending = ledger.pending,
+				claimedOrder = ledger.claimedOrder,
+			}
+		end)
+	end
+
+	local project, admit = Trust(function(value: unknown): State?
+		return Read.from(Value.record(value, STATE_FIELDS), function(raw): State
+			return need(openState(raw.userId, raw.coin, raw.goods, {
+				schemaVersion = raw.schemaVersion,
+				pending = raw.pending,
+				claimedOrder = raw.claimedOrder,
+			}))
+		end)
+	end)
+
+	local function sound(state: State): boolean
+		for _, count in state.goods do
+			if count > config.maxCount then
+				return false
+			end
+		end
+		local newest = state.claimedOrder[#state.claimedOrder]
+		return state.coin <= config.maxCoin and (newest == nil or Value.opaque(newest, config.maxId * 2) ~= nil)
 	end
 
 	local function transact(previous: unknown, act: Action): Result
-		local state = copyState(previous)
-		if state == nil then
-			local malformed: Result = { ok = false, state = nil, replayed = false, reason = "state_invalid" }
-			return freezeDeep(malformed)
-		end
+		local state: State? = nil
 		local replayed, reason = Read.attempt(function(needed): boolean
-			return act(state, needed)
+			local known = needed(project(previous), "state_invalid")
+			local draft = table.clone(known)
+			draft.goods, draft.pending = table.clone(known.goods), table.clone(known.pending)
+			local unchanged = act(draft, needed)
+			state = if unchanged then known else draft
+			return unchanged
 		end)
-		local result: Result = if replayed == nil
-			then { ok = false, state = nil, replayed = false, reason = reason or "state_invalid" }
-			else { ok = true, state = state, replayed = replayed, reason = nil }
-		return freezeDeep(result)
+		if state == nil or replayed == nil then
+			local refusal: Result = { ok = false, state = nil, replayed = false, reason = reason or "state_invalid" }
+			return freezeDeep(refusal)
+		end
+		if not replayed and sound(state) then
+			admit(state)
+		end
+		local applied: Result = { ok = true, state = state, replayed = replayed, reason = nil }
+		return freezeDeep(applied)
 	end
 
 	local Wallet = {}
 
 	function Wallet.emptyState(userId: unknown, coin: unknown, goods: unknown): State?
-		return freezeDeep(copyState({
-			schemaVersion = SCHEMA_VERSION,
-			userId = userId,
-			coin = coin,
-			goods = goods,
-			pending = {},
-			claimedOrder = {},
-		}))
+		return Wallet.compose(userId, coin, goods, Wallet.emptyLedger())
 	end
 
 	function Wallet.projectState(value: unknown): State?
-		return freezeDeep(copyState(value))
+		return project(value)
 	end
 
 	local function beginOperation(
@@ -190,16 +210,8 @@ function Wallets.wallet(config: Config)
 			}
 			local existing = state.pending[opId]
 			if existing ~= nil then
-				demand(
-					needed,
-					existing.kind == kind
-						and existing.realmId == entry.realmId
-						and existing.materialId == entry.materialId
-						and existing.bookId == entry.bookId
-						and existing.count == entry.count
-						and existing.hold == entry.hold,
-					"operation_conflict"
-				)
+				entry.startedAtSec = existing.startedAtSec
+				demand(needed, Codec.equalData(existing, entry), "operation_conflict")
 				return true
 			end
 			demand(needed, Read.count(state.pending) < config.maxPending, "pending_full")
@@ -290,6 +302,7 @@ function Wallets.wallet(config: Config)
 				addGoods(state, material, goods)
 				state.pending[opId] = nil
 			end
+			state.claimedOrder = table.clone(state.claimedOrder)
 			Receipts.push(state.claimedOrder, receiptId, config.claimedWindow)
 			return false
 		end)
@@ -344,26 +357,26 @@ function Wallets.wallet(config: Config)
 	end
 
 	function Wallet.compose(userId: unknown, coin: unknown, goods: unknown, ledgerValue: unknown): State?
-		local ledger = Value.record(ledgerValue, LEDGER_FIELDS, true)
-		if ledger == nil then
-			return nil
+		local state = openState(userId, coin, goods, ledgerValue)
+		if state ~= nil then
+			admit(state)
 		end
-		return Wallet.projectState({
-			schemaVersion = ledger.schemaVersion,
-			userId = userId,
-			coin = coin,
-			goods = goods,
-			pending = ledger.pending,
-			claimedOrder = ledger.claimedOrder,
-		})
+		return state
 	end
 
 	function Wallet.projectLedger(userId: unknown, value: unknown): Ledger?
-		return ledgerFrom(Wallet.compose(userId, 0, {}, value))
+		return if Value.whole(userId, 1, config.maxTime) == nil then nil else projectLedger(value)
 	end
 
 	function Wallet.ledgerOf(stateValue: unknown): Ledger?
-		return ledgerFrom(copyState(stateValue))
+		local state = project(stateValue)
+		if state == nil then
+			return nil
+		end
+		local ledger: Ledger =
+			{ schemaVersion = SCHEMA_VERSION, pending = state.pending, claimedOrder = state.claimedOrder }
+		admitLedger(ledger)
+		return ledger
 	end
 
 	return table.freeze(Wallet)

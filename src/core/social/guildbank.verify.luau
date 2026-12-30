@@ -4,6 +4,7 @@ local Bdd = require("@verify/src/bdd")
 local Module = require("./guildbank")
 local Shape = require("./shape")
 local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -73,11 +74,7 @@ return function(suite: Verify.Harness)
 	end
 
 	local function tuned(patch: { [string]: unknown })
-		local tunedSettings = table.clone(settings)
-		for key, value in patch do
-			rawset(tunedSettings, key, value)
-		end
-		return Module.guildbank(tunedSettings)
+		return Module.guildbank(Tuned(settings, patch))
 	end
 
 	local function stocked(count: number): State

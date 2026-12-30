@@ -35,6 +35,11 @@ function Harness.join(own: Bdd.Own, scene: Fixture, userId: number, admitted: bo
 	return client, player
 end
 
+function Harness.solo(own: Bdd.Own): (Fixture, Client, Subject)
+	local scene = Harness.open(own)
+	return scene, Harness.join(own, scene, 11)
+end
+
 function Harness.stored(scene: Fixture): State.World
 	return assert(State.copy(scene.values["world:Harbor"]))
 end
@@ -84,11 +89,17 @@ function Harness.offerShield(first: Client, second: Client)
 	first.request({ kind = "confirm", revision = 1 })
 end
 
-function Harness.accepted(client: Client)
+function Harness.accepted(client: Client, request: Protocol.Request?)
+	if request ~= nil then
+		client.request(request)
+	end
 	expect(assert(client.latest()).ok):toBe(true)
 end
 
-function Harness.refused(client: Client, reason: string)
+function Harness.refused(client: Client, reason: string, request: Protocol.Request?)
+	if request ~= nil then
+		client.request(request)
+	end
 	local response = assert(client.latest())
 	expect(response.ok):toBe(false)
 	expect(response.reason):toBe(reason)

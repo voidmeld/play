@@ -1,6 +1,9 @@
 --!strict
+--!native
 
+local Bucket = require("../core/net/internal/bucket")
 local Events = require("./remote-events")
+local Lanes = require("./internal/admission-lanes")
 local Payload = require("../core/net/payload")
 local RateLimit = require("../core/net/rate-limit")
 local Read = require("../core/internal/read")
@@ -51,36 +54,21 @@ type Entry<P> = {
 	original: Handler<P> | InvokeHandler<P>,
 	invoke: InvokeHandler<P>?,
 	options: Options<P>,
+	laneNotice: string,
+	costNotice: string,
 	active: boolean,
 }
-type Sender = {
-	bucket: RateLimit.Bucket,
-	lanes: { [number]: RateLimit.Bucket },
-	notices: { [string]: number? },
-	refusing: boolean,
-}
+type Sender = Lanes.Sender
 type Channel<P> = {
 	budget: RateLimit.Config,
 	references: number,
 	entries: { Entry<P> },
 	senders: { [string]: Sender },
+	senderCount: number,
 	busy: { [string]: boolean },
 	notices: { [string]: number? },
 	refusing: boolean,
 }
-
-local function validBudget(config: RateLimit.Config): boolean
-	return Value.finite(config.capacity)
-		and config.capacity >= 1
-		and Value.finite(config.refillPerSec)
-		and config.refillPerSec >= 0
-end
-
-local MIN_COST = 1
-
-local function validCost(cost: unknown, lane: RateLimit.Config): boolean
-	return type(cost) == "number" and cost >= MIN_COST and cost <= lane.capacity
-end
 
 local function new<E, P>(deps: Dependencies<E, P>)
 	local maxChannels, maxHandlers = deps.maxChannels or math.huge, deps.maxHandlers or math.huge
@@ -127,6 +115,7 @@ local function new<E, P>(deps: Dependencies<E, P>)
 		local channel = channels[name]
 		return if channel ~= nil then #channel.entries else 0
 	end
+	local function ignore(_player: P, _args: Payload.Arguments) end
 	local function add(
 		name: string,
 		handler: Handler<P>,
@@ -141,12 +130,13 @@ local function new<E, P>(deps: Dependencies<E, P>)
 		if channel == nil then
 			assert(Read.count(channels) < maxChannels, "channels_full")
 			local budget = table.clone(deps.budget(name))
-			assert(validBudget(budget), "budget_invalid")
+			assert(Lanes.validBudget(budget), "budget_invalid")
 			channel = {
 				budget = budget,
 				references = 0,
 				entries = {},
 				senders = {},
+				senderCount = 0,
 				busy = {},
 				notices = {},
 				refusing = false,
@@ -154,21 +144,18 @@ local function new<E, P>(deps: Dependencies<E, P>)
 		end
 		assert(channel.references < maxHandlers, "handlers_full")
 		local options: Options<P> = if supplied ~= nil then table.clone(supplied) else {}
-		if options.lane ~= nil then
-			local lane = table.clone(options.lane)
-			assert(
-				validBudget(lane)
-					and lane.capacity <= channel.budget.capacity
-					and lane.refillPerSec <= channel.budget.refillPerSec,
-				"lane_invalid"
-			)
-			options.lane = lane
-		end
-		local cost, lane = options.cost, options.lane
-		assert(cost == nil or (lane ~= nil and (type(cost) ~= "number" or validCost(cost, lane))), "cost_invalid")
+		Lanes.adopt(options, channel.budget)
 		nextId += 1
-		local entry: Entry<P> =
-			{ id = nextId, handler = handler, original = handler, invoke = invoke, options = options, active = true }
+		local entry: Entry<P> = {
+			id = nextId,
+			handler = handler,
+			original = handler,
+			invoke = invoke,
+			options = options,
+			laneNotice = "lane:" .. nextId,
+			costNotice = "cost:" .. nextId,
+			active = true,
+		}
 		if invoke ~= nil then
 			entry.original = invoke
 			invokers[name] = true
@@ -176,6 +163,7 @@ local function new<E, P>(deps: Dependencies<E, P>)
 		channels[name] = channel
 		channel.references += 1
 		if not standalone then
+			channel.entries = table.clone(channel.entries)
 			table.insert(channel.entries, entry)
 		end
 		local function remove(): ()
@@ -189,6 +177,7 @@ local function new<E, P>(deps: Dependencies<E, P>)
 			end
 			local index = table.find(channel.entries, entry)
 			if index ~= nil then
+				channel.entries = table.clone(channel.entries)
 				table.remove(channel.entries, index)
 			end
 			for _, sender in channel.senders do
@@ -219,7 +208,7 @@ local function new<E, P>(deps: Dependencies<E, P>)
 		reason: string,
 		args: Payload.Arguments,
 		now: number,
-		notices: { notices: { [string]: number? }, refusing: boolean }
+		notices: Lanes.Notices
 	): Payload.Arguments?
 		if notices.refusing then
 			return nil
@@ -264,8 +253,8 @@ local function new<E, P>(deps: Dependencies<E, P>)
 		end
 		local noticeKey = if deps.noticePolicy ~= "streak" or #entries ~= 1
 			then reason
-			elseif reason == "lane_limited" then "lane:" .. entries[1].id
-			elseif reason == "cost_invalid" then "cost:" .. entries[1].id
+			elseif reason == "lane_limited" then entries[1].laneNotice
+			elseif reason == "cost_invalid" then entries[1].costNotice
 			else reason
 		local last = notices.notices[noticeKey]
 		if last == nil or (deps.noticePolicy ~= "streak" and now - last >= refusalWindow) then
@@ -275,98 +264,100 @@ local function new<E, P>(deps: Dependencies<E, P>)
 		notices.refusing = false
 		return response
 	end
-	local function laneCost(entry: Entry<P>, lane: RateLimit.Config, player: P, args: Payload.Arguments): number?
-		local cost = entry.options.cost
-		if cost == nil then
-			return 1
-		elseif type(cost) == "number" then
-			return cost
-		end
-		local ok, spend = pcall(cost, player, table.unpack(args, 1, args.n))
-		return if ok and validCost(spend, lane) then spend else nil
-	end
-	local function laneSpend(
+	local function laneRefusal(
 		sender: Sender,
 		entry: Entry<P>,
-		lane: RateLimit.Config,
 		player: P,
 		args: Payload.Arguments,
 		now: number
 	): string?
-		local current = sender.lanes[entry.id] or RateLimit.newBucket(lane, now)
-		local spend = laneCost(entry, lane, player, args)
-		local accepted, bucket = RateLimit.tryConsume(current, lane, now, spend or MIN_COST)
-		sender.lanes[entry.id] = bucket
-		if spend == nil then
-			return "cost_invalid"
-		end
-		return if accepted then nil else "lane_limited"
-	end
-	local function laneAdmitted(sender: Sender, entry: Entry<P>)
-		if deps.noticePolicy == "streak" then
-			sender.notices["lane:" .. entry.id] = nil
-			sender.notices["cost:" .. entry.id] = nil
-		end
-	end
-	local function senderFor(channel: Channel<P>, key: string, now: number): Sender?
-		local sender = channel.senders[key]
-		if sender ~= nil then
-			return sender
-		end
-		if Read.count(channel.senders) >= maxKeys then
+		local lane = entry.options.lane
+		if lane == nil then
 			return nil
 		end
-		local created: Sender =
-			{ bucket = RateLimit.newBucket(channel.budget, now), lanes = {}, notices = {}, refusing = false }
-		channel.senders[key] = created
-		return created
+		local refusal = Lanes.spend(sender, entry.id, lane, entry.options.cost, player, args, now)
+		if refusal == nil and deps.noticePolicy == "streak" then
+			sender.notices[entry.laneNotice] = nil
+			sender.notices[entry.costNotice] = nil
+		end
+		return refusal
 	end
 	local function lane(name: string, options: Options<P>?): Lane<P>
-		local function identity(_player: P, _args: Payload.Arguments) end
-		local remove, entry, channel = add(name, identity, options, nil, true)
-		local function refuse(
-			player: P,
-			reason: string,
-			args: Payload.Arguments,
-			now: number,
-			notices: Channel<P> | Sender
-		): boolean
-			refuseAt(name, player, { entry }, reason, args, now, notices)
-			return false
-		end
+		local remove, entry, channel = add(name, ignore, options, nil, true)
 		local function admit(player: P, ...: unknown): boolean
 			if disposed or not entry.active then
 				return false
 			end
 			local key, now = deps.keyFor(player), deps.clock()
 			local args = table.pack(...)
-			if not Value.finite(now) then
-				return refuse(player, "clock_invalid", args, 0, channel)
+			local timed = Value.finite(now)
+			local keyed = Value.opaque(key, maxText) ~= nil
+			local sender = if timed and keyed then Lanes.senderFor(channel, key, now, maxKeys) else nil
+			local bucket = if sender ~= nil then sender.lanes[entry.id] else nil
+			local reason: string? = if not timed or (bucket ~= nil and now < bucket.lastRefill)
+				then "clock_invalid"
+				elseif not keyed then "key_invalid"
+				elseif sender == nil then "senders_full"
+				else laneRefusal(sender, entry, player, args, now)
+			if reason ~= nil then
+				refuseAt(name, player, { entry }, reason, args, if timed then now else 0, sender or channel)
 			end
-			if Value.opaque(key, maxText) == nil then
-				return refuse(player, "key_invalid", args, now, channel)
-			end
-			local sender = senderFor(channel, key, now)
-			if sender == nil then
-				return refuse(player, "senders_full", args, now, channel)
-			end
-			local budget = entry.options.lane
-			if budget == nil then
-				return true
-			end
-			local current = sender.lanes[entry.id] or RateLimit.newBucket(budget, now)
-			if now < current.lastRefill then
-				return refuse(player, "clock_invalid", args, now, sender)
-			end
-			local refusal = laneSpend(sender, entry, budget, player, args, now)
-			if refusal ~= nil then
-				return refuse(player, refusal, args, now, sender)
-			end
-			laneAdmitted(sender, entry)
-			return true
+			return reason == nil
 		end
 		own(remove)
 		return table.freeze({ admit = admit, remove = remove })
+	end
+	local function handle(entry: Entry<P>, player: P, args: Payload.Arguments): Payload.Arguments?
+		local invoke = entry.invoke
+		if invoke ~= nil then
+			return table.pack(invoke(player, table.unpack(args, 1, args.n)))
+		end
+		if deps.spawn ~= nil then
+			deps.spawn(function()
+				entry.handler(player, args)
+			end)
+		else
+			entry.handler(player, args)
+		end
+		return nil
+	end
+	local function serveEntries(
+		name: string,
+		channel: Channel<P>,
+		key: string,
+		sender: Sender,
+		entries: { Entry<P> },
+		player: P,
+		args: Payload.Arguments,
+		now: number
+	): (Dispatch?, Payload.Arguments?)
+		local decoded = if args.n <= maxArguments then decode(table.unpack(args, 1, args.n)) else nil
+		if decoded == nil or not decoded.ok then
+			return nil, nil
+		end
+		local value = decoded.value
+		local response: Payload.Arguments? = nil
+		local accepted, refused = 0, 0
+		for _, entry in entries do
+			if disposed or channels[name] ~= channel or channel.senders[key] ~= sender then
+				break
+			end
+			if not entry.active then
+				continue
+			end
+			local refusal = laneRefusal(sender, entry, player, value, now)
+			if refusal == nil then
+				local handled, reply = pcall(handle, entry, player, value)
+				if handled then
+					accepted += 1
+					response = reply or response
+					continue
+				end
+			end
+			refused += 1
+			response = refuseAt(name, player, { entry }, refusal or "handler_failed", args, now, sender) or response
+		end
+		return { accepted = accepted, refused = refused }, response
 	end
 	local function dispatch(name: string, player: P, ...: unknown): (Dispatch, Payload.Arguments?, boolean)
 		local channel = channels[name]
@@ -374,115 +365,52 @@ local function new<E, P>(deps: Dependencies<E, P>)
 			return { accepted = 0, refused = 0, reason = "channel_missing" }, nil, false
 		end
 		local args = table.pack(...)
-		local response: Payload.Arguments? = nil
-		local snapshot = table.clone(channel.entries)
+		local entries = channel.entries
 		local now = deps.clock()
-		local function untracked(reason: string): Dispatch
-			response = refuseAt(name, player, snapshot, reason, args, if Value.finite(now) then now else 0, channel)
-			return { accepted = 0, refused = #snapshot, reason = reason }
-		end
 		local key = deps.keyFor(player)
-		if Value.opaque(key, maxText) == nil then
-			return untracked("key_invalid"), response, false
+		local timed = Value.finite(now)
+		local keyed = Value.opaque(key, maxText) ~= nil
+		local sender = if timed and keyed then Lanes.senderFor(channel, key, now, maxKeys) else nil
+		local reason = if not keyed
+			then "key_invalid"
+			elseif not timed then "clock_invalid"
+			elseif sender == nil then "senders_full"
+			elseif channel.busy[key] then "invocation_busy"
+			elseif now < sender.bucket.lastRefill then "clock_invalid"
+			elseif not Bucket(sender.bucket, channel.budget, now, 1) then "channel_limited"
+			else "payload_invalid"
+		local admitted = reason == "payload_invalid"
+		if sender ~= nil and admitted then
+			if deps.noticePolicy == "streak" then
+				sender.notices.channel_limited = nil
+			end
+			channel.busy[key] = true
+			local ran, result, response = pcall(serveEntries, name, channel, key, sender, entries, player, args, now)
+			if not ran or result ~= nil then
+				channel.busy[key] = nil
+			end
+			if ran and result ~= nil then
+				return result, response, true
+			end
+			if not ran then
+				reason = "dispatch_failed"
+			end
 		end
-		if not Value.finite(now) then
-			return untracked("clock_invalid"), response, false
-		end
-		local sender = senderFor(channel, key, now)
-		if sender == nil then
-			return untracked("senders_full"), response, false
-		end
-		local function refuse(entries: { Entry<P> }, reason: string)
-			response = refuseAt(name, player, entries, reason, args, now, sender) or response
-		end
-		local function reject(reason: string): Dispatch
-			refuse(snapshot, reason)
-			return { accepted = 0, refused = #snapshot, reason = reason }
-		end
-		if channel.busy[key] then
-			return reject("invocation_busy"), response, false
-		end
-		if now < sender.bucket.lastRefill then
-			return reject("clock_invalid"), response, false
-		end
-		local admitted, bucket = RateLimit.tryConsume(sender.bucket, channel.budget, now)
-		sender.bucket = bucket
-		if not admitted then
-			return reject("channel_limited"), response, false
-		end
-		if deps.noticePolicy == "streak" then
-			sender.notices.channel_limited = nil
-		end
-		channel.busy[key] = true
-		if select("#", ...) > maxArguments then
-			local rejected = reject("payload_invalid")
+		local response = refuseAt(name, player, entries, reason, args, if timed then now else 0, sender or channel)
+		if reason == "payload_invalid" then
 			channel.busy[key] = nil
-			return rejected, response, true
 		end
-		local ran, result = pcall(function(): Dispatch
-			local decoded = decode(table.unpack(args, 1, args.n))
-			if not decoded.ok then
-				return reject("payload_invalid")
-			end
-			local accepted, refused = 0, 0
-			for _, entry in snapshot do
-				if disposed or channels[name] ~= channel or channel.senders[key] ~= sender then
-					break
-				end
-				if not entry.active then
-					continue
-				end
-				local lane = entry.options.lane
-				if lane ~= nil then
-					local refusal = laneSpend(sender, entry, lane, player, decoded.value, now)
-					if refusal ~= nil then
-						refused += 1
-						refuse({ entry }, refusal)
-						continue
-					end
-					laneAdmitted(sender, entry)
-				end
-				local handled = pcall(function()
-					local invoke = entry.invoke
-					if invoke ~= nil then
-						response = table.pack(invoke(player, table.unpack(decoded.value, 1, decoded.value.n)))
-					else
-						local function run()
-							entry.handler(player, decoded.value)
-						end
-						if deps.spawn ~= nil then
-							deps.spawn(run)
-						else
-							run()
-						end
-					end
-				end)
-				if handled then
-					accepted += 1
-				else
-					refused += 1
-					refuse({ entry }, "handler_failed")
-				end
-			end
-			return { accepted = accepted, refused = refused }
-		end)
-		channel.busy[key] = nil
-		if not ran then
-			return reject("dispatch_failed"), response, true
-		end
-		return result, response, true
+		return { accepted = 0, refused = #entries, reason = reason }, response, admitted
 	end
 	local function receive(name: string, player: P, ...: unknown): Dispatch
-		local result = dispatch(name, player, ...)
-		return result
+		return (dispatch(name, player, ...))
 	end
 	local function dispatchAdmitted(name: string, player: P, ...: unknown): boolean
 		local _, _, admitted = dispatch(name, player, ...)
 		return admitted
 	end
 	local function serveInvoke(name: string, handler: InvokeHandler<P>, options: Options<P>?): Invoker<P>
-		local function identity(_player: P, _args: Payload.Arguments) end
-		local remove, entry = add(name, identity, options, handler, nil)
+		local remove, entry = add(name, ignore, options, handler, nil)
 		local function call(player: P, ...: unknown): ...unknown
 			if not entry.active or disposed then
 				return nil
@@ -520,7 +448,10 @@ local function new<E, P>(deps: Dependencies<E, P>)
 	end
 	local function forget(key: string)
 		for _, channel in channels do
-			channel.senders[key] = nil
+			if channel.senders[key] ~= nil then
+				channel.senders[key] = nil
+				channel.senderCount -= 1
+			end
 		end
 	end
 	local function dispose()

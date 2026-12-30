@@ -68,17 +68,16 @@ local function journal(config: Config): API
 	end
 	assert(config.eventPrefix ~= "" and config.statuses[config.receiptStatus] == true, "invalid journal receipt policy")
 	local STATUSES = table.freeze(table.clone(config.statuses))
-	local EVENT_PATTERN = string.gsub(config.eventPrefix, "(%W)", "%%%1")
+	local EVENT_PATTERN = "^" .. string.gsub(config.eventPrefix, "(%W)", "%%%1") .. "(.+)$"
 	local CLAIMABLE_STATUSES = table.freeze(table.clone(config.claimableStatuses))
 
 	local function copyCounts(questId: string, raw: unknown): ({ [string]: number }?, string?)
-		local source = Value.raw(raw)
-		if source == nil then
+		if type(raw) ~= "table" then
 			return nil, "counts_not_a_table:" .. questId
 		end
 		local counts: { [string]: number } = {}
 		local entries = 0
-		for objectiveId, count in source do
+		for objectiveId, count in raw do
 			entries += 1
 			if entries > config.maxCounts then
 				return nil, "too_many_counts:" .. questId
@@ -93,13 +92,12 @@ local function journal(config: Config): API
 	end
 
 	local function copyQuests(raw: unknown): ({ [string]: QuestProgress }?, string?)
-		local source = Value.raw(raw)
-		if source == nil then
+		if type(raw) ~= "table" then
 			return nil, "quests_not_a_table"
 		end
 		local quests: { [string]: QuestProgress } = {}
 		local questCount = 0
-		for key, entry in source do
+		for key, entry in raw do
 			questCount += 1
 			if questCount > config.maxQuests then
 				return nil, "too_many_quests"
@@ -129,14 +127,12 @@ local function journal(config: Config): API
 	local function copySemanticEventIds(raw: unknown): ({ [string]: boolean }?, string?)
 		if raw == nil then
 			return {}, nil
-		end
-		local source = Value.raw(raw)
-		if source == nil then
+		elseif type(raw) ~= "table" then
 			return nil, "semantic_events_not_a_table"
 		end
 		local copied: { [string]: boolean } = {}
 		local count = 0
-		for key, answered in source do
+		for key, answered in raw do
 			count += 1
 			local eventId = Value.opaque(key, config.maxEventIdLength)
 			if count > config.maxEvents or eventId == nil or not config.eventIdAllowed(eventId) or answered ~= true then
@@ -168,8 +164,7 @@ local function journal(config: Config): API
 		local copiedEvents, eventReason = copySemanticEventIds(semanticEventIds)
 		if copiedEvents == nil then
 			return nil, eventReason
-		end
-		if Read.count(copied) + Read.count(copiedEvents) > config.maxQuests then
+		elseif Read.count(copied) + Read.count(copiedEvents) > config.maxQuests then
 			return nil, "too_many_quest_records"
 		end
 		return {
@@ -186,15 +181,14 @@ local function journal(config: Config): API
 		local fields = Value.raw(raw)
 		if fields == nil then
 			return nil, "record_not_a_table"
-		end
-		if fields.version ~= config.version then
+		elseif fields.version ~= config.version then
 			return nil, "unsupported_version:" .. tostring(fields.version)
 		end
 		return create(fields.zoneId, fields.characterId, fields.quests, fields.semanticEventIds)
 	end
 
 	local function eventIdOf(id: string): string?
-		local eventId: string? = string.match(id, "^" .. EVENT_PATTERN .. "(.+)$")
+		local eventId: string? = string.match(id, EVENT_PATTERN)
 		return eventId
 	end
 
@@ -203,34 +197,34 @@ local function journal(config: Config): API
 		knownQuestIds: { [string]: boolean }?,
 		repair: ((string, QuestProgress) -> { [string]: number }?)?
 	): string?
-		local questIds: { string } = {}
-		for questId in quests do
-			table.insert(questIds, questId)
+		local suspects: { string } = {}
+		for questId, progress in quests do
+			local uncounted = progress.step > 0
+				and CLAIMABLE_STATUSES[progress.status]
+				and (progress.counts == nil or next(progress.counts) == nil)
+			local unknown = knownQuestIds ~= nil and knownQuestIds[questId] ~= true
+			if uncounted or unknown or eventIdOf(questId) ~= nil then
+				table.insert(suspects, questId)
+			end
 		end
-		table.sort(questIds)
-		for _, questId in questIds do
-			local progress = quests[questId]
+		table.sort(suspects)
+		for _, questId in suspects do
 			if eventIdOf(questId) ~= nil then
 				return "reserved_quest_id:" .. questId
 			elseif knownQuestIds ~= nil and knownQuestIds[questId] ~= true then
 				return "unknown_quest_id:" .. questId
 			end
-			if
-				progress.step > 0
-				and CLAIMABLE_STATUSES[progress.status]
-				and (progress.counts == nil or next(progress.counts) == nil)
-			then
-				local missing: QuestProgress = { status = progress.status, step = progress.step }
-				local supplied: unknown = if repair ~= nil then repair(questId, Value.freezeDeep(missing)) else nil
-				if supplied == nil then
-					return "quest_progress_counts_missing:" .. questId
-				end
-				local counts, reason = copyCounts(questId, supplied)
-				if counts == nil or next(counts) == nil then
-					return reason or "quest_progress_counts_missing:" .. questId
-				end
-				quests[questId] = { status = progress.status, step = progress.step, counts = counts }
+			local status, step = quests[questId].status, quests[questId].step
+			local missing: QuestProgress = { status = status, step = step }
+			local supplied: unknown = if repair ~= nil then repair(questId, Value.freezeDeep(missing)) else nil
+			if supplied == nil then
+				return "quest_progress_counts_missing:" .. questId
 			end
+			local counts, reason = copyCounts(questId, supplied)
+			if counts == nil or next(counts) == nil then
+				return reason or "quest_progress_counts_missing:" .. questId
+			end
+			quests[questId] = { status = status, step = step, counts = counts }
 		end
 		return nil
 	end
@@ -244,7 +238,7 @@ local function journal(config: Config): API
 		if refusal ~= nil then
 			return nil, refusal
 		end
-		local stored = table.clone(record.quests)
+		local stored = record.quests
 		for eventId in record.semanticEventIds do
 			stored[config.eventPrefix .. eventId] = { status = config.receiptStatus, step = 0 }
 		end
@@ -258,13 +252,12 @@ local function journal(config: Config): API
 		knownQuestIds: { [string]: boolean }?,
 		repair: ((string, QuestProgress) -> { [string]: number }?)?
 	): (Record?, string?)
-		local source = Value.raw(raw)
-		if source == nil then
+		if type(raw) ~= "table" then
 			return nil, "quests_not_a_table"
 		end
 		local quests: Value.Raw = {}
 		local semanticEventIds: { [string]: boolean } = {}
-		for id, value in source do
+		for id, value in raw do
 			local eventId: string? = if type(id) == "string" then eventIdOf(id) else nil
 			if eventId == nil then
 				quests[id] = value

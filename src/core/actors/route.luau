@@ -51,13 +51,14 @@ function Path.headingAt(points: { Point }, s: number): Point
 	return if length <= EPSILON then { x = 1, z = 0 } else { x = dx / length, z = dz / length }
 end
 
-local function project(from: Point, to: Point, target: Point): (Point, number)
+local function project(from: Point, to: Point, target: Point): (number, number, number, number)
 	local dx, dz = to.x - from.x, to.z - from.z
 	local squared = dx * dx + dz * dz
 	local fraction = if squared <= EPSILON * EPSILON
 		then 0
 		else math.clamp(((target.x - from.x) * dx + (target.z - from.z) * dz) / squared, 0, 1)
-	return { x = from.x + dx * fraction, z = from.z + dz * fraction }, fraction
+	local x, z = from.x + dx * fraction, from.z + dz * fraction
+	return math.sqrt((x - target.x) ^ 2 + (z - target.z) ^ 2), fraction, x, z
 end
 
 function Path.nearestS(points: { Point }, target: Point): number
@@ -68,8 +69,7 @@ function Path.nearestS(points: { Point }, target: Point): number
 		local from, to = points[index - 1], points[index]
 		local leg = Path.distance(from, to)
 		if leg > EPSILON then
-			local point, t = project(from, to, target)
-			local away = Path.distance(point, target)
+			local away, t = project(from, to, target)
 			if away < best - EPSILON then
 				best, bestS = away, walked + leg * t
 			end
@@ -149,7 +149,7 @@ end
 
 local function segmentClear(a: Point, b: Point, avoid: { Avoid }): boolean
 	for _, zone in avoid do
-		if Path.distance(project(a, b, zone.at), zone.at) < zone.radius then
+		if project(a, b, zone.at) < zone.radius then
 			return false
 		end
 	end
@@ -158,7 +158,7 @@ end
 
 Path.SNAP_SLACK = 30
 
-type Foot = { at: Point, a: number, b: number }
+type Foot = { at: Point, a: number, b: number, away: number }
 
 local function feet(roads: Roads, point: Point, avoid: { Avoid }): { Foot }
 	local found: { Foot } = {}
@@ -166,15 +166,17 @@ local function feet(roads: Roads, point: Point, avoid: { Avoid }): { Foot }
 	for a, edges in roads.links do
 		for b in edges do
 			if a < b and segmentClear(roads.nodes[a], roads.nodes[b], avoid) then
-				local foot = project(roads.nodes[a], roads.nodes[b], point)
-				found[#found + 1] = { at = foot, a = a, b = b }
-				best = math.min(best, Path.distance(foot, point))
+				local away, _, x, z = project(roads.nodes[a], roads.nodes[b], point)
+				if away <= best + Path.SNAP_SLACK then
+					found[#found + 1] = { at = { x = x, z = z }, a = a, b = b, away = away }
+					best = math.min(best, away)
+				end
 			end
 		end
 	end
 	local near: { Foot } = {}
 	for _, foot in found do
-		if Path.distance(foot.at, point) <= best + Path.SNAP_SLACK then
+		if foot.away <= best + Path.SNAP_SLACK then
 			near[#near + 1] = foot
 		end
 	end
@@ -215,23 +217,15 @@ function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?
 		join(foot.b, id, Path.distance(roads.nodes[foot.b], foot.at))
 		join(id, goal, Path.distance(foot.at, to))
 	end
-	local function neighbours(index: number): { [number]: number }
-		local out: { [number]: number } = {}
-		if index <= count then
-			for next, length in roads.links[index] do
-				if segmentClear(roads.nodes[index], roads.nodes[next], zones) then
-					out[next] = length
-				end
-			end
-		end
-		for next, length in extra[index] or {} do
-			out[next] = length
-		end
-		return out
-	end
 	local best: { [number]: number } = { [origin] = 0 }
 	local via: { [number]: number } = {}
 	local settled: { [number]: boolean } = {}
+	local function relax(here: number, next: number, length: number)
+		local cost = best[here] + length
+		if best[next] == nil or cost < best[next] - EPSILON then
+			best[next], via[next] = cost, here
+		end
+	end
 	while true do
 		local current: number? = nil
 		local currentCost = 0
@@ -245,11 +239,15 @@ function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?
 		end
 		local here: number = current
 		settled[here] = true
-		for next, length in neighbours(here) do
-			local cost = best[here] + length
-			if best[next] == nil or cost < best[next] - EPSILON then
-				best[next], via[next] = cost, here
+		if here <= count then
+			for next, length in roads.links[here] do
+				if not settled[next] and segmentClear(roads.nodes[here], roads.nodes[next], zones) then
+					relax(here, next, length)
+				end
 			end
+		end
+		for next, length in extra[here] or {} do
+			relax(here, next, length)
 		end
 	end
 	if best[goal] == nil then

@@ -198,11 +198,9 @@ function System.actionbar(config: Config)
 		local validIndex = validSlot(slot)
 		if validIndex == nil then
 			return nil, "slot_invalid"
-		end
-		if type(abilityId) ~= "string" or ctx.owned[abilityId] ~= true then
+		elseif type(abilityId) ~= "string" or ctx.owned[abilityId] ~= true then
 			return nil, "ability_not_owned"
-		end
-		if itemId(abilityId) ~= nil and (ctx.carried == nil or ctx.carried[abilityId] ~= true) then
+		elseif itemId(abilityId) ~= nil and (ctx.carried == nil or ctx.carried[abilityId] ~= true) then
 			return nil, "item_not_carried"
 		end
 		local layout = effective(state, ctx)

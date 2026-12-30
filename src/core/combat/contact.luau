@@ -109,6 +109,7 @@ local function configure<P>(config: Config<P>): API<P>
 		end
 		return if Codec.copyData(payload).ok then payload else nil, "payload_invalid"
 	end
+	local admitted: { [unknown]: Plan<P> } = setmetatable({}, { __mode = "kv" })
 	local function admit(raw: unknown): Result.Result<State<P>>
 		local plan, refusal = Codec.project(raw, "plan_invalid", function(_, required): Plan<P>
 			local function valid<V>(field: V?): V
@@ -138,22 +139,28 @@ local function configure<P>(config: Config<P>): API<P>
 				payload = required(payload, reason),
 			})
 		end)
-		return if plan == nil
-			then Result.fail(refusal or "plan_invalid")
-			else Result.ok(table.freeze({
-				plan = plan,
-				elapsedSec = 0,
-				lastTick = plan.startedTick,
-				contacted = false,
-				reserved = false,
-			}))
+		if plan == nil then
+			return Result.fail(refusal or "plan_invalid")
+		elseif frozen(plan) then
+			admitted[plan] = plan
+		end
+		return Result.ok(table.freeze({
+			plan = plan,
+			elapsedSec = 0,
+			lastTick = plan.startedTick,
+			contacted = false,
+			reserved = false,
+		}))
 	end
 	local function state(raw: unknown): State<P>?
 		return Read.from(Value.record(raw, STATE, true), function(fields): State<P>
-			check(type(fields.plan) == "table" and table.isfrozen(fields.plan))
-			local admitted = admit(fields.plan)
-			local plan = need(if admitted.ok then admitted.value.plan else nil)
-			check(frozen(fields.plan))
+			local plan = admitted[fields.plan]
+			if plan == nil then
+				check(type(fields.plan) == "table" and table.isfrozen(fields.plan))
+				local copied = admit(fields.plan)
+				plan = need(if copied.ok then copied.value.plan else nil)
+				check(frozen(fields.plan))
+			end
 			local elapsed = need(nonnegative(fields.elapsedSec))
 			local contacted, reserved = need(Shape.boolean(fields.contacted)), need(Shape.boolean(fields.reserved))
 			check(not (contacted and reserved))

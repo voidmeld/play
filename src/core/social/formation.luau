@@ -2,6 +2,7 @@
 --!native
 
 local Fields = require("../internal/fields")
+local Ledger = require("./internal/ledger")
 local Read = require("../internal/read")
 local Receipts = require("../internal/receipts")
 local SocialShape = require("./shape")
@@ -119,15 +120,6 @@ local function cancel(state: State)
 	state.invited = {}
 end
 
-local function outcome(state: State?, replayed: boolean, reason: string?): Result
-	local result: Result = { ok = reason == nil, state = state, replayed = replayed, reason = reason }
-	return freezeDeep(result)
-end
-
-local function rejected(state: State?, reason: string): Result
-	return outcome(state, false, reason)
-end
-
 local System = {}
 
 function System.formation(config: Config)
@@ -193,37 +185,6 @@ function System.formation(config: Config)
 
 	local FellowshipFormationCore = {}
 
-	function FellowshipFormationCore.start(request: unknown, nowSec: unknown): Result
-		local state = Read.from(Value.record(request, START_FIELDS, true), function(raw): State
-			local now, initiatorId = need(Value.whole(nowSec, 0, MAX_TIME)), need(readUserId(raw.initiatorId))
-			local formationId = need(Value.opaque(raw.formationId, config.maxFormationId))
-			return {
-				schemaVersion = SCHEMA_VERSION,
-				formationId = formationId,
-				fellowshipId = config.fellowshipPrefix .. formationId,
-				nameId = need(Read.known(NAME_IDS, raw.nameId)),
-				realmId = need(Read.known(REALMS, raw.realmId)),
-				homeSlotId = need(Value.opaque(raw.homeSlotId, config.maxId)),
-				initiatorId = initiatorId,
-				expiresAtSec = now + FORMATION_TTL_SEC,
-				founders = { { userId = initiatorId, name = need(Value.opaque(raw.initiatorName, MAX_NAME_LENGTH)) } },
-				invited = {},
-				feeCopper = FEE_COPPER,
-				feeState = "none",
-				phase = "forming",
-				revision = 0,
-				lastClockSec = now,
-				receipts = {},
-				receiptOrder = {},
-			}
-		end)
-		return if state == nil then rejected(nil, "invalid_request") else outcome(state, false)
-	end
-
-	function FellowshipFormationCore.projectState(value: unknown): State?
-		return freezeDeep(copyState(value))
-	end
-
 	local function apply(state: State, event: Value.Raw, nowSec: number): string?
 		local kind, actor = event.kind, readUserId(event.actorUserId)
 		if kind == "fee_refunded" then
@@ -250,8 +211,8 @@ function System.formation(config: Config)
 			if index == nil then
 				return "invite_unknown"
 			end
-			table.remove(state.invited, index)
-			table.insert(state.founders, { userId = actor, name = name })
+			state.invited = Ledger.without(state.invited, index)
+			state.founders = Ledger.with(state.founders, { userId = actor, name = name })
 		elseif kind == "decline" then
 			if actor == nil or table.find(state.invited, actor) == nil then
 				return "invite_unknown"
@@ -275,7 +236,7 @@ function System.formation(config: Config)
 			elseif #state.founders + #state.invited >= REQUIRED_FOUNDERS then
 				return "formation_full"
 			end
-			table.insert(state.invited, target)
+			state.invited = Ledger.with(state.invited, target)
 		elseif kind == "cancel" then
 			cancel(state)
 		elseif kind == "fee_held" then
@@ -295,40 +256,56 @@ function System.formation(config: Config)
 		return nil
 	end
 
+	local step, admit = Ledger.steps({
+		limits = config,
+		events = EVENT_FIELDS,
+		decode = copyState,
+		sound = function(state: State): boolean
+			return REALMS[state.realmId] == true and NAME_IDS[state.nameId] == true
+		end,
+		head = function(state: State): Ledger.Head
+			return state
+		end,
+		mark = function(event: Value.Raw): string
+			return table.concat(Receipts.labeled(event, MARKED), "|")
+		end,
+		apply = apply,
+	})
+
+	function FellowshipFormationCore.start(request: unknown, nowSec: unknown): Result
+		local state = Read.from(Value.record(request, START_FIELDS, true), function(raw): State
+			local now, initiatorId = need(Value.whole(nowSec, 0, MAX_TIME)), need(readUserId(raw.initiatorId))
+			local formationId = need(Value.opaque(raw.formationId, config.maxFormationId))
+			return {
+				schemaVersion = SCHEMA_VERSION,
+				formationId = formationId,
+				fellowshipId = config.fellowshipPrefix .. formationId,
+				nameId = need(Read.known(NAME_IDS, raw.nameId)),
+				realmId = need(Read.known(REALMS, raw.realmId)),
+				homeSlotId = need(Value.opaque(raw.homeSlotId, config.maxId)),
+				initiatorId = initiatorId,
+				expiresAtSec = now + FORMATION_TTL_SEC,
+				founders = { { userId = initiatorId, name = need(Value.opaque(raw.initiatorName, MAX_NAME_LENGTH)) } },
+				invited = {},
+				feeCopper = FEE_COPPER,
+				feeState = "none",
+				phase = "forming",
+				revision = 0,
+				lastClockSec = now,
+				receipts = {},
+				receiptOrder = {},
+			}
+		end)
+		return Ledger.outcome(state, false, if state == nil then "invalid_request" else nil)
+	end
+
+	function FellowshipFormationCore.projectState(value: unknown): State?
+		local state = copyState(value)
+		return if state == nil then nil else admit(state)
+	end
+
 	function FellowshipFormationCore.transition(previous: unknown, eventValue: unknown, nowSecValue: unknown): Result
-		local state = copyState(previous)
-		if state == nil then
-			return rejected(nil, "invalid_state")
-		end
-		local candidate = Value.raw(eventValue)
-		local fields = if candidate == nil then nil else Read.lookup(EVENT_FIELDS, candidate.kind)
-		local event = if fields == nil then nil else Value.record(candidate, fields, true)
-		local eventId: string? = if event == nil then nil else Value.opaque(event.eventId, config.maxId)
-		local nowSec = Value.whole(nowSecValue, state.lastClockSec, MAX_TIME)
-		if
-			event == nil
-			or eventId == nil
-			or nowSec == nil
-			or Value.whole(event.expectedRevision, 0, config.maxRevision) == nil
-		then
-			return rejected(state, "invalid_event")
-		end
-		local mark = table.concat(Receipts.labeled(event, MARKED), "|")
-		local prior = state.receipts[eventId]
-		if prior ~= nil then
-			return if prior == mark then outcome(state, true) else rejected(state, "receipt_conflict")
-		end
-		if event.expectedRevision ~= state.revision then
-			return rejected(state, "revision_conflict")
-		end
-		local refusal = apply(state, event, nowSec)
-		if refusal ~= nil then
-			return rejected(state, refusal)
-		end
-		state.revision += 1
-		state.lastClockSec = nowSec
-		Receipts.remember(state, eventId, mark, MAX_RECEIPTS)
-		return outcome(state, false)
+		return step(previous, eventValue, nowSecValue)
 	end
 
 	FellowshipFormationCore.REQUIRED_FOUNDERS = REQUIRED_FOUNDERS

@@ -5,6 +5,7 @@ local Module = require("./group")
 local Shape = require("./shape")
 local Social = require("../../../tools/fixtures/social")
 local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 type Call = { groupId: string, operation: string, actorUserId: number, subjectUserId: number, nowSec: number }
@@ -362,35 +363,24 @@ return function(suite: Verify.Harness)
 	end)
 	it("uses configured recovery, projection, roster and relation freshness bounds", function()
 		local source = Spec.ok(depart(empty(), CANDIDATE, NOW))
-		local function config(k: string, v: number): Module.Config
-			local c = table.clone(settings)
-			if k == "maxTickets" then
-				c.maxTickets = v
-			elseif k == "maxRevision" then
-				c.maxRevision = v
-			elseif k == "maxTime" then
-				c.maxTime = v
-			elseif k == "maxId" then
-				c.maxId = v
-			elseif k == "maxFingerprint" then
-				c.maxFingerprint = v
-			elseif k == "recoveryTtlSec" then
-				c.recoveryTtlSec = v
-			elseif k == "maxRoster" then
-				c.maxRoster = v
-			else
-				c.relationsMaxAgeSec = v
-			end
-			return c
-		end
-		local limits: { [string]: number } =
-			{ maxTickets = 0, maxRevision = 0, maxTime = NOW - 1, maxId = 1, maxFingerprint = 1, recoveryTtlSec = 1 }
+		local limits: { [string]: number } = {
+			maxTickets = 0,
+			maxRevision = 0,
+			maxTime = NOW - 1,
+			maxId = 1,
+			maxFingerprint = 1,
+			recoveryTtlSec = 1,
+		}
 		for k, v in limits do
-			is(Module.group(config(k, v)).projectState(source), nil)
+			is(Module.group(Tuned(settings, { [k] = v })).projectState(source), nil)
 		end
-		is(Module.group(config("maxRoster", 1)).admit(std(), request(), NOW, okAuth()).reason, "invalid_relations")
 		is(
-			Module.group(config("relationsMaxAgeSec", 0)).admit(std(NOW - 1), request(), NOW, okAuth()).reason,
+			Module.group(Tuned(settings, { maxRoster = 1 })).admit(std(), request(), NOW, okAuth()).reason,
+			"invalid_relations"
+		)
+		is(
+			Module.group(Tuned(settings, { relationsMaxAgeSec = 0 }))
+				.admit(std(NOW - 1), request(), NOW, okAuth()).reason,
 			"relations_stale"
 		)
 	end)

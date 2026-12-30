@@ -22,6 +22,8 @@ export type Roster = {
 	userId: number,
 	characters: { CharacterIdentity },
 }
+type Seats = { ids: { [string]: boolean }, names: { [string]: boolean }, realms: { [string]: number } }
+
 local function create(policy: Policy.Policy)
 	local SCHEMA_VERSION = 1
 	local ACCOUNT_LIMIT = policy.accountLimit
@@ -47,9 +49,9 @@ local function create(policy: Policy.Policy)
 
 	local LEVEL_REFUSAL = ("level must be a whole number within %d..%d"):format(MIN_LEVEL, MAX_LEVEL)
 
-	local function check(accepted: boolean, message: string)
+	local function check(accepted: boolean, message: string, detail: string?)
 		if not accepted then
-			error("RosterKernel: " .. message, 3)
+			error("RosterKernel: " .. message .. (detail or ""), 3)
 		end
 	end
 
@@ -91,9 +93,9 @@ local function create(policy: Policy.Policy)
 		end
 		check(characterId ~= displayName, "displayName must not be reused as identity")
 		local realmId = nonempty(raw.realmId, "realmId")
-		check(stored == true or REALMS[realmId], "unknown realm " .. realmId)
+		check(stored == true or REALMS[realmId], "unknown realm ", realmId)
 		local peopleId = nonempty(raw.peopleId, "peopleId")
-		check(stored == true or PLAYABLE_PEOPLE_IDS[peopleId], "unknown peopleId " .. peopleId)
+		check(stored == true or PLAYABLE_PEOPLE_IDS[peopleId], "unknown peopleId ", peopleId)
 		local classId = nonempty(raw.classId, "classId")
 		local appearance = nonempty(raw.appearancePresetId, "appearancePresetId")
 		local created =
@@ -121,30 +123,33 @@ local function create(policy: Policy.Policy)
 		}
 	end
 
-	local function validate(candidate: unknown, stored: boolean?): Roster
+	local function seat(seats: Seats, character: CharacterIdentity)
+		local characterId, realmId = character.characterId, character.realmId
+		check(not seats.ids[characterId], "duplicate characterId ", characterId)
+		seats.ids[characterId] = true
+		local nameKey = expect((policy.registryKey(character.displayName)), "displayName has no registry key")
+		check(not seats.names[nameKey], "duplicate case-insensitive displayName ", character.displayName)
+		seats.names[nameKey] = true
+		local count = (seats.realms[realmId] or 0) + 1
+		check(count <= REALM_LIMIT, "realm roster exceeds limit")
+		seats.realms[realmId] = count
+	end
+
+	local function validate(candidate: unknown, stored: boolean?): (Roster, Seats)
 		local raw = readKnown(candidate, KNOWN_ROSTER_FIELDS, "roster")
 		check(raw.schemaVersion == SCHEMA_VERSION, "unsupported schemaVersion")
 		local userId = expect(Value.whole(raw.userId, 1, math.huge), "userId must be a positive whole number")
 		check(type(raw.characters) == "table", "characters must be a table")
 		local rows = expect(Value.dense(raw.characters, math.huge, false), "characters must be a dense array")
 		check(#rows <= ACCOUNT_LIMIT, "account roster exceeds limit")
-		local seenIds: { [string]: boolean } = {}
-		local seenNames: { [string]: boolean } = {}
-		local realmCounts: { [string]: number } = {}
+		local seats: Seats = { ids = {}, names = {}, realms = {} }
 		local characters: { CharacterIdentity } = {}
 		for index, row in rows do
 			local character = validateCharacter(row, stored)
 			characters[index] = character
-			check(not seenIds[character.characterId], "duplicate characterId " .. character.characterId)
-			seenIds[character.characterId] = true
-			local nameKey = expect((policy.registryKey(character.displayName)), "displayName has no registry key")
-			check(not seenNames[nameKey], "duplicate case-insensitive displayName " .. character.displayName)
-			seenNames[nameKey] = true
-			local count = (realmCounts[character.realmId] or 0) + 1
-			check(count <= REALM_LIMIT, "realm roster exceeds limit")
-			realmCounts[character.realmId] = count
+			seat(seats, character)
 		end
-		return { schemaVersion = SCHEMA_VERSION, userId = userId, characters = characters }
+		return { schemaVersion = SCHEMA_VERSION, userId = userId, characters = characters }, seats
 	end
 
 	local function owned(roster: Roster, characterId: unknown): (CharacterIdentity, number)
@@ -157,9 +162,11 @@ local function create(policy: Policy.Policy)
 	end
 
 	local function add(roster: unknown, character: unknown): Roster
-		local nextRoster = validate(roster)
-		table.insert(nextRoster.characters, validateCharacter(character))
-		validate(nextRoster)
+		local nextRoster, seats = validate(roster)
+		local newcomer = validateCharacter(character)
+		check(#nextRoster.characters < ACCOUNT_LIMIT, "account roster exceeds limit")
+		seat(seats, newcomer)
+		table.insert(nextRoster.characters, newcomer)
 		return nextRoster
 	end
 
@@ -223,10 +230,10 @@ local function create(policy: Policy.Policy)
 
 	return table.freeze({
 		validate = function(candidate: unknown): Roster
-			return validate(candidate)
+			return (validate(candidate))
 		end,
 		validateStored = function(candidate: unknown): Roster
-			return validate(candidate, true)
+			return (validate(candidate, true))
 		end,
 		add = add,
 		remove = function(roster: unknown, characterId: unknown): (Roster, CharacterIdentity)

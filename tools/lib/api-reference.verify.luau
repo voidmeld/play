@@ -53,10 +53,12 @@ return table.freeze(api)
 local passed = [[
 local Internal = require("../internal/shape")
 export type Raw = Internal.Raw
+export type Kind = Internal.Kind
 return Internal
 ]]
 
 local shape = [[
+export type Kind = "whole" | "text"
 local Shape = { LIMIT = 4, kept = true }
 function Shape.whole(value: unknown): number?
 	return nil
@@ -205,7 +207,8 @@ return { rules = rules, renamed = rules }
 				)
 				contains(
 					docs,
-					"Aliases: `core.social.shape.Raw` = `core.internal.shape.Raw`",
+					"Aliases: `core.social.shape.Raw` = `core.internal.shape.Raw`\n",
+					'export type Kind = "whole" | "text"',
 					"function Shape.whole(value: unknown): number?",
 					"function text(value: unknown): string?",
 					"LIMIT = 8"

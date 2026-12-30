@@ -35,7 +35,7 @@ return function(suite: Verify.Harness)
 			pendingMail = o.pendingMail,
 		}
 	end
-	local Ledger = Module.transactions({
+	local base: Module.Config<Profile> = {
 		ledgerPrefix = "tx:",
 		orderPrefix = "tx:__order|",
 		maxTransactionId = 96,
@@ -55,19 +55,20 @@ return function(suite: Verify.Harness)
 			return out
 		end,
 		pinned = function(p: Profile, key: string): boolean
-			for id in p.pendingTrades or {} do
-				if string.sub(key, 1, #("tx:trade:" .. id .. ":")) == "tx:trade:" .. id .. ":" then
-					return true
-				end
-			end
-			for id in p.pendingMail or {} do
-				if string.sub(key, 1, #("tx:mail:" .. id .. ":")) == "tx:mail:" .. id .. ":" then
-					return true
+			local held: { [string]: { [string]: boolean } } =
+				{ trade = p.pendingTrades or {}, mail = p.pendingMail or {} }
+			for kind, ids in held do
+				for id in ids do
+					local prefix = ("tx:%s:%s:"):format(kind, id)
+					if string.sub(key, 1, #prefix) == prefix then
+						return true
+					end
 				end
 			end
 			return false
 		end,
-	})
+	}
+	local Ledger = Module.transactions(base)
 	local function grant(gold: number, itemId: string, count: number)
 		return function(source: Profile): (Profile?, string?)
 			local updated = table.clone(source)
@@ -84,12 +85,7 @@ return function(suite: Verify.Harness)
 			if source.gold < price then
 				return nil, "insufficient_gold"
 			end
-			local updated = table.clone(source)
-			updated.gold = source.gold - price
-			local inventory = table.clone(source.inventory)
-			inventory[itemId] = (inventory[itemId] or 0) + 1
-			updated.inventory = inventory
-			return updated, nil
+			return grant(-price, itemId, 1)(source)
 		end
 	end
 
@@ -127,9 +123,7 @@ return function(suite: Verify.Harness)
 					out.collections = c
 					return out
 				end,
-				pinned = function(_p: NestedProfile, _key: string): boolean
-					return false
-				end,
+				pinned = Spec.always(false),
 			})
 			local original = { gold = 0, inventory = { first = shared, second = shared }, collections = {} }
 			local rejected = Nested.commit(original, "reject-copy", function(source)
@@ -310,29 +304,10 @@ return function(suite: Verify.Harness)
 		end)
 	end)
 	it("configures namespaces, receipt retention, bindings and pinning", function()
-		local settings: Module.Config<Profile> = {
-			ledgerPrefix = "receipt:",
-			orderPrefix = "receipt:order|",
-			maxTransactionId = 4,
-			maxRecords = 1,
-			copy = function(p: Profile): Profile
-				local out = table.clone(p)
-				out.inventory = table.clone(p.inventory)
-				out.collections = table.clone(p.collections)
-				return out
-			end,
-			collections = function(p: Profile): Module.CollectionSet?
-				return p.collections
-			end,
-			withCollections = function(p: Profile, c: Module.CollectionSet): Profile
-				local out = table.clone(p)
-				out.collections = table.clone(c)
-				return out
-			end,
-			pinned = function(_p: Profile, _key: string): boolean
-				return false
-			end,
-		}
+		local settings = table.clone(base)
+		settings.ledgerPrefix, settings.orderPrefix = "receipt:", "receipt:order|"
+		settings.maxTransactionId, settings.maxRecords = 4, 1
+		settings.pinned = Spec.always(false)
 		local law = Module.transactions(settings)
 		Spec.is(law.ledgerKey("longer"), nil, law.ledgerKey("four"), "receipt:four")
 		local first = law.commit(profile(), "one", grant(1, "item", 1))
@@ -341,9 +316,7 @@ return function(suite: Verify.Harness)
 		expect(law.isRecorded(second.state.collections, "two")):toBe(true)
 		expect(second.state.collections["receipt:order|receipt:two"]):toBe(true)
 		local pinned = table.clone(settings)
-		pinned.pinned = function(_p: Profile, _key: string): boolean
-			return true
-		end
+		pinned.pinned = Spec.always(true)
 		local full = Module.transactions(pinned).commit(first.state, "two", grant(1, "item", 1))
 		Spec.is(full.outcome, "rejected", full.reason, "ledger_full", full.state, first.state)
 	end)

@@ -9,15 +9,15 @@ On success it prints `Turns: a move admitted once, a timeout, inbox limits, rati
 
 | Step | Family | What the game gets |
 | --- | --- | --- |
-| Start a saved match with a turn deadline for its kind | [`match` turns](../api.md#match) | A record at revision zero whose deadline follows each move |
-| Admit a move once, by the player whose turn it is | [`match` turns](../api.md#match) | A retried request reports applied; a move out of turn refuses with `TURN` |
-| Close a match whose player let the deadline pass | [`match` turns](../api.md#match) | The game decides the outcome; the deadline clears |
-| Keep each player's list of matches | [`match` inbox](../api.md#match) | Reservation before the write, projection after it, a per-opponent limit and newest-first order |
-| Rate the two players when a match ends | [`match` rating](../api.md#match) | Equal and opposite changes, a factor the game chooses, a rating floor and win, loss and draw counts |
-| Find the next opponent | [`match` search](../api.md#match) | After 30 seconds the rating window widens to 40 points, enough to cover the 32-point gap |
-| Claim both tickets and recover a lost reply | [`match` pairing](../api.md#match) | A new coordinator finds the saved game and completes both tickets without creating another game |
-| Offer a rematch of the finished game | [`match` invitations](../api.md#match) | A repeated offer resolves to the same invitation. The recipient accepts before the fresh game starts. |
-| Rank scoring moves from the paired match | [`match` leaderboard](../api.md#match) | Replaying a move leaves its score unchanged. The earlier equal score wins and the viewer sees their own rank off page. |
+| Start a saved match with a turn deadline for its kind | [`match` turns](../api/match.md#match) | A record at revision zero whose deadline follows each move |
+| Admit a move once, by the player whose turn it is | [`match` turns](../api/match.md#match) | A retried request reports applied; a move out of turn refuses with `TURN` |
+| Close a match whose player let the deadline pass | [`match` turns](../api/match.md#match) | The game decides the outcome; the deadline clears |
+| Keep each player's list of matches | [`match` inbox](../api/match.md#match) | Reservation before the write, projection after it, a per-opponent limit and newest-first order |
+| Rate the two players when a match ends | [`match` rating](../api/match.md#match) | Equal and opposite changes, a factor the game chooses, a rating floor and win, loss and draw counts |
+| Find the next opponent | [`match` search](../api/match.md#match) | After 30 seconds the rating window widens to 40 points, enough to cover the 32-point gap |
+| Claim both tickets and recover a lost reply | [`match` pairing](../api/match.md#match) | A new coordinator finds the saved game and completes both tickets without creating another game |
+| Offer a rematch of the finished game | [`match` invitations](../api/match.md#match) | A repeated offer resolves to the same invitation. The recipient accepts before the fresh game starts. |
+| Rank scoring moves from the paired match | [`match` leaderboard](../api/match.md#match) | Replaying a move leaves its score unchanged. The earlier equal score wins and the viewer sees their own rank off page. |
 
 ## What the game supplies
 

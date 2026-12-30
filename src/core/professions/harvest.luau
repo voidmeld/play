@@ -73,8 +73,7 @@ function System.create(config: Config)
 			local roll = rng()
 			if not Value.finite(roll) then
 				return refuse(state, "invalid_sample")
-			end
-			if math.max(roll, 0) < extra.chance then
+			elseif math.max(roll, 0) < extra.chance then
 				table.insert(yields, { itemId = extra.itemId, quantity = extra.quantity })
 			end
 		end

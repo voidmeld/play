@@ -18,6 +18,7 @@ type Module = {
 	read requires: { [string]: string },
 	read locals: Values,
 	read members: Values,
+	read types: { [string]: Syntax.CstStatTypeAlias },
 	read through: string?,
 }
 
@@ -190,10 +191,13 @@ local function analyse(input: string, entry: string): Module
 	local block = Parser.parseBlock(source)
 	local declared = functions(source, block)
 	local requires: { [string]: string }, locals: Values, assigned: { [string]: Values } = {}, {}, {}
+	local types: { [string]: Syntax.CstStatTypeAlias } = {}
 	for _, stat in block.statements do
 		if stat.tag == "local" and #stat.variables == 1 and #stat.values == 1 then
 			local name = stat.variables[1].name.text
 			locals[name], requires[name] = stat.values[1], required(source, stat.values[1])
+		elseif stat.tag == "typealias" and stat.isExported then
+			types[stat.name.text] = stat
 		elseif stat.tag == "assign" and #stat.variables == 1 and #stat.values == 1 then
 			local target = stat.variables[1]
 			if target.tag == "indexname" and target.expression.tag == "local" then
@@ -242,6 +246,7 @@ local function analyse(input: string, entry: string): Module
 		requires = requires,
 		locals = locals,
 		members = members,
+		types = types,
 		through = through,
 	}
 end
@@ -322,11 +327,9 @@ local function collectFields(
 			return
 		end
 		seen[key] = true
-		for _, stat in target.block.statements do
-			if stat.tag == "typealias" and stat.isExported and stat.name.text == node.name.text then
-				collectFields(target, stat.type, load, cache, fields, seen)
-				break
-			end
+		local declared = target.types[node.name.text]
+		if declared ~= nil then
+			collectFields(target, declared.type, load, cache, fields, seen)
 		end
 	end
 end
@@ -388,15 +391,19 @@ local function renderSource(input: string, prefix: string, entry: string, export
 		if stat.tag ~= "typealias" or not stat.isExported then
 			continue
 		end
-		local target = stat.type
-		local path = if target.tag == "reference" and target.prefix ~= nil
-			then module.requires[target.prefix.text]
+		local target, name = stat.type, stat.name.text
+		local prefixed = if target.tag == "reference" then target.prefix else nil
+		local path = if prefixed ~= nil then module.requires[prefixed.text] else nil
+		local home = if path ~= nil and string.find(path, "internal/", 1, true) ~= nil
+			then loadModule(entry, path, reader, cache)
 			else nil
-		if target.tag == "reference" and target.prefix ~= nil and path ~= nil then
+		if home ~= nil and target.tag == "reference" and target.name.text == name and home.types[name] ~= nil then
+			table.insert(declarations, compact(slice(home.source, home.types[name].location)))
+		elseif prefixed ~= nil and path ~= nil then
 			table.insert(
 				aliases,
-				`\`{prefix}.{stat.name.text}\` = \`{component(entry, path)}{compact(
-					string.sub(slice(source, target.location), #target.prefix.text + 1)
+				`\`{prefix}.{name}\` = \`{component(entry, path)}{compact(
+					string.sub(slice(source, target.location), #prefixed.text + 1)
 				)}\``
 			)
 		else

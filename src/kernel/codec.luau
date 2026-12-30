@@ -21,18 +21,17 @@ local function project<T>(value: unknown, invalidRecord: string, build: (Value.R
 	if raw == nil then
 		return nil, invalidRecord
 	end
-	local refusal = {}
 	local reason: string? = nil
 	local function requireField<V>(field: V?, why: string): V
 		if field == nil then
 			reason = why
-			error(refusal, 0)
+			error(requireField, 0)
 		end
 		return field
 	end
 	local ok, projected = pcall(build, raw, requireField)
 	if not ok then
-		if projected == refusal then
+		if projected == requireField then
 			return nil, reason
 		end
 		error(projected, 0)
@@ -57,68 +56,66 @@ local function versioned<T>(config: Versioned<T>): Decoder<T>
 	end
 end
 
-local function clone(value: unknown, copies: Value.Raw, active: { [unknown]: boolean }): (boolean, unknown)
-	local kind = type(value)
-	if value == nil or kind == "boolean" or kind == "string" then
-		return true, value
+local SCALARS: { [string]: boolean } = { ["nil"] = true, boolean = true, string = true }
+
+local function plain(value: unknown): boolean
+	return SCALARS[type(value)] or Value.finite(value)
+end
+
+local function clone(value: unknown, copies: Value.Raw): (boolean, unknown)
+	if type(value) ~= "table" then
+		return plain(value), value
 	end
-	if type(value) == "number" then
-		return Value.finite(value), value
-	end
-	if type(value) ~= "table" or getmetatable(value) ~= nil or active[value] then
-		return false, nil
-	end
-	if copies[value] ~= nil then
-		return true, copies[value]
+	local known = copies[value]
+	if known ~= nil or getmetatable(value) ~= nil then
+		return type(known) == "table", known
 	end
 	local result: Value.Raw = {}
-	copies[value] = result
-	active[value] = true
+	copies[value] = false
 	for key, child in value do
-		local keyType = type(key)
-		if (keyType ~= "string" and keyType ~= "number") or (type(key) == "number" and not Value.finite(key)) then
+		if type(key) ~= "string" and not Value.finite(key) then
 			return false, nil
 		end
-		local copiedOk, copied = clone(child, copies, active)
+		local copiedOk, copied = clone(child, copies)
 		if not copiedOk then
 			return false, nil
 		end
 		result[key] = copied
 	end
-	active[value] = nil
+	copies[value] = result
 	return true, result
 end
 
 local function copyData(value: unknown): Result.Result<unknown>
-	local copiedOk, copied = clone(value, {}, {})
+	local copiedOk, copied = clone(value, {})
 	return if copiedOk then Result.ok(copied) else Result.fail("value_invalid")
 end
 
-local function equal(left: unknown, right: unknown): boolean
-	local a, b = Value.raw(left), Value.raw(right)
-	if a == nil or b == nil then
-		return left == right
+local function equal(left: unknown, right: unknown, active: { [unknown]: boolean }): boolean
+	if type(left) ~= "table" then
+		return left == right and plain(left)
 	end
-	for key, value in a do
-		if not equal(value, b[key]) then
+	local other = if Value.hasMetatable(right) then nil else Value.raw(right)
+	if other == nil or getmetatable(left) ~= nil or active[left] then
+		return false
+	end
+	active[left] = true
+	local extra = 0
+	for key, child in left do
+		if (type(key) ~= "string" and not Value.finite(key)) or not equal(child, other[key], active) then
 			return false
 		end
+		extra -= 1
 	end
-	for key in b do
-		if a[key] == nil then
-			return false
-		end
+	for _ in other do
+		extra += 1
 	end
-	return true
+	active[left] = nil
+	return extra == 0
 end
 
 local function equalData(left: unknown, right: unknown): boolean
-	local leftOk, a = clone(left, {}, {})
-	if not leftOk then
-		return false
-	end
-	local rightOk, b = clone(right, {}, {})
-	return rightOk and equal(a, b)
+	return equal(left, right, {})
 end
 
 export type Limits = {
@@ -137,21 +134,22 @@ local function storable(limits: Limits): (unknown) -> Result.Result<unknown>
 	return function(root: unknown): Result.Result<unknown>
 		local entries, bytes = 0, 0
 		local active: { [unknown]: boolean } = {}
-		local function visit(value: unknown, depth: number): Result.Result<unknown>
+		local function visit(value: unknown, depth: number): (string?, unknown)
 			if value == nil or type(value) == "boolean" then
-				return Result.ok(value)
+				return nil, value
 			elseif type(value) == "string" then
 				bytes += #value
 				return if #value > limits.maxString
-					then Result.fail("string_exceeded")
-					elseif bytes > limits.maxBytes then Result.fail("bytes_exceeded")
-					else Result.ok(value)
+					then "string_exceeded"
+					elseif bytes > limits.maxBytes then "bytes_exceeded"
+					else nil,
+					value
 			elseif type(value) == "number" then
-				return if Value.finite(value) then Result.ok(value) else Result.fail("value_invalid")
+				return if Value.finite(value) then nil else "value_invalid", value
 			elseif type(value) ~= "table" or getmetatable(value) ~= nil or active[value] then
-				return Result.fail("value_invalid")
+				return "value_invalid", nil
 			elseif depth > limits.maxDepth then
-				return Result.fail("depth_exceeded")
+				return "depth_exceeded", nil
 			end
 			active[value] = true
 			local result: Value.Raw = {}
@@ -159,7 +157,7 @@ local function storable(limits: Limits): (unknown) -> Result.Result<unknown>
 			for key, child in value do
 				entries += 1
 				if entries > limits.maxEntries then
-					return Result.fail("entries_exceeded")
+					return "entries_exceeded", nil
 				end
 				if type(key) == "string" and #key > 0 and #key <= limits.maxKey then
 					named += 1
@@ -168,21 +166,22 @@ local function storable(limits: Limits): (unknown) -> Result.Result<unknown>
 					indexed += 1
 					highest = math.max(highest, key)
 				else
-					return Result.fail("key_invalid")
+					return "key_invalid", nil
 				end
-				local copied = visit(child, depth + 1)
-				if not copied.ok then
-					return copied
+				local refusal, copied = visit(child, depth + 1)
+				if refusal ~= nil then
+					return refusal, nil
 				end
-				result[key] = copied.value
+				result[key] = copied
 			end
 			active[value] = nil
 			if (named > 0 and indexed > 0) or highest ~= indexed then
-				return Result.fail("table_invalid")
+				return "table_invalid", nil
 			end
-			return if bytes > limits.maxBytes then Result.fail("bytes_exceeded") else Result.ok(result)
+			return if bytes > limits.maxBytes then "bytes_exceeded" else nil, result
 		end
-		return visit(root, 0)
+		local refusal, copied = visit(root, 0)
+		return if refusal ~= nil then Result.fail(refusal) else Result.ok(copied)
 	end
 end
 

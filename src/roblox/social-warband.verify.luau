@@ -8,17 +8,7 @@ local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 local Warband = require("../core/social/warband")
 
-local core = Warband.warband({
-	maxParties = 20,
-	inviteSeconds = 60,
-	transferSeconds = 30,
-	successionSeconds = 60,
-	orders = { Attack = true, Defend = true, Regroup = true, NeedAid = true },
-	realms = { realm_a = true },
-	maxId = 128,
-	maxInteger = 9007199254740991,
-	maxAssistants = 2,
-})
+local core = Warband.warband(Scene.warband)
 local membership = Membership.membership({
 	maxMembers = 4,
 	minimumPartyMembers = 2,

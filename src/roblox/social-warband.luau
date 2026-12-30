@@ -1,5 +1,6 @@
 --!strict
 
+local Beacons = require("./internal/warband-beacons")
 local Core = require("../core/social/warband")
 local PartyTypes = require("../core/social/membership")
 local RecordTypes = require("./social-records")
@@ -7,17 +8,8 @@ type State = Core.State
 type Party = PartyTypes.State
 type Membership = RecordTypes.WarbandMembership
 type Records = RecordTypes.Service
-type Beacon = { leaderUserId: number, leaderName: string, objectiveId: string }
-export type PartyResult = { read ok: boolean, read found: boolean?, read party: Party?, read reason: string? }
-export type Dependencies = {
-	records: Records?,
-	membership: (string) -> unknown,
-	readParty: (string) -> PartyResult,
-	clock: () -> number,
-	nameFor: (number) -> string?,
-	objectiveAllowed: (number, string, string) -> boolean,
-	inviteAllowed: (number, number) -> boolean,
-}
+export type PartyResult = Beacons.PartyResult
+export type Dependencies = Beacons.Dependencies
 export type Summary = {
 	partyId: string,
 	leaderUserId: number,
@@ -53,20 +45,8 @@ export type Handle = {
 	read refresh: () -> { number },
 }
 
-export type Config = {
-	read unitOf: (State, string) -> Core.Unit?,
-	read command: (State, string) -> boolean,
-	read maxParties: number,
-	read requestTtlSec: number,
-	read rallyZone: string,
-	read warbandId: (string, number, number) -> string,
-	read memberFallback: (number) -> string,
-}
+export type Config = Beacons.Config
 export type API = { read create: (Dependencies) -> Handle }
-
-local function byLeader(left: { leaderUserId: number }, right: { leaderUserId: number }): boolean
-	return left.leaderUserId < right.leaderUserId
-end
 
 local function configure(config: Config): API
 	config = table.freeze(table.clone(config))
@@ -79,11 +59,12 @@ local function configure(config: Config): API
 			return { ok = false, reason = reason, audience = audience }
 		end
 
-		local function keysOf(seen: { [number]: boolean }): { number }
+		local function sortedKeys(seen: { [number]: boolean }): { number }
 			local ids: { number } = {}
 			for id in seen do
 				table.insert(ids, id)
 			end
+			table.sort(ids)
 			return ids
 		end
 
@@ -97,8 +78,6 @@ local function configure(config: Config): API
 
 		local cached: { [string]: State } = {}
 		local invitations: { [string]: string } = {}
-		local requests: { [string]: { [string]: { leaderUserId: number, objectiveId: string, expiresAtSec: number } } } =
-			{}
 		local sequence = 0
 		local function actorParty(userId: number): Party?
 			local id = deps.membership(tostring(userId))
@@ -117,6 +96,7 @@ local function configure(config: Config): API
 			end
 			return nil
 		end
+		local beacons = Beacons(deps, config, actorParty)
 		local function snapshots(state: State?, extra: Party?): (Core.Parties?, string?)
 			local rows: Core.Parties = {}
 			local ids = partyIds(state)
@@ -214,26 +194,25 @@ local function configure(config: Config): API
 			remember(observed.state)
 			return observed.state, member, nil
 		end
-		local function audience(state: State?, extra: Party?): { number }
-			local seen: { [number]: boolean } = {}
+		local function attend(seen: { [number]: boolean }, state: State?, extra: Party?)
 			local ids = partyIds(state)
 			if extra ~= nil then
 				table.insert(ids, extra.partyId)
 			end
 			for _, id in ids do
 				local read = deps.readParty(id)
-				if read.ok and read.party ~= nil then
-					for _, member in read.party.members do
-						local numberId = tonumber(member.accountId)
-						if numberId ~= nil then
-							seen[numberId] = true
-						end
+				for _, member in if read.ok and read.party ~= nil then read.party.members else {} do
+					local userId = tonumber(member.accountId)
+					if userId ~= nil then
+						seen[userId] = true
 					end
 				end
 			end
-			local result = keysOf(seen)
-			table.sort(result)
-			return result
+		end
+		local function audience(state: State?, extra: Party?): { number }
+			local seen: { [number]: boolean } = {}
+			attend(seen, state, extra)
+			return sortedKeys(seen)
 		end
 		local function act(
 			userId: number,
@@ -273,29 +252,9 @@ local function configure(config: Config): API
 					or host.rallyObjectiveId ~= objectiveId
 					or not deps.objectiveAllowed(userId, objectiveId, zoneId)
 					or not deps.inviteAllowed(userId, targetId)
+					or not beacons.ask(party, host, userId, objectiveId)
 				then
 					return refuse("warband_request_invalid", { userId })
-				end
-				local rows = requests[host.warbandId] or {}
-				requests[host.warbandId] = rows
-				local prior = rows[party.partyId]
-				if prior == nil or prior.expiresAtSec <= deps.clock() then
-					local count = 0
-					for _, request in rows do
-						if request.expiresAtSec > deps.clock() then
-							count += 1
-						end
-					end
-					if count >= config.maxParties then
-						return refuse("warband_request_invalid", { userId })
-					end
-					rows[party.partyId] = {
-						leaderUserId = userId,
-						objectiveId = objectiveId,
-						expiresAtSec = deps.clock() + config.requestTtlSec,
-					}
-				else
-					prior.objectiveId = objectiveId
 				end
 				return { ok = true, audience = audience(host, party) }
 			end
@@ -389,10 +348,7 @@ local function configure(config: Config): API
 			remember(result.state)
 			if kind == "invite" and target ~= nil then
 				invitations[target.partyId] = result.state.warbandId
-				local rows = requests[result.state.warbandId]
-				if rows ~= nil then
-					rows[target.partyId] = nil
-				end
+				beacons.answered(result.state.warbandId, target.partyId)
 			end
 			if (kind == "found" or kind == "accept") and member ~= nil then
 				local confirmed = records.confirmWarbandMembership(party.partyId, member)
@@ -418,22 +374,8 @@ local function configure(config: Config): API
 			for _, idBefore in beforeAudience do
 				seen[idBefore] = true
 			end
-			for _, idAfter in audience(result.state, party) do
-				seen[idAfter] = true
-			end
-			return { ok = true, audience = keysOf(seen) }
-		end
-		local function advertise(into: { Beacon }, userId: number, leader: number, objectiveId: string, zoneId: string?)
-			if
-				not deps.inviteAllowed(userId, leader)
-				or (zoneId ~= nil and not deps.objectiveAllowed(userId, objectiveId, zoneId))
-			then
-				return
-			end
-			local leaderName = deps.nameFor(leader)
-			if leaderName ~= nil then
-				table.insert(into, { leaderUserId = leader, leaderName = leaderName, objectiveId = objectiveId })
-			end
+			attend(seen, result.state, party)
+			return { ok = true, audience = sortedKeys(seen) }
 		end
 		local function project(userId: number, refresh: boolean?): Projection
 			local party = actorParty(userId)
@@ -452,46 +394,9 @@ local function configure(config: Config): API
 			if party == nil then
 				return result
 			end
-			for bandId, rows in requests do
-				for partyId, request in rows do
-					local field = actorParty(request.leaderUserId)
-					if
-						request.expiresAtSec <= deps.clock()
-						or field == nil
-						or field.partyId ~= partyId
-						or field.leaderId ~= tostring(request.leaderUserId)
-					then
-						rows[partyId] = nil
-					end
-				end
-				if next(rows) == nil then
-					requests[bandId] = nil
-				end
-			end
+			beacons.prune()
 			if result.isLeader then
-				local seen: { [string]: boolean } = {}
-				for _, host in cached do
-					if
-						not seen[host.warbandId]
-						and host.realmId == party.realmId
-						and host.rallyObjectiveId ~= nil
-						and #host.units < config.maxParties
-					then
-						seen[host.warbandId] = true
-						local commander = if host.commanderPartyId ~= nil
-							then deps.readParty(host.commanderPartyId)
-							else nil
-						local leader = if commander ~= nil
-								and commander.ok
-								and commander.party ~= nil
-							then tonumber(commander.party.leaderId)
-							else nil
-						if leader ~= nil then
-							advertise(result.rallyHosts, userId, leader, host.rallyObjectiveId, config.rallyZone)
-						end
-					end
-				end
-				table.sort(result.rallyHosts, byLeader)
+				result.rallyHosts = beacons.rallies(userId, party.realmId, cached)
 			end
 			local state: State? = cached[party.partyId]
 			if refresh or state == nil then
@@ -522,10 +427,7 @@ local function configure(config: Config): API
 			result.isCommander = result.isLeader and state.commanderPartyId == party.partyId
 			result.canCommand = result.isLeader and config.command(state, party.partyId)
 			if result.canCommand then
-				for _, request in requests[state.warbandId] or {} do
-					advertise(result.requests, userId, request.leaderUserId, request.objectiveId)
-				end
-				table.sort(result.requests, byLeader)
+				result.requests = beacons.asked(userId, state.warbandId)
 			end
 			result.canAcceptTransfer = result.isLeader
 				and state.transfer ~= nil
@@ -573,13 +475,11 @@ local function configure(config: Config): API
 				local read = deps.readParty(partyId)
 				if read.ok and read.party ~= nil then
 					seenBands[prior.warbandId] = true
-					for _, id in audience(prior, read.party) do
-						affected[id] = true
-					end
+					attend(affected, prior, read.party)
 					current(read.party)
 				end
 			end
-			return keysOf(affected)
+			return sortedKeys(affected)
 		end
 		return table.freeze({ act = act, project = project, refresh = refresh })
 	end

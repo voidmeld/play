@@ -2,6 +2,7 @@
 --!native
 
 local Fields = require("../internal/fields")
+local Ledger = require("./internal/ledger")
 local Read = require("../internal/read")
 local Receipts = require("../internal/receipts")
 local SocialShape = require("./shape")
@@ -140,24 +141,11 @@ local System = {}
 
 function System.guildbank(config: Config)
 	local SCHEMA_VERSION = 1
-	local MAX_KINDS = config.maxKinds
-	local MAX_STACK = config.maxStack
-	local MAX_RECEIPTS = config.maxReceipts
-	local MAX_RECEIPTS_PER_OWNER = config.maxReceiptsPerOwner
-	local MAX_LOG = config.maxLog
-	local MAX_WITHDRAWALS = config.maxWithdrawals
-	local DAY_SEC = config.daySec
-	local MEMBER_DAILY_WITHDRAWAL = config.memberDailyWithdrawal
-	local HEAL_RETENTION_SEC = config.healRetentionSec
-	local RECEIPT_TTL_SEC = config.receiptTtlSec
-	local MAX_OPERATIONS = config.maxOperations
-	local MAX_OPERATIONS_PER_ACTOR = config.maxOperationsPerActor
-	local MAX_ID = config.maxId
+	config = table.clone(config)
 	local MAX_TIME = config.maxTime
-	local ROLES = config.roles
 
 	local function readId(value: unknown): string?
-		return Value.opaque(value, MAX_ID)
+		return Value.opaque(value, config.maxId)
 	end
 
 	local function readUser(value: unknown): number?
@@ -169,7 +157,7 @@ function System.guildbank(config: Config)
 	end
 
 	local function readCount(value: unknown): number?
-		return Value.whole(value, 1, MAX_STACK)
+		return Value.whole(value, 1, config.maxStack)
 	end
 
 	local function readOperation(value: unknown): Operation?
@@ -178,7 +166,7 @@ function System.guildbank(config: Config)
 			fingerprint = need(Value.opaque(raw.fingerprint, 16)),
 			atSec = need(readTime(raw.atSec)),
 			actorId = need(Value.whole(raw.actorId, 0, MAX_TIME)),
-			keepUntilSec = need(Value.whole(raw.keepUntilSec, 0, MAX_TIME + HEAL_RETENTION_SEC)),
+			keepUntilSec = need(Value.whole(raw.keepUntilSec, 0, MAX_TIME + config.healRetentionSec)),
 		}
 	end
 
@@ -186,7 +174,8 @@ function System.guildbank(config: Config)
 		return Read.from(Value.record(value, STATE_FIELDS, true), function(raw): State
 			check(raw.schemaVersion == SCHEMA_VERSION)
 			local operations = need(Read.mapOf(Value.raw(raw.operations), math.huge, readId, readOperation))
-			local operationOrder = need(Read.uniqueStrings(raw.operationOrder, MAX_OPERATIONS, MAX_ID, false))
+			local operationOrder =
+				need(Read.uniqueStrings(raw.operationOrder, config.maxOperations, config.maxId, false))
 			for _, opId in operationOrder do
 				need(operations[opId])
 			end
@@ -194,8 +183,8 @@ function System.guildbank(config: Config)
 			return {
 				schemaVersion = SCHEMA_VERSION,
 				fellowshipId = need(readId(raw.fellowshipId)),
-				stock = need(Read.mapOf(Value.raw(raw.stock), MAX_KINDS, readId, readCount)),
-				receipts = Read.records(raw.receipts, MAX_RECEIPTS, RECEIPT_FIELDS, function(row): Receipt
+				stock = need(Read.mapOf(Value.raw(raw.stock), config.maxKinds, readId, readCount)),
+				receipts = Read.records(raw.receipts, config.maxReceipts, RECEIPT_FIELDS, function(row): Receipt
 					return {
 						receiptId = need(readId(row.receiptId)),
 						ownerId = need(readUser(row.ownerId)),
@@ -206,7 +195,7 @@ function System.guildbank(config: Config)
 				end, false),
 				withdrawals = Read.records(
 					raw.withdrawals,
-					MAX_WITHDRAWALS,
+					config.maxWithdrawals,
 					WITHDRAWAL_FIELDS,
 					function(row): Withdrawal
 						return {
@@ -217,7 +206,7 @@ function System.guildbank(config: Config)
 					end,
 					false
 				),
-				log = Read.records(raw.log, MAX_LOG, ENTRY_FIELDS, function(row): Entry
+				log = Read.records(raw.log, config.maxLog, ENTRY_FIELDS, function(row): Entry
 					return {
 						atSec = need(readTime(row.atSec)),
 						actorId = need(readUser(row.actorId)),
@@ -247,15 +236,15 @@ function System.guildbank(config: Config)
 			local operation = state.operations[keptId]
 			if operation.keepUntilSec > nowSec then
 				table.insert(kept, keptId)
-				recent += if operation.actorId == actorId and nowSec - operation.atSec < DAY_SEC then 1 else 0
+				recent += if operation.actorId == actorId and nowSec - operation.atSec < config.daySec then 1 else 0
 			else
 				state.operations[keptId] = nil
 			end
 		end
 		state.operationOrder = kept
-		if actorId ~= 0 and recent >= MAX_OPERATIONS_PER_ACTOR then
+		if actorId ~= 0 and recent >= config.maxOperationsPerActor then
 			return "actor_saturated"
-		elseif #kept >= MAX_OPERATIONS then
+		elseif #kept >= config.maxOperations then
 			return "bank_saturated"
 		end
 		state.operations[opId] =
@@ -276,7 +265,7 @@ function System.guildbank(config: Config)
 		local recent: { Withdrawal } = {}
 		local withdrawn, owned = 0, 0
 		for _, withdrawal in state.withdrawals do
-			if nowSec - withdrawal.atSec < DAY_SEC then
+			if nowSec - withdrawal.atSec < config.daySec then
 				table.insert(recent, withdrawal)
 				withdrawn += if withdrawal.actorId == actorId then withdrawal.count else 0
 			end
@@ -287,16 +276,16 @@ function System.guildbank(config: Config)
 		local refusal = if (state.stock[materialId] or 0) < count
 			then "stock_insufficient"
 			elseif
-				config.privilegedRoles[role] ~= true and withdrawn + count > MEMBER_DAILY_WITHDRAWAL
+				config.privilegedRoles[role] ~= true and withdrawn + count > config.memberDailyWithdrawal
 			then "withdrawal_limit"
-			elseif #state.receipts >= MAX_RECEIPTS then "receipts_full"
-			elseif owned >= MAX_RECEIPTS_PER_OWNER then "receipts_unclaimed"
-			elseif #recent >= MAX_WITHDRAWALS then "bank_saturated"
+			elseif #state.receipts >= config.maxReceipts then "receipts_full"
+			elseif owned >= config.maxReceiptsPerOwner then "receipts_unclaimed"
+			elseif #recent >= config.maxWithdrawals then "bank_saturated"
 			else nil
 		if refusal ~= nil then
 			return refusal
 		end
-		state.stock = assert(Vault.adjust(state.stock, materialId, -count, MAX_STACK, math.huge))
+		state.stock = assert(Vault.adjust(state.stock, materialId, -count, config.maxStack, math.huge))
 		table.insert(recent, { actorId = actorId, atSec = nowSec, count = count })
 		state.withdrawals = recent
 		table.insert(
@@ -306,7 +295,22 @@ function System.guildbank(config: Config)
 		return nil
 	end
 
-	local GuildBankCore = {}
+	local project, admit = Ledger.trust(config, copyState, function(state: State): boolean
+		local newest = state.operations[state.operationOrder[#state.operationOrder]]
+		return Read.count(state.stock) <= config.maxKinds
+			and (newest == nil or newest.keepUntilSec <= MAX_TIME + config.healRetentionSec)
+	end)
+
+	local GuildBankCore = {
+		SCHEMA_VERSION = SCHEMA_VERSION,
+		MEMBER_DAILY_WITHDRAWAL = config.memberDailyWithdrawal,
+		MAX_KINDS = config.maxKinds,
+		MAX_STACK = config.maxStack,
+		MAX_RECEIPTS_PER_OWNER = config.maxReceiptsPerOwner,
+		HEAL_RETENTION_SEC = config.healRetentionSec,
+		RECEIPT_TTL_SEC = config.receiptTtlSec,
+		DAY_SEC = config.daySec,
+	}
 
 	function GuildBankCore.emptyState(fellowshipId: unknown): State?
 		local id = readId(fellowshipId)
@@ -327,16 +331,17 @@ function System.guildbank(config: Config)
 	end
 
 	function GuildBankCore.projectState(value: unknown): State?
-		return freezeDeep(copyState(value))
+		local state = copyState(value)
+		return if state == nil then nil else admit(state)
 	end
 
 	function GuildBankCore.knowsOperation(value: unknown, opId: unknown): boolean
-		local state = copyState(value)
+		local state = project(value)
 		return state ~= nil and type(opId) == "string" and state.operations[opId] ~= nil
 	end
 
 	function GuildBankCore.receiptsFor(value: unknown, ownerId: unknown): { Receipt }?
-		local state = copyState(value)
+		local state = project(value)
 		if state == nil then
 			return nil
 		end
@@ -350,8 +355,8 @@ function System.guildbank(config: Config)
 	end
 
 	function GuildBankCore.apply(previous: unknown, commandValue: unknown, nowSecValue: unknown): Result
-		local state = copyState(previous)
-		if state == nil then
+		local current = project(previous)
+		if current == nil then
 			return refused("state_invalid")
 		end
 		local source = Value.raw(commandValue)
@@ -367,19 +372,22 @@ function System.guildbank(config: Config)
 			return refused("clock_invalid")
 		end
 		local mark = if kind == "void" then VOID_MARK else fingerprint(command)
-		local prior = state.operations[opId]
+		local prior = current.operations[opId]
 		if prior ~= nil then
 			local voided = prior.fingerprint == VOID_MARK
 			if kind == "void" then
-				return outcome(state, true, {}, if voided then "voided" else "known")
+				return outcome(current, true, {}, if voided then "voided" else "known")
 			elseif prior.fingerprint == mark then
-				return outcome(state, true, {})
+				return outcome(current, true, {})
 			end
 			return refused(if voided then "operation_void" else "operation_conflict")
 		end
-		if nowSec < state.lastClockSec then
+		if nowSec < current.lastClockSec then
 			return refused("clock_regressed")
 		end
+		local state = table.clone(current)
+		state.stock, state.receipts = table.clone(state.stock), table.clone(state.receipts)
+		state.log, state.operations = table.clone(state.log), table.clone(state.operations)
 		local function record(entryKind: string, actorId: number, materialId: string, count: number)
 			Receipts.push(state.log, {
 				atSec = nowSec,
@@ -387,23 +395,23 @@ function System.guildbank(config: Config)
 				kind = entryKind,
 				materialId = materialId,
 				count = count,
-			}, MAX_LOG)
+			}, config.maxLog)
 		end
 		local issued: { Receipt } = {}
 		local actorId = 0
 		if kind == "deposit" or kind == "withdraw" then
 			local mover, role = readUser(command.actorId), SocialShape.string(command.role) or ""
 			local materialId, count = readId(command.materialId), readCount(command.count)
-			if mover == nil or ROLES[role] ~= true or materialId == nil or count == nil then
+			if mover == nil or config.roles[role] ~= true or materialId == nil or count == nil then
 				return refused("command_invalid")
 			end
 			actorId = mover
 			if kind == "deposit" then
 				local held = state.stock[materialId] or 0
-				if held == 0 and Read.count(state.stock) >= MAX_KINDS or held + count > MAX_STACK then
+				if held == 0 and Read.count(state.stock) >= config.maxKinds or held + count > config.maxStack then
 					return refused("bank_full")
 				end
-				state.stock = assert(Vault.adjust(state.stock, materialId, count, MAX_STACK, MAX_KINDS))
+				state.stock = assert(Vault.adjust(state.stock, materialId, count, config.maxStack, config.maxKinds))
 			else
 				local refusal = withdraw(state, opId, actorId, role, materialId, count, nowSec)
 				if refusal ~= nil then
@@ -413,7 +421,7 @@ function System.guildbank(config: Config)
 			end
 			record(kind, actorId, materialId, count)
 		elseif kind == "ack" then
-			local owner, acked = readUser(command.actorId), Read.arrayOf(command.receiptIds, MAX_RECEIPTS, readId)
+			local owner, acked = readUser(command.actorId), Read.arrayOf(command.receiptIds, config.maxReceipts, readId)
 			if owner == nil or acked == nil then
 				return refused("command_invalid")
 			end
@@ -425,7 +433,7 @@ function System.guildbank(config: Config)
 			end
 			state.receipts = kept
 			state.lastClockSec = nowSec
-			return outcome(state, false, {})
+			return outcome(admit(state), false, {})
 		elseif kind == "expire" then
 			local members = Read.arrayOf(command.memberIds, config.maxMembers, readUser)
 			if members == nil then
@@ -436,8 +444,8 @@ function System.guildbank(config: Config)
 				local restored = (state.stock[receipt.materialId] or 0) + receipt.count
 				if
 					table.find(members, receipt.ownerId) == nil
-					and nowSec - receipt.issuedAtSec >= RECEIPT_TTL_SEC
-					and restored <= MAX_STACK
+					and nowSec - receipt.issuedAtSec >= config.receiptTtlSec
+					and restored <= config.maxStack
 				then
 					state.stock[receipt.materialId] = restored
 					record("return", receipt.ownerId, receipt.materialId, receipt.count)
@@ -450,23 +458,14 @@ function System.guildbank(config: Config)
 			end
 			state.receipts = kept
 		end
-		local keepSec = if kind == "deposit" or kind == "void" then HEAL_RETENTION_SEC else DAY_SEC
+		local keepSec = if kind == "deposit" or kind == "void" then config.healRetentionSec else config.daySec
 		local saturated = remember(state, opId, mark, nowSec, actorId, keepSec)
 		if saturated ~= nil then
 			return refused(saturated)
 		end
 		state.lastClockSec = nowSec
-		return outcome(state, false, issued, if kind == "void" then "voided" else nil)
+		return outcome(admit(state), false, issued, if kind == "void" then "voided" else nil)
 	end
-
-	GuildBankCore.SCHEMA_VERSION = SCHEMA_VERSION
-	GuildBankCore.MEMBER_DAILY_WITHDRAWAL = MEMBER_DAILY_WITHDRAWAL
-	GuildBankCore.MAX_KINDS = MAX_KINDS
-	GuildBankCore.MAX_STACK = MAX_STACK
-	GuildBankCore.MAX_RECEIPTS_PER_OWNER = MAX_RECEIPTS_PER_OWNER
-	GuildBankCore.HEAL_RETENTION_SEC = HEAL_RETENTION_SEC
-	GuildBankCore.RECEIPT_TTL_SEC = RECEIPT_TTL_SEC
-	GuildBankCore.DAY_SEC = DAY_SEC
 
 	return freezeDeep(GuildBankCore)
 end

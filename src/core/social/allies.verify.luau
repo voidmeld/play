@@ -4,6 +4,7 @@ local Bdd = require("@verify/src/bdd")
 local Module = require("./allies")
 local Shape = require("./shape")
 local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -35,30 +36,30 @@ return function(suite: Verify.Harness)
 			}
 		end
 
+		local authority: Module.Authority = { validate = Spec.always(true) }
+
 		local function qualify(
 			state: Module.State,
 			allyUserId: number,
 			rules: Module.Policy,
-			authority: Module.Authority
+			judge: Module.Authority,
+			core: typeof(Core)?,
+			kind: string?,
+			at: number?
 		): Module.Result
-			return Core.transition(state, {
+			return (core or Core).transition(state, {
 				kind = "qualify",
-				eventId = "qualify:" .. allyUserId,
+				eventId = (kind or "qualify") .. ":" .. allyUserId,
 				expectedRevision = state.revision,
 				allyUserId = allyUserId,
-				qualificationKind = "shared_objective_contribution",
+				qualificationKind = kind or "shared_objective_contribution",
 				qualificationReceiptId = "receipt:" .. allyUserId,
-			}, 100, rules, authority)
+			}, at or 100, rules, judge)
 		end
 
 		it("combines every denial category without mutating the stored allies", function()
 			local state = assert(Core.emptyState(1))
 			local rules = policy()
-			local authority: Module.Authority = {
-				validate = function(): boolean
-					return true
-				end,
-			}
 			for userId = 2, 4 do
 				state = assert(qualify(state, userId, rules, authority).state)
 			end
@@ -113,28 +114,16 @@ return function(suite: Verify.Harness)
 
 		it("refreshes an existing ally without duplicating it or changing the prior state", function()
 			local rules = policy()
-			local authority: Module.Authority = {
-				validate = function(): boolean
-					return true
-				end,
-			}
 			local first = assert(qualify(assert(Core.emptyState(1)), 2, rules, authority).state)
 			local prior = assert(qualify(first, 3, rules, authority).state)
-			local result = Core.transition(prior, {
-				kind = "qualify",
-				eventId = "refresh:3",
-				expectedRevision = prior.revision,
-				allyUserId = 3,
-				qualificationKind = "expedition_clear_contribution",
-				qualificationReceiptId = "expedition:3",
-			}, 101, rules, authority)
+			local result = qualify(prior, 3, rules, authority, nil, "expedition_clear_contribution", 101)
 			expect(result.ok):toBe(true)
 			local state = assert(result.state)
 			expect(#state.entries):toBe(2)
 			expect(state.entries[1]):toEqual({
 				allyUserId = 3,
 				qualificationKind = "expedition_clear_contribution",
-				qualificationReceiptId = "expedition:3",
+				qualificationReceiptId = "receipt:3",
 				lastQualifiedAtSec = 101,
 				expiresAtSec = 101 + Core.RETENTION_SEC,
 			})
@@ -145,56 +134,12 @@ return function(suite: Verify.Harness)
 			local cfg: Module.Config = table.clone(settings)
 			cfg.qualificationKinds, cfg.retentionSec, cfg.maxAllies = { helped = true }, 2, 1
 			local core = Module.allies(cfg)
-			local auth: Module.Authority = {
-				validate = function(
-					_receipt: string,
-					_kind: string,
-					_owner: number,
-					_ally: number,
-					_now: number
-				): unknown
-					return true
-				end,
-			}
-			local initial = assert(core.emptyState(1))
-			local state = assert(core.transition(initial, {
-				kind = "qualify",
-				eventId = "q",
-				expectedRevision = 0,
-				allyUserId = 2,
-				qualificationKind = "helped",
-				qualificationReceiptId = "r",
-			}, 1, policy(), auth).state)
+			local state = assert(qualify(assert(core.emptyState(1)), 2, policy(), authority, core, "helped", 1).state)
 			expect(state.entries[1].expiresAtSec):toBe(3)
-			state = assert(core.transition(state, {
-				kind = "qualify",
-				eventId = "q2",
-				expectedRevision = 1,
-				allyUserId = 3,
-				qualificationKind = "helped",
-				qualificationReceiptId = "r2",
-			}, 2, policy(), auth).state)
+			state = assert(qualify(state, 3, policy(), authority, core, "helped", 2).state)
 			Spec.is(#state.entries, 1, state.entries[1].allyUserId, 3)
-			local changes: { (Module.Config) -> () } = {
-				function(value)
-					value.maxAllies = 0
-				end,
-				function(value)
-					value.maxRevision = 1
-				end,
-				function(value)
-					value.maxTime = 1
-				end,
-				function(value)
-					value.maxId = 1
-				end,
-				function(value)
-					value.maxFingerprint = 1
-				end,
-			}
-			for _, change in changes do
-				local bounded: Module.Config = table.clone(cfg)
-				change(bounded)
+			for _, key in { "maxAllies", "maxRevision", "maxTime", "maxId", "maxFingerprint" } do
+				local bounded = Tuned(cfg, { [key] = if key == "maxAllies" then 0 else 1 })
 				expect(Module.allies(bounded).projectState(state)):toBeNil()
 			end
 		end)
@@ -202,35 +147,16 @@ return function(suite: Verify.Harness)
 		it(
 			"copies the configured qualification kinds, so a later edit of the supplied table changes nothing",
 			function()
-				local config: Module.Config = {
-					retentionSec = 60,
-					maxAllies = 4,
-					maxRevision = 100,
-					maxTime = 1000,
-					qualificationKinds = { watch_contribution = true },
-					maxId = 64,
-					maxFingerprint = 256,
-				}
+				local config: Module.Config = table.clone(settings)
+				config.qualificationKinds = { watch_contribution = true }
 				local copied = Module.allies(config)
 				expect(table.isfrozen(config.qualificationKinds)):toBe(false)
 				config.qualificationKinds.expedition_clear_contribution = true
 				config.qualificationKinds.watch_contribution = nil
 				expect(table.isfrozen(copied.QUALIFICATION_KINDS)):toBe(true)
 				expect(copied.QUALIFICATION_KINDS):toEqual({ watch_contribution = true })
-				local authority: Module.Authority = {
-					validate = function(): boolean
-						return true
-					end,
-				}
 				local function qualified(kind: string): Module.Result
-					return copied.transition(assert(copied.emptyState(1)), {
-						kind = "qualify",
-						eventId = "qualify",
-						expectedRevision = 0,
-						allyUserId = 2,
-						qualificationKind = kind,
-						qualificationReceiptId = "receipt",
-					}, 100, policy(), authority)
+					return qualify(assert(copied.emptyState(1)), 2, policy(), authority, copied, kind)
 				end
 				expect(qualified("watch_contribution").ok):toBe(true)
 				expect(qualified("expedition_clear_contribution").reason):toBe("invalid_event")

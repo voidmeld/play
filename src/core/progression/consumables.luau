@@ -70,6 +70,9 @@ export type Config = {
 local SLOTS: { [string]: "food" | "elixir" } = { food = "food", elixir = "elixir" }
 local ITEM_RESOURCES: { [string]: "hp" | "mana" | "none" } = { hp = "hp", mana = "mana", none = "none" }
 
+local BUFF_SLOTS: { "food" | "elixir" } = { "food", "elixir" }
+local NO_MOBS: { read [string]: Mob } = {}
+
 local need, check, finite = Read.need, Read.check, Value.finite
 
 local Consumables = {}
@@ -96,13 +99,6 @@ function Consumables.create(config: Config)
 	end
 	local function amount(actor: ActorView, resource: string): number?
 		return if resource == "hp" then actor.hp else actor.mana
-	end
-	local function addGain(state: State, resource: string, gain: number)
-		if resource == "hp" then
-			state.hpGained = (state.hpGained or 0) + gain
-		else
-			state.manaGained = (state.manaGained or 0) + gain
-		end
 	end
 	local Core = {}
 	local ITEMS: { [string]: Item } = {}
@@ -196,8 +192,7 @@ function Consumables.create(config: Config)
 		local allowCombat = selected ~= nil and selected.combat == true
 		if actor == nil or not finite(actor.hp) or actor.hp <= 0 then
 			return "recover_before_rest"
-		end
-		if not allowCombat then
+		elseif not allowCombat then
 			if actor.fights ~= nil then
 				for _ in actor.fights do
 					return "in_combat"
@@ -206,8 +201,10 @@ function Consumables.create(config: Config)
 			if actor.pendingControl ~= nil or (actor.gcdRemainingSec or 0) > 0 then
 				return "in_combat"
 			end
-			for _, mob in (mobs or {}) do
-				if mob.hp > 0 and (mob.targetActorId == actor.id or ((mob.threat or {})[actor.id] or 0) > 0) then
+			local id = actor.id
+			for _, mob in mobs or NO_MOBS do
+				local threat = mob.threat
+				if mob.hp > 0 and (mob.targetActorId == id or threat ~= nil and (threat[id] or 0) > 0) then
 					return "in_combat"
 				end
 			end
@@ -234,8 +231,7 @@ function Consumables.create(config: Config)
 		local item = Core.item(itemId)
 		if item == nil or type(itemId) ~= "string" then
 			return nil, "not_food_or_drink"
-		end
-		if now == nil or now < 0 or serial == nil or serial <= (if state then state.serial else 0) then
+		elseif now == nil or now < 0 or serial == nil or serial <= (if state then state.serial else 0) then
 			return nil, "stale_use"
 		end
 		local reason = Core.eligibility(actor, mobs, item)
@@ -264,11 +260,9 @@ function Consumables.create(config: Config)
 		local current = Read.finite(amount(actor, resource))
 		if maximum == nil or maximum <= 0 or current == nil or (current >= maximum and item.buff == nil) then
 			return nil, "resource_full"
-		end
-		if resource == "mana" and item.buff == nil and not drinksMana(actor) then
+		elseif resource == "mana" and item.buff == nil and not drinksMana(actor) then
 			return nil, "no_mana_pool"
-		end
-		if state ~= nil and channel(state, resource) ~= nil then
+		elseif state ~= nil and channel(state, resource) ~= nil then
 			return nil, "already_resting"
 		end
 		local out = Core.copy(state)
@@ -310,7 +304,7 @@ function Consumables.create(config: Config)
 		if state == nil then
 			return out
 		end
-		for _, slot: "food" | "elixir" in { "food", "elixir" } do
+		for _, slot in BUFF_SLOTS do
 			local buff = buffAt(state, slot)
 			if buff ~= nil and now < buff.endsAt then
 				for key, value in buff.stats do
@@ -335,7 +329,7 @@ function Consumables.create(config: Config)
 			return Core.interrupt(state, reason), 0, 0
 		end
 		local out = Core.copy(state)
-		local gains: { [string]: number } = { hp = 0, mana = 0 }
+		local hpGain, manaGain = 0, 0
 		for _, resource in RESOURCES do
 			local channel = channel(out, resource)
 			if channel ~= nil then
@@ -346,20 +340,17 @@ function Consumables.create(config: Config)
 				local item = assert(Core.item(channel.itemId))
 				local maximum = assert(if resource == "hp" then actor.maxHp else actor.maxMana)
 				local elapsed = math.max(0, math.min(now, channel.endsAt) - channel.tickedAt)
-				if resource == "mana" and not drinksMana(actor) then
-					gains[resource] = 0
+				local held = amount(actor, resource) or 0
+				local gain = if resource == "mana" and not drinksMana(actor)
+					then 0
+					else math.min(math.max(0, maximum - held), maximum * item.fractionPerSec * elapsed)
+				if resource == "hp" then
+					hpGain, out.hpGained = gain, (out.hpGained or 0) + gain
 				else
-					gains[resource] = math.min(
-						math.max(0, maximum - (amount(actor, resource) or 0)),
-						maximum * item.fractionPerSec * elapsed
-					)
+					manaGain, out.manaGained = gain, (out.manaGained or 0) + gain
 				end
-				addGain(out, resource, gains[resource])
 				channel.tickedAt = math.max(channel.tickedAt, math.min(now, channel.endsAt))
-				if
-					now >= channel.endsAt
-					or (item.buff == nil and (amount(actor, resource) or 0) + gains[resource] >= maximum)
-				then
+				if now >= channel.endsAt or (item.buff == nil and held + gain >= maximum) then
 					if item.buff ~= nil then
 						setBuff(out, item.buff.slot, {
 							itemId = channel.itemId,
@@ -374,7 +365,7 @@ function Consumables.create(config: Config)
 		if (state.hp ~= nil or state.mana ~= nil) and out.hp == nil and out.mana == nil then
 			out.cue = config.finishedCue
 		end
-		return out, gains.hp, gains.mana
+		return out, hpGain, manaGain
 	end
 
 	return table.freeze(Core)

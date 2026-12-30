@@ -4,6 +4,7 @@ local Bdd = require("@verify/src/bdd")
 local Module = require("./notes")
 local Shape = require("./shape")
 local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -69,22 +70,8 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("authors only gameplay intent: no greeting, schedule, question, or relationship line", function()
-			local banned = {
-				"hi",
-				"hello",
-				"hey",
-				"met",
-				"friend",
-				"later",
-				"soon",
-				"today",
-				"tonight",
-				"tomorrow",
-				"you",
-				"where",
-				"why",
-				"how",
-			}
+			local banned =
+				string.split("hi hello hey met friend later soon today tonight tomorrow you where why how", " ")
 			for _, phrase in SocialPhrases.phrases do
 				for word in string.gmatch(string.lower(phrase.text), "%a+") do
 					expect((table.find(banned, word))):toBeNil()
@@ -187,42 +174,22 @@ return function(suite: Verify.Harness)
 
 	it("uses configured note, receipt, identity, text and lifetime limits", function()
 		local source = assert(deliver(empty(), "n1", 5).state)
-		local changes: { (Module.Config) -> () } = {
-			function(cfg)
-				cfg.maxNotes = 0
-			end,
-			function(cfg)
-				cfg.maxReceipts = 0
-			end,
-			function(cfg)
-				cfg.maxTime = 99
-			end,
-			function(cfg)
-				cfg.maxNameLength = 3
-			end,
-			function(cfg)
-				cfg.maxIdLength = 1
-			end,
-			function(cfg)
-				cfg.maxPhraseIdLength = 1
-			end,
+		local bounds: { [string]: number } = {
+			maxNotes = 0,
+			maxReceipts = 0,
+			maxTime = 99,
+			maxNameLength = 3,
+			maxIdLength = 1,
+			maxPhraseIdLength = 1,
 		}
-		for _, change in changes do
-			local cfg: Module.Config = table.clone(settings)
-			change(cfg)
-			expect(Module.notes(cfg).projectState(source)):toBeNil()
+		for key, limit in bounds do
+			expect(Module.notes(Tuned(settings, { [key] = limit })).projectState(source)):toBeNil()
 		end
-		local cfg: Module.Config = table.clone(settings)
-		cfg.maxPhrases = 1
-		expect(Module.notes(cfg).phrases(SocialPhrases)):toBeNil()
-		cfg = table.clone(settings)
-		cfg.maxPhraseTextLength = 2
-		expect(Module.notes(cfg).phrases(SocialPhrases)):toBeNil()
-		cfg = table.clone(settings)
-		cfg.presetLabel = "Authored"
-		expect(Module.notes(cfg).phrases(SocialPhrases)):toBeNil()
-		cfg = table.clone(settings)
-		cfg.noteTtlSec = 1
-		expect(#Module.notes(cfg).live(source.notes, 101)):toBe(0)
+		local patches: { { [string]: unknown } } =
+			{ { maxPhrases = 1 }, { maxPhraseTextLength = 2 }, { presetLabel = "Authored" } }
+		for _, patch in patches do
+			expect(Module.notes(Tuned(settings, patch)).phrases(SocialPhrases)):toBeNil()
+		end
+		expect(#Module.notes(Tuned(settings, { noteTtlSec = 1 })).live(source.notes, 101)):toBe(0)
 	end)
 end

@@ -19,19 +19,21 @@ function HubSession.stacks(stacks: { Stack }, itemFor: (string) -> Label?, unkno
 	return rows
 end
 
-function HubSession.owned(
+function HubSession.owned<P>(
+	userId: number,
+	profile: P,
 	inventory: { [string]: number },
 	itemFor: (string) -> Label?,
-	tradeable: (string) -> boolean,
-	unbound: ((string) -> number)?
+	tradeable: (number, P, string, number) -> boolean,
+	unbound: ((P, string) -> number)?
 ): { Item }
 	local rows: { Item } = {}
 	for itemId, count in inventory do
 		local item = itemFor(itemId)
-		if item ~= nil and tradeable(itemId) then
+		if item ~= nil and tradeable(userId, profile, itemId, 1) then
 			table.insert(rows, {
 				itemId = itemId,
-				count = if unbound ~= nil then math.min(count, unbound(itemId)) else count,
+				count = if unbound ~= nil then math.min(count, unbound(profile, itemId)) else count,
 				label = item.label,
 			})
 		end

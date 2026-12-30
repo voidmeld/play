@@ -15,14 +15,12 @@ export type FellowshipMemberView = {
 	read canDemote: boolean,
 }
 export type StewardAuditView = { read userId: number, read fromUserId: number, read atSec: number }
-export type WhisperView = { read userId: number, read displayName: string, channelName: string }
 export type PendingFellowshipInviteView = {
 	read fellowshipId: string,
 	read nameId: string | false,
 	read creed: FellowshipTypes.CreedDraft | false,
 	read inviterDisplayName: string,
 }
-export type RallyJoinResult = { ok: false, reason: string } | { ok: true, objectiveId: string, replayed: boolean }
 
 export type ActiveFormationView = {
 	read active: boolean,

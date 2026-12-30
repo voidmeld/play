@@ -7,6 +7,9 @@ release may change a public contract.
 
 - No public module path, signature, result or saved schema changes. The repository has about 28,900 fewer lines.
 - `core` record readers, the character creation and deletion steps, and the `roblox` account, economy, social, hub and lease hosts share `internal` helpers instead of repeating them. `core/internal/chronicle-read`, `fellowship-read` and `season-read` are gone; their types are now declared in `social.chronicle`, `social.fellowship` and `progression.season`.
+- `docs/api.md` is now an index. Each area moved, under the same heading, to a page in [`docs/api`](docs/api.md#area-index). Update links such as `docs/api.md#threat` to the page that the area index links.
+- Operations on a state that Play itself returned no longer decode the whole state again in the market book, wallet and locker, cargo, quest runs, seasons, reputation, accounts, routing, fellowships, memberships, chronicles, guild banks, allies and notes. A state read from storage is still decoded in full once. Do not change a configuration table after passing it to a factory; several factories now read it only once.
+- `kernel.codec.equalData` and `kernel.store.transactor` compare records without copying both sides. The movement intake step allocates nothing for a moving player, and `social-panel` builds only the pane it shows.
 - `docs/api.md` and `docs/api-signatures.md` are shorter. Long declarations are now on one line, and a factory lists its operations once when its result type comes from an imported module.
 - `tools/fixtures`, which are for verification only: `cast`, `diminishing`, `effects` and `vendor` are gone.
 - Updated development dependencies to Verify `v0.32.1` and Compose `v0.14.1`. Facet stays at `v0.26.1`.
@@ -105,20 +108,20 @@ What an adopter of 0.41.2 needs first. The [migration notes](#migration-notes) g
 
 ### Added to existing modules
 
-- [`roblox.remote-admission`](docs/api.md#roblox-remote-admission) `Options.cost`: a lane spends a fixed number of tokens for each request, or the number a `cost(player, ...)` function returns.
-- [`core.effects.timed.advanceTicks`](docs/api.md#effects): advance a periodic effect, count the ticks that came due and carry the overshoot.
-- [`core.combat`](docs/api.md#combat): `hits.exactHash` gives the same value on every machine, and a game opts in with `roll = exactRoll`, as `examples/dungeon-run` does.
-- [`core.quest.journal`](docs/api.md#quest): `fromStorageQuests` takes a `repair` function that gives the counts of a stored step that lacks them.
-- [`roblox.quest-durability`](docs/api.md#roblox-quest-durability): `admitDirty` and `admitDirtyBatch` are `markDirty` and `markDirtyBatch` with the reason. `repairProgress` lets `attach` repair a stored journal whose step lacks counts.
-- [`core.persistence.store_host`](docs/api.md#userids-and-metadata-on-stored-keys) `userIdsOf`: choose the UserIds written for a key on `update`, `updateOutcome` and `set`.
-- [`roblox.social-party`](docs/api.md#roblox-social-party) `inviteAllowed(inviterUserId, targetUserId)`: an optional dependency. With it, `partyInvite` and `partyAccept` refuse with `invite_denied` when it returns false.
-- [`core.social.group.subjectAllows(own, candidateUserId, memberUserIds)`](docs/api.md#social): judge an invited user by their own relations alone. The fellowship and formation adapters use it at invitation, accept and consent.
+- [`roblox.remote-admission`](docs/api/roblox-remote.md#roblox-remote-admission) `Options.cost`: a lane spends a fixed number of tokens for each request, or the number a `cost(player, ...)` function returns.
+- [`core.effects.timed.advanceTicks`](docs/api/abilities.md#effects): advance a periodic effect, count the ticks that came due and carry the overshoot.
+- [`core.combat`](docs/api/combat.md#combat): `hits.exactHash` gives the same value on every machine, and a game opts in with `roll = exactRoll`, as `examples/dungeon-run` does.
+- [`core.quest.journal`](docs/api/quests.md#quest): `fromStorageQuests` takes a `repair` function that gives the counts of a stored step that lacks them.
+- [`roblox.quest-durability`](docs/api/roblox-quests-professions.md#roblox-quest-durability): `admitDirty` and `admitDirtyBatch` are `markDirty` and `markDirtyBatch` with the reason. `repairProgress` lets `attach` repair a stored journal whose step lacks counts.
+- [`core.persistence.store_host`](docs/api/persistence.md#userids-and-metadata-on-stored-keys) `userIdsOf`: choose the UserIds written for a key on `update`, `updateOutcome` and `set`.
+- [`roblox.social-party`](docs/api/roblox-social-party.md#roblox-social-party) `inviteAllowed(inviterUserId, targetUserId)`: an optional dependency. With it, `partyInvite` and `partyAccept` refuse with `invite_denied` when it returns false.
+- [`core.social.group.subjectAllows(own, candidateUserId, memberUserIds)`](docs/api/social.md#social): judge an invited user by their own relations alone. The fellowship and formation adapters use it at invitation, accept and consent.
 
 ### Fixed
 
-- [`roblox.social-fellowship`](docs/api.md#roblox-social-fellowship): an answer no longer clears an invitation that arrived while it was being stored.
-- [`roblox.social-formation`](docs/api.md#roblox-social-formation): a decline or a withdrawal touches only the charter it answers.
-- [`roblox.conversation-camera`](docs/api.md#roblox-conversation-camera): `create` declares its spring operations as read-only fields, so a frozen table of them passes the type checker.
+- [`roblox.social-fellowship`](docs/api/roblox-social-groups.md#roblox-social-fellowship): an answer no longer clears an invitation that arrived while it was being stored.
+- [`roblox.social-formation`](docs/api/roblox-social-formation.md#roblox-social-formation): a decline or a withdrawal touches only the charter it answers.
+- [`roblox.conversation-camera`](docs/api/roblox-camera.md#roblox-conversation-camera): `create` declares its spring operations as read-only fields, so a frozen table of them passes the type checker.
 - Every other fix changes what an adopter can observe, so it stands once, in the [migration notes](#migration-notes).
 
 ### Examples and documents

@@ -3,6 +3,7 @@
 
 local Account = require("./account")
 local Fields = require("../internal/fields")
+local Holdings = require("./internal/holdings")
 local Policy = require("./policy")
 local Read = require("../internal/read")
 local Roster = require("./roster")
@@ -49,18 +50,6 @@ local INTENT_FIELDS = Fields.set("kind", "accountRevision", "characterId")
 local SELECTED_FIELDS = Fields.set("userId", "accountRevision", "characterId")
 local PROJECTION_FIELDS = Fields.set("schemaVersion", "userId", "accountRevision", "realms")
 local STARTER_FIELDS = Fields.set("characterId", "realmId", "level")
-local CARD_FIELDS = Fields.set(
-	"characterId",
-	"displayName",
-	"realmId",
-	"peopleId",
-	"classId",
-	"appearancePresetId",
-	"createdAtUnix",
-	"lastPlayedAtUnix",
-	"level",
-	"lastDestinationId"
-)
 local need = Read.need
 
 local function frozenRecord(raw: unknown, fields: { [string]: boolean }): Value.Raw?
@@ -80,23 +69,19 @@ local function refuse(reason: string): State
 end
 
 local function owns<E>(account: Account.Account<E>, chosenId: string): boolean
-	return Read.indexOf(account.roster.characters, function(character: CharacterIdentity): boolean
-		return character.characterId == chosenId
-	end) ~= nil
+	return Holdings.positionOf(account.roster.characters, chosenId) ~= nil
 end
 
 local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Kernel
 	local roster = Roster.create(policy)
 	local realmIds: { string } = {}
+	local realmFields: { [string]: boolean } = {}
 	for realmId in policy.realms do
 		table.insert(realmIds, realmId)
+		realmFields[realmId] = true
 	end
 	table.sort(realmIds)
 	table.freeze(realmIds)
-	local realmFields: { [string]: boolean } = {}
-	for _, realmId in realmIds do
-		realmFields[realmId] = true
-	end
 	local selectedStates: { [unknown]: Chosen } = setmetatable({}, { __mode = "kv" })
 
 	local function projection(account: Account.Account<E>): Projection
@@ -134,7 +119,7 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 			return nil
 		end
 		return Read.arrayOf(rawCards, roster.REALM_LIMIT, function(candidate: unknown): CharacterIdentity?
-			if frozenRecord(candidate, CARD_FIELDS) == nil then
+			if type(candidate) ~= "table" or not table.isfrozen(candidate) or Value.hasMetatable(candidate) then
 				return nil
 			end
 			local valid, stored = pcall(
@@ -204,13 +189,6 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 		end)
 	end
 
-	local function contested(account: Account.Account<E>, intent: Intent): string?
-		return if intent.accountRevision ~= account.revision
-			then "intent_stale"
-			elseif not owns(account, intent.characterId) then "character_unowned"
-			else nil
-	end
-
 	local function owned(rawAccount: unknown, userId: unknown, rawId: unknown): boolean
 		local chosenId = characterId(rawId)
 		if chosenId == nil then
@@ -252,65 +230,59 @@ local function create<E>(policy: Policy.Policy, accounts: AccountKernel<E>): Ker
 				end
 			end
 		end
-		if chosen == nil then
-			local bare: Opening = { kind = "create", characterId = false }
-			return freeze(bare)
-		end
-		local standing: Opening = { kind = "character", characterId = chosen }
-		return freeze(standing)
+		local opened: Opening = if chosen == nil
+			then { kind = "create", characterId = false }
+			else { kind = "character", characterId = chosen }
+		return freeze(opened)
 	end
 
-	local function reselect(state: Chosen, rawAccount: unknown, userId: unknown, intent: Intent?): State
-		if intent == nil or intent.characterId ~= state.selection.characterId then
-			return refuse("selection_terminal")
+	local function disordered(state: State?, intent: Intent?): string?
+		if state == nil then
+			return "state_invalid"
+		elseif state.phase == "selected" then
+			local same = intent ~= nil and intent.characterId == state.selection.characterId
+			return if same then nil else "selection_terminal"
+		elseif state.phase ~= "ready" then
+			return "selection_order"
 		end
-		local account, reason = settled(rawAccount, userId)
-		if account == nil then
-			return refuse(assert(reason))
-		end
-		if state.selection.userId ~= account.userId then
-			return refuse("user_mismatch")
-		end
-		local contest = contested(account, intent)
-		if contest ~= nil then
-			return refuse(contest)
-		end
-		return state
+		return if intent == nil then "intent_invalid" else nil
 	end
 
 	local function select(raw: unknown, rawAccount: unknown, userId: unknown, rawIntent: unknown): State
-		local state = readState(raw)
-		local intent = readIntent(rawIntent)
-		if state == nil then
-			return refuse("state_invalid")
-		end
-		if state.phase == "selected" then
-			return reselect(state, rawAccount, userId, intent)
-		end
-		if state.phase ~= "ready" then
-			return refuse("selection_order")
-		end
-		if intent == nil then
-			return refuse("intent_invalid")
+		local state, intent = readState(raw), readIntent(rawIntent)
+		local disorder = disordered(state, intent)
+		if state == nil or intent == nil or disorder ~= nil then
+			return refuse(disorder or "state_invalid")
 		end
 		local account, reason = settled(rawAccount, userId)
 		if account == nil then
 			return refuse(assert(reason))
 		end
-		if state.projection.userId ~= account.userId or state.projection.accountRevision ~= account.revision then
+		if state.phase == "selected" and state.selection.userId ~= account.userId then
+			return refuse("user_mismatch")
+		end
+		if
+			state.phase == "ready"
+			and (state.projection.userId ~= account.userId or state.projection.accountRevision ~= account.revision)
+		then
 			return refuse("revision_stale")
 		end
-		local contest = contested(account, intent)
-		if contest ~= nil then
-			return refuse(contest)
+		if intent.accountRevision ~= account.revision then
+			return refuse("intent_stale")
+		end
+		if not owns(account, intent.characterId) then
+			return refuse("character_unowned")
+		end
+		if state.phase == "selected" then
+			return state
 		end
 		local selected: Chosen = freeze({
 			phase = "selected",
-			selection = freeze({
+			selection = {
 				userId = account.userId,
 				accountRevision = account.revision,
 				characterId = intent.characterId,
-			}),
+			},
 		})
 		selectedStates[selected] = selected
 		return selected

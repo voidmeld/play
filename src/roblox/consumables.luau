@@ -49,6 +49,9 @@ type Request<C, B> = {
 	pending: { itemId: string, serial: number, receipt: string }?,
 }
 export type UseRequest = { kind: "use", itemId: string, order: number } | { kind: "refused" }
+local function remaining(channel: Consumables.Channel?, now: number): number
+	return if channel ~= nil then math.max(0, channel.endsAt - now) else 0
+end
 local Service = {}
 function Service.decodeUseRequest(item: (unknown) -> Consumables.Item?, itemId: unknown, order: unknown): UseRequest
 	local whole = Value.whole(order, 1, 9007199254740991)
@@ -76,15 +79,11 @@ function Service.create<P, C, B>(deps: Dependencies<P, C, B>): Handle<P>
 		if actor == nil or state == nil or not profile then
 			return { cue = deps.unavailableCue, hpRemaining = 0, manaRemaining = 0 }
 		end
-		local rest = actor.sustenance
-		local now = state.now
-		local function remaining(channel: Consumables.Channel?): number
-			return if channel ~= nil then math.max(0, channel.endsAt - now) else 0
-		end
+		local rest, now = actor.sustenance, state.now
 		return {
 			cue = if rest ~= nil then rest.cue else deps.idleCue,
-			hpRemaining = remaining(if rest ~= nil then rest.hp else nil),
-			manaRemaining = remaining(if rest ~= nil then rest.mana else nil),
+			hpRemaining = if rest ~= nil then remaining(rest.hp, now) else 0,
+			manaRemaining = if rest ~= nil then remaining(rest.mana, now) else 0,
 			hpGained = if rest ~= nil then rest.hpGained or 0 else 0,
 			manaGained = if rest ~= nil then rest.manaGained or 0 else 0,
 		}
@@ -118,8 +117,7 @@ function Service.create<P, C, B>(deps: Dependencies<P, C, B>): Handle<P>
 		local request = requests[player]
 		if request ~= nil and request.busy then
 			return false, "use_pending"
-		end
-		if request == nil or request.context ~= context or request.character ~= character then
+		elseif request == nil or request.context ~= context or request.character ~= character then
 			if request ~= nil and request.pending ~= nil then
 				local profile = deps.profilePresent(context)
 				if

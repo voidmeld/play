@@ -5,6 +5,8 @@ local Codec = require("../../kernel/codec")
 local Creation = require("./creation")
 local CreationRecord = require("./creation-record")
 local Deletion = require("./deletion")
+local Holdings = require("./internal/holdings")
+local Modes = require("./internal/modes")
 local Policy = require("./policy")
 local Read = require("../internal/read")
 local Roster = require("./roster")
@@ -48,9 +50,6 @@ type Change = {
 	read activeDeletion: (DeletionState | false)?,
 	read receipts: { Receipt }?,
 }
-type Holdings = { roster: RosterState, profiles: { Seed }, receipts: { Receipt } }
-type Identity = { userId: number, operationId: string, fingerprint: string, characterId: string }
-
 export type Account<E> = Base & E
 export type Extension<E> = {
 	read fields: { read [string]: boolean },
@@ -67,30 +66,27 @@ local function noMetatables(value: unknown, seen: { [unknown]: boolean }): boole
 	end
 	seen[value] = true
 	for key, child in value do
-		if not noMetatables(key, seen) or not noMetatables(child, seen) then
+		if
+			(type(key) == "table" and not noMetatables(key, seen))
+			or (type(child) == "table" and not noMetatables(child, seen))
+		then
 			return false
 		end
 	end
 	return true
 end
 
-local function positionOf(roster: RosterState, characterId: string): number?
-	return Read.indexOf(roster.characters, function(character: RosterCharacter): boolean
-		return character.characterId == characterId
-	end)
-end
-
-local function without<T>(rows: { T }, index: number): { T }
-	local out = table.clone(rows)
-	table.remove(out, index)
-	return out
-end
-
-local function sameIdentity(left: Identity, right: Identity): boolean
+local function sameIdentity(left: Holdings.Identity, right: Holdings.Identity): boolean
 	return left.userId == right.userId
 		and left.operationId == right.operationId
 		and left.fingerprint == right.fingerprint
 		and left.characterId == right.characterId
+end
+
+local function with<T>(rows: { T }, row: T): { T }
+	local out = table.clone(rows)
+	table.insert(out, row)
+	return out
 end
 
 local function ended(active: CreationState | DeletionState | false): boolean
@@ -100,9 +96,9 @@ end
 local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 	type State = Account<E>
 	local Creation = Creation.create(policy)
-	local CreationRecord = CreationRecord.create(policy)
 	local Deletion = Deletion.create(policy)
-	local Roster = Roster.create(policy)
+	local held = Holdings.create(policy)
+	local CreationRecord, Roster = held.records, held.roster
 	local Aggregate = {}
 
 	Aggregate.SCHEMA_VERSION = 1
@@ -134,17 +130,6 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 
 	local need = Read.need
 
-	local function sameCharacter(profile: Seed, character: RosterCharacter): boolean
-		return profile.characterId == character.characterId
-			and profile.displayName == character.displayName
-			and profile.realmId == character.realmId
-			and profile.peopleId == character.peopleId
-			and profile.classId == character.classId
-			and profile.appearancePresetId == character.appearancePresetId
-			and profile.createdAtUnix == character.createdAtUnix
-			and character.lastPlayedAtUnix >= character.createdAtUnix
-	end
-
 	local function admits(active: CreationState, pending: Seed | false, stored: boolean?): boolean
 		if pending == false then
 			return active.phase ~= "profile_prepared"
@@ -160,69 +145,18 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 			and pending.fence <= active.fence
 	end
 
-	local function committedIndex(
-		profiles: { Seed },
-		receipts: { Receipt },
-		state: CreationState,
-		stored: boolean?
-	): number?
-		for index, profile in profiles do
-			local receipt = receipts[index]
-			if
-				CreationRecord.matchesTransaction(profile, state, stored)
-				and CreationRecord.receiptMatchesSeed(receipt, profile, stored)
-				and state.fence >= receipt.fence
-				and (
-					(state.phase == "committed" and state.revision >= receipt.committedRevision)
-					or (state.phase == "lease_released" and state.revision > receipt.committedRevision)
-				)
-			then
-				return index
-			end
-		end
-		return nil
-	end
-
-	local function validate(candidate: unknown, stored: boolean?): State?
+	local validate = Modes(function(candidate: unknown, stored: boolean): State?
 		return Read.from(readKnown(candidate), function(raw): State
 			Read.check(raw.schemaVersion == Aggregate.SCHEMA_VERSION)
 			local userId = need(Value.whole(raw.userId, 1, Aggregate.MAX_SAFE_INTEGER))
 			local revision = need(Value.whole(raw.revision, 0, Aggregate.MAX_REVISION))
-			local rosterOk, roster =
-				pcall(if stored == true then Roster.validateStored else Roster.validate, raw.roster)
-			Read.check(rosterOk and roster.userId == userId)
-			for _, character in roster.characters do
-				need(Value.whole(character.lastPlayedAtUnix, 0, Aggregate.MAX_SAFE_INTEGER))
-			end
-			local readSeed = if stored == true then CreationRecord.validateStored else CreationRecord.validate
-			local profiles = need(Read.arrayOf(raw.profiles, Aggregate.ACCOUNT_LIMIT, readSeed))
-			local receipts = need(Read.arrayOf(raw.receipts, Aggregate.ACCOUNT_LIMIT, CreationRecord.validateReceipt))
-			Read.check(#profiles == #roster.characters and #receipts == #profiles)
-			local characterIds: { [string]: boolean } = {}
-			local operationIds: { [string]: boolean } = {}
-			local fingerprints: { [string]: boolean } = {}
-			local function spent(row: Identity): boolean
-				return operationIds[row.operationId] or fingerprints[row.fingerprint] or false
-			end
-			local function fresh(row: Identity): boolean
-				return not spent(row) and not characterIds[row.characterId]
-			end
-			for index, profile in profiles do
-				Read.check(
-					profile.userId == userId
-						and sameCharacter(profile, roster.characters[index])
-						and CreationRecord.receiptMatchesSeed(receipts[index], profile, stored)
-						and fresh(profile)
-				)
-				characterIds[profile.characterId] = true
-				operationIds[profile.operationId] = true
-				fingerprints[profile.fingerprint] = true
-			end
+			local holdings, marks = held.decode(raw, userId, stored)
+			local readSeed = if stored then CreationRecord.validateStored else CreationRecord.validate
 			local pending: Seed | false = if raw.pendingProfile == false
 				then false
 				else need(readSeed(raw.pendingProfile))
-			Read.check(pending == false or (pending.userId == userId and fresh(pending)))
-			local readCreation = if stored == true then Creation.validateStored else Creation.validate
+			Read.check(pending == false or (pending.userId == userId and Holdings.fresh(marks, pending)))
+			local readCreation = if stored then Creation.validateStored else Creation.validate
 			local active: CreationState | false = if raw.activeCreation == false
 				then false
 				else need(readCreation(raw.activeCreation))
@@ -231,19 +165,21 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 			else
 				Read.check(active.userId == userId and admits(active, pending, stored))
 				if active.phase == "committed" or active.phase == "lease_released" then
-					need(committedIndex(profiles, receipts, active, stored))
+					Read.check(held.commits(holdings, active, stored))
 				elseif active.phase ~= "profile_prepared" then
-					Read.check(fresh(active))
+					Read.check(Holdings.fresh(marks, active))
 				end
 			end
 			local deletion: DeletionState | false = if raw.activeDeletion == false
 				then false
 				else need(Deletion.validate(raw.activeDeletion))
 			if deletion ~= false then
-				Read.check(deletion.userId == userId and active == false and pending == false and not spent(deletion))
-				local position = positionOf(roster, deletion.characterId)
+				Read.check(deletion.userId == userId and active == false and pending == false)
+				Read.check(not Holdings.spent(marks, deletion))
+				local characters = holdings.roster.characters
+				local position = Holdings.positionOf(characters, deletion.characterId)
 				if deletion.phase == "prepared" or deletion.phase == "rolling_back" or deletion.phase == "aborted" then
-					Read.check(roster.characters[need(position)].displayName == deletion.displayName)
+					Read.check(characters[need(position)].displayName == deletion.displayName)
 				else
 					Read.check(position == nil)
 				end
@@ -252,16 +188,16 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 				schemaVersion = Aggregate.SCHEMA_VERSION,
 				userId = userId,
 				revision = revision,
-				roster = freeze(roster),
-				profiles = freeze(profiles),
+				roster = freeze(holdings.roster),
+				profiles = freeze(holdings.profiles),
 				pendingProfile = pending,
 				activeCreation = freeze(active),
 				activeDeletion = freeze(deletion),
-				receipts = freeze(receipts),
+				receipts = freeze(holdings.receipts),
 			}
 			return freeze(need(extension.project(account, candidate)))
 		end)
-	end
+	end, true)
 
 	local function commit(
 		current: State,
@@ -285,22 +221,6 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 			stored
 		)
 		return value, if value == nil then refusal else nil
-	end
-
-	local function removed(current: State, characterId: string): Holdings?
-		local index = positionOf(current.roster, characterId)
-		if index == nil then
-			return nil
-		end
-		return {
-			roster = {
-				schemaVersion = Roster.SCHEMA_VERSION,
-				userId = current.userId,
-				characters = without(current.roster.characters, index),
-			},
-			profiles = without(current.profiles, index),
-			receipts = without(current.receipts, index),
-		}
 	end
 
 	local function misordered(
@@ -330,8 +250,7 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 		if refusal ~= nil then
 			return nil, refusal
 		end
-		local roster = current.roster
-		local profiles, receipts = table.clone(current.profiles), table.clone(current.receipts)
+		local roster, profiles, receipts = current.roster, current.profiles, current.receipts
 		local pending: Seed | false = false
 		local committed = active ~= false and active.phase == "committed"
 		if nextState.phase == "profile_prepared" then
@@ -349,9 +268,7 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 			if not ok then
 				return nil, "roster_conflict"
 			end
-			roster = appended
-			table.insert(profiles, seed)
-			table.insert(receipts, receipt)
+			roster, profiles, receipts = appended, with(profiles, seed), with(receipts, receipt)
 		elseif nextState.phase == "lease_released" and not committed then
 			return nil, "transition_order"
 		end
@@ -374,13 +291,9 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 		if refusal ~= nil then
 			return nil, refusal
 		end
-		local holdings: Holdings? = {
-			roster = current.roster,
-			profiles = table.clone(current.profiles),
-			receipts = table.clone(current.receipts),
-		}
+		local holdings: Holdings.Holdings? = current
 		if nextState.phase == "roster_removed" and active ~= false and active.phase == "prepared" then
-			holdings = removed(current, nextState.characterId)
+			holdings = held.removed(current, nextState.characterId)
 		end
 		if holdings == nil then
 			return nil, "transition_order"
@@ -393,18 +306,22 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 		}, "transition_invalid", true)
 	end
 
-	function Aggregate.clearDeletionTerminal(raw: unknown): (State?, string?)
-		local current = validate(raw, true)
+	local function cleared(raw: unknown, stored: boolean): (State?, string?)
+		local current = validate(raw, stored)
 		if current == nil then
 			return nil, "aggregate_invalid"
 		end
-		if not ended(current.activeDeletion) then
+		if not ended(if stored then current.activeDeletion else current.activeCreation) then
 			return nil, "terminal_required"
 		end
 		if current.revision >= Aggregate.MAX_REVISION then
 			return nil, "revision_exhausted"
 		end
-		return commit(current, {}, "aggregate_invalid", true, current.activeDeletion or nil)
+		return commit(current, {}, "aggregate_invalid", stored, current.activeDeletion or nil)
+	end
+
+	function Aggregate.clearDeletionTerminal(raw: unknown): (State?, string?)
+		return cleared(raw, true)
 	end
 
 	function Aggregate.validate(candidate: unknown): State?
@@ -416,21 +333,12 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 	end
 
 	function Aggregate.copy(raw: unknown): State?
-		return Aggregate.validate(raw)
+		local current = validate(raw)
+		return if current ~= nil and current == raw then validate(table.clone(current)) else current
 	end
 
 	function Aggregate.clearTerminal(raw: unknown): (State?, string?)
-		local current = Aggregate.validate(raw)
-		if current == nil then
-			return nil, "aggregate_invalid"
-		end
-		if not ended(current.activeCreation) then
-			return nil, "terminal_required"
-		end
-		if current.revision >= Aggregate.MAX_REVISION then
-			return nil, "revision_exhausted"
-		end
-		return commit(current, { activeDeletion = current.activeDeletion }, "aggregate_invalid")
+		return cleared(raw, false)
 	end
 
 	function Aggregate.removeCharacter(raw: unknown, characterId: unknown): (State?, string?)
@@ -450,7 +358,7 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 		if current.revision >= Aggregate.MAX_REVISION then
 			return nil, "revision_exhausted"
 		end
-		local holdings = removed(current, characterId)
+		local holdings = held.removed(current, characterId)
 		if holdings == nil then
 			return nil, "character_absent"
 		end
@@ -470,7 +378,7 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 		if type(characterId) ~= "string" or #characterId == 0 then
 			return nil, "character_invalid"
 		end
-		if positionOf(current.roster, characterId) == nil then
+		if Holdings.positionOf(current.roster.characters, characterId) == nil then
 			return nil, "character_absent"
 		end
 		if current.revision >= Aggregate.MAX_REVISION then
@@ -509,7 +417,7 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 		if current == nil or type(characterId) ~= "string" then
 			return nil
 		end
-		local position = positionOf(current.roster, characterId)
+		local position = Holdings.positionOf(current.roster.characters, characterId)
 		return if position == nil then nil else current.roster.characters[position]
 	end
 
@@ -527,18 +435,15 @@ local function create<E>(policy: Policy.Policy, extension: Extension<E>)
 				and profile.classId == request.classId
 				and profile.appearancePresetId == request.appearancePresetId
 			then
-				local receipt = CreationRecord.copyReceipt(current.receipts[index])
-				if receipt ~= nil and receipt.characterId == profile.characterId then
-					return freeze({
-						characterId = profile.characterId,
-						displayName = profile.displayName,
-						realmId = profile.realmId,
-						peopleId = profile.peopleId,
-						classId = profile.classId,
-						appearancePresetId = profile.appearancePresetId,
-						receipt = receipt,
-					})
-				end
+				return freeze({
+					characterId = profile.characterId,
+					displayName = profile.displayName,
+					realmId = profile.realmId,
+					peopleId = profile.peopleId,
+					classId = profile.classId,
+					appearancePresetId = profile.appearancePresetId,
+					receipt = current.receipts[index],
+				})
 			end
 		end
 		return nil

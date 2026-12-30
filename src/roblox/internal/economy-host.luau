@@ -14,6 +14,20 @@ function Economy.bounds(message: string, ...: number)
 	end
 end
 
+function Economy.callable(...: unknown): boolean
+	for index = 1, select("#", ...) do
+		if type((select(index, ...))) ~= "function" then
+			return false
+		end
+	end
+	return true
+end
+
+function Economy.actor<S>(identify: (S) -> unknown, subject: S, maxUserId: number): number?
+	local ok, userId = pcall(identify, subject)
+	return if ok then Value.whole(userId, 1, maxUserId) else nil
+end
+
 function Economy.within(first: Point, second: Point, reach: number): boolean
 	local dx, dy, dz = first.x - second.x, first.y - second.y, first.z - second.z
 	return dx * dx + dy * dy + dz * dz <= reach * reach

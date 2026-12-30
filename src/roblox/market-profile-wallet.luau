@@ -39,29 +39,25 @@ export type Host<P, I> = {
 }
 local function configure<P, I>(config: Config<P, I>): Host<P, I>
 	config = table.freeze(table.clone(config))
-	type Profile = P
 	type State = Wallets.State
 	local MarketWalletCore = config.wallet
 	local MarketProfileWallet = {}
 
 	function MarketProfileWallet.applyDelta(
-		profile: Profile,
+		profile: P,
 		base: State,
 		nextState: State,
 		maxItemCount: number,
 		maxInventoryEntries: number
-	): (Profile?, string?)
+	): (P?, string?)
 		local gold = config.coin(profile) + (nextState.coin - base.coin)
 		if gold < 0 then
 			return nil, "coin_negative"
 		end
 		local inventory = table.clone(config.inventory(profile))
-		local touched: { [string]: boolean } = {}
-		for materialId in nextState.goods do
-			touched[materialId] = true
-		end
-		for materialId in base.goods do
-			touched[materialId] = true
+		local touched = table.clone(nextState.goods)
+		for materialId, count in base.goods do
+			touched[materialId] = count
 		end
 		for materialId in touched do
 			local delta = (nextState.goods[materialId] or 0) - (base.goods[materialId] or 0)
@@ -76,13 +72,8 @@ local function configure<P, I>(config: Config<P, I>): Host<P, I>
 				inventory[materialId] = if count > 0 then count else nil
 			end
 		end
-		if
-			not config.fits(
-				config.inventory(profile),
-				inventory,
-				math.min(maxInventoryEntries, config.capacity(profile))
-			)
-		then
+		local held, capacity = config.inventory(profile), math.min(maxInventoryEntries, config.capacity(profile))
+		if not config.fits(held, inventory, capacity) then
 			return nil, "inventory_full"
 		end
 		local ledger = MarketWalletCore.ledgerOf(nextState)
@@ -133,7 +124,7 @@ local function configure<P, I>(config: Config<P, I>): Host<P, I>
 			local from = base
 			base = nil
 			local applied = false
-			deps.updateProfile(function(profile): Profile
+			deps.updateProfile(function(profile): P
 				local updated = MarketProfileWallet.applyDelta(
 					profile,
 					from,

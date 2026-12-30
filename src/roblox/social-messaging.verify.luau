@@ -6,6 +6,7 @@ local NoteHost = require("./social-notes")
 local Notes = require("../core/social/notes")
 local Records = require("./social-records")
 local Spec = require("../../tools/fixtures/spec")
+local Store = require("../../tools/fixtures/persistence/store")
 local Verify = require("@verify/src/core")
 local WhisperHost = require("./social-whispers")
 
@@ -36,45 +37,25 @@ local whisperHost = WhisperHost.configure({
 	end,
 })
 local function noteRig()
-	local values: { [string]: unknown } = {}
-	local control =
-		{ clock = 100, sequence = 0, permitted = true, filtered = true, hidden = false, notified = 0, writes = 0 }
+	local control = { clock = 100, permitted = true, filtered = true, hidden = false, notified = 0 }
+	local function clock(): number
+		return control.clock
+	end
+	local scene = Store.new(clock)
 	local inbox = assert(Records.inbox({
-		store = {
-			read = function(key: string): Records.Outcome
-				return { ok = true, value = values[key] }
-			end,
-			update = function(key: string, transform: (unknown) -> unknown): Records.Outcome
-				local value = transform(values[key])
-				if value == nil then
-					return { ok = false, value = nil, reason = "cancelled" }
-				end
-				values[key] = value
-				control.writes += 1
-				return { ok = true, value = value }
-			end,
-		},
+		store = scene.store,
 		keyFor = function(id: number): string
 			return tostring(id)
 		end,
-		clock = function(): number
-			return control.clock
-		end,
-		guid = function(): string
-			control.sequence += 1
-			return "note:" .. tostring(control.sequence)
-		end,
+		clock = clock,
+		guid = Spec.serial("note:"),
 		core = core,
 		invalid = "notes_invalid",
 	}))
 	local service = noteHost.create({
 		phraseNotes = inbox,
-		phraseCatalog = function(): unknown
-			return { label = "Set phrases", phrases = { { id = "greeting", text = "Hello" } } }
-		end,
-		clock = function(): number
-			return control.clock
-		end,
+		phraseCatalog = Spec.always({ label = "Set phrases", phrases = { { id = "greeting", text = "Hello" } } }),
+		clock = clock,
 		notePermitted = function(_a: number, _b: number): string?
 			return if control.permitted then nil else "contact_denied"
 		end,
@@ -94,10 +75,8 @@ local function noteRig()
 			{ userId = 2, displayName = "Two", source = "recent" },
 			{ userId = 3, displayName = "Three", source = "nearby" },
 		}
-	end, function(id: number): string
-		return "Member " .. tostring(id)
-	end)
-	return { service = service, control = control }
+	end, tostring)
+	return { service = service, control = control, writes = scene.writes }
 end
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
@@ -110,8 +89,8 @@ return function(suite: Verify.Harness)
 			Spec.is(r.control.notified, 2, r.service.send(1, 3, "greeting").reason, "note_cooldown")
 			r.control.clock += 3
 			r.control.filtered = false
-			local writes = r.control.writes
-			Spec.is(r.service.send(1, 3, "greeting").reason, "filter_refused", r.control.writes, writes)
+			local writes = r.writes()
+			Spec.is(r.service.send(1, 3, "greeting").reason, "filter_refused", r.writes(), writes)
 		end)
 		it("keeps inbox privacy expiry and read acknowledgment authoritative", function()
 			local r = noteRig()
@@ -134,16 +113,14 @@ return function(suite: Verify.Harness)
 			expect(r.service.send(1, 4, "greeting").reason):toBe("recipient_unknown")
 			r.control.clock += 3
 			r.control.permitted = false
-			Spec.is(r.service.send(1, 2, "greeting").reason, "contact_denied", r.control.writes, 0)
+			Spec.is(r.service.send(1, 2, "greeting").reason, "contact_denied", r.writes(), 0)
 		end)
 		it("deduplicates an in-flight pair and closes both cached views", function()
 			local pending: string? = nil
 			local service: WhisperHost.Service? = nil
 			local closed: { string } = {}
 			service = whisperHost.create({
-				realmFor = function(_id: number): string
-					return "realm_a"
-				end,
+				realmFor = Spec.always("realm_a"),
 				openWhisper = function(_a: number, _b: number): (string?, string?)
 					pending = assert(service).open(2, 1).reason
 					return "channel", nil
@@ -151,9 +128,7 @@ return function(suite: Verify.Harness)
 				closeWhisper = function(name: string)
 					table.insert(closed, name)
 				end,
-			}, function(_id: number): string?
-				return nil
-			end)
+			}, Spec.none)
 			assert(service.open(1, 2).ok)
 			Spec.is(pending, "direct_chat_pending", service.projection(1)[1].displayName, "Member 2")
 			expect(service.close(1)):toEqual({ 2 })
@@ -174,9 +149,7 @@ return function(suite: Verify.Harness)
 				closeWhisper = function(_name: string)
 					closed += 1
 				end,
-			}, function(_id: number): string
-				return "Member"
-			end)
+			}, Spec.always("Member"))
 			Spec.is(service.open(1, 2).reason, "direct_chat_target_absent", closed, 1)
 			expect(#service.projection(1)):toBe(0)
 		end)

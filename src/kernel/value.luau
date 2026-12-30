@@ -26,20 +26,20 @@ function Value.record(value: unknown, fields: { [string]: boolean }, required: b
 		return nil
 	end
 	local out: Raw = {}
+	local missing = 0
 	for key, entry in value do
 		if type(key) ~= "string" or fields[key] ~= true then
 			return nil
 		end
 		out[key] = entry
+		missing -= 1
 	end
 	if required then
-		for key in fields do
-			if out[key] == nil then
-				return nil
-			end
+		for _ in fields do
+			missing += 1
 		end
 	end
-	return out
+	return if missing > 0 then nil else out
 end
 
 function Value.finite(value: unknown): boolean
@@ -80,15 +80,22 @@ function Value.dense(value: unknown, maximum: number, plain: boolean?): { unknow
 	local out: { unknown } = table.create(if size > maximum then 0 else size)
 	local found: { [number]: unknown } = if plainTable then out else {}
 	local count = 0
+	local ordered = plainTable
 	for key, entry in value do
-		if type(key) ~= "number" or key < 1 or key > maximum or key ~= math.floor(key) then
-			return nil
-		end
 		count += 1
 		if count > maximum then
 			return nil
+		elseif key == count then
+			found[count] = entry
+		elseif type(key) ~= "number" or key < 1 or key > maximum or key ~= math.floor(key) then
+			return nil
+		else
+			found[key] = entry
+			ordered = false
 		end
-		found[key] = entry
+	end
+	if ordered then
+		return out
 	end
 	for index = 1, count do
 		if found[index] == nil then
@@ -105,7 +112,9 @@ function Value.freezeDeep<T>(value: T): T
 		return value
 	end
 	for _, child in probe do
-		Value.freezeDeep(child)
+		if type(child) == "table" then
+			Value.freezeDeep(child)
+		end
 	end
 	table.freeze(probe)
 	return value

@@ -3,6 +3,7 @@
 
 local Fields = require("../internal/fields")
 local Read = require("../internal/read")
+local Trust = require("../internal/trust")
 local Value = require("../../kernel/value")
 
 export type Stack = { itemId: string, count: number }
@@ -58,9 +59,8 @@ function Trade.exchange(config: Config)
 		local raw = need(Value.record(value, STACK_FIELDS))
 		return { itemId = need(id(raw.itemId)), count = need(Value.whole(raw.count, 1, config.maxCount)) }
 	end
-	local Core = {}
-	function Core.offer(value: unknown): Offer?
-		return Value.freezeDeep(Read.from(Value.record(value, OFFER_FIELDS), function(raw): Offer
+	local projectOffer = Trust(function(value: unknown): Offer?
+		return Read.from(Value.record(value, OFFER_FIELDS), function(raw): Offer
 			return {
 				coin = need(Value.whole(raw.coin, 0, config.maxCoin)),
 				items = need(
@@ -69,7 +69,11 @@ function Trade.exchange(config: Config)
 					end, false)
 				),
 			}
-		end))
+		end)
+	end)
+	local Core = {}
+	function Core.offer(value: unknown): Offer?
+		return projectOffer(value)
 	end
 
 	function Core.empty(tradeId: string, firstUserId: number, secondUserId: number): State?

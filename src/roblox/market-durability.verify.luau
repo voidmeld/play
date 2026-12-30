@@ -1,261 +1,20 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
-local Books = require("../core/market/book")
-local Conservation = require("../core/market/conservation")
-local Economy = require("../../tools/fixtures/economy")
-local Goods = require("../core/market/goods")
-local Host = require("./market")
 local ProfileWallet = require("./market-profile-wallet")
-local Scene = require("../../tools/fixtures/persistence/store")
-local Settlement = require("./market-settlement")
+local Profiles = require("./internal/specs/market-profiles")
+local Scene = require("./internal/specs/market-scene")
 local Spec = require("../../tools/fixtures/spec")
-local Stacks = require("../core/inventory/stacks")
+local Stores = require("../../tools/fixtures/persistence/store")
 local Verify = require("@verify/src/core")
-local Wallets = require("../core/market/wallet")
 
-type Rarity = "common" | "uncommon" | "rare"
-type Bag = { [string]: number }
-type Def = Host.Item<Rarity> & { bindRule: string?, stackable: boolean? }
-type Items = { get: (string) -> Def? }
-type Profile = {
-	coin: number,
-	inventory: Bag,
-	equipment: { [string]: string },
-	bank: unknown,
-	boundItems: Bag,
-	ledger: Wallets.Ledger,
-}
-
-local LIMIT, STACK, REALMS = 4, 99, { north = true, south = true }
-local bookConfig, walletConfig = table.clone(Economy.book), table.clone(Economy.wallet)
-bookConfig.listingTtlSec, bookConfig.maxListings, bookConfig.maxReceipts, bookConfig.operationRetentionSec =
-	3600, 200, 400, 50000
-bookConfig.actorWindowSec, bookConfig.maxReceiptsPerOwner, bookConfig.maxOperations, bookConfig.maxOperationsPerActor =
-	5000, 100, 400, 100
-bookConfig.maxListingsPerSeller, bookConfig.maxCount, bookConfig.maxPrice, bookConfig.maxTime, bookConfig.maxCoin, bookConfig.realms =
-	LIMIT, 1000, 100000, 100000000, 100000000, REALMS
-walletConfig.claimedWindow, walletConfig.healRetentionSec, walletConfig.maxPending = 100, 40000, 16
-walletConfig.maxCount, walletConfig.maxCoin, walletConfig.maxTime, walletConfig.realms =
-	1000, 100000000, 100000000, REALMS
-local book, wallet = Books.book(bookConfig), Wallets.wallet(walletConfig)
-local audit = Conservation.conservation({ projectBook = book.projectState, projectWallet = wallet.projectState })
-local stacks = Stacks.stacks({ maxStack = STACK, baseCapacity = 6, permanentItems = {}, bagBonus = {} })
-local CLASSES: { [string]: Goods.Class } = {
-	warden = { id = "warden", displayName = "Warden", weaponFamilies = { "sword" }, armorCeiling = "cloth" },
-	scholar = { id = "scholar", displayName = "Scholar", weaponFamilies = { "staff" }, armorCeiling = "cloth" },
-}
-local ORD, BK: { [string]: string } = { "weapon", "armor", "consumable", "recipe", "goods" }, {}
-for _, k in ORD do
-	BK[k] = "category." .. k
-end
-local goods = Goods.catalog({
-	books = BK,
-	order = ORD,
-	slots = { hand = "weapon", head = "armor" },
-	bindRules = { none = true, equip = true },
-	boundSlots = { relic = true },
-	recipePrefixes = { "plan_" },
-	consumablePrefix = "tonic_",
-	recipeCategory = "recipe",
-	consumableCategory = "consumable",
-	defaultCategory = "goods",
-	armorRanks = { cloth = 1 },
-	classOf = function(id: string): Goods.Class?
-		return CLASSES[id]
-	end,
-	unboundCount = stacks.unboundCount,
-})
-local DEFS: { [string]: Def } = {
-	blade = { id = "blade", name = "Blade", rarity = "common", slot = "hand", levelReq = 3, weaponFamily = "sword" },
-	fine_blade = {
-		id = "fine_blade",
-		name = "Fine",
-		rarity = "rare",
-		slot = "hand",
-		levelReq = 3,
-		weaponFamily = "sword",
-	},
-	hood = { id = "hood", name = "Hood", rarity = "common", slot = "head", levelReq = 1, armorFamily = "cloth" },
-	tonic_minor = { id = "tonic_minor", name = "Tonic", rarity = "common", stackable = true },
-	plan_mace = { id = "plan_mace", name = "Mace", rarity = "uncommon" },
-}
-local ITEMS: Items = {
-	get = function(id: string): Def?
-		return DEFS[id]
-	end,
-}
-local MATERIALS = { "ore", "timber", "flax" }
-local CATALOG: Host.Catalog = {
-	materials = {
-		{ id = "ore", label = "Ore", npcFloor = 3, npcCeiling = 24 },
-		{ id = "timber", label = "Timber", npcFloor = 2, npcCeiling = 16 },
-		{ id = "flax", label = "Flax", npcFloor = 1, npcCeiling = 8 },
-	},
-	maxQuantity = 50,
-	maxUnitPrice = 1000,
-	visibleListings = 5,
-	searchLimit = 10,
-}
-
-local function goodsOf(p: Profile, mats: { string }, items: Items): Bag
-	local held: Bag = {}
-	for id, n in p.inventory do
-		local t = if table.find(mats, id) then n else goods.tradeableCount(items.get(id), p)
-		if n >= 1 and t > 0 then
-			held[id] = t
-		end
-	end
-	return held
-end
-local function keyFor(r: string, id: string): string
-	return r .. "/" .. id
-end
-
-local profileWallet = ProfileWallet.configure({
-	wallet = wallet,
-	items = ITEMS,
-	goods = goodsOf,
-	coin = function(p: Profile): number
-		return p.coin
-	end,
-	inventory = function(p: Profile): Bag
-		return p.inventory
-	end,
-	ledger = function(p: Profile): unknown
-		return p.ledger
-	end,
-	withAccount = function(p: Profile, coin: number, inv: Bag, ledger: Wallets.Ledger): Profile
-		local out = table.clone(p)
-		out.coin, out.inventory, out.ledger = coin, inv, ledger
-		return out
-	end,
-	capacity = Spec.always(6),
-	entries = stacks.entries,
-	fits = stacks.fits,
-	unboundCount = stacks.unboundCount,
-})
-local settlement = Settlement.configure({ wallet = wallet, receiptsFor = book.receiptsFor, healRetentionSec = 40000 })
-local host = Host.configure({
-	items = ITEMS,
-	goods = goods,
-	matchesItem = function(d: Host.Item<Rarity>, q: Host.ItemFilters): boolean
-		local f: Goods.ItemFacts = { id = d.id, slot = d.slot, levelReq = d.levelReq, rarity = d.rarity }
-		f.weaponFamily, f.armorFamily, f.classReq = d.weaponFamily, d.armorFamily, d.classReq
-		local fl: Goods.Filters = { slot = q.slot, minLevel = q.minLevel, maxLevel = q.maxLevel, rarity = q.rarity }
-		fl.family, fl.classId = q.family, q.classId
-		return goods.matches(f, fl)
-	end,
-	settlement = settlement,
-	search = book.search,
-	npcTrade = wallet.npcTrade,
-	feeBps = 500,
-	joinRetrySec = 30,
-	maxActiveListings = LIMIT,
-	maxCatalogUnitPrice = 1000,
-	maxSearchLimit = 10,
-	maxSearchPrice = 100000,
-})
-
-local function world(items: Items?)
-	local now = 1000
-	local function clock(): number
-		return now
-	end
-	local fs = Spec.faultStore(nil, clock)
-	local p: { [number]: Profile }, realms: { [number]: string }, denied: { [number]: boolean } = {}, {}, {}
-	local minted: Conservation.Totals, nextOp = { coin = 0, goods = {} }, Spec.serial("op-")
-	local function mount(): Host.Service<Rarity>
-		local port = assert(Settlement.bookLedger(book, { store = fs.store, keyFor = keyFor, clock = clock }))
-		return assert(host.mount({
-			book = port,
-			catalog = CATALOG,
-			walletFor = function(u: number): Host.Wallet?
-				if p[u] == nil then
-					return nil
-				end
-				return (
-					profileWallet.create({
-						userId = u,
-						materials = MATERIALS,
-						readProfile = function(): Profile?
-							return p[u]
-						end,
-						updateProfile = function(apply: (Profile) -> Profile)
-							p[u] = apply(p[u])
-						end,
-						saveProfile = Spec.always(true),
-						maxItemCount = STACK,
-						maxInventoryEntries = 6,
-						items = items,
-					})
-				)
-			end,
-			realmFor = function(u: number): string?
-				return realms[u]
-			end,
-			clock = clock,
-			newOpId = nextOp,
-			tradingAllowed = function(u: number): boolean
-				return denied[u] ~= true
-			end,
-			items = items,
-		}))
-	end
-	local w = {
-		f = fs.faults,
-		p = p,
-		denied = denied,
-		m = mount(),
-		adv = function(dt: number)
-			now += dt
-		end,
-		add = function(u: number, coin: number, bag: Bag, realm: string?)
-			local profile: Profile = {
-				coin = coin,
-				inventory = table.clone(bag),
-				equipment = {},
-				boundItems = {},
-				ledger = wallet.emptyLedger(),
-			}
-			p[u], realms[u], minted.coin = profile, realm or "north", minted.coin + coin
-			for id, n in bag do
-				minted.goods[id] = (minted.goods[id] or 0) + n
-			end
-		end,
-		balanced = function(): Conservation.Audit
-			local account, states = {}, {}
-			for u, profile in p do
-				table.insert(account, assert(wallet.compose(u, profile.coin, profile.inventory, profile.ledger)))
-			end
-			for _, v in fs.values do
-				table.insert(states, v)
-			end
-			return audit.audit(account, states, minted)
-		end,
-		restart = function() end,
-	}
-	function w.restart()
-		for u, profile in p do
-			p[u] = table.clone(profile)
-		end
-		table.clear(fs.faults)
-		w.m = mount()
-		for u in p do
-			w.m.join(u)
-		end
-	end
-	return w
-end
-
-local function setup(b11: Bag, c20: number?, b20: Bag?, c11: number?, items: Items?)
-	local w = world(items)
-	w.add(11, c11 or 0, b11)
-	if c20 ~= nil then
-		w.add(20, c20, b20 or {})
-	end
-	return w, w.m, w.p
-end
+type Bag = Profiles.Bag
+type Def = Profiles.Def
+type Items = Profiles.Items
+type Profile = Profiles.Profile
+local CATALOG, DEFS, LIMIT, MATERIALS, STACK =
+	Profiles.CATALOG, Profiles.DEFS, Profiles.LIMIT, Profiles.MATERIALS, Profiles.STACK
+local setup, wallet = Profiles.setup, Profiles.wallet
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
@@ -361,10 +120,8 @@ return function(suite: Verify.Harness)
 			m.refresh(20)
 			local v, s = m.projection(20), m.projection(11).materials[1]
 			local ore = v.materials[1]
-			equal(
-				{ v.available, v.coin, ore.materialId, ore.listings[1].unitPrice, ore.listings[2].unitPrice },
-				{ true, 50, "ore", 9, 12 }
-			)
+			is(v.available, true, v.coin, 50, ore.materialId, "ore", ore.listings[1].unitPrice, 9)
+			is(ore.listings[2].unitPrice, 12)
 			equal({ #s.own, #s.listings, s.held }, { 1, 1, 4 })
 		end)
 	end)
@@ -406,10 +163,7 @@ return function(suite: Verify.Harness)
 			equal({ p[11].coin, p[11].inventory.ore }, { 36, 3 })
 			equal(m.npcBuy(11, "ore", 1), { ok = true, pending = false })
 			local v = m.projection(11).materials[1]
-			equal(
-				{ p[11].coin, p[11].inventory.ore, p[11].inventory.blade, v.npcFloor, v.npcCeiling },
-				{ 12, 4, 1, 3, 24 }
-			)
+			is(p[11].coin, 12, p[11].inventory.ore, 4, p[11].inventory.blade, 1, v.npcFloor, 3, v.npcCeiling, 24)
 			expect(next(p[11].ledger.pending)):toBeNil()
 		end)
 		it("refuses a merchant trade the bags or purse cannot cover and writes nothing", function()
@@ -426,9 +180,8 @@ return function(suite: Verify.Harness)
 			local cat = table.clone(CATALOG)
 			cat.materials = { { id = "ore", label = "Ore", npcFloor = 5, npcCeiling = 5 } }
 			local clk = Spec.always(0)
-			local port =
-				assert(Settlement.bookLedger(book, { store = Scene.new(clk).store, keyFor = keyFor, clock = clk }))
-			local mounted, reason = host.mount({
+			local port = Scene.books(Profiles.book, Stores.new(clk).store, clk)
+			local mounted, reason = Profiles.host.mount({
 				book = port,
 				catalog = cat,
 				walletFor = Spec.none,
@@ -456,20 +209,15 @@ return function(suite: Verify.Harness)
 			local m = seeded()
 			local s = assert(m.projection(20).search)
 			equal({ s.materialId, s.ceilingUnitPrice, #s.rows }, { "", 0, 3 })
-			equal(
-				{ s.rows[1].materialId, s.rows[2].materialId, s.rows[2].unitPrice, s.rows[3].unitPrice },
-				{ "timber", "ore", 9, 12 }
-			)
+			is(s.rows[1].materialId, "timber", s.rows[2].materialId, "ore", s.rows[2].unitPrice, 9)
+			is(s.rows[3].unitPrice, 12)
 			equal({ s.rows[1].own, assert(m.projection(11).search).rows[1].own }, { false, true })
 		end)
 		it("filters by material and price ceiling per player and forgets the filter on leave", function()
 			local m = seeded()
 			ok(m.search(20, "ore", 10))
 			local rows = assert(m.projection(20).search).rows
-			equal(
-				{ #rows, rows[1].materialId, rows[1].unitPrice, #assert(m.projection(11).search).rows },
-				{ 1, "ore", 9, 3 }
-			)
+			is(#rows, 1, rows[1].materialId, "ore", rows[1].unitPrice, 9, #assert(m.projection(11).search).rows, 3)
 			refusals("market_request_invalid", m.search(20, "unknown", 0), m.search(20, "", CATALOG.maxUnitPrice + 1))
 			m.forget(20)
 			is(#assert(m.projection(20).search).rows, 3)
@@ -521,10 +269,7 @@ return function(suite: Verify.Harness)
 			m.refresh(11)
 			is(p[11].inventory.tonic_minor, 5)
 			m.refresh(11)
-			equal(
-				{ p[11].inventory.tonic_minor, #m.searchItems(11, { own = true }).rows, w.balanced().ok },
-				{ 5, 0, true }
-			)
+			is(p[11].inventory.tonic_minor, 5, #m.searchItems(11, { own = true }).rows, 0, w.balanced().ok, true)
 		end)
 		it("counts a pending listing toward the active listing cap", function()
 			local w, m, p = setup({ hood = 10 })
@@ -612,7 +357,7 @@ return function(suite: Verify.Harness)
 				maxItemCount = maxItemCount or STACK,
 				maxInventoryEntries = maxEntries or 6,
 			}
-			return assert(profileWallet.create(deps)), s, deps
+			return assert(Profiles.profileWallet.create(deps)), s, deps
 		end
 		it("does not save or report a write when the updater skips the transform", function()
 			local port, s, deps = rig()
@@ -630,10 +375,8 @@ return function(suite: Verify.Harness)
 					apply(if acceptedLast then emptied else valid)
 					s.p = apply(if acceptedLast then valid else emptied)
 				end
-				equal(
-					{ port.write(begun.state), s.saves, s.p.ledger.pending.retry ~= nil },
-					{ acceptedLast, if acceptedLast then 1 else 0, acceptedLast }
-				)
+				is(port.write(begun.state), acceptedLast, s.saves, if acceptedLast then 1 else 0)
+				is(s.p.ledger.pending.retry ~= nil, acceptedLast)
 			end
 		end)
 		it("applies only its own delta, so a reward granted between the read and the write survives", function()

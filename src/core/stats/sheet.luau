@@ -194,7 +194,7 @@ function System.rules(config: Config): Rules
 			if definition == nil or type(definition.slot) ~= "string" then
 				return nil
 			end
-			return { slot = definition.slot, stats = raw(definition.stats) }
+			return { slot = definition.slot, stats = definition.stats }
 		end)
 	end
 

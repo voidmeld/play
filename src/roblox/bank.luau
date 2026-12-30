@@ -143,12 +143,8 @@ local function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
 		if
 			type(raw) ~= "table"
 			or type(raw.profiles) ~= "table"
-			or type(raw.contextFor) ~= "function"
-			or type(raw.playerFor) ~= "function"
-			or type(raw.positionFor) ~= "function"
-			or type(raw.bankerFor) ~= "function"
-			or type(raw.canBank) ~= "function"
-			or type(raw.clock) ~= "function"
+			or not Economy.callable(raw.contextFor, raw.playerFor, raw.positionFor)
+			or not Economy.callable(raw.bankerFor, raw.canBank, raw.clock)
 			or (raw.identity ~= nil and type(raw.identity) ~= "function")
 		then
 			return nil, "dependencies_invalid"
@@ -246,14 +242,9 @@ local function configure<P, C, S>(config: Config<P, C, S>): Host<P, C, S>
 	function BankService.hub(deps: HubDependencies<P, C, S>): (Hub?, string?)
 		if
 			type(deps) ~= "table"
-			or type(deps.banker) ~= "function"
-			or type(deps.bankerPositionFor) ~= "function"
-			or type(deps.itemFor) ~= "function"
+			or not Economy.callable(deps.banker, deps.bankerPositionFor, deps.itemFor, deps.carried)
+			or not Economy.callable(deps.owns, deps.sameSession, deps.newRequestId)
 			or (deps.bankable ~= nil and type(deps.bankable) ~= "function")
-			or type(deps.carried) ~= "function"
-			or type(deps.owns) ~= "function"
-			or type(deps.sameSession) ~= "function"
-			or type(deps.newRequestId) ~= "function"
 			or Value.whole(deps.slotCap, 0, 9007199254740991) == nil
 		then
 			return nil, "dependencies_invalid"

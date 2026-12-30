@@ -42,8 +42,7 @@ return function(suite: Verify.Harness)
 				end
 				expect(math.abs(total - 1) < 1e-9):toBe(true)
 			end
-			expect(Blend.fade(fade, "run", 1, 0.2)):toEqual({ run = 1 })
-			expect(Blend.fade(fade, "run", 1, 0.2)):toEqual({ run = 1 })
+			Spec.equal(Blend.fade(fade, "run", 1, 0.2), { run = 1 }, Blend.fade(fade, "run", 1, 0.2), { run = 1 })
 		end)
 
 		it("mixes base clips by weight and treats a missing joint as rest", function()

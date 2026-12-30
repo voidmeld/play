@@ -3,6 +3,7 @@
 
 local Fields = require("../internal/fields")
 local Read = require("../internal/read")
+local Trust = require("../internal/trust")
 local Value = require("../../kernel/value")
 
 export type Inventory = { [unknown]: unknown }
@@ -105,25 +106,30 @@ local function whole(value: unknown, low: number, high: number): number?
 		else nil
 end
 
+local function stackId(stack: Stack): unknown
+	return stack.itemId
+end
+
 local Mail = {}
 
 function Mail.mailbox<T>(config: Config<T>): Mailbox<T>
 	local function readStack(value: unknown): Stack?
-		return Read.from(Value.record(value, STACK_FIELDS), function(stack): Stack
-			return {
-				itemId = need(identifier(stack.itemId, config.itemIdLimit)),
-				count = need(whole(stack.count, 1, config.maxCount)),
-			}
-		end)
+		local stack = Value.record(value, STACK_FIELDS)
+		if stack == nil then
+			return nil
+		end
+		local itemId, count = identifier(stack.itemId, config.itemIdLimit), whole(stack.count, 1, config.maxCount)
+		return if itemId ~= nil and count ~= nil then { itemId = itemId, count = count } else nil
 	end
+
+	local readItems = Trust(function(value: unknown): { Stack }?
+		return Read.uniqueArrayOf(value, config.maxItems, readStack, stackId, false)
+	end)
 
 	local function attachments(value: unknown): Attachments?
 		return Read.from(Value.record(value, ATTACHMENT_FIELDS), function(found): Attachments
 			local coin = need(whole(found.coin, 0, config.maxCoin))
-			local items =
-				need(Read.uniqueArrayOf(found.items, config.maxItems, readStack, function(stack: Stack): unknown
-					return stack.itemId
-				end, false))
+			local items = need(readItems(found.items))
 			Read.check(coin ~= 0 or #items > 0)
 			return Value.freezeDeep({ coin = coin, items = items })
 		end)
@@ -271,10 +277,7 @@ function Mail.mailbox<T>(config: Config<T>): Mailbox<T>
 			end
 			local steps = ACTIONS[mail.phase]
 			local nextPhase: Phase? = if steps ~= nil then steps[action] else nil
-			if nextPhase == "expired" and whole(at, 0, config.maxTimestamp) == nil then
-				return nil
-			end
-			if nextPhase == nil then
+			if nextPhase == nil or (nextPhase == "expired" and whole(at, 0, config.maxTimestamp) == nil) then
 				return nil
 			end
 			mail.phase = nextPhase
@@ -291,7 +294,7 @@ function Mail.mailbox<T>(config: Config<T>): Mailbox<T>
 			if before.coin < value.coin then
 				return nil, "coin_insufficient"
 			end
-			local inventory = table.clone(before.inventory)
+			local inventory = before.inventory
 			for _, stack in value.items do
 				local count = whole(inventory[stack.itemId] or 0, 0, config.maxCount)
 				if count == nil or count < stack.count then

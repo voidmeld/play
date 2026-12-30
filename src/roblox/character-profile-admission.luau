@@ -109,6 +109,15 @@ local SUCCESS = Fields.set("ok", "value")
 local FAILURE = Fields.set("ok", "reason")
 local RELEASED = Fields.set("ok")
 
+local function callable(...: unknown): boolean
+	for index = 1, select("#", ...) do
+		if type((select(index, ...))) ~= "function" then
+			return false
+		end
+	end
+	return true
+end
+
 local function checkedOutcome(called: boolean, raw: unknown): Raw?
 	if not called then
 		return nil
@@ -161,10 +170,7 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 		"profile admission needs an account kernel"
 	)
 	assert(
-		type(seeding) == "table"
-			and type(seeding.offered) == "function"
-			and type(seeding.project) == "function"
-			and type(seeding.matches) == "function",
+		type(seeding) == "table" and callable(seeding.offered, seeding.project, seeding.matches),
 		"profile admission needs seed hooks"
 	)
 	assert(type(leases) == "table" and type(leases.acquire) == "function", "profile admission needs a lease store")
@@ -254,22 +260,11 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 		local readProfile, createProfile, clock = ports.readProfile, ports.createProfile, ports.clock
 		local keyFor, contextFor = profiles.key, profiles.context
 		local normalizeProfile, blankFor = profiles.normalize, profiles.blank
-		for _, port in
-			{
-				loadAccount,
-				acquireLease,
-				releaseLease,
-				readProfile,
-				createProfile,
-				clock,
-				keyFor,
-				contextFor,
-				normalizeProfile,
-				blankFor,
-			}
-		do
-			assert(type(port) == "function", "profile admission ports must be functions")
-		end
+		assert(
+			callable(loadAccount, acquireLease, releaseLease, readProfile, createProfile, clock)
+				and callable(keyFor, contextFor, normalizeProfile, blankFor),
+			"profile admission ports must be functions"
+		)
 		return function(rawRequest: unknown, phase: ((string) -> ())?): Result
 			local lease: Lease? = nil
 			local context: Context? = nil
@@ -282,17 +277,16 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 				return if values ~= nil and values.ok == true then nil else "release_failed"
 			end
 
-			local function admitted(need: Ops.Need, request: Request): Result
+			local function admitted(need: Ops.Need, stop: Ops.Stop, request: Request): Result
 				local held = request.account
 				if held == nil then
 					local loaded = checkedOutcome(pcall(loadAccount, request.userId))
 					local value = if loaded ~= nil and loaded.ok == true then loaded.value else nil
 					held = need(value, "account_read_failed")
 				end
-				local validated, state = pcall(account.validate, held)
-				if not validated or state == nil or state.userId ~= request.userId then
-					return outcome("account_invalid")
-				end
+				local validated, found = pcall(account.validate, held)
+				local state = need(if validated then found else nil, "account_invalid")
+				stop(if state.userId == request.userId then nil else "account_invalid")
 				if
 					state.activeCreation == false
 					and state.pendingProfile == false
@@ -301,13 +295,11 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 						or Ops.indexOf(state.roster.characters, request.characterId) == nil
 					)
 				then
-					return outcome("character_unowned")
+					stop("character_unowned")
 				end
 				local seed = need(selectedSeed(state, request.characterId), "selection_invalid")
 				local offeredCalled, offered = pcall(seeding.offered, seed)
-				if not offeredCalled or offered ~= true then
-					return outcome("selection_invalid")
-				end
+				stop(if offeredCalled and offered == true then nil else "selection_invalid")
 				local called, rawAcquired =
 					pcall(acquireLease, request.userId, request.characterId, request.sessionId, request.acquisitionId)
 				if phase then
@@ -315,11 +307,8 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 				end
 				local acquired = checkedOutcome(called, rawAcquired)
 				if acquired == nil or acquired.ok ~= true then
-					return outcome(
-						if acquired ~= nil and acquired.reason == "lease_held"
-							then "lease_held"
-							else "lease_unavailable"
-					)
+					local contested = acquired ~= nil and acquired.reason == "lease_held"
+					return outcome(if contested then "lease_held" else "lease_unavailable")
 				end
 				local granted = need(validLease(acquired.value, request), "lease_invalid")
 				lease = granted
@@ -401,8 +390,8 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 					return outcome(reason, nil, lease, context, releaseReason, profileInvalid)
 				end,
 				nil,
-				function(need: Ops.Need): Result
-					return admitted(need, request)
+				function(need: Ops.Need, stop: Ops.Stop): Result
+					return admitted(need, stop, request)
 				end
 			)
 		end
@@ -411,23 +400,11 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 	local function binding(deps: StoreDependencies<F>): Binding<F>
 		local store, leaseKey, profiles, liveHolder, clock =
 			deps.store, deps.leaseKey, deps.profiles, deps.liveHolder, deps.clock
-		assert(
-			type(store) == "table" and type(store.read) == "function" and type(store.update) == "function",
-			"profile admission needs an atomic store"
-		)
-		assert(
-			type(leaseKey) == "function" and type(liveHolder) == "function" and type(clock) == "function",
-			"profile admission store dependencies must be functions"
-		)
+		assert(type(store) == "table" and callable(store.read, store.update), "profile admission needs an atomic store")
+		assert(callable(leaseKey, liveHolder, clock), "profile admission store dependencies must be functions")
 		local records: LeaseLoop.Records<F> = LeaseLoop.records(store, true)
-		local lease: LeaseBinding = table.freeze({
-			acquire = function(
-				characterId: string,
-				sessionId: string,
-				acquisitionId: string,
-				now: number,
-				ttl: number
-			): LeaseStore.Outcome
+		local lease: LeaseBinding = {
+			acquire = function(characterId, sessionId, acquisitionId, now, ttl): LeaseStore.Outcome
 				local profileKey = profiles.key(characterId)
 				local read = if profileKey ~= nil then Value.raw(store.read(profileKey)) else nil
 				local function lapsedLive(holderSessionId: string): boolean
@@ -439,32 +416,15 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 				end
 				return leases.acquire(store, leaseKey, characterId, sessionId, acquisitionId, now, ttl, nil, lapsedLive)
 			end,
-			renew = function(
-				characterId: string,
-				sessionId: string,
-				acquisitionId: string,
-				revision: number
-			): LeaseStore.Outcome
-				return leases.renew(
-					store,
-					leaseKey,
-					characterId,
-					sessionId,
-					acquisitionId,
-					revision,
-					clock(),
-					leaseSeconds
-				)
+			renew = function(characterId, sessionId, acquisitionId, revision): LeaseStore.Outcome
+				local now = clock()
+				return leases.renew(store, leaseKey, characterId, sessionId, acquisitionId, revision, now, leaseSeconds)
 			end,
-			release = function(
-				characterId: string,
-				sessionId: string,
-				acquisitionId: string,
-				revision: number
-			): LeaseStore.Outcome
+			release = function(characterId, sessionId, acquisitionId, revision): LeaseStore.Outcome
 				return leases.release(store, leaseKey, characterId, sessionId, acquisitionId, revision)
 			end,
-		})
+		}
+		table.freeze(lease)
 		local function settled(ok: boolean, reason: string): Released
 			return if ok then table.freeze({ ok = true }) else table.freeze({ ok = false, reason = reason })
 		end
@@ -486,10 +446,7 @@ local function create<E, F>(config: Config<E, F>): Family<F>
 			acquireLease = function(_userId: number, characterId: string, sessionId: string, acquisitionId: string)
 				local acquired = lease.acquire(characterId, sessionId, acquisitionId, clock(), leaseSeconds)
 				if not acquired.ok then
-					return {
-						ok = false,
-						reason = if acquired.reason == "lease_held" then "lease_held" else "lease_unavailable",
-					}
+					return { ok = false, reason = acquired.reason }
 				end
 				local held = acquired.value
 				return {

@@ -6,6 +6,7 @@ local Names = require("./name-record")
 local Policy = require("../../../tools/fixtures/identity")
 local Records = require("./creation-record")
 local Roster = require("./roster")
+local Sagas = require("./internal/specs/sagas")
 local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
@@ -58,32 +59,15 @@ return function(suite: Verify.Harness)
 			}).state)
 			expect(records.fromTransaction(prepared)):toBeNil()
 			local claim = assert(creation.plan(prepared)).claim
-			local owned = assert(creation.observeName(prepared, {
-				expectedRevision = prepared.revision,
-				expectedFence = prepared.fence,
-				readback = claim,
-			}).state)
-			local profile = assert(creation.observeProfile(owned, {
-				expectedRevision = owned.revision,
-				expectedFence = owned.fence,
-				readback = {
-					operationId = owned.operationId,
-					fingerprint = owned.fingerprint,
-					characterId = owned.characterId,
-					revision = owned.revision,
-					fence = owned.fence,
-					prepared = true,
-				},
-			}).state)
+			local owned = assert(creation.observeName(prepared, Sagas.event(prepared, { readback = claim })).state)
+			local observed = Sagas.event(owned, { readback = Sagas.receipt(owned, "prepared") })
+			local profile = assert(creation.observeProfile(owned, observed).state)
 			local seed = assert(records.fromTransaction(profile))
 			expect(records.receiptFromTransaction(profile)):toBeNil()
 			local base = { schemaVersion = 1, userId = 7, characters = {} }
-			local committed = assert(creation.observeRoster(profile, {
-				expectedRevision = profile.revision,
-				expectedFence = profile.fence,
-				base = base,
-				readback = roster.add(base, assert(creation.plan(profile)).character),
-			}).state)
+			local readback = roster.add(base, assert(creation.plan(profile)).character)
+			local visible = Sagas.event(profile, { base = base, readback = readback })
+			local committed = assert(creation.observeRoster(profile, visible).state)
 			local receipt = assert(records.receiptFromTransaction(committed))
 			expect(records.receiptMatchesSeed(receipt, seed)):toBe(true)
 			expect(records.seedMatchesReceipt(seed, receipt)):toBe(true)

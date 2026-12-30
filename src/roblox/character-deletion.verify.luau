@@ -2,244 +2,38 @@
 
 local Accounts = require("../../tools/fixtures/character-accounts")
 local Bdd = require("@verify/src/bdd")
-local CharacterLease = require("../core/identity/character-lease")
-local CharacterLeaseStore = require("../core/identity/character-lease-store")
-local CreationHost = require("./character-creation")
-local Deletion = require("./character-deletion")
+local Ledger = require("./internal/specs/deletion-ledger")
 local Result = require("../kernel/result")
-local Retirement = require("../core/identity/retirement")
-local Scene = require("../../tools/fixtures/persistence/store")
 local Spec = require("../../tools/fixtures/spec")
-local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
+local World = require("./internal/specs/deletion-world")
 
 local DAY = 86400
 local leases = Accounts.leases
-local family = Deletion.create({
-	policy = Accounts.policy,
-	account = Accounts.accounts,
-	lease = Accounts.leaseRecord,
-	leases = leases,
-	retirement = Retirement.create({
-		maxFence = 1000,
-		characterIdLimit = 64,
-		operationIdLimit = 64,
-		fingerprintLimit = 128,
-		phaseLimit = 64,
-		retiringPhases = { prepared = true, roster_removed = true, name_released = true, lease_released = true },
-		restoringPhases = { rolling_back = true, aborted = true },
-	}),
-	ledgerLimit = 3,
-	sealed = function(operationId: string): boolean
-		return string.sub(operationId, 1, #Accounts.sealed) == Accounts.sealed
-	end,
-})
+local family, harness, inhabited = World.family, World.harness, World.inhabited
+local leaseKeyFor, tombstoneKeyFor = World.leaseKeyFor, World.tombstoneKeyFor
 local RETENTION = family.RETENTION_SECONDS
-
-type Ledger = CreationHost.Ledger<Accounts.Extra>
-type Intercept = (string, unknown) -> string?
-
-local function phaseOf(desired: unknown): string
-	local row = Value.raw(desired)
-	if row == nil then
-		return "false"
-	end
-	local deletion = Value.raw(row.activeDeletion)
-	if deletion ~= nil and type(deletion.phase) == "string" then
-		return deletion.phase
-	end
-	local creation = Value.raw(row.activeCreation)
-	return if creation ~= nil and type(creation.phase) == "string" then creation.phase else "false"
-end
-
-local function accountFaults()
-	local faults: { [string]: { reason: string, once: boolean } } = {}
-	local calls: { string } = {}
-	local control: { intercept: Intercept? } = { intercept = nil }
-	local function refusal(step: string, desired: unknown): string?
-		local fault = faults[step]
-		if fault ~= nil then
-			if fault.once then
-				faults[step] = nil
-			end
-			return fault.reason
-		end
-		return if control.intercept ~= nil then control.intercept(step, desired) else nil
-	end
-	local function gate(step: string, desired: unknown): Result.Failure?
-		table.insert(calls, step)
-		local reason = refusal(step, desired)
-		return if reason ~= nil then Result.fail(reason) else nil
-	end
-	local function guard(source: Ledger): Ledger
-		return {
-			loadAccount = function(userId: unknown)
-				return gate("loadAccount:", nil) or source.loadAccount(userId)
-			end,
-			compareAndSwapAccount = function(expected: unknown, desired: unknown)
-				return gate("compareAndSwapAccount:" .. phaseOf(desired), desired)
-					or source.compareAndSwapAccount(expected, desired)
-			end,
-			claimName = function(requested: unknown)
-				return gate("claimName:", nil) or source.claimName(requested)
-			end,
-			releaseName = function(displayName: unknown, userId: unknown, characterId: unknown)
-				return gate("releaseName:", nil) or source.releaseName(displayName, userId, characterId)
-			end,
-			acquireAccountLease = function(
-				userId: unknown,
-				session: unknown,
-				acquisition: unknown,
-				at: unknown,
-				ttl: unknown
-			)
-				return gate("acquireAccountLease:", nil)
-					or source.acquireAccountLease(userId, session, acquisition, at, ttl)
-			end,
-			releaseAccountLease = function(
-				userId: unknown,
-				session: unknown,
-				acquisition: unknown,
-				revision: unknown,
-				fence: unknown
-			)
-				return gate("releaseAccountLease:", nil)
-					or source.releaseAccountLease(userId, session, acquisition, revision, fence)
-			end,
-		}
-	end
-	return {
-		calls = calls,
-		control = control,
-		refusal = refusal,
-		guard = guard,
-		fail = function(step: string, reason: string, once: boolean?)
-			faults[step] = { reason = reason, once = once == true }
-		end,
-		loseReply = function(source: Ledger, phase: string)
-			local lost = false
-			control.intercept = function(step: string, desired: unknown): string?
-				if lost or step ~= "compareAndSwapAccount:" .. phase then
-					return nil
-				end
-				lost = true
-				Result.unwrap(source.compareAndSwapAccount(Result.unwrap(source.loadAccount(101)), desired))
-				return "reply_lost"
-			end
-		end,
-		heal = function()
-			table.clear(faults)
-		end,
-	}
-end
-
-local function leaseKeyFor(characterId: string): string
-	return "lease/" .. characterId
-end
-
-local function tombstoneKeyFor(userId: number): string
-	return "deleted/" .. tostring(userId)
-end
-
-local function persistenceOver(store: CharacterLeaseStore.Store, clock: () -> number): Deletion.Persistence
-	return assert(family.persistence({
-		store = store,
-		leaseKeyFor = leaseKeyFor,
-		tombstoneKeyFor = tombstoneKeyFor,
-		clock = clock,
-	}))
-end
-
-local function harness(prefix: string?)
-	local clock = { now = 50 }
-	local function now(): number
-		return clock.now
-	end
-	local accounts = Accounts.new()
-	local scene = Scene.new(now)
-	local faults = accountFaults()
-	local repository: Deletion.Repository<Accounts.Extra> = faults.guard(accounts.repository)
-	local persistence = persistenceOver(scene.store, now)
-	local function leaseRefusal(step: string): CharacterLeaseStore.Refused?
-		local reason = faults.refusal(step, nil)
-		return if reason ~= nil then { ok = false, value = nil, reason = reason } else nil
-	end
-	local keeper: Deletion.Persistence = {
-		retireCharacter = function(witness: unknown)
-			return leaseRefusal("retireCharacter:") or persistence.retireCharacter(witness)
-		end,
-		restoreCharacter = function(witness: unknown)
-			return leaseRefusal("restoreCharacter:") or persistence.restoreCharacter(witness)
-		end,
-		reconcile = persistence.reconcile,
-		entombCharacter = function(userId: unknown, row: unknown)
-			local reason = faults.refusal("entombCharacter:", nil)
-			local refusal: Deletion.LedgerResult = { ok = false, reason = reason or "", ledger = nil }
-			return if reason then refusal else persistence.entombCharacter(userId, row)
-		end,
-		recentlyDeleted = persistence.recentlyDeleted,
-		tombstoneFor = persistence.tombstoneFor,
-		exhumeCharacter = persistence.exhumeCharacter,
-	}
-	local identities = { count = 0 }
-	local authority = assert(family.authority({
-		repository = repository,
-		persistence = keeper,
-		now = now,
-		identity = function()
-			identities.count += 1
-			return (prefix or "delete.") .. tostring(identities.count)
-		end,
-	}))
-	return {
-		accounts = accounts,
-		account = function(): Accounts.State
-			return Result.unwrap(accounts.repository.loadAccount(101))
-		end,
-		population = function(): number
-			return #Result.unwrap(accounts.repository.loadAccount(101)).roster.characters
-		end,
-		retirement = function(characterId: string): (CharacterLease.Retirement | false)?
-			local record = Accounts.leaseRecord.copy(scene.values[leaseKeyFor(characterId)])
-			return if record == nil then nil else record.retirement
-		end,
-		delete = function()
-			return authority.submit(101, { characterId = "a" })
-		end,
-		restore = function()
-			return authority.restore(101, { characterId = "a" })
-		end,
-		listed = function(): { Deletion.Recent }
-			return assert(authority.recentlyDeleted(101).entries)
-		end,
-		rivalClaims = function(): boolean
-			return accounts.repository.claimName({
-				displayName = "Example One",
-				userId = 202,
-				characterId = "other.202",
-				claimedAtUnix = clock.now,
-				schemaVersion = 1,
-			}).ok
-		end,
-		persistence = persistence,
-		authority = authority,
-		faults = faults,
-		calls = faults.calls,
-		clock = clock,
-		scene = scene,
-		identities = identities,
-	}
-end
-
-local function inhabited(prefix: string?)
-	local world = harness(prefix)
-	world.accounts.commit(101, "a", "Example One")
-	return world
-end
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
+
+	local function called(world: World.World, names: string)
+		expect(world.calls):toEqual(World.steps(names))
+	end
+
+	local function deleted(): World.World
+		local world = inhabited()
+		expect(world.delete().ok):toBe(true)
+		return world
+	end
+
+	local function stranded(): World.World
+		local world = inhabited()
+		world.faults.fail("releaseName:", "name_release_fault")
+		expect(world.delete().error):toBe("name_release_fault")
+		return world
+	end
 
 	describe("roblox character-deletion authority", function()
 		it("deletes a committed character end to end, freeing the slot, the name and the account lease", function()
@@ -251,21 +45,10 @@ return function(suite: Verify.Harness)
 				deletion = { deleted = true, characterId = "a", name = "Example One" },
 			})
 			expect(world.identities.count):toBe(1)
-			expect(world.calls):toEqual({
-				"loadAccount:",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:prepared",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:roster_removed",
-				"acquireAccountLease:",
-				"releaseName:",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:name_released",
-				"acquireAccountLease:",
-				"releaseAccountLease:",
-				"compareAndSwapAccount:lease_released",
-				"compareAndSwapAccount:false",
-			})
+			called(
+				world,
+				"load acquire prepared acquire roster_removed acquire vacate acquire name_released acquire release lease_released false"
+			)
 			local account = world.account()
 			Spec.is(account.activeDeletion, false, account.note, "kept")
 			Spec.is(#account.roster.characters, 0, #account.profiles, 0, #account.receipts, 0)
@@ -277,7 +60,7 @@ return function(suite: Verify.Harness)
 			world.accounts.begin(101, "b", "Example Two")
 			table.clear(world.calls)
 			expect(world.delete().error):toBe("creation_in_progress")
-			expect(world.calls):toEqual({ "loadAccount:" })
+			called(world, "load")
 		end)
 
 		it("resumes a stranded name release without a new identity or a second roster removal", function()
@@ -287,39 +70,19 @@ return function(suite: Verify.Harness)
 			world.faults.heal()
 			table.clear(world.calls)
 			Spec.is(world.delete().ok, true, world.identities.count, 1)
-			expect(world.calls):toEqual({
-				"loadAccount:",
-				"acquireAccountLease:",
-				"releaseName:",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:name_released",
-				"acquireAccountLease:",
-				"releaseAccountLease:",
-				"compareAndSwapAccount:lease_released",
-				"compareAndSwapAccount:false",
-			})
+			called(world, "load acquire vacate acquire name_released acquire release lease_released false")
 		end)
 
 		it("persists an expired-lease fence takeover before the next deletion consequence", function()
-			local world = inhabited()
-			world.faults.fail("releaseName:", "name_release_fault")
-			expect(world.delete().error):toBe("name_release_fault")
+			local world = stranded()
 			world.faults.heal()
 			world.clock.now = 231
 			table.clear(world.calls)
 			Spec.is(world.delete().ok, true, world.identities.count, 1)
-			expect(world.calls):toEqual({
-				"loadAccount:",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:roster_removed",
-				"releaseName:",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:name_released",
-				"acquireAccountLease:",
-				"releaseAccountLease:",
-				"compareAndSwapAccount:lease_released",
-				"compareAndSwapAccount:false",
-			})
+			called(
+				world,
+				"load acquire roster_removed vacate acquire name_released acquire release lease_released false"
+			)
 		end)
 
 		it("rolls back a refused roster removal and leaves the character, its name and its row intact", function()
@@ -327,20 +90,10 @@ return function(suite: Verify.Harness)
 			world.faults.fail("compareAndSwapAccount:roster_removed", "removal_fault")
 			table.clear(world.calls)
 			expect(world.delete().error):toBe("removal_fault")
-			expect(world.calls):toEqual({
-				"loadAccount:",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:prepared",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:roster_removed",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:rolling_back",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:aborted",
-				"acquireAccountLease:",
-				"releaseAccountLease:",
-				"compareAndSwapAccount:false",
-			})
+			called(
+				world,
+				"load acquire prepared acquire roster_removed acquire rolling_back acquire aborted acquire release false"
+			)
 			Spec.is(world.account().activeDeletion, false, world.population(), 1)
 			Spec.is(world.rivalClaims(), false, world.retirement("a"), false, #world.account().profiles, 1)
 			local readmitted = leases.acquire(world.scene.store, leaseKeyFor, "a", "session", "acquisition", 400, 180)
@@ -362,14 +115,7 @@ return function(suite: Verify.Harness)
 			expect(world.delete().error):toBe("release_observe_fault")
 			table.clear(world.calls)
 			Spec.is(world.delete().ok, true, world.identities.count, 1)
-			expect(world.calls):toEqual({
-				"loadAccount:",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:name_released",
-				"releaseAccountLease:",
-				"compareAndSwapAccount:lease_released",
-				"compareAndSwapAccount:false",
-			})
+			called(world, "load acquire name_released release lease_released false")
 		end)
 
 		it("refuses a second deletion for another character while one is live", function()
@@ -380,7 +126,7 @@ return function(suite: Verify.Harness)
 			table.clear(world.calls)
 			expect(world.authority.submit(101, { characterId = "b" }).error):toBe("deletion_in_progress")
 			expect(world.restore().error):toBe("deletion_in_progress")
-			expect(world.calls):toEqual({ "loadAccount:", "loadAccount:" })
+			called(world, "load load")
 		end)
 
 		it("fails closed on malformed requests before reading the account", function()
@@ -432,9 +178,7 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("replays the retirement on resume with the original operation and fence", function()
-			local world = inhabited()
-			world.faults.fail("releaseName:", "name_release_fault")
-			expect(world.delete().error):toBe("name_release_fault")
+			local world = stranded()
 			local first = world.retirement("a")
 			world.faults.heal()
 			world.clock.now = 70
@@ -522,14 +266,8 @@ return function(suite: Verify.Harness)
 		it("gives the name and the account lease back when a restore is refused after the claim", function()
 			for _, step in { "claimName:", "restoreCharacter:", "compareAndSwapAccount:false" } do
 				for _, reason in { "account_conflict", "retry_exhausted" } do
-					local world = inhabited()
-					expect(world.delete().ok):toBe(true)
-					local armed = true
-					world.faults.control.intercept = function(name: string): string?
-						if not armed or name ~= step then
-							return nil
-						end
-						armed = false
+					local world = deleted()
+					world.faults.once(step, function(name: string): string?
 						if name == "claimName:" then
 							Result.unwrap(world.accounts.repository.claimName({
 								displayName = "Example One",
@@ -540,7 +278,7 @@ return function(suite: Verify.Harness)
 							}))
 						end
 						return reason
-					end
+					end)
 					expect(world.restore().error):toBe(reason)
 					Spec.is(world.population(), 0, #world.listed(), 1)
 					expect(world.accounts.repository.acquireAccountLease(101, "next", "next", 60, 180).ok):toBe(true)
@@ -550,77 +288,53 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("gives the name back when a collaborator throws after the claim, then restores on retry", function()
-			local world = inhabited()
-			expect(world.delete().ok):toBe(true)
-			local armed = true
-			world.faults.control.intercept = function(step: string): string?
-				if armed and step == "restoreCharacter:" then
-					armed = false
-					error("boom")
-				end
-				return nil
-			end
+			local world = deleted()
+			world.faults.once("restoreCharacter:", function()
+				error("boom")
+			end)
 			table.clear(world.calls)
 			expect(world.restore().error):toBe("authority_callback_failed")
-			expect(world.calls):toEqual({
-				"loadAccount:",
-				"acquireAccountLease:",
-				"claimName:",
-				"acquireAccountLease:",
-				"loadAccount:",
-				"releaseName:",
-				"releaseAccountLease:",
-			})
+			called(world, "load acquire claim acquire load vacate release")
 			Spec.is(world.restore().ok, true, world.rivalClaims(), false)
 		end)
 
 		it("refuses a restore into a full realm before it claims the name", function()
-			local world = inhabited()
-			expect(world.delete().ok):toBe(true)
+			local world = deleted()
 			for index = 1, Accounts.policy.realmLimit do
 				world.accounts.commit(101, "full." .. index, "Example Full " .. index)
 			end
 			table.clear(world.calls)
 			expect(world.restore().error):toBe("roster_conflict")
-			expect(world.calls):toEqual({ "loadAccount:" })
+			called(world, "load")
 			expect(world.rivalClaims()):toBe(true)
 		end)
 
 		it("keeps the name when the refused roster write had committed", function()
-			local world = inhabited()
-			expect(world.delete().ok):toBe(true)
+			local world = deleted()
 			world.faults.loseReply(world.accounts.repository, "false")
 			Spec.is(world.restore().error, "reply_lost", world.population(), 1, world.rivalClaims(), false)
 			Spec.is(world.restore().ok, true, world.rivalClaims(), false)
 		end)
 
 		it("keeps the name when another restore of the same character finished first", function()
-			local world = inhabited()
-			expect(world.delete().ok):toBe(true)
-			local armed, rival = true, false
-			world.faults.control.intercept = function(step: string): string?
-				if armed and step == "acquireAccountLease:" then
-					armed = false
-					rival = world.restore().ok
-					world.accounts.commit(101, "b", "Example Two")
-				end
+			local world = deleted()
+			local rival = false
+			world.faults.once("acquireAccountLease:", function()
+				rival = world.restore().ok
+				world.accounts.commit(101, "b", "Example Two")
 				return nil
-			end
+			end)
 			Spec.is(world.restore().error, "account_conflict", rival, true, world.population(), 2)
 			expect(world.rivalClaims()):toBe(false)
 		end)
 
 		it("fences an uncertain roster write so it cannot land after the name is given back", function()
-			local world = inhabited()
-			expect(world.delete().ok):toBe(true)
+			local world = deleted()
 			local held: { expected: unknown, desired: unknown }? = nil
-			world.faults.control.intercept = function(step: string, desired: unknown): string?
-				if held ~= nil or step ~= "compareAndSwapAccount:false" then
-					return nil
-				end
+			world.faults.once("compareAndSwapAccount:false", function(_step: string, desired: unknown): string?
 				held = { expected = world.account(), desired = desired }
 				return "write_pending"
-			end
+			end)
 			Spec.is(world.restore().error, "write_pending", world.rivalClaims(), true)
 			local write = assert(held)
 			local late = world.accounts.repository.compareAndSwapAccount(write.expected, write.desired)
@@ -629,8 +343,7 @@ return function(suite: Verify.Harness)
 
 		it("gives the name back on the next call when storage was down for the release", function()
 			for _, follow in { "recentlyDeleted", "submit", "restore" } do
-				local world = inhabited()
-				expect(world.delete().ok):toBe(true)
+				local world = deleted()
 				world.faults.fail("restoreCharacter:", "circuit_open")
 				world.faults.fail("releaseName:", "circuit_open")
 				Spec.is(world.restore().error, "circuit_open", world.rivalClaims(), false)
@@ -666,15 +379,14 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("refuses another owner's delete and restore without any mutation", function()
-			local world = inhabited()
-			expect(world.delete().ok):toBe(true)
+			local world = deleted()
 			local ledger = world.scene.values[tombstoneKeyFor(101)]
 			table.clear(world.calls)
 			expect(world.authority.restore(nil, { characterId = "a" }).error):toBe("identity_invalid")
 			expect(world.authority.restore(101, { characterId = "" }).error):toBe("invalid_request")
 			expect(world.authority.restore(202, { characterId = "a" }).error):toBe("tombstone_absent")
 			expect(world.authority.submit(202, { characterId = "a" }).error):toBe("character_absent")
-			expect(world.calls):toEqual({ "loadAccount:", "loadAccount:" })
+			called(world, "load load")
 			expect(world.scene.values[tombstoneKeyFor(101)]):toBe(ledger)
 		end)
 
@@ -746,115 +458,5 @@ return function(suite: Verify.Harness)
 		end)
 	end)
 
-	describe("roblox character-deletion ledger", function()
-		local function committed(characterId: string?): (Accounts.State, string)
-			local accounts = Accounts.new()
-			local id = characterId or "a"
-			accounts.commit(1, id, "Example " .. id)
-			return Result.unwrap(accounts.repository.loadAccount(1)), id
-		end
-
-		local function row(account: Accounts.State, deletedAtUnix: number, operationId: string?): { [string]: unknown }
-			return {
-				schemaVersion = 1,
-				userId = account.userId,
-				characterId = account.roster.characters[1].characterId,
-				deletedAtUnix = deletedAtUnix,
-				operationId = operationId or "delete.1",
-				fingerprint = "fingerprint.1",
-				fence = 5,
-				character = account.roster.characters[1],
-				profile = account.profiles[1],
-				receipt = account.receipts[1],
-			}
-		end
-
-		local function entombed(account: Accounts.State): Deletion.Ledger
-			return assert(family.entombed(family.emptyLedger(1), row(account, 1000), 1000))
-		end
-
-		it("accepts a tombstone only as the exact card, profile and receipt of one owned character", function()
-			local account = committed()
-			expect(family.tombstone(row(account, 1000))).never:toBeNil()
-			local patches: { { [string]: unknown } } = {
-				{ characterId = "other" },
-				{ receipt = Spec.NIL },
-				{ note = "extra" },
-				{ fence = 0 },
-				{ deletedAtUnix = -1 },
-			}
-			for _, patch in patches do
-				expect(family.tombstone(Spec.rawPatch(row(account, 1000), patch))):toBeNil()
-			end
-		end)
-
-		it("refuses a ledger that is not one ordered, deduplicated array of owned tombstones", function()
-			local account = committed()
-			local tomb = row(account, 1000)
-			expect(family.ledger(family.emptyLedger(1))).never:toBeNil()
-			expect(family.emptyLedger(0)):toBeNil()
-			expect(family.ledger({ schemaVersion = 1, userId = 1, revision = 0 })):toBeNil()
-			expect(family.ledger({ schemaVersion = 1, userId = 1, revision = 0, tombstones = { tomb, tomb } })):toBeNil()
-			expect(family.ledger({ schemaVersion = 2, userId = 1, revision = 0, tombstones = {} })):toBeNil()
-			expect(family.ledger({ schemaVersion = 1, userId = 2, revision = 0, tombstones = { tomb } })):toBeNil()
-		end)
-
-		it("records one tombstone, replays the same deletion and refuses a conflicting one", function()
-			local account = committed()
-			local ledger = entombed(account)
-			expect(ledger.revision):toBe(1)
-			expect(ledger.tombstones[1].profile):toEqual(account.profiles[1])
-			local replayed = assert(family.entombed(ledger, row(account, 1200), 1200))
-			expect(replayed.revision):toBe(1)
-			expect(select(2, family.entombed(ledger, row(account, 1200, "delete.2"), 1200))):toBe("tombstone_conflict")
-		end)
-
-		it("evicts the oldest tombstone once the configured ledger limit is reached", function()
-			local ledger = family.emptyLedger(1)
-			for index, id in { "a", "b", "c", "d" } do
-				local account = committed(id)
-				ledger = assert(family.entombed(ledger, row(account, 1000 + index), 1000 + index))
-			end
-			local held = assert(ledger)
-			Spec.is(#held.tombstones, family.LEDGER_LIMIT, held.tombstones[1].characterId, "b")
-			expect(held.tombstones[3].characterId):toBe("d")
-		end)
-
-		it("keeps a tombstone for exactly the retention window and purges it idempotently after", function()
-			local account = committed()
-			local ledger = entombed(account)
-			local kept, keptChanged = family.purged(ledger, 1000 + RETENTION - 1)
-			Spec.is(keptChanged, false, #assert(kept).tombstones, 1)
-			local dropped, droppedChanged = family.purged(ledger, 1000 + RETENTION)
-			Spec.is(droppedChanged, true, assert(dropped).revision, 2)
-			local again, againChanged = family.purged(dropped, 1000 + RETENTION + DAY)
-			Spec.is(againChanged, false, assert(again).revision, 2)
-		end)
-
-		it("lifts a tombstone inside the window and refuses one past it", function()
-			local account, id = committed()
-			local ledger = entombed(account)
-			local found, remaining = family.exhumed(ledger, id, 1000 + RETENTION - 1)
-			Spec.is(assert(found).characterId, id, #assert(remaining).tombstones, 0)
-			local expired, purged, reason = family.exhumed(ledger, id, 1000 + RETENTION + DAY)
-			Spec.is(expired, nil, reason, "tombstone_expired", #assert(purged).tombstones, 0)
-			expect(select(3, family.exhumed(ledger, "other", 1000))):toBe("tombstone_absent")
-		end)
-
-		it("reports ledger reads and conflicting writes as refusals without inventing a list", function()
-			local reads = persistenceOver({
-				read = Spec.always(Result.fail("retry_exhausted")),
-				update = Spec.always(Result.fail("store_failure")),
-			}, Spec.always(100))
-			expect(reads.recentlyDeleted(1).reason):toBe("retry_exhausted")
-			expect(reads.tombstoneFor(1, "a").reason):toBe("retry_exhausted")
-			local account = committed()
-			local writes = persistenceOver({
-				read = Spec.always(Result.ok(nil)),
-				update = Spec.always(Result.fail("callback_cancelled")),
-			}, Spec.always(100))
-			expect(writes.entombCharacter(1, row(account, 100)).reason):toBe("ledger_conflict")
-			expect(writes.entombCharacter(0, row(account, 100)).reason):toBe("identity_invalid")
-		end)
-	end)
+	Ledger(test)
 end

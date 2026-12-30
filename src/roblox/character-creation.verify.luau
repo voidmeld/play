@@ -5,210 +5,17 @@ local Accounts = require("../../tools/fixtures/character-accounts")
 local Bdd = require("@verify/src/bdd")
 local CreationHost = require("./character-creation")
 local Result = require("../kernel/result")
-local Scene = require("../../tools/fixtures/persistence/store")
+local Scene = require("./internal/specs/creation-scene")
 local Spec = require("../../tools/fixtures/spec")
+local Store = require("../../tools/fixtures/persistence/store")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 
 type Selection = Accounts.Selection
 
-type Ledger = CreationHost.Ledger<Accounts.Extra>
-type Intercept = (string, unknown) -> string?
-
-local function phaseOf(desired: unknown): string
-	local row = Value.raw(desired)
-	if row == nil then
-		return "false"
-	end
-	local deletion = Value.raw(row.activeDeletion)
-	if deletion ~= nil and type(deletion.phase) == "string" then
-		return deletion.phase
-	end
-	local creation = Value.raw(row.activeCreation)
-	return if creation ~= nil and type(creation.phase) == "string" then creation.phase else "false"
-end
-
-local function accountFaults()
-	local faults: { [string]: { reason: string, once: boolean } } = {}
-	local calls: { string } = {}
-	local control: { intercept: Intercept? } = { intercept = nil }
-	local function refusal(step: string, desired: unknown): string?
-		local fault = faults[step]
-		if fault ~= nil then
-			if fault.once then
-				faults[step] = nil
-			end
-			return fault.reason
-		end
-		return if control.intercept ~= nil then control.intercept(step, desired) else nil
-	end
-	local function gate(step: string, desired: unknown): Result.Failure?
-		table.insert(calls, step)
-		local reason = refusal(step, desired)
-		return if reason ~= nil then Result.fail(reason) else nil
-	end
-	local function guard(source: Ledger): Ledger
-		return {
-			loadAccount = function(userId: unknown)
-				return gate("loadAccount:", nil) or source.loadAccount(userId)
-			end,
-			compareAndSwapAccount = function(expected: unknown, desired: unknown)
-				return gate("compareAndSwapAccount:" .. phaseOf(desired), desired)
-					or source.compareAndSwapAccount(expected, desired)
-			end,
-			claimName = function(requested: unknown)
-				return gate("claimName:", nil) or source.claimName(requested)
-			end,
-			releaseName = function(displayName: unknown, userId: unknown, characterId: unknown)
-				return gate("releaseName:", nil) or source.releaseName(displayName, userId, characterId)
-			end,
-			acquireAccountLease = function(
-				userId: unknown,
-				session: unknown,
-				acquisition: unknown,
-				at: unknown,
-				ttl: unknown
-			)
-				return gate("acquireAccountLease:", nil)
-					or source.acquireAccountLease(userId, session, acquisition, at, ttl)
-			end,
-			releaseAccountLease = function(
-				userId: unknown,
-				session: unknown,
-				acquisition: unknown,
-				revision: unknown,
-				fence: unknown
-			)
-				return gate("releaseAccountLease:", nil)
-					or source.releaseAccountLease(userId, session, acquisition, revision, fence)
-			end,
-		}
-	end
-	return {
-		calls = calls,
-		control = control,
-		refusal = refusal,
-		guard = guard,
-		fail = function(step: string, reason: string, once: boolean?)
-			faults[step] = { reason = reason, once = once == true }
-		end,
-		loseReply = function(source: Ledger, phase: string)
-			local lost = false
-			control.intercept = function(step: string, desired: unknown): string?
-				if lost or step ~= "compareAndSwapAccount:" .. phase then
-					return nil
-				end
-				lost = true
-				Result.unwrap(source.compareAndSwapAccount(Result.unwrap(source.loadAccount(101)), desired))
-				return "reply_lost"
-			end
-		end,
-		heal = function()
-			table.clear(faults)
-		end,
-	}
-end
-
-local function request(name: string, realmId: string?, classId: string?)
-	return {
-		name = name,
-		realmId = realmId or "red",
-		peopleId = "first",
-		classId = classId or "fighter",
-		appearancePresetId = "preset.first",
-	}
-end
-
-local function identify(): (string, string)
-	return "character.1", "create.1"
-end
-
-local function approve(): (boolean, string?)
-	return true, nil
-end
-
-local function harness()
-	local clock = { now = 50 }
-	local function now(): number
-		return clock.now
-	end
-	local accounts = Accounts.new(nil, now)
-	local faults = accountFaults()
-	local repository = faults.guard(accounts.repository)
-	local identities = { count = 0 }
-	local approval: { verdict: boolean, reason: string? } = { verdict = true, reason = nil }
-	local authority = assert(Accounts.family.authority({
-		repository = repository,
-		now = now,
-		identity = function(): (string, string)
-			identities.count += 1
-			return "character." .. tostring(identities.count), "create." .. tostring(identities.count)
-		end,
-		approveName = function(_userId: number, _name: string): (boolean, string?)
-			return approval.verdict, approval.reason
-		end,
-	}))
-	return {
-		accounts = accounts,
-		authority = authority,
-		repository = repository,
-		account = function(): Accounts.State
-			return Result.unwrap(accounts.repository.loadAccount(101))
-		end,
-		create = function()
-			return authority.submit(101, request("Example One"))
-		end,
-		faults = faults,
-		calls = faults.calls,
-		clock = clock,
-		identities = identities,
-		approval = approval,
-	}
-end
-
-local COMMIT_TRACE = {
-	"loadAccount:",
-	"acquireAccountLease:",
-	"compareAndSwapAccount:prepared",
-	"acquireAccountLease:",
-	"claimName:",
-	"acquireAccountLease:",
-	"compareAndSwapAccount:name_owned",
-	"acquireAccountLease:",
-	"compareAndSwapAccount:profile_prepared",
-	"acquireAccountLease:",
-	"compareAndSwapAccount:committed",
-	"acquireAccountLease:",
-	"releaseAccountLease:",
-	"compareAndSwapAccount:lease_released",
-	"compareAndSwapAccount:false",
-}
-
-local function lease(revision: number, fence: number)
-	return {
-		schemaVersion = 1,
-		userId = 101,
-		revision = revision,
-		fence = fence,
-		sessionId = "create.1",
-		acquisitionId = "create.1",
-		expiresAtUnix = 230,
-	}
-end
-
-local function claim(userId: number, characterId: string, displayName: string?, at: number?)
-	return {
-		displayName = displayName or "Example One",
-		userId = userId,
-		characterId = characterId,
-		claimedAtUnix = at or 50,
-		schemaVersion = 1,
-	}
-end
-
-local function revisioned(account: Accounts.State, revision: number): { [unknown]: unknown }
-	return Spec.rawPatch(account, { revision = revision })
-end
+local harness, request, identify, approve = Scene.harness, Scene.request, Scene.identify, Scene.approve
+local trace, lease, claim, revisioned = Scene.trace, Scene.lease, Scene.claim, Scene.revisioned
+local PREPARED = "load lease prepared lease claim lease name_owned lease profile_prepared lease"
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
@@ -223,7 +30,7 @@ return function(suite: Verify.Harness)
 				error = nil,
 				selection = { characterId = "character.1", name = "Example One", realmId = "red", classId = "fighter" },
 			})
-			expect(world.calls):toEqual(COMMIT_TRACE)
+			expect(world.calls):toEqual(trace(PREPARED .. " committed lease release lease_released false"))
 			local account = world.account()
 			Spec.is(account.activeCreation, false, account.note, "kept")
 			Spec.is(#account.roster.characters, 1, #account.profiles, 1, #account.receipts, 1)
@@ -258,7 +65,7 @@ return function(suite: Verify.Harness)
 			table.clear(world.calls)
 			local replay = world.create()
 			expect(replay.ok and replay.selection.characterId):toBe("character.1")
-			expect(world.calls):toEqual({ "loadAccount:" })
+			expect(world.calls):toEqual(trace("load"))
 			local second = world.authority.submit(101, request("Example Two"))
 			Spec.is(second.ok and second.selection.characterId, "character.2", #world.account().receipts, 2)
 			local looked = world.authority.lookup(101, request("Example Two"))
@@ -289,28 +96,9 @@ return function(suite: Verify.Harness)
 				local world = harness()
 				world.faults.fail("compareAndSwapAccount:committed", "roster_commit_fault")
 				expect(world.create().error):toBe("roster_commit_fault")
-				expect(world.calls):toEqual({
-					"loadAccount:",
-					"acquireAccountLease:",
-					"compareAndSwapAccount:prepared",
-					"acquireAccountLease:",
-					"claimName:",
-					"acquireAccountLease:",
-					"compareAndSwapAccount:name_owned",
-					"acquireAccountLease:",
-					"compareAndSwapAccount:profile_prepared",
-					"acquireAccountLease:",
-					"compareAndSwapAccount:committed",
-					"acquireAccountLease:",
-					"compareAndSwapAccount:rolling_back",
-					"acquireAccountLease:",
-					"releaseName:",
-					"acquireAccountLease:",
-					"compareAndSwapAccount:aborted",
-					"acquireAccountLease:",
-					"releaseAccountLease:",
-					"compareAndSwapAccount:false",
-				})
+				expect(world.calls):toEqual(
+					trace(PREPARED .. " committed lease rolling_back lease vacate lease aborted lease release false")
+				)
 				local account = world.account()
 				Spec.is(#account.roster.characters, 0, #account.receipts, 0)
 				expect(world.accounts.repository.claimName(claim(202, "other")).ok):toBe(true)
@@ -321,20 +109,9 @@ return function(suite: Verify.Harness)
 			local world = harness()
 			assert(world.accounts.repository.claimName(claim(202, "other")).ok)
 			expect(world.create().error):toBe("name_taken")
-			expect(world.calls):toEqual({
-				"loadAccount:",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:prepared",
-				"acquireAccountLease:",
-				"claimName:",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:rolling_back",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:aborted",
-				"acquireAccountLease:",
-				"releaseAccountLease:",
-				"compareAndSwapAccount:false",
-			})
+			expect(world.calls):toEqual(
+				trace("load lease prepared lease claim lease rolling_back lease aborted lease release false")
+			)
 			expect(world.account().activeCreation):toBe(false)
 		end)
 
@@ -368,13 +145,7 @@ return function(suite: Verify.Harness)
 			expect(world.create().error):toBe("lease_fault")
 			table.clear(world.calls)
 			expect(world.create().ok):toBe(true)
-			expect(world.calls):toEqual({
-				"loadAccount:",
-				"acquireAccountLease:",
-				"releaseAccountLease:",
-				"compareAndSwapAccount:lease_released",
-				"compareAndSwapAccount:false",
-			})
+			expect(world.calls):toEqual(trace("load lease release lease_released false"))
 		end)
 
 		it("reacquires the lease after a terminal-clear fault before releasing and clearing an abort", function()
@@ -384,13 +155,7 @@ return function(suite: Verify.Harness)
 			expect(world.create().error):toBe("account_conflict")
 			table.clear(world.calls)
 			expect(world.create().error):toBe("creation_aborted")
-			expect(world.calls):toEqual({
-				"loadAccount:",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:aborted",
-				"releaseAccountLease:",
-				"compareAndSwapAccount:false",
-			})
+			expect(world.calls):toEqual(trace("load lease aborted release false"))
 			expect(world.account().activeCreation):toBe(false)
 		end)
 
@@ -406,16 +171,7 @@ return function(suite: Verify.Harness)
 				selection = nil,
 			})
 			expect(world.identities.count):toBe(1)
-			expect(world.calls):toEqual({
-				"loadAccount:",
-				"acquireAccountLease:",
-				"releaseName:",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:aborted",
-				"acquireAccountLease:",
-				"releaseAccountLease:",
-				"compareAndSwapAccount:false",
-			})
+			expect(world.calls):toEqual(trace("load lease vacate lease aborted lease release false"))
 		end)
 
 		it("stops a rollback at a foreign name release or a failed durable boundary", function()
@@ -435,37 +191,25 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("persists an expired-lease takeover before its next consequence", function()
-			local acquires = 0
 			local world = harness()
-			world.faults.control.intercept = function(step: string): string?
-				acquires += if step == "acquireAccountLease:" then 1 else 0
-				return if step == "acquireAccountLease:" and acquires == 2 then "lease_held" else nil
-			end
+			world.faults.onSecondLease(Spec.always("lease_held"))
 			expect(world.create().error):toBe("lease_held")
 			world.clock.now = 231
 			table.clear(world.calls)
 			expect(world.create().ok):toBe(true)
-			expect({ world.calls[1], world.calls[2], world.calls[3], world.calls[4] }):toEqual({
-				"loadAccount:",
-				"acquireAccountLease:",
-				"compareAndSwapAccount:prepared",
-				"claimName:",
-			})
+			expect({ world.calls[1], world.calls[2], world.calls[3], world.calls[4] }):toEqual(
+				trace("load lease prepared claim")
+			)
 			Spec.is(world.identities.count, 1, world.account().activeCreation, false)
 		end)
 
 		it("stops a held or throwing lease readback before the name claim", function()
 			for _, mode in { "held", "throw" } do
-				local acquires = 0
 				local world = harness()
-				world.faults.control.intercept = function(step: string): string?
-					acquires += if step == "acquireAccountLease:" then 1 else 0
-					if step ~= "acquireAccountLease:" or acquires ~= 2 then
-						return nil
-					end
+				world.faults.onSecondLease(function(): string?
 					assert(mode ~= "throw", "lease callback leak")
 					return "lease_held"
-				end
+				end)
 				local outcome = world.create()
 				expect(outcome.error):toBe(if mode == "held" then "lease_held" else "authority_callback_failed")
 				expect(world.calls[#world.calls]):toBe("acquireAccountLease:")
@@ -531,7 +275,13 @@ return function(suite: Verify.Harness)
 	end)
 
 	describe("roblox character-creation repository", function()
-		local function repository(options: Scene.Options?)
+		local function refused<T>(outcome: Result.Result<T>, reason: string)
+			expect(Result.reason(outcome)):toBe(reason)
+		end
+		local function refusedExactly<T>(outcome: Result.Result<T>, reason: string)
+			expect(outcome):toEqual({ ok = false, reason = reason })
+		end
+		local function repository(options: Store.Options?)
 			return Accounts.new(options).repository
 		end
 
@@ -543,27 +293,20 @@ return function(suite: Verify.Harness)
 			local committed = Result.unwrap(repo.compareAndSwapAccount(loaded, first))
 			Spec.is(committed.revision, 1, repo.compareAndSwapAccount(loaded, first).ok, true)
 			expect(repo.compareAndSwapAccount(committed, revisioned(committed, 2)).ok):toBe(true)
-			expect(repo.compareAndSwapAccount(loaded, first)):toEqual({ ok = false, reason = "account_conflict" })
+			refusedExactly(repo.compareAndSwapAccount(loaded, first), "account_conflict")
 			local other = assert(Accounts.accounts.empty(202))
-			expect(Result.reason(repo.compareAndSwapAccount(other, revisioned(other, 1)))):toBe("account_conflict")
-			expect(Result.reason(repo.compareAndSwapAccount(committed, revisioned(committed, 4)))):toBe(
-				"account_transition_invalid"
-			)
-			expect(Result.reason(repo.loadAccount(0))):toBe("identity_invalid")
+			refused(repo.compareAndSwapAccount(other, revisioned(other, 1)), "account_conflict")
+			refused(repo.compareAndSwapAccount(committed, revisioned(committed, 4)), "account_transition_invalid")
+			refused(repo.loadAccount(0), "identity_invalid")
 		end)
 
 		it("claims, collides, releases, replays and reclaims one canonical name", function()
 			local repo = repository()
-			expect(Result.reason(repo.releaseName("Example One", 101, string.rep("x", 200)))):toBe(
-				"name_release_invalid"
-			)
+			refused(repo.releaseName("Example One", 101, string.rep("x", 200)), "name_release_invalid")
 			local first = Result.unwrap(repo.claimName(claim(101, "character.a")))
 			Spec.is(first.revision, 0, repo.claimName(claim(101, "character.a", nil, 80)).ok, true)
-			expect(repo.claimName(claim(202, "character.b", "EXAMPLE ONE"))):toEqual({
-				ok = false,
-				reason = "name_taken",
-			})
-			expect(Result.reason(repo.releaseName("Example One", 202, "character.b"))):toBe("name_not_owned")
+			refusedExactly(repo.claimName(claim(202, "character.b", "EXAMPLE ONE")), "name_taken")
+			refused(repo.releaseName("Example One", 202, "character.b"), "name_not_owned")
 			local released = Result.unwrap(repo.releaseName("Example One", 101, "character.a"))
 			Spec.is(released.claim, false, repo.releaseName("Example One", 101, "character.a").ok, true)
 			local reclaimed = Result.unwrap(repo.claimName(claim(202, "character.b")))
@@ -574,8 +317,8 @@ return function(suite: Verify.Harness)
 			local accounts = Accounts.new()
 			local repo = accounts.repository
 			assert(repo.claimName(claim(101, "abandoned", "Example One", 10)).ok)
-			expect(Result.reason(repo.claimName(claim(202, "other", "Example One", 10)))):toBe("name_taken")
-			expect(Result.reason(repo.claimName(claim(101, "next", "Example One", 10)))):toBe("name_taken")
+			refused(repo.claimName(claim(202, "other", "Example One", 10)), "name_taken")
+			refused(repo.claimName(claim(101, "next", "Example One", 10)), "name_taken")
 			accounts.begin(101, "next", "Example One")
 			local replaced = Result.unwrap(repo.claimName(claim(101, "next", "Example One", 10)))
 			local owner = replaced.claim
@@ -587,23 +330,16 @@ return function(suite: Verify.Harness)
 			local first = Result.unwrap(repo.acquireAccountLease(101, "session.a", "acquisition.a", 100, 180))
 			Spec.is(first.revision, 1, first.fence, 1)
 			expect(repo.acquireAccountLease(101, "session.a", "acquisition.a", 101, 180).ok):toBe(true)
-			expect(repo.acquireAccountLease(101, "session.b", "acquisition.b", 279, 180)):toEqual({
-				ok = false,
-				reason = "lease_held",
-			})
+			refusedExactly(repo.acquireAccountLease(101, "session.b", "acquisition.b", 279, 180), "lease_held")
 			local takeover = Result.unwrap(repo.acquireAccountLease(101, "session.b", "acquisition.b", 280, 180))
 			Spec.is(takeover.revision, 2, takeover.fence, 2)
 			local renewed = Result.unwrap(repo.renewAccountLease(101, "session.b", "acquisition.b", 2, 2, 300, 180))
 			Spec.is(renewed.revision, 3, renewed.fence, 2, renewed.expiresAtUnix, 480)
-			expect(Result.reason(repo.renewAccountLease(101, "session.a", "acquisition.a", 3, 2, 301, 180))):toBe(
-				"lease_not_owned"
-			)
+			refused(repo.renewAccountLease(101, "session.a", "acquisition.a", 3, 2, 301, 180), "lease_not_owned")
 			local released = Result.unwrap(repo.releaseAccountLease(101, "session.b", "acquisition.b", 3, 2))
 			Spec.is(released.revision, 4, released.sessionId, false)
 			expect(repo.releaseAccountLease(101, "session.b", "acquisition.b", 3, 2).ok):toBe(true)
-			expect(Result.reason(repo.renewAccountLease(101, "session.b", "acquisition.b", 4, 2, 302, 180))):toBe(
-				"lease_absent"
-			)
+			refused(repo.renewAccountLease(101, "session.b", "acquisition.b", 4, 2, 302, 180), "lease_absent")
 		end)
 
 		it("resumes account, name and lease writes exactly after a lost write response", function()
@@ -619,23 +355,21 @@ return function(suite: Verify.Harness)
 			})
 			local loaded = Result.unwrap(repo.loadAccount(101))
 			armed = true
-			expect(Result.reason(repo.compareAndSwapAccount(loaded, revisioned(loaded, 1)))):toBe("retry_exhausted")
+			refused(repo.compareAndSwapAccount(loaded, revisioned(loaded, 1)), "retry_exhausted")
 			expect(repo.compareAndSwapAccount(loaded, revisioned(loaded, 1)).ok):toBe(true)
 			armed = true
 			expect(repo.claimName(claim(101, "character.a")).ok):toBe(true)
 			armed = true
-			expect(Result.reason(repo.releaseName("Example One", 101, "character.a"))):toBe("retry_exhausted")
+			refused(repo.releaseName("Example One", 101, "character.a"), "retry_exhausted")
 			expect(repo.releaseName("Example One", 101, "character.a").ok):toBe(true)
 			armed = true
-			expect(Result.reason(repo.acquireAccountLease(101, "s", "a", 100, 180))):toBe("retry_exhausted")
+			refused(repo.acquireAccountLease(101, "s", "a", 100, 180), "retry_exhausted")
 			local acquired = Result.unwrap(repo.acquireAccountLease(101, "s", "a", 100, 180))
 			armed = true
-			expect(Result.reason(repo.releaseAccountLease(101, "s", "a", acquired.revision, acquired.fence))):toBe(
-				"retry_exhausted"
-			)
+			refused(repo.releaseAccountLease(101, "s", "a", acquired.revision, acquired.fence), "retry_exhausted")
 			expect(repo.releaseAccountLease(101, "s", "a", acquired.revision, acquired.fence).ok):toBe(true)
 			armed = true
-			expect(Result.reason(repo.loadAccount(303))):toBe("retry_exhausted")
+			refused(repo.loadAccount(303), "retry_exhausted")
 		end)
 
 		it("stays deterministic when every update callback reruns against its first output", function()
@@ -672,20 +406,14 @@ return function(suite: Verify.Harness)
 				end,
 			}
 			local family = CreationHost.create(hooked)
-			local scene = Scene.new(Spec.always(10))
+			local scene, keys = Store.new(Spec.always(10)), Accounts.new()
 			local repo = assert(family.repository({
 				accounts = scene.backend,
 				names = scene.backend,
 				leases = scene.backend,
-				accountKeyFor = function(userId: number): string?
-					return "account/" .. tostring(userId)
-				end,
-				nameKeyFor = function(name: string): string?
-					return "name/" .. name
-				end,
-				leaseKeyFor = function(userId: number): string?
-					return "lease/" .. tostring(userId)
-				end,
+				accountKeyFor = keys.accountKey,
+				nameKeyFor = keys.nameKey,
+				leaseKeyFor = keys.leaseKey,
 			}))
 			local empty = assert(Accounts.accounts.empty(101))
 			local legacy = Spec.rawPatch(empty, { revision = 0, activeDeletion = Spec.NIL, note = "old" })
@@ -707,17 +435,17 @@ return function(suite: Verify.Harness)
 			end)
 			local saved = Result.unwrap(amended)
 			Spec.is(saved.note, "amended", saved.revision, loaded.revision + 1)
-			local refused = repo.amendAccount(101, function(raw: unknown): (unknown, string?)
+			local rejected = repo.amendAccount(101, function(raw: unknown): (unknown, string?)
 				return raw, "quota_exhausted"
 			end)
-			expect(refused):toEqual({ ok = false, reason = "quota_exhausted" })
+			refusedExactly(rejected, "quota_exhausted")
 		end)
 
 		it("refuses an unreadable account and inexact repository dependencies", function()
 			local accounts = Accounts.new()
 			accounts.scene.seed(assert(accounts.accountKey(101)), { userId = 101, corrupt = true })
-			expect(accounts.repository.loadAccount(101)):toEqual({ ok = false, reason = "account_readback_invalid" })
-			local scene = Scene.new(Spec.always(10))
+			refusedExactly(accounts.repository.loadAccount(101), "account_readback_invalid")
+			local scene = Store.new(Spec.always(10))
 			local unkeyed = assert(Accounts.family.repository({
 				accounts = scene.backend,
 				names = scene.backend,
@@ -726,8 +454,8 @@ return function(suite: Verify.Harness)
 				nameKeyFor = Spec.none,
 				leaseKeyFor = Spec.none,
 			}))
-			expect(Result.reason(unkeyed.loadAccount(101))):toBe("identity_invalid")
-			expect(Result.reason(unkeyed.acquireAccountLease(101, "s", "a", 1, 180))):toBe("identity_invalid")
+			refused(unkeyed.loadAccount(101), "identity_invalid")
+			refused(unkeyed.acquireAccountLease(101, "s", "a", 1, 180), "identity_invalid")
 		end)
 	end)
 

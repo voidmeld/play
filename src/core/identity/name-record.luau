@@ -6,6 +6,7 @@ local Fields = require("../internal/fields")
 local Policy = require("./policy")
 local Read = require("../internal/read")
 local Registry = require("./name-claims")
+local Trust = require("../internal/trust")
 local Value = require("../../kernel/value")
 
 export type Record = NameRecord
@@ -23,7 +24,6 @@ local function create(policy: Policy.Policy)
 	Record.MAX_CHARACTER_ID_BYTES = 64
 
 	local FIELDS: { [string]: boolean } = Fields.set("schemaVersion", "revision", "registryKey", "claim")
-	local issued: { [unknown]: NameRecord } = setmetatable({}, { __mode = "kv" })
 
 	local function whole(value: unknown, minimum: number, maximum: number): boolean
 		return Value.whole(value, minimum, maximum) ~= nil
@@ -44,7 +44,7 @@ local function create(policy: Policy.Policy)
 		return Value.freezeDeep(claim)
 	end
 
-	function Record.validate(raw: unknown): NameRecord?
+	local standing = Trust(function(raw: unknown): NameRecord?
 		return Read.from(Value.record(raw, FIELDS, true), function(source): NameRecord
 			Read.check(source.schemaVersion == Record.SCHEMA_VERSION)
 			local revision = Read.need(Value.whole(source.revision, 0, Record.MAX_REVISION))
@@ -52,11 +52,12 @@ local function create(policy: Policy.Policy)
 			local key = Read.need(if type(text) == "string" and policy.validRegistryKey(text) then text else nil)
 			local claim: Claim | false = if source.claim == false then false else Read.need(copiedClaim(source.claim))
 			Read.check(claim == false or policy.registryKey(claim.displayName) == key)
-			local value: NameRecord =
-				{ schemaVersion = Record.SCHEMA_VERSION, revision = revision, registryKey = key, claim = claim }
-			issued[value] = value
-			return Value.freezeDeep(value)
+			return { schemaVersion = Record.SCHEMA_VERSION, revision = revision, registryKey = key, claim = claim }
 		end)
+	end)
+
+	function Record.validate(raw: unknown): NameRecord?
+		return standing(raw)
 	end
 
 	local function recorded(key: string?, revision: number, claim: Claim | false): NameRecord?
@@ -82,10 +83,6 @@ local function create(policy: Policy.Policy)
 				and Value.opaque(characterId, Record.MAX_CHARACTER_ID_BYTES) ~= nil
 			then key
 			else nil
-	end
-
-	local function standing(raw: unknown): NameRecord?
-		return issued[raw] or Record.validate(raw)
 	end
 
 	function Record.copy(raw: unknown): NameRecord?

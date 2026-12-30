@@ -1,16 +1,14 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
-local Notes = require("../core/social/notes")
 local Records = require("./social-records")
+local Scene = require("./internal/specs/records-scene")
 local Social = require("../../tools/fixtures/social")
 local Spec = require("../../tools/fixtures/spec")
 local Value = require("../kernel/value")
 local Verify = require("@verify/src/core")
 
-type Counter = { n: number, lastId: string? }
-type Slip = { id: string, owner: number, payload: string? }
-
+local slip, ledgerRig, inboxRig, keyedRig, indexRig = Scene.slip, Scene.ledger, Scene.inbox, Scene.keyed, Scene.index
 local HOME_SLOT, STEWARD, REALM = "zone_a.guild_banner.village_courtyard", "Alden", "realm_a"
 local CHARTER = {
 	fellowshipId = "f1",
@@ -40,162 +38,6 @@ local function invitation(id: string, rev: number?, to: number?): { [string]: un
 		targetRealmId = REALM,
 	}
 end
-local function slip(id: string, owner: number, payload: string?): Slip
-	return { id = id, owner = owner, payload = payload }
-end
-local function prefixed<T>(p: string): (T) -> string
-	return function(x: T): string
-		return p .. tostring(x)
-	end
-end
-local function idOf(s: Slip): string
-	return s.id
-end
-local function wire(s: Slip): unknown
-	return if s.owner > 0 then { id = s.id, owner = s.owner } else nil
-end
-local function owns(s: Slip, u: number): boolean
-	return s.owner == u
-end
-local function same(l: Slip, r: Slip): boolean
-	return l.owner == r.owner and l.payload == r.payload
-end
-local function slipProject(v: unknown): Slip?
-	local raw = Value.raw(v)
-	return if raw ~= nil
-			and type(raw.id) == "string"
-			and type(raw.owner) == "number"
-		then slip(raw.id, raw.owner, if type(raw.payload) == "string" then raw.payload else nil)
-		else nil
-end
-local function emptyCounter(_s: string): Counter
-	return { n = 0 }
-end
-local function projectCounter(v: unknown): Counter?
-	local raw = Value.raw(v)
-	return if raw ~= nil and type(raw.n) == "number"
-		then { n = raw.n, lastId = if type(raw.lastId) == "string" then raw.lastId else nil }
-		else nil
-end
-local function applyCounter(st: Counter, cmd: unknown, _now: number): Records.LedgerOutcome<Counter, string>
-	local f = Value.raw(cmd)
-	local id = if f ~= nil then f.id else nil
-	if type(id) ~= "string" then
-		return { ok = false, state = nil, replayed = false, reason = "invalid_request", receipts = nil, fence = nil }
-	end
-	if f ~= nil and f.kind == "refuse" then
-		return { ok = false, state = nil, replayed = false, reason = "no_supply", receipts = nil, fence = nil }
-	end
-	if st.lastId == id then
-		return { ok = true, state = st, replayed = true, reason = nil, receipts = nil, fence = "f" }
-	end
-	return {
-		ok = true,
-		state = { n = st.n + 1, lastId = id },
-		replayed = false,
-		reason = nil,
-		receipts = { id },
-		fence = nil,
-	}
-end
-local counterCore: Records.LedgerCore<string, Counter, string> =
-	{ empty = emptyCounter, project = projectCounter, apply = applyCounter, invalid = "ledger_invalid" }
-local function storeRig(mode: string?)
-	local values: { [string]: unknown }, counters = {}, { writes = 0 }
-	local store = {
-		read = function(k: string): Records.Outcome
-			return { ok = true, value = values[k], reason = nil }
-		end,
-		update = function(k: string, tx: (unknown) -> unknown): Records.Outcome
-			if mode == "fail_before" then
-				return { ok = false, value = nil, reason = "circuit_open" }
-			end
-			local written = tx(values[k])
-			if written == nil then
-				return { ok = false, value = nil, reason = "callback_cancelled" }
-			end
-			if mode == "speculative_retry" then
-				assert(tx(written) == nil)
-				return { ok = false, value = nil, reason = "callback_cancelled" }
-			end
-			if mode ~= nil and string.sub(mode, 1, 6) == "index_" then
-				values[k] = { a = { id = "a", owner = 3, payload = "other" } }
-				if mode == "index_retry_conflict" then
-					assert(tx(values[k]) == nil)
-					return { ok = false, value = nil, reason = "callback_cancelled" }
-				end
-				return if mode == "index_lost_reply"
-					then { ok = false, value = nil, reason = "retry_exhausted" }
-					else { ok = true, value = values[k] }
-			end
-			counters.writes += 1
-			values[k] = written
-			return if mode == "commit_then_fail"
-				then { ok = false, value = nil, reason = "retry_exhausted" }
-				else { ok = true, value = written, reason = nil }
-		end,
-	}
-	return store, values, counters
-end
-local noteCore = Notes.notes({
-	maxNotes = 40,
-	maxNameLength = 64,
-	maxIdLength = 128,
-	maxPhraseIdLength = 64,
-	maxPhraseTextLength = 80,
-	maxReceipts = 80,
-	maxPhrases = 12,
-	noteTtlSec = 900,
-	maxTime = 1000000000000,
-	presetLabel = "System preset",
-})
-local function ledgerRig(mode: string?)
-	local s, v, c = storeRig(mode)
-	return assert(
-		Records.ledger({ store = s, keyFor = prefixed("ledger/"), clock = Spec.always(1000), core = counterCore })
-	),
-		v,
-		c
-end
-local function inboxRig(mode: string?)
-	local s, _, c = storeRig(mode)
-	return assert(Records.inbox({
-		store = s,
-		keyFor = prefixed("notes/"),
-		clock = Spec.always(1000),
-		guid = Spec.serial("note-"),
-		core = noteCore,
-		invalid = "inbox_invalid",
-	})),
-		c
-end
-local function keyedRig()
-	local s, v = storeRig()
-	return assert(Records.keyed({
-		store = s,
-		keyFor = prefixed("slip/"),
-		project = slipProject,
-		wire = wire,
-		idOf = idOf,
-		prefix = "",
-		invalid = "slip_invalid",
-	})),
-		v
-end
-local function indexRig(limit: number, mode: string?)
-	local s, v = storeRig(mode)
-	return assert(Records.index({
-		store = s,
-		keyFor = prefixed("index/"),
-		read = slipProject,
-		idOf = idOf,
-		owns = owns,
-		same = same,
-		limit = limit,
-	})),
-		v
-end
-
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect

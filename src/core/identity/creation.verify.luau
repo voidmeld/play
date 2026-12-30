@@ -4,6 +4,7 @@ local Bdd = require("@verify/src/bdd")
 local Creation = require("./creation")
 local Policy = require("../../../tools/fixtures/identity")
 local Roster = require("./roster")
+local Sagas = require("./internal/specs/sagas")
 local Spec = require("../../../tools/fixtures/spec")
 local Value = require("../../kernel/value")
 local Verify = require("@verify/src/core")
@@ -13,64 +14,13 @@ local creation = Creation.create(Policy)
 local roster = Roster.create(Policy)
 type Result = Creation.Result
 type State = Creation.State
-type Plan = Creation.Plan
 
-type Patch = { [string]: unknown }
-type Refusal = { read patch: Patch, read reason: string }
-
-local function event(state: State, patch: Patch?): { [unknown]: unknown }
-	return Spec.rawPatch({ expectedRevision = state.revision, expectedFence = state.fence }, patch or {})
-end
-
-local function receipt(state: State, flag: string, patch: Patch?): { [unknown]: unknown }
-	return Spec.rawPatch({
-		operationId = state.operationId,
-		fingerprint = state.fingerprint,
-		characterId = state.characterId,
-		revision = state.revision,
-		fence = state.fence,
-		[flag] = true,
-	}, patch or {})
-end
-
-local function claim(state: State, patch: Patch?): { [unknown]: unknown }
-	return Spec.rawPatch({
-		displayName = state.displayName,
-		userId = state.userId,
-		characterId = state.characterId,
-		claimedAtUnix = 50,
-		schemaVersion = 1,
-	}, patch or {})
-end
-
-local function receiptRefusals(state: State, flag: string): { Refusal }
-	return {
-		{ patch = { operationId = "operation.other" }, reason = "foreign_collision" },
-		{ patch = { characterId = "character.other" }, reason = "foreign_collision" },
-		{ patch = { revision = state.revision + 1 }, reason = "future_readback" },
-		{ patch = { fence = state.fence + 1 }, reason = "future_readback" },
-		{ patch = { revision = state.revision - 1 }, reason = "readback_mismatch" },
-		{ patch = { [flag] = false }, reason = "readback_mismatch" },
-	}
-end
-
-local function acquired(state: State, leaseRevision: number): { [unknown]: unknown }
-	local fence = state.fence + 1
-	local readback = receipt(state, "acquired", {
-		revision = state.revision + 1,
-		fence = fence,
-		leaseRevision = leaseRevision,
-	})
-	return event(state, { fence = fence, leaseRevision = leaseRevision, readback = readback })
-end
+local event, receipt, claim, acquired = Sagas.event, Sagas.receipt, Sagas.claim, Sagas.acquired
+local receiptRefusals = Sagas.receiptRefusals
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
-
-	local function planOf(plan: Plan?): Plan
-		return assert(plan, "transaction plan missing")
-	end
 
 	local function stateOf(result: Result): State
 		return assert(result.state, "transaction state missing")
@@ -115,7 +65,7 @@ return function(suite: Verify.Harness)
 
 	local function committed(state: State)
 		local base = emptyRoster()
-		local readback = roster.add(base, planOf(creation.plan(state)).character)
+		local readback = roster.add(base, assert(creation.plan(state)).character)
 		return accepted(creation.observeRoster(state, event(state, { base = base, readback = readback })))
 	end
 
@@ -231,7 +181,7 @@ return function(suite: Verify.Harness)
 			expect(creation.observeRoster(state, bad).reason):toBe("readback_mismatch")
 			local value = committed(state)
 			expect(value.phase):toBe("committed")
-			expect(planOf(creation.plan(value)).kind):toBe("release_lease")
+			expect(assert(creation.plan(value)).kind):toBe("release_lease")
 		end)
 	end)
 

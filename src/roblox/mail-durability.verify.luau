@@ -4,6 +4,7 @@ local Bdd = require("@verify/src/bdd")
 local Mail = require("./mail")
 local MailHost = require("../../tools/fixtures/mail-host")
 local Mailbox = require("../core/mail/mailbox")
+local Scene = require("./internal/specs/mail-scene")
 local Spec = require("../../tools/fixtures/spec")
 local Transfer = require("./profile-transfer")
 local Verify = require("@verify/src/core")
@@ -38,20 +39,9 @@ local function oreStack(count: number): { Mailbox.Stack }
 end
 
 local function commit(w: World, context: Mail.Context, id: string, effect: Mail.Effect<Profile>): Transfer.Result
-	local profile = w.profiles[context.userId]
-	if profile == nil then
-		return { ok = false, outcome = "rejected", reason = "no_profile" }
-	end
-	local outcome: Transfer.Outcome = "replayed"
-	if not profile.recorded[id] then
-		local updated, reason = effect(profile)
-		if updated == nil then
-			return { ok = false, outcome = "rejected", reason = reason }
-		end
-		updated = copy(updated)
-		updated.recorded[id] = true
-		w.profiles[context.userId] = updated
-		outcome = "committed"
+	local result = Scene.record(w.profiles, context, id, effect)
+	if not result.ok then
+		return result
 	end
 	if w.failSave[context.userId] then
 		return { ok = false, outcome = "not_durable", reason = "save_failed" }
@@ -61,7 +51,7 @@ local function commit(w: World, context: Mail.Context, id: string, effect: Mail.
 	if hook ~= nil then
 		hook(context.userId)
 	end
-	return { ok = true, outcome = outcome }
+	return result
 end
 
 local function world(): (World, Mail.Dependencies<Profile, Surface>)
@@ -79,8 +69,6 @@ local function world(): (World, Mail.Dependencies<Profile, Surface>)
 		failSave = {},
 		ambiguous = false,
 		readBlocked = false,
-		onSave = nil,
-		onEnvelopeWrite = nil,
 	}
 	for userId, profile in w.profiles do
 		w.durable[userId] = copy(profile)
@@ -92,30 +80,7 @@ local function world(): (World, Mail.Dependencies<Profile, Surface>)
 				return commit(w, context, id, effect)
 			end,
 		},
-		envelopes = {
-			getOutcome = function(key: string): Mail.Outcome
-				if w.readBlocked then
-					return FAILED
-				end
-				return { ok = true, value = w.envelopes[key] }
-			end,
-			updateOutcome = function(key: string, apply: (Mail.Envelope?) -> Mail.Envelope?): Mail.Outcome
-				local envelope = apply(w.envelopes[key])
-				if envelope == nil then
-					return FAILED
-				end
-				w.envelopes[key] = envelope
-				local hook = w.onEnvelopeWrite
-				if hook ~= nil then
-					hook(envelope)
-				end
-				if w.ambiguous then
-					w.ambiguous = false
-					return FAILED
-				end
-				return { ok = true, value = envelope }
-			end,
-		},
+		envelopes = Scene.memory(w.envelopes, w),
 		contextFor = function(userId: number): Mail.Context?
 			return if w.online[userId] then Spec.context(userId) else nil
 		end,

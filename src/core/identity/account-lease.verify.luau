@@ -8,7 +8,6 @@ local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 type Record = Lease.Lease
-type Raw = { [unknown]: unknown }
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
@@ -54,10 +53,8 @@ return function(suite: Verify.Harness)
 			expect(select(2, Lease.release(active, 202, "session", "acquisition", 1, 1))):toBe("identity_mismatch")
 			expect(select(2, Lease.renew(nil, 101, "session", "acquisition", 1, 1, 100, 20))):toBe("absent")
 			expect(Lease.equal(active, before)):toBe(true)
-			local maximum = assert(Value.raw(active))
-			maximum.revision = Lease.MAX_REVISION
-			maximum.fence = Lease.MAX_FENCE
-			maximum.expiresAtUnix = 100
+			local spent = { revision = Lease.MAX_REVISION, fence = Lease.MAX_FENCE, expiresAtUnix = 100 }
+			local maximum = Spec.rawPatch(active, spent)
 			expect(select(2, Lease.acquire(maximum, 101, "next", "next", 100, 20))):toBe("exhausted")
 			expect(
 				select(2, Lease.release(maximum, 101, "session", "acquisition", Lease.MAX_REVISION, Lease.MAX_FENCE))
@@ -118,47 +115,26 @@ return function(suite: Verify.Harness)
 
 		it("exhausts an acquisition on a spent fence and on a spent revision independently", function()
 			local active = (Lease.acquire(nil, 101, "session", "acquisition", 100, 20))
-			local spentFence = assert(Value.raw(active))
-			spentFence.fence = Lease.MAX_FENCE
-			spentFence.expiresAtUnix = 100
+			local spentFence = Spec.rawPatch(active, { fence = Lease.MAX_FENCE, expiresAtUnix = 100 })
 			expect(select(2, Lease.acquire(spentFence, 101, "next", "next", 100, 20))):toBe("exhausted")
-			local spentRevision = assert(Value.raw(active))
-			spentRevision.revision = Lease.MAX_REVISION
-			spentRevision.expiresAtUnix = 100
+			local spentRevision = Spec.rawPatch(active, { revision = Lease.MAX_REVISION, expiresAtUnix = 100 })
 			expect(select(2, Lease.acquire(spentRevision, 101, "next", "next", 100, 20))):toBe("exhausted")
 		end)
 
 		it("rejects sparse, extra, unsafe, nonfinite, and contradictory carriers", function()
-			local valid = (Lease.empty(101))
-			for _, edit in
-				{
-					function(value: Raw)
-						value.schemaVersion = 2
-					end,
-					function(value: Raw)
-						value.userId = 9007199254740992
-					end,
-					function(value: Raw)
-						value.revision = math.nan
-					end,
-					function(value: Raw)
-						value.fence = math.huge
-					end,
-					function(value: Raw)
-						value.sessionId = "session"
-					end,
-					function(value: Raw)
-						value.extra = true
-					end,
-				}
-			do
-				local changed = assert(Value.raw(valid))
-				edit(changed)
-				expect(Lease.validate(changed)):toBeNil()
+			local valid = assert(Lease.empty(101))
+			local edits: { { [string]: unknown } } = {
+				{ schemaVersion = 2 },
+				{ userId = 9007199254740992 },
+				{ revision = math.nan },
+				{ fence = math.huge },
+				{ sessionId = "session" },
+				{ extra = true },
+				{ acquisitionId = Spec.NIL },
+			}
+			for _, edit in edits do
+				expect(Lease.validate(Spec.rawPatch(valid, edit))):toBeNil()
 			end
-			local sparse = assert(Value.raw(valid))
-			sparse.acquisitionId = nil
-			expect(Lease.validate(sparse)):toBeNil()
 			local meta = assert(Value.raw(valid))
 			setmetatable(meta, {})
 			expect(Lease.validate(meta)):toBeNil()

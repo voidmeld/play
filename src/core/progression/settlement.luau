@@ -199,8 +199,7 @@ function System.settlement<P, S, C, Q>(config: Config<P, S, C, Q>)
 		local request = readRewardRequest(requestValue)
 		if request == nil then
 			return reject("invalid_reward_request")
-		end
-		if runState.status ~= "completed" then
+		elseif runState.status ~= "completed" then
 			return reject("run_not_completed")
 		end
 		local memberAt = Read.indexOf(runState.members, function(member: Run.Member): boolean
@@ -208,11 +207,9 @@ function System.settlement<P, S, C, Q>(config: Config<P, S, C, Q>)
 		end)
 		if history.characterId ~= request.characterId or memberAt == nil then
 			return reject("character_not_in_run")
-		end
-		if runState.members[memberAt].departed then
+		elseif runState.members[memberAt].departed then
 			return reject("member_departed")
-		end
-		if not config.knownRole(package, request.roleId) then
+		elseif not config.knownRole(package, request.roleId) then
 			return reject("unknown_role")
 		end
 		local transactionId = request.transactionId
@@ -236,11 +233,9 @@ function System.settlement<P, S, C, Q>(config: Config<P, S, C, Q>)
 		end
 		if config.hasReceipt(personalState, transactionId) then
 			return reject("receipt_state_mismatch")
-		end
-		if request.expectedRevision ~= history.revision then
+		elseif request.expectedRevision ~= history.revision then
 			return reject("revision_conflict")
-		end
-		if history.rewardedRuns[runState.runId] ~= nil then
+		elseif history.rewardedRuns[runState.runId] ~= nil then
 			return reject("run_already_rewarded")
 		end
 		local clearNumber = history.eligibleClears + 1
@@ -252,8 +247,7 @@ function System.settlement<P, S, C, Q>(config: Config<P, S, C, Q>)
 		local transaction = config.grant(personalState, transactionId, reward.itemId, catalogs)
 		if not transaction.ok then
 			return reject("personal_transaction_rejected:" .. transaction.reason)
-		end
-		if transaction.replayed then
+		elseif transaction.replayed then
 			return reject("receipt_state_mismatch")
 		end
 		history.revision += 1

@@ -3,120 +3,15 @@
 local Bdd = require("@verify/src/bdd")
 local Exchange = require("../core/trade/exchange")
 local Receipt = require("../core/trade/receipt")
+local Scene = require("./internal/specs/trade-scene")
 local Spec = require("../../tools/fixtures/spec")
 local Trade = require("./trade")
 local TradeHost = require("../../tools/fixtures/trade-host")
 local Verify = require("@verify/src/core")
 
-type Profile = TradeHost.Profile
-type Surface = TradeHost.Surface
-type World = {
-	now: number,
-	sequence: number,
-	profiles: { [number]: Profile },
-	durable: { [number]: Profile },
-	receipts: { [string]: Receipt.Projected },
-	players: { [number]: Trade.Subject? },
-	positions: { [number]: { x: number, y: number, z: number } },
-	failSave: { [number]: boolean? },
-	ambiguous: boolean,
-	readBlocked: boolean,
-	onSave: ((number) -> ())?,
-	onReceiptWrite: ((Receipt.Projected) -> ())?,
-	scheduled: { () -> () },
-}
-type Store = {
-	getOutcome: (string) -> Trade.ReceiptOutcome,
-	updateOutcome: (string, (Receipt.Projected?) -> Receipt.Projected?) -> Trade.ReceiptOutcome,
-}
+type Profile = Scene.Profile
 
 local host = TradeHost.host
-local UNREAD: Trade.ReceiptOutcome = { ok = false, value = nil }
-
-local function world(): (World, Trade.Dependencies<Profile, Surface>, Store)
-	local w: World = {
-		now = 100,
-		sequence = 0,
-		profiles = { [11] = TradeHost.profile(100, { ore = 3 }), [20] = TradeHost.profile(100, { wood = 2 }) },
-		durable = {},
-		receipts = {},
-		players = { [11] = { UserId = 11 }, [20] = { UserId = 20 } },
-		positions = { [11] = { x = 0, y = 0, z = 0 }, [20] = { x = 6, y = 0, z = 0 } },
-		failSave = {},
-		ambiguous = false,
-		readBlocked = false,
-		onSave = nil,
-		onReceiptWrite = nil,
-		scheduled = {},
-	}
-	local store: Store = {
-		getOutcome = function(key: string): Trade.ReceiptOutcome
-			return if w.readBlocked then UNREAD else { ok = true, value = w.receipts[key] }
-		end,
-		updateOutcome = function(key: string, apply: (Receipt.Projected?) -> Receipt.Projected?): Trade.ReceiptOutcome
-			local nextValue = apply(w.receipts[key])
-			if nextValue == nil then
-				return { ok = false, value = nil, reason = "callback_cancelled" }
-			end
-			w.receipts[key] = nextValue
-			local hook = w.onReceiptWrite
-			if hook ~= nil then
-				hook(nextValue)
-			end
-			if w.ambiguous then
-				w.ambiguous = false
-				return { ok = false, value = nil, reason = "ambiguous" }
-			end
-			return { ok = true, value = nextValue }
-		end,
-	}
-	local deps: Trade.Dependencies<Profile, Surface> = {
-		profiles = {
-			profileOf = function(context: Trade.Context): Profile?
-				return w.profiles[context.userId]
-			end,
-			update = function(context: Trade.Context, apply: (Profile) -> Profile?)
-				w.profiles[context.userId] = apply(w.profiles[context.userId]) or w.profiles[context.userId]
-			end,
-			save = function(context: Trade.Context): boolean
-				if w.failSave[context.userId] then
-					return false
-				end
-				w.durable[context.userId] = w.profiles[context.userId]
-				local hook = w.onSave
-				if hook ~= nil then
-					hook(context.userId)
-				end
-				return true
-			end,
-		},
-		receipts = store,
-		contextFor = function(userId: number): Trade.Context?
-			return if w.players[userId] ~= nil then Spec.context(userId) else nil
-		end,
-		playerFor = function(userId: number): Trade.Subject?
-			return w.players[userId]
-		end,
-		positionFor = function(userId: number): Trade.Location?
-			return w.positions[userId]
-		end,
-		allowed = Spec.always(true),
-		tradeable = function(_userId: number, _profile: Profile, itemId: string, _count: number): boolean
-			return itemId ~= "bound"
-		end,
-		newId = function(): string
-			w.sequence += 1
-			return "exchange-" .. w.sequence
-		end,
-		clock = function(): number
-			return w.now
-		end,
-		schedule = function(_seconds: number, callback: () -> ())
-			table.insert(w.scheduled, callback)
-		end,
-	}
-	return w, deps, store
-end
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
@@ -124,8 +19,12 @@ return function(suite: Verify.Harness)
 	local TOTAL = { 200, 3, 2 }
 
 	local function scene()
-		local w, deps, store = world()
-		local s = { deps = deps, store = store, service = assert(host.create(deps)) }
+		local w = Scene.world()
+		local deps = w.deps
+		deps.contextFor = function(userId: number): Trade.Context?
+			return if w.players[userId] ~= nil then w.contexts[userId] else nil
+		end
+		local s = { deps = deps, store = deps.receipts, service = assert(host.create(deps)) }
 		function s.restart(): Trade.Service
 			s.service = assert(host.create(deps))
 			return s.service
@@ -436,7 +335,9 @@ return function(suite: Verify.Harness)
 			local function unsubscribe()
 				disposed += 1
 			end
-			local function wire(schedule: ((number, () -> ()) -> ())?): Trade.MountDependencies<Profile, Surface>
+			local function wire(
+				schedule: ((number, () -> ()) -> ())?
+			): Trade.MountDependencies<Profile, TradeHost.Surface>
 				return {
 					profiles = s.deps.profiles,
 					receipts = s.deps.receipts,

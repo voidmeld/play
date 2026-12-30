@@ -1,6 +1,7 @@
 --!strict
 local Action = require("./action")
 local Bdd = require("@verify/src/bdd")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local TIMING: Action.Timing = { anticipation = 0.2, contact = 0.1, recovery = 0.3 }
@@ -37,20 +38,16 @@ return function(suite: Verify.Harness)
 		it("plays the clip to its contact mark during anticipation and through recovery after it", function()
 			local marks: Action.Marks = { contact = 0.4, recovery = 0.6, ending = 1.2 }
 			local at, speed = Action.position(TIMING, 0.1, marks)
-			expect(near(at, 0.2)):toBe(true)
-			expect(near(speed, 2)):toBe(true)
+			Spec.is(near(at, 0.2), true, near(speed, 2), true)
 			at = Action.position(TIMING, 0.25, marks)
 			expect(near(at, 0.5)):toBe(true)
 			at, speed = Action.position(TIMING, 0.45, marks)
-			expect(near(at, 0.9)):toBe(true)
-			expect(near(speed, 2)):toBe(true)
-			expect(near((Action.position(TIMING, 5, marks)), 1.2)):toBe(true)
+			Spec.is(near(at, 0.9), true, near(speed, 2), true, near((Action.position(TIMING, 5, marks)), 1.2), true)
 		end)
 
 		it("spreads contact and recovery evenly when the clip has no recovery mark", function()
 			local at, speed = Action.position(TIMING, 0.4, { contact = 0.4, ending = 1.2 })
-			expect(near(speed, 2)):toBe(true)
-			expect(near(at, 0.8)):toBe(true)
+			Spec.is(near(speed, 2), true, near(at, 0.8), true)
 		end)
 	end)
 end

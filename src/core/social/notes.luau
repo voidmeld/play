@@ -2,6 +2,7 @@
 --!native
 
 local Fields = require("../internal/fields")
+local Ledger = require("./internal/ledger")
 local Read = require("../internal/read")
 local Receipts = require("../internal/receipts")
 local SocialShape = require("./shape")
@@ -56,28 +57,20 @@ local System = {}
 
 function System.notes(config: Config)
 	local SCHEMA_VERSION = 1
-	local MAX_NOTES = config.maxNotes
-	local MAX_NAME_LENGTH = config.maxNameLength
-	local MAX_ID_LENGTH = config.maxIdLength
-	local MAX_PHRASE_ID_LENGTH = config.maxPhraseIdLength
-	local MAX_PHRASE_TEXT_LENGTH = config.maxPhraseTextLength
-	local MAX_RECEIPTS = config.maxReceipts
-	local MAX_PHRASES = config.maxPhrases
-	local NOTE_TTL_SEC = config.noteTtlSec
-	local PRESET_LABEL = config.presetLabel
+	config = table.clone(config)
 	local MAX_TIME = config.maxTime
 
 	local function readPhraseId(value: unknown): string
-		local id = need(Value.opaque(value, MAX_PHRASE_ID_LENGTH))
+		local id = need(Value.opaque(value, config.maxPhraseIdLength))
 		check(string.match(id, "^[%l_]+$") ~= nil)
 		return id
 	end
 
 	local function readNote(raw: Value.Raw, id: unknown, sentAtSec: unknown, read: unknown): Note
 		return {
-			id = need(Value.opaque(id, MAX_ID_LENGTH)),
+			id = need(Value.opaque(id, config.maxIdLength)),
 			fromUserId = need(Value.whole(raw.fromUserId, 1, MAX_TIME)),
-			fromName = need(Value.opaque(raw.fromName, MAX_NAME_LENGTH)),
+			fromName = need(Value.opaque(raw.fromName, config.maxNameLength)),
 			phraseId = readPhraseId(raw.phraseId),
 			sentAtSec = need(Value.whole(sentAtSec, 0, MAX_TIME)),
 			read = need(SocialShape.boolean(read)),
@@ -91,18 +84,28 @@ function System.notes(config: Config)
 			return {
 				schemaVersion = SCHEMA_VERSION,
 				ownerUserId = need(Value.whole(raw.ownerUserId, 1, MAX_TIME)),
-				notes = Read.records(raw.notes, MAX_NOTES, NOTE_FIELDS, function(row): Note
+				notes = Read.records(raw.notes, config.maxNotes, NOTE_FIELDS, function(row): Note
 					local note = readNote(row, row.id, row.sentAtSec, row.read)
 					check(not seen[note.id])
 					seen[note.id] = true
 					return note
 				end, false),
-				receiptOrder = need(Read.uniqueStrings(raw.receiptOrder, MAX_RECEIPTS, MAX_ID_LENGTH, false)),
+				receiptOrder = need(
+					Read.uniqueStrings(raw.receiptOrder, config.maxReceipts, config.maxIdLength, false)
+				),
 			}
 		end)
 	end
 
-	local PhraseNoteCore = {}
+	local project, admit = Ledger.trust(config, copyState)
+
+	local PhraseNoteCore = {
+		MAX_NOTES = config.maxNotes,
+		MAX_PHRASES = config.maxPhrases,
+		NOTE_TTL_SEC = config.noteTtlSec,
+		PRESET_LABEL = config.presetLabel,
+		MAX_NAME_LENGTH = config.maxNameLength,
+	}
 
 	function PhraseNoteCore.emptyState(ownerUserId: unknown): State?
 		local ownerId = Value.whole(ownerUserId, 1, MAX_TIME)
@@ -113,15 +116,16 @@ function System.notes(config: Config)
 	end
 
 	function PhraseNoteCore.projectState(value: unknown): State?
-		return freezeDeep(copyState(value))
+		local state = copyState(value)
+		return if state == nil then nil else admit(state)
 	end
 
 	function PhraseNoteCore.phrases(catalog: unknown): { Phrase }?
 		return freezeDeep(Read.from(Value.record(catalog, CATALOG_FIELDS, true), function(raw): { Phrase }
-			check(raw.label == PRESET_LABEL)
+			check(raw.label == config.presetLabel)
 			local seen: { [string]: boolean } = {}
-			return Read.records(raw.phrases, MAX_PHRASES, PHRASE_FIELDS, function(row): Phrase
-				local id, text = readPhraseId(row.id), need(Value.opaque(row.text, MAX_PHRASE_TEXT_LENGTH))
+			return Read.records(raw.phrases, config.maxPhrases, PHRASE_FIELDS, function(row): Phrase
+				local id, text = readPhraseId(row.id), need(Value.opaque(row.text, config.maxPhraseTextLength))
 				check(
 					string.match(text, "^%u[%a ]*%a$") ~= nil
 						and string.find(text, "  ", 1, true) == nil
@@ -134,7 +138,7 @@ function System.notes(config: Config)
 	end
 
 	function PhraseNoteCore.deliver(previous: unknown, request: unknown, nowSecValue: unknown): Result
-		local state = copyState(previous)
+		local state = project(previous)
 		if state == nil then
 			return result(nil, false, "invalid_state")
 		end
@@ -150,25 +154,33 @@ function System.notes(config: Config)
 		if table.find(state.receiptOrder, note.id) ~= nil then
 			return result(state, false)
 		end
-		state.notes = PhraseNoteCore.live(state.notes, note.sentAtSec)
-		Receipts.push(state.notes, note, MAX_NOTES)
-		Receipts.push(state.receiptOrder, note.id, MAX_RECEIPTS)
-		return result(state, true)
+		local delivered = table.clone(state)
+		delivered.notes = PhraseNoteCore.live(state.notes, note.sentAtSec)
+		local repeated = Read.indexOf(delivered.notes, function(held: Note): boolean
+			return held.id == note.id
+		end)
+		delivered.receiptOrder = table.clone(state.receiptOrder)
+		Receipts.push(delivered.notes, note, config.maxNotes)
+		Receipts.push(delivered.receiptOrder, note.id, config.maxReceipts)
+		return result(if repeated == nil then admit(delivered) else delivered, true)
 	end
 
 	function PhraseNoteCore.markRead(previous: unknown, noteId: unknown): Result
-		local state = copyState(previous)
+		local state = project(previous)
 		if state == nil then
 			return result(nil, false, "invalid_state")
 		end
-		if Value.opaque(noteId, MAX_ID_LENGTH) == nil then
+		if Value.opaque(noteId, config.maxIdLength) == nil then
 			return result(state, false, "invalid_request")
 		end
-		for _, note in state.notes do
-			if note.id == noteId then
-				local changed = not note.read
-				note.read = true
-				return result(state, changed)
+		for index, note in state.notes do
+			if note.id == noteId and note.read then
+				return result(state, false)
+			elseif note.id == noteId then
+				local opened, marked = table.clone(state), table.clone(note)
+				opened.notes, marked.read = table.clone(state.notes), true
+				opened.notes[index] = marked
+				return result(admit(opened), true)
 			end
 		end
 		return result(state, false, "note_unknown")
@@ -177,18 +189,12 @@ function System.notes(config: Config)
 	function PhraseNoteCore.live(notes: { Note }, nowSec: number): { Note }
 		local kept: { Note } = {}
 		for _, note in notes do
-			if note.sentAtSec + NOTE_TTL_SEC > nowSec then
+			if note.sentAtSec + config.noteTtlSec > nowSec then
 				table.insert(kept, note)
 			end
 		end
 		return kept
 	end
-
-	PhraseNoteCore.MAX_NOTES = MAX_NOTES
-	PhraseNoteCore.MAX_PHRASES = MAX_PHRASES
-	PhraseNoteCore.NOTE_TTL_SEC = NOTE_TTL_SEC
-	PhraseNoteCore.PRESET_LABEL = PRESET_LABEL
-	PhraseNoteCore.MAX_NAME_LENGTH = MAX_NAME_LENGTH
 
 	return freezeDeep(PhraseNoteCore)
 end

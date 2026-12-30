@@ -94,7 +94,6 @@ local function harness(options: Options?)
 		return clock.now
 	end
 	local world = Accounts.new(nil, now)
-	local serial = 0
 	local authorities = 0
 	local retiredClasses = values.retired or {}
 	local retirement, refused, retired = retirementOf(function(row: Roster.CharacterIdentity): string?
@@ -152,21 +151,11 @@ local function harness(options: Options?)
 		end,
 		retirement = if values.retired ~= nil then retirement else nil,
 		roster = roster,
-		guid = function(): string
-			serial += 1
-			return "g" .. tostring(serial)
-		end,
+		guid = Spec.serial("g"),
 		clock = now,
 	}
 	local built, reason = Assembly.assemble(config)
-	return {
-		world = world,
-		clock = clock,
-		built = built,
-		reason = reason,
-		retired = retired,
-		refused = refused,
-	}
+	return { world = world, clock = clock, built = built, reason = reason, retired = retired, refused = refused }
 end
 
 local function assembled(options: Options?)
@@ -202,10 +191,8 @@ local function admitted(built: Built, characterId: string, sessionId: string)
 	})
 end
 
-local function edit(values: { [string]: unknown }, key: string, change: (Value.Raw) -> ())
-	local fields = assert(Value.raw(values[key]))
-	change(fields)
-	values[key] = fields
+local function edit(values: { [string]: unknown }, key: string, patch: { [string]: unknown })
+	values[key] = Spec.rawPatch(values[key], patch)
 end
 
 return function(suite: Verify.Harness)
@@ -230,15 +217,11 @@ return function(suite: Verify.Harness)
 		it("keeps a lapsed lease while its holder's profile session lives and takes it over once it ends", function()
 			local scene, built, values = inhabited()
 			expect(admitted(built, FIRST, "s1").ok):toBe(true)
-			edit(values, PROFILE_KEY, function(fields: Value.Raw)
-				fields.lock = { sessionId = "s1", expiresAt = scene.clock.now + 600 }
-			end)
+			edit(values, PROFILE_KEY, { lock = { sessionId = "s1", expiresAt = scene.clock.now + 600 } })
 			scene.clock.now += LEASE_SECONDS + 1
 			expect(admitted(built, FIRST, "s2").reason):toBe("lease_held")
 			expect(built.admission.leaseHeldSeconds(FIRST)):toBe(0)
-			edit(values, PROFILE_KEY, function(fields: Value.Raw)
-				fields.lock = nil
-			end)
+			edit(values, PROFILE_KEY, { lock = Spec.NIL })
 			expect(admitted(built, FIRST, "s2").ok):toBe(true)
 		end)
 
@@ -246,27 +229,22 @@ return function(suite: Verify.Harness)
 			local scene, built, values = inhabited()
 			expect(admitted(built, FIRST, "s1").ok):toBe(true)
 			local leaseKey = Accounts.leaseKey(FIRST)
-			edit(values, leaseKey, function(fields: Value.Raw)
-				fields.sessionId = "zone"
-				fields.acquisitionId = "arrival:zone"
-				fields.arrival = { sessionId = "zone", acquisitionId = "arrival:zone", fence = 1, arrivedAtUnix = 1000 }
-				fields.expiresAt = scene.clock.now + 1000
-			end)
-			edit(values, PROFILE_KEY, function(fields: Value.Raw)
-				fields.admission = "arrival:zone"
-				fields.lock = { sessionId = "zone", expiresAt = scene.clock.now + 300 }
-			end)
+			edit(values, leaseKey, {
+				sessionId = "zone",
+				acquisitionId = "arrival:zone",
+				arrival = { sessionId = "zone", acquisitionId = "arrival:zone", fence = 1, arrivedAtUnix = 1000 },
+				expiresAt = scene.clock.now + 1000,
+			})
+			edit(values, PROFILE_KEY, {
+				admission = "arrival:zone",
+				lock = { sessionId = "zone", expiresAt = scene.clock.now + 300 },
+			})
 			expect(admitted(built, FIRST, "s2").reason):toBe("lease_held")
 			expect(built.admission.leaseHeldSeconds(FIRST)):toBe(1000)
-			edit(values, PROFILE_KEY, function(fields: Value.Raw)
-				fields.lock = nil
-				fields.admission = "arrival:earlier"
-			end)
+			edit(values, PROFILE_KEY, { lock = Spec.NIL, admission = "arrival:earlier" })
 			expect(admitted(built, FIRST, "s2").reason):toBe("lease_held")
 			expect(assert(Value.raw(values[leaseKey])).acquisitionId):toBe("arrival:zone")
-			edit(values, PROFILE_KEY, function(fields: Value.Raw)
-				fields.admission = "arrival:zone"
-			end)
+			edit(values, PROFILE_KEY, { admission = "arrival:zone" })
 			expect(admitted(built, FIRST, "s2").ok):toBe(true)
 			expect(assert(Value.raw(values[leaseKey])).acquisitionId):toBe("admit:s2")
 		end)
@@ -281,17 +259,8 @@ return function(suite: Verify.Harness)
 			expect(scene.world.scene.values[PROFILE_KEY]):toBeNil()
 			expect(admitted(built, FIRST, "s2").reason):toBe("profile_read_failed")
 			expect(built.admission.leaseHeldSeconds(FIRST)):toBeNil()
-			local held = Accounts.leases.acquire(
-				scene.world.scene.store,
-				Accounts.leaseKey,
-				FIRST,
-				"s3",
-				"hold",
-				scene.clock.now,
-				27,
-				nil,
-				nil
-			)
+			local store, now, keyFor = scene.world.scene.store, scene.clock.now, Accounts.leaseKey
+			local held = Accounts.leases.acquire(store, keyFor, FIRST, "s3", "hold", now, 27, nil, nil)
 			Spec.is(held.ok, true, built.admission.leaseHeldSeconds(FIRST), 27)
 		end)
 	end)
@@ -366,26 +335,21 @@ return function(suite: Verify.Harness)
 	end)
 
 	describe("roster lobby assembly destinations", function()
-		local function door(
-			id: string,
-			zoneId: string,
-			starter: boolean,
-			unlockId: string
-		): Routing.DestinationProjection
+		local function door(id: string, zoneId: string, unlockId: string): Routing.DestinationProjection
 			return {
 				id = id,
 				zoneId = zoneId,
 				realm = "Red",
-				isStarter = starter,
+				isStarter = unlockId == "",
 				requiresUnlock = unlockId ~= "",
 				unlockId = unlockId,
 				minLevel = 1,
 			}
 		end
 		local rows = {
-			door("door.vault", "vault", false, "vault.key"),
-			door("door.harbor", "harbor", true, ""),
-			door("door.meadow", "meadow", true, ""),
+			door("door.vault", "vault", "vault.key"),
+			door("door.harbor", "harbor", ""),
+			door("door.meadow", "meadow", ""),
 		}
 		local selected: Lobby.Selected = { characterId = FIRST, realmId = "red", level = 1 }
 		local function over(open: { [string]: boolean })
@@ -458,23 +422,15 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("names the collaborator that could not be assembled", function()
+			local function unauthored(): (Creation.Authority<Accounts.Selection>?, string?)
+				return nil, nil
+			end
+			local function unbound(): (Deletion.Persistence?, string?)
+				return nil, "store_unbound"
+			end
 			local cases: { { options: Options, reason: string } } = {
-				{
-					options = {
-						creation = function(): (Creation.Authority<Accounts.Selection>?, string?)
-							return nil, nil
-						end,
-					},
-					reason = "authorship",
-				},
-				{
-					options = {
-						persistence = function(): (Deletion.Persistence?, string?)
-							return nil, "store_unbound"
-						end,
-					},
-					reason = "store_unbound",
-				},
+				{ options = { creation = unauthored }, reason = "authorship" },
+				{ options = { persistence = unbound }, reason = "store_unbound" },
 			}
 			for _, case in cases do
 				local scene = harness(case.options)

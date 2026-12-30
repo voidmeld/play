@@ -1,10 +1,13 @@
 --!strict
+--!native
 
+local Links = require("./internal/movement-links")
+local Rules = require("./internal/movement-rules")
 local Value = require("../kernel/value")
 
 local MovementIntake = {}
 
-export type Point = { x: number, z: number }
+export type Point = Rules.Point
 export type State = {
 	hp: number,
 	facing: Point?,
@@ -12,8 +15,8 @@ export type State = {
 	movementEpoch: number?,
 	movementSequence: number?,
 }
-export type Observation = { x: number, z: number, hp: number }
-export type Normalized = { sequence: number, intent: Point, strafe: boolean?, epoch: number? }
+export type Observation = Rules.Observation
+export type Normalized = Rules.Normalized
 export type Ack = { epoch: number, sequence: number, intent: Point, acceptedCount: number }
 export type Dependencies<P, B> = {
 	clock: () -> number,
@@ -54,7 +57,6 @@ export type Started<P> = {
 	read dispose: () -> StopResult,
 }
 export type Refused = { read phase: "movement_authority_refused", read reason: string }
-type Live = { hp: number, facing: Point, movement: Point?, movementEpoch: number, movementSequence: number? }
 type Entry<P, B> = {
 	player: P,
 	userId: number,
@@ -67,176 +69,104 @@ type Entry<P, B> = {
 	invalidObservations: number,
 	intent: Point,
 	inert: boolean,
-	lastAccepted: Point?,
-	lastAcceptedAt: number?,
-	windowStart: { x: number, z: number, at: number }?,
+	measured: Rules.Measured?,
 	travelRevision: number?,
 }
 
-local MAX_SAFE_INTEGER = 9007199254740991
 local MAX_INVALID_OBSERVATIONS = 3
-local MAX_STEP_DISPLACEMENT = 24
-local MAX_SUSTAINED_SPEED = 48
 
 local finite = Value.finite
-
-local function positiveWhole(value: number?): boolean
-	return Value.whole(value, 1, MAX_SAFE_INTEGER) ~= nil
-end
-
-local function unitFacing(point: Point): boolean
-	return math.abs(point.x * point.x + point.z * point.z - 1) <= 1e-6
-end
-
-local function validIntent(value: Point): boolean
-	if not finite(value.x) or not finite(value.z) then
-		return false
-	end
-	return value.x >= -1
-		and value.x <= 1
-		and value.z >= -1
-		and value.z <= 1
-		and value.x * value.x + value.z * value.z <= 1 + 1e-6
-end
-
-local function validNormalized(value: Normalized?): boolean
-	if value == nil or type(value.strafe) == "number" then
-		return false
-	end
-	return (value.strafe == nil or type(value.strafe) == "boolean")
-		and (value.epoch == nil or positiveWhole(value.epoch))
-		and Value.whole(value.sequence, 0, 2147483647) ~= nil
-		and validIntent(value.intent)
-end
-
-local function observationFault(value: Observation?): string?
-	if value == nil then
-		return "shape:nil"
-	end
-	if not finite(value.x) then
-		return "x_nonfinite:" .. tostring(value.x)
-	end
-	if not finite(value.z) then
-		return "z_nonfinite:" .. tostring(value.z)
-	end
-	if not finite(value.hp) then
-		return "hp_nonfinite:" .. tostring(value.hp)
-	end
-	if value.hp == 0 then
-		return "body_dead"
-	end
-	if value.hp < 0 then
-		return "hp_not_positive:" .. tostring(value.hp)
-	end
-	return nil
-end
+local positiveWhole, validIntent, unitFacing = Rules.positiveWhole, Rules.validIntent, Rules.unitFacing
+local observationFault = Rules.observationFault
 
 local function refusal(reason: string): Refused
 	local result: Refused = { phase = "movement_authority_refused", reason = reason }
 	return table.freeze(result)
 end
 
+local function moving(intent: Point): boolean
+	return intent.x ~= 0 or intent.z ~= 0
+end
+
 function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P> | Refused
-	local ports: Dependencies<P, B> = {
-		clock = dependencies.clock,
-		registerClose = dependencies.registerClose,
-		remote = { connect = dependencies.remote.connect, acknowledge = dependencies.remote.acknowledge },
-		step = { connect = dependencies.step.connect },
-		players = {
-			validatePlayer = dependencies.players.validatePlayer,
-			isPresent = dependencies.players.isPresent,
-			identity = dependencies.players.identity,
-			currentBody = dependencies.players.currentBody,
-		},
-		normalize = dependencies.normalize,
-		control = { apply = dependencies.control.apply, restore = dependencies.control.restore },
-		snapshot = {
-			state = dependencies.snapshot.state,
-			reset = dependencies.snapshot.reset,
-			move = dependencies.snapshot.move,
-			observe = dependencies.snapshot.observe,
-			setPlayerSnapshot = dependencies.snapshot.setPlayerSnapshot,
-			travelRevision = dependencies.snapshot.travelRevision,
-		},
-		mark = dependencies.mark,
-	}
+	local clock, registerClose, normalize = dependencies.clock, dependencies.registerClose, dependencies.normalize
+	local remote, players, control = dependencies.remote, dependencies.players, dependencies.control
+	local connectRemote, acknowledge, connectStep = remote.connect, remote.acknowledge, dependencies.step.connect
+	local validatePlayer, isPresent = players.validatePlayer, players.isPresent
+	local identity, currentBody = players.identity, players.currentBody
+	local apply, restore, snapshot = control.apply, control.restore, dependencies.snapshot
+	local readState, reset, move, observe = snapshot.state, snapshot.reset, snapshot.move, snapshot.observe
+	local setPlayerSnapshot, travelRevisionOf = snapshot.setPlayerSnapshot, snapshot.travelRevision
+	local mark = Links.marker(dependencies.mark)
 	local entries: { [P]: Entry<P, B> } = {}
 	local users: { [number]: Entry<P, B> } = {}
+	local spare: { Entry<P, B> }? = nil
 	local stopped = false
 	local stoppedResult: StopResult? = nil
-	local remoteConnection: (() -> ())? = nil
-	local stepConnection: (() -> ())? = nil
-	local closeDispose: (() -> ())? = nil
 	local stop: (() -> StopResult)? = nil
-	local marked: { [string]: boolean } = {}
-
-	local function disconnect(handle: (() -> ())?): boolean
-		return handle ~= nil and (pcall(handle))
-	end
-
-	local function mark(phase: string, detail: string?)
-		if marked[phase] == true then
-			return
-		end
-		local ok = pcall(ports.mark, phase, detail)
-		if ok then
-			marked[phase] = true
-		end
-	end
 
 	local function present(player: P): boolean
-		local validOk, valid = pcall(ports.players.validatePlayer, player)
-		local presentOk, visible = pcall(ports.players.isPresent, player)
+		local validOk, valid = pcall(validatePlayer, player)
+		local presentOk, visible = pcall(isPresent, player)
 		return validOk and valid == true and presentOk and visible == true
 	end
 
+	local function presentBody(player: P, valid: boolean): B?
+		local visible = isPresent(player)
+		return if valid and visible == true then currentBody(player) else nil
+	end
+
 	local function current(entry: Entry<P, B>): boolean
-		if stopped or entries[entry.player] ~= entry or users[entry.userId] ~= entry or not present(entry.player) then
+		local player = entry.player
+		if stopped or entries[player] ~= entry or users[entry.userId] ~= entry then
 			return false
 		end
-		local bodyOk, body = pcall(ports.players.currentBody, entry.player)
+		local validOk, valid = pcall(validatePlayer, player)
+		local bodyOk, body = pcall(presentBody, player, validOk and valid == true)
 		return bodyOk and body ~= nil and body == entry.body
 	end
 
-	local function movementState(entry: Entry<P, B>): Live?
-		local state = ports.snapshot.state(entry.player)
+	local function movementState(entry: Entry<P, B>): (State?, Point?, number?)
+		local state = readState(entry.player)
 		if state == nil then
-			return nil
+			return nil, nil, nil
 		end
 		local facing, epoch = state.facing, state.movementEpoch
-		if
-			facing == nil
-			or epoch == nil
-			or not finite(facing.x)
-			or not finite(facing.z)
-			or not unitFacing(facing)
-			or not positiveWhole(epoch)
-		then
-			return nil
+		if facing == nil or epoch == nil or not unitFacing(facing) or not positiveWhole(epoch) then
+			return nil, nil, nil
 		end
-		return {
-			hp = state.hp,
-			facing = facing,
-			movement = state.movement,
-			movementEpoch = epoch,
-			movementSequence = state.movementSequence,
-		}
+		return state, facing, epoch
+	end
+
+	local function setIntent(entry: Entry<P, B>, x: number, z: number)
+		local intent = entry.intent
+		if intent.x ~= x or intent.z ~= z then
+			entry.intent = { x = x, z = z }
+		end
+	end
+
+	local function answer(entry: Entry<P, B>, sequence: number, intent: Point)
+		entry.acceptedCount += 1
+		pcall(acknowledge, entry.player, {
+			epoch = entry.epoch,
+			sequence = sequence,
+			intent = intent,
+			acceptedCount = entry.acceptedCount,
+		})
 	end
 
 	local function zero(entry: Entry<P, B>): boolean
-		local state = movementState(entry)
-		local appliedOk, applied =
-			pcall(ports.control.apply, entry.body, { x = 0, z = 0 }, if state ~= nil then state.facing else nil)
+		local _, facing = movementState(entry)
+		local appliedOk, applied = pcall(apply, entry.body, { x = 0, z = 0 }, facing)
 		return appliedOk and applied == true
 	end
 
 	local function finalSnapshot(entry: Entry<P, B>): boolean
-		local observedOk, observed = pcall(ports.snapshot.observe, entry.body)
+		local observedOk, observed = pcall(observe, entry.body)
 		if not observedOk or observed == nil or observationFault(observed) ~= nil then
 			return false
 		end
-		local writtenOk, written =
-			pcall(ports.snapshot.setPlayerSnapshot, entry.player, observed.x, observed.z, observed.hp, nil)
+		local writtenOk, written = pcall(setPlayerSnapshot, entry.player, observed.x, observed.z, observed.hp, nil)
 		return writtenOk and written == true
 	end
 
@@ -247,7 +177,7 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 		if reason ~= nil then
 			mark("movement_revoked_" .. reason, detail)
 		end
-		pcall(ports.snapshot.reset, entry.player, entry.epoch)
+		pcall(reset, entry.player, entry.epoch)
 		entry.inert = true
 		entries[entry.player] = nil
 		if users[entry.userId] == entry then
@@ -262,12 +192,12 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 		if stopped or not present(player) or entries[player] ~= nil then
 			return false
 		end
-		local identityOk, id = pcall(ports.players.identity, player)
-		local bodyOk, body = pcall(ports.players.currentBody, player)
+		local identityOk, id = pcall(identity, player)
+		local bodyOk, body = pcall(currentBody, player)
 		if not identityOk or not positiveWhole(id) or users[id] ~= nil or not bodyOk or body == nil then
 			return false
 		end
-		local state = ports.snapshot.state(player)
+		local state = readState(player)
 		if state == nil or state.hp <= 0 or state.facing == nil or state.movementEpoch == nil then
 			return false
 		end
@@ -290,21 +220,20 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 		}
 		entries[player] = entry
 		users[id] = entry
-		if not current(entry) then
-			revoke(entry, "admit_identity")
+		local problem = if not current(entry)
+			then "admit_identity"
+			elseif not zero(entry) then "admit_control_refused"
+			else nil
+		if problem == nil and not current(entry) then
+			problem = "admit_identity_after_control"
+		end
+		if problem ~= nil then
+			revoke(entry, problem)
 			return false
 		end
-		if not zero(entry) then
-			revoke(entry, "admit_control_refused")
-			return false
-		end
-		if not current(entry) then
-			revoke(entry, "admit_identity_after_control")
-			return false
-		end
-		local observedOk, observed = pcall(ports.snapshot.observe, entry.body)
-		local timeOk, at = pcall(ports.clock)
-		local travelOk, travelRevision = pcall(ports.snapshot.travelRevision, entry.body)
+		local observedOk, observed = pcall(observe, entry.body)
+		local timeOk, at = pcall(clock)
+		local travelOk, travelRevision = pcall(travelRevisionOf, entry.body)
 		if
 			not observedOk
 			or observed == nil
@@ -317,92 +246,91 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 			revoke(entry, "admit_observation_invalid", nil, true)
 			return false
 		end
-		entry.lastAccepted = { x = observed.x, z = observed.z }
-		entry.lastAcceptedAt = at
-		entry.windowStart = { x = observed.x, z = observed.z, at = at }
+		entry.measured = Rules.measured(observed.x, observed.z, at)
 		entry.travelRevision = travelRevision
 		return true
 	end
 
 	local function removePlayer(player: P): boolean
 		local entry = entries[player]
-		if entry == nil then
-			return false
-		end
-		return revoke(entry, "player_removed", nil, entry.inert)
+		return entry ~= nil and revoke(entry, "player_removed", nil, entry.inert)
 	end
 
 	local function receive(allowed: boolean, player: P, raw: unknown)
-		if stopped then
+		local entry = entries[player]
+		if stopped or entry == nil then
 			return
 		end
-		local entry = entries[player]
-		if entry == nil or not current(entry) then
-			if entry ~= nil then
-				revoke(entry, "receive_identity")
-			end
+		if not current(entry) then
+			revoke(entry, "receive_identity")
 			return
 		end
 		if entry.inert then
 			return
 		end
-		local normalizedOk, normalized = pcall(ports.normalize, raw)
+		local normalizedOk, normalized = pcall(normalize, raw)
 		if
 			not normalizedOk
 			or normalized == nil
-			or not validNormalized(normalized)
+			or not Rules.validNormalized(normalized)
 			or normalized.sequence <= entry.sequence
 		then
 			return
 		end
-		local nowOk, now = pcall(ports.clock)
+		local nowOk, now = pcall(clock)
 		if not nowOk or not finite(now) then
 			return
 		end
-		local wasMoving = entry.intent.x ~= 0 or entry.intent.z ~= 0
-		local isMoving = normalized.intent.x ~= 0 or normalized.intent.z ~= 0
-		if not (allowed == true or (allowed == false and wasMoving and not isMoving)) or not current(entry) then
+		local intent, sequence = normalized.intent, normalized.sequence
+		local released = not moving(intent)
+		if not (allowed == true or (allowed == false and released and moving(entry.intent))) or not current(entry) then
 			return
 		end
-		local state = movementState(entry)
-		if state == nil or state.hp <= 0 then
+		local state, _, epoch = movementState(entry)
+		if state == nil or epoch == nil or state.hp <= 0 then
 			return
 		end
-		if state.movementEpoch ~= entry.epoch then
-			entry.epoch = state.movementEpoch
+		if epoch ~= entry.epoch then
+			entry.epoch = epoch
 			entry.sequence, entry.acceptedCount, entry.acknowledgedSequence = -1, 0, 0
-			entry.intent = { x = 0, z = 0 }
+			setIntent(entry, 0, 0)
 		end
 		if normalized.epoch ~= entry.epoch then
-			if normalized.epoch ~= nil or normalized.intent.x == 0 and normalized.intent.z == 0 then
-				entry.acceptedCount += 1
-				pcall(ports.remote.acknowledge, player, {
-					epoch = entry.epoch,
-					sequence = normalized.sequence,
-					intent = { x = 0, z = 0 },
-					acceptedCount = entry.acceptedCount,
-				})
+			if normalized.epoch ~= nil or released then
+				answer(entry, sequence, { x = 0, z = 0 })
 			end
 			return
 		end
-		if normalized.intent.x == 0 and normalized.intent.z == 0 then
-			entry.stopSequence = normalized.sequence
-			entry.intent = { x = 0, z = 0 }
+		if released then
+			entry.stopSequence = sequence
+			setIntent(entry, 0, 0)
 			zero(entry)
 		end
-		if
-			not ports.snapshot.move(
-				player,
-				normalized.intent,
-				normalized.strafe == true,
-				entry.epoch,
-				normalized.sequence
-			)
-		then
+		if not move(player, intent, normalized.strafe == true, entry.epoch, sequence) then
 			revoke(entry, "movement_queue_refused")
 			return
 		end
-		entry.sequence = normalized.sequence
+		entry.sequence = sequence
+	end
+
+	local function stepUnobserved(entry: Entry<P, B>, reason: string)
+		if reason == "body_dead" then
+			entry.inert = true
+			setIntent(entry, 0, 0)
+			zero(entry)
+			return
+		end
+		if string.sub(reason, 1, 6) == "shape:" then
+			revoke(entry, "step_observation_invalid", reason)
+			return
+		end
+		entry.invalidObservations += 1
+		if entry.invalidObservations >= MAX_INVALID_OBSERVATIONS then
+			local detail = ("%s after %d consecutive"):format(reason, entry.invalidObservations)
+			revoke(entry, "step_observation_invalid", detail)
+		else
+			mark("movement_observation_skipped", reason)
+		end
 	end
 
 	local function stepEntry(entry: Entry<P, B>)
@@ -410,38 +338,30 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 			revoke(entry, "step_identity")
 			return
 		end
-		local state = movementState(entry)
+		local state, facing, epoch = movementState(entry)
 		if state == nil or state.hp <= 0 then
 			zero(entry)
 			return
 		end
-		local accepted = state.movement
-		local sequence = state.movementSequence
+		local accepted, sequence = state.movement, state.movementSequence
 		if accepted == nil or sequence == nil or not validIntent(accepted) then
 			revoke(entry, "movement_state_invalid")
 			return
 		end
-		if state.movementEpoch ~= entry.epoch or entry.stopSequence ~= nil and sequence < entry.stopSequence then
-			entry.intent = { x = 0, z = 0 }
+		if epoch ~= entry.epoch or entry.stopSequence ~= nil and sequence < entry.stopSequence then
+			setIntent(entry, 0, 0)
 		else
-			entry.intent = { x = accepted.x, z = accepted.z }
+			setIntent(entry, accepted.x, accepted.z)
 			entry.stopSequence = nil
 		end
-		if state.movementEpoch == entry.epoch and sequence > entry.acknowledgedSequence then
+		if epoch == entry.epoch and sequence > entry.acknowledgedSequence then
 			entry.acknowledgedSequence = sequence
-			entry.acceptedCount += 1
-			pcall(ports.remote.acknowledge, entry.player, {
-				epoch = entry.epoch,
-				sequence = sequence,
-				intent = { x = accepted.x, z = accepted.z },
-				acceptedCount = entry.acceptedCount,
-			})
-			if accepted.x ~= 0 or accepted.z ~= 0 then
+			answer(entry, sequence, { x = accepted.x, z = accepted.z })
+			if moving(accepted) then
 				mark("movement_server_accepted")
 			end
 		end
-		local applied = ports.control.apply(entry.body, entry.intent, state.facing)
-		if applied ~= true then
+		if apply(entry.body, entry.intent, facing) ~= true then
 			revoke(entry, "step_control_refused")
 			return
 		end
@@ -449,86 +369,43 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 			revoke(entry, "step_identity_after_control")
 			return
 		end
-		local observed = ports.snapshot.observe(entry.body)
+		local observed = observe(entry.body)
 		local fault = observationFault(observed)
 		if fault ~= nil or observed == nil then
-			local reason = fault or "shape:nil"
-			if reason == "body_dead" then
-				entry.inert = true
-				entry.intent = { x = 0, z = 0 }
-				zero(entry)
-				return
-			end
-			if string.sub(reason, 1, 6) == "shape:" then
-				revoke(entry, "step_observation_invalid", reason)
-				return
-			end
-			entry.invalidObservations += 1
-			if entry.invalidObservations >= MAX_INVALID_OBSERVATIONS then
-				revoke(
-					entry,
-					"step_observation_invalid",
-					("%s after %d consecutive"):format(reason, entry.invalidObservations)
-				)
-			else
-				mark("movement_observation_skipped", reason)
-			end
+			stepUnobserved(entry, fault or "shape:nil")
 			return
 		end
 		entry.invalidObservations = 0
 		entry.inert = false
-		local time = ports.clock()
-		local travelRevision = ports.snapshot.travelRevision(entry.body)
-		local lastAccepted, windowStart, lastAcceptedAt = entry.lastAccepted, entry.windowStart, entry.lastAcceptedAt
-		if
-			lastAccepted == nil
-			or windowStart == nil
-			or lastAcceptedAt == nil
-			or not finite(time)
-			or time < lastAcceptedAt
-			or not finite(travelRevision)
-		then
+		local time, travelRevision = clock(), travelRevisionOf(entry.body)
+		local last = entry.measured
+		if last == nil or not finite(time) or time < last.at or not finite(travelRevision) then
 			revoke(entry, "step_measurement_invalid", nil, true)
 			return
 		end
-		local dx = observed.x - lastAccepted.x
-		local dz = observed.z - lastAccepted.z
-		local distance = math.sqrt(dx * dx + dz * dz)
-		local windowDx = observed.x - windowStart.x
-		local windowDz = observed.z - windowStart.z
-		local windowDistance = math.sqrt(windowDx * windowDx + windowDz * windowDz)
-		local allowed = MAX_STEP_DISPLACEMENT + MAX_SUSTAINED_SPEED * (time - windowStart.at)
-		if
-			travelRevision == entry.travelRevision and (distance > MAX_STEP_DISPLACEMENT or windowDistance > allowed)
-		then
-			local restoreOk, restored = pcall(ports.control.restore, entry.body, windowStart.x, windowStart.z)
-			revoke(entry, "step_displacement", tostring(distance), not restoreOk or restored ~= true)
-			return
+		local x, z, travelled = observed.x, observed.z, travelRevision ~= entry.travelRevision
+		if not travelled then
+			local displaced, distance = Rules.displaced(last, x, z, time)
+			if displaced then
+				local restoreOk, restored = pcall(restore, entry.body, last.windowX, last.windowZ)
+				revoke(entry, "step_displacement", tostring(distance), not restoreOk or restored ~= true)
+				return
+			end
 		end
-		if travelRevision ~= entry.travelRevision or time - windowStart.at >= 1 then
-			entry.windowStart = { x = observed.x, z = observed.z, at = time }
-		end
-		entry.lastAccepted = { x = observed.x, z = observed.z }
-		entry.lastAcceptedAt = time
+		Rules.advance(last, x, z, time, travelled)
 		entry.travelRevision = travelRevision
-		local written = ports.snapshot.setPlayerSnapshot(
-			entry.player,
-			observed.x,
-			observed.z,
-			math.ceil(observed.hp),
-			entry.intent.x ~= 0 or entry.intent.z ~= 0
-		)
-		if written ~= true then
+		if setPlayerSnapshot(entry.player, x, z, math.ceil(observed.hp), moving(entry.intent)) ~= true then
 			revoke(entry, "step_snapshot_refused")
-		elseif entry.intent.x ~= 0 or entry.intent.z ~= 0 then
+		elseif moving(entry.intent) then
 			mark("movement_snapshot_enqueued")
 		end
 	end
 
-	local function admitted(): { Entry<P, B> }
-		local detached: { Entry<P, B> } = {}
+	local function admitted(detached: { Entry<P, B> }): { Entry<P, B> }
+		local count = 0
 		for _, entry in entries do
-			table.insert(detached, entry)
+			count += 1
+			detached[count] = entry
 		end
 		return detached
 	end
@@ -537,7 +414,9 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 		if stopped then
 			return
 		end
-		for _, entry in admitted() do
+		local batch = admitted(spare or {})
+		spare = nil
+		for _, entry in batch do
 			if entries[entry.player] == entry then
 				local ok, problem = pcall(stepEntry, entry)
 				if not ok and entries[entry.player] == entry then
@@ -545,45 +424,34 @@ function MovementIntake.start<P, B>(dependencies: Dependencies<P, B>): Started<P
 				end
 			end
 		end
+		table.clear(batch)
+		spare = batch
 	end
 
-	local remoteOk, acquiredRemote = pcall(ports.remote.connect, receive)
-	if not remoteOk or type(acquiredRemote) ~= "function" then
-		return refusal("remote_connection_invalid")
+	local links = Links.open({
+		Links.link("remote_connection_invalid", connectRemote, receive),
+		Links.link("step_connection_invalid", connectStep, step),
+		Links.link("close_registration_invalid", registerClose, function()
+			if assert(stop)().phase ~= "movement_authority_stopped" then
+				error("movement authority cleanup failed", 0)
+			end
+		end),
+	})
+	if type(links) == "string" then
+		return refusal(links)
 	end
-	remoteConnection = acquiredRemote
-	local stepOk, acquiredStep = pcall(ports.step.connect, step)
-	if not stepOk or type(acquiredStep) ~= "function" then
-		disconnect(remoteConnection)
-		return refusal("step_connection_invalid")
-	end
-	stepConnection = acquiredStep
-	local closeOk, acquiredClose = pcall(ports.registerClose, function()
-		local result = assert(stop)()
-		if result.phase ~= "movement_authority_stopped" then
-			error("movement authority cleanup failed", 0)
-		end
-	end)
-	if not closeOk or type(acquiredClose) ~= "function" then
-		disconnect(stepConnection)
-		disconnect(remoteConnection)
-		return refusal("close_registration_invalid")
-	end
-	closeDispose = acquiredClose
 
 	local function stopAll(): StopResult
 		if stoppedResult ~= nil then
 			return stoppedResult
 		end
 		stopped = true
-		local clean = disconnect(remoteConnection)
-		clean = disconnect(stepConnection) and clean
-		for _, entry in admitted() do
+		local clean = Links.release(links[1])
+		clean = Links.release(links[2]) and clean
+		for _, entry in admitted({}) do
 			clean = revoke(entry, "authority_stopped", nil, entry.inert) and clean
 		end
-		if closeDispose ~= nil then
-			clean = pcall(closeDispose) and clean
-		end
+		clean = Links.release(links[3]) and clean
 		local result: StopResult =
 			table.freeze({ phase = if clean then "movement_authority_stopped" else "movement_authority_stop_failed" })
 		stoppedResult = result

@@ -8,10 +8,7 @@ local Value = require("../../kernel/value")
 local MapRevealCore = require("./exploration")
 local MinimapGeometry = require("./geometry")
 
-export type NormalizedPoint = {
-	u: number,
-	v: number,
-}
+export type NormalizedPoint = MapRead.NormalizedPoint
 
 export type MarkerRow = {
 	zoneId: string,

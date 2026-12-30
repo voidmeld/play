@@ -1,42 +1,19 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
-local Books = require("../core/market/book")
 local Conservation = require("../core/market/conservation")
-local Economy = require("../../tools/fixtures/economy")
-local Records = require("./social-records")
 local Result = require("../kernel/result")
-local Scene = require("../../tools/fixtures/persistence/store")
+local Scene = require("./internal/specs/market-scene")
 local Settlement = require("./market-settlement")
 local Spec = require("../../tools/fixtures/spec")
+local Stores = require("../../tools/fixtures/persistence/store")
 local Verify = require("@verify/src/core")
 local Wallets = require("../core/market/wallet")
 
-local RETENTION, TTL, REALMS = 40000, 3600, { north = true, south = true }
-local bookConfig, walletConfig = table.clone(Economy.book), table.clone(Economy.wallet)
-bookConfig.listingTtlSec, bookConfig.maxListings, bookConfig.maxReceipts, bookConfig.operationRetentionSec =
-	TTL, 200, 400, 50000
-bookConfig.actorWindowSec, bookConfig.maxReceiptsPerOwner, bookConfig.maxOperations, bookConfig.maxOperationsPerActor =
-	5000, 100, 400, 100
-bookConfig.maxListingsPerSeller, bookConfig.maxCount, bookConfig.maxPrice, bookConfig.maxTime, bookConfig.maxCoin, bookConfig.realms =
-	20, 1000, 100000, 100000000, 100000000, REALMS
-walletConfig.claimedWindow, walletConfig.healRetentionSec, walletConfig.maxPending = 100, RETENTION, 16
-walletConfig.maxCount, walletConfig.maxCoin, walletConfig.maxTime, walletConfig.realms =
-	1000, 100000000, 100000000, REALMS
-local book, wallet = Books.book(bookConfig), Wallets.wallet(walletConfig)
-local audit = Conservation.conservation({ projectBook = book.projectState, projectWallet = wallet.projectState })
+local RETENTION, TTL = 40000, 3600
+local book, wallet, _, audit = Scene.market()
 local settlement =
 	Settlement.configure({ wallet = wallet, receiptsFor = book.receiptsFor, healRetentionSec = RETENTION })
-
-local function makeLedger(store: Records.Store, clock: () -> number): Settlement.BookService
-	return assert(Settlement.bookLedger(book, {
-		store = store,
-		keyFor = function(r: string, id: string): string
-			return "book/" .. r .. "/" .. id
-		end,
-		clock = clock,
-	}))
-end
 
 local function world()
 	local now = 1000
@@ -57,7 +34,7 @@ local function world()
 		room = room,
 		onBook = onBook,
 		writes = fs.writes,
-		book = makeLedger(fs.store, clock),
+		book = Scene.books(book, fs.store, clock),
 		minted = minted,
 		p = ps,
 		adv = function(dt: number)
@@ -138,17 +115,11 @@ return function(suite: Verify.Harness)
 	describe("market recovery: settlement conserves value", function()
 		it("consigns, fills a bundle across sellers, claims every receipt and balances the burned fee", function()
 			local w = world()
-			equal(
-				{ w.p[11].consign("north", "ore", 5, 10).ok, w.p[12].consign("north", "ore", 5, 8).ok },
-				{ true, true }
-			)
+			is(w.p[11].consign("north", "ore", 5, 10).ok, true, w.p[12].consign("north", "ore", 5, 8).ok, true)
 			w.adv(5)
 			equal({ w.p[20].buy("north", "ore", 7, 10).ok, balanced(w).ok }, { true, true })
 			settleAll(w)
-			equal(
-				{ balanced(w).ok, w.w[20].goods.ore, w.w[20].coin, w.w[12].coin, w.w[11].coin },
-				{ true, 7, 940, 38, 19 }
-			)
+			is(balanced(w).ok, true, w.w[20].goods.ore, 7, w.w[20].coin, 940, w.w[12].coin, 38, w.w[11].coin, 19)
 			expect(next(w.w[20].pending)):toBeNil()
 		end)
 		it("returns unsold goods once after the listing window and on cancel", function()
@@ -197,34 +168,9 @@ return function(suite: Verify.Harness)
 			equal({ w.p[11].heal().ok, w.p[11].heal().ok, w.w[11].goods.ore, balanced(w).ok }, { true, true, 6, true })
 			expect(next(w.w[11].pending)):toBeNil()
 		end)
-		type BuyRow = { n: string, f: string?, wf: string?, ok: boolean?, p: boolean?, ore: number?, coin: number }
-		local buyCases: { BuyRow } = {
-			{
-				n = "keeps a buy pending when the book write committed but its reply was lost, then settles it",
-				f = "commit_then_fail",
-				ok = false,
-				p = true,
-				ore = 3,
-				coin = 970,
-			},
-			{ n = "refunds a buy whose book write never landed", f = "fail_before", p = true, coin = 1000 },
-			{
-				n = "settles a fill whose transform ran twice under a write conflict",
-				f = "retry",
-				ok = true,
-				ore = 3,
-				coin = 970,
-			},
-			{
-				n = "recovers a purchase whose wallet claim failed after the book committed",
-				wf = "fail",
-				ok = false,
-				ore = 3,
-				coin = 970,
-			},
-		}
-		for _, c in buyCases do
-			it(c.n, function()
+		type BuyRow = { f: string?, wf: string?, ok: boolean?, p: boolean?, ore: number?, coin: number }
+		local function buyCase(name: string, c: BuyRow)
+			it(name, function()
 				local w = world()
 				w.p[11].consign("north", "ore", 5, 10)
 				if c.f ~= nil then
@@ -250,6 +196,19 @@ return function(suite: Verify.Harness)
 				expect(next(w.w[20].pending)):toBeNil()
 			end)
 		end
+		buyCase(
+			"keeps a buy pending when the book write committed but its reply was lost, then settles it",
+			{ f = "commit_then_fail", ok = false, p = true, ore = 3, coin = 970 }
+		)
+		buyCase("refunds a buy whose book write never landed", { f = "fail_before", p = true, coin = 1000 })
+		buyCase(
+			"settles a fill whose transform ran twice under a write conflict",
+			{ f = "retry", ok = true, ore = 3, coin = 970 }
+		)
+		buyCase(
+			"recovers a purchase whose wallet claim failed after the book committed",
+			{ wf = "fail", ok = false, ore = 3, coin = 970 }
+		)
 		it("claims once and re-acknowledges when the acknowledgement failed", function()
 			local w = world()
 			w.p[11].consign("north", "ore", 5, 10)
@@ -295,10 +254,8 @@ return function(suite: Verify.Harness)
 			w.onBook = function()
 				nested = nested or w.p[11].consign("north", "ore", 1, 10)
 			end
-			equal(
-				{ w.p[11].consign("north", "ore", 5, 10).ok, assert(nested).reason, balanced(w).ok },
-				{ true, "market_busy", true }
-			)
+			is(w.p[11].consign("north", "ore", 5, 10).ok, true, assert(nested).reason, "market_busy")
+			is(balanced(w).ok, true)
 		end)
 	end)
 	describe("market recovery: heal only through a committed void fence", function()
@@ -328,10 +285,7 @@ return function(suite: Verify.Harness)
 			w.adv(1)
 			w.p[21].buy("north", "ore", 1, 10)
 			local wr = w.ww
-			equal(
-				{ w.p[11].claimAll("north", "ore").ok, w.ww, w.w[11].coin, balanced(w).ok },
-				{ true, wr + 1, 19, true }
-			)
+			is(w.p[11].claimAll("north", "ore").ok, true, w.ww, wr + 1, w.w[11].coin, 19, balanced(w).ok, true)
 		end)
 		it("skips a receipt it cannot claim and still claims the rest", function()
 			local w = world()
@@ -339,15 +293,9 @@ return function(suite: Verify.Harness)
 			w.p[20].buy("north", "ore", 1, 10)
 			local state = assert(book.projectState(w.v["book/north/ore"]))
 			local rs = table.clone(state.receipts)
-			local stray: Books.Receipt = {
-				receiptId = "stray:purchase",
-				ownerId = 11,
-				kind = "purchase",
-				opId = "stray",
-				coin = 0,
-				goods = 1,
-				issuedAtSec = w.now(),
-			}
+			local stray = table.clone(rs[1])
+			stray.receiptId, stray.ownerId, stray.kind = "stray:purchase", 11, "purchase"
+			stray.opId, stray.coin, stray.goods = "stray", 0, 1
 			table.insert(rs, stray)
 			local forged = table.clone(state)
 			forged.receipts = rs
@@ -395,10 +343,10 @@ return function(suite: Verify.Harness)
 		end)
 		it("reports ambiguous when a retried transform refuses after an earlier attempt produced a state", function()
 			local values: { [string]: unknown } = {}
-			local scene = Scene.new(Spec.always(0), nil, values)
-			makeLedger(scene.store, Spec.always(999)).apply("north", "ore", LIST)
-			local rival = makeLedger(scene.store, Spec.always(1001))
-			local racing = makeLedger({
+			local scene = Stores.new(Spec.always(0), nil, values)
+			Scene.books(book, scene.store, Spec.always(999)).apply("north", "ore", LIST)
+			local rival = Scene.books(book, scene.store, Spec.always(1001))
+			local racing = Scene.books(book, {
 				read = scene.store.read,
 				update = function(key: string, fn: (unknown) -> unknown): Result.Result<unknown>
 					is(fn(values[key]) ~= nil, true)

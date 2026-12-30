@@ -72,44 +72,35 @@ end
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
-	local describe, it, expect = test.describe, test.it, test.expect
+	local describe, it = test.describe, test.it
 	describe("market host", function()
 		it("lists and buys configured item facts with the consumer's rarity type", function()
 			local service, account = rig()
-			expect({ service.listItem(1, "blade", 1, 5).ok, service.join(2).ok }):toEqual({ true, true })
+			Spec.equal({ service.listItem(1, "blade", 1, 5).ok, service.join(2).ok }, { true, true })
 			local page = service.searchItems(2, { rarity = "special" })
-			expect({ page.ok, page.total, page.rows[1].rarity }):toEqual({ true, 1, "special" })
-			expect({ service.buyItem(2, "blade", 1, 5).ok, account[2].goods.blade }):toEqual({ true, 1 })
-			expect({ service.refresh(1).ok, account[1].coin }):toEqual({ true, 104 })
+			Spec.equal({ page.ok, page.total, page.rows[1].rarity }, { true, 1, "special" })
+			Spec.equal({ service.buyItem(2, "blade", 1, 5).ok, account[2].goods.blade }, { true, 1 })
+			Spec.equal({ service.refresh(1).ok, account[1].coin }, { true, 104 })
 		end)
 		it("admits material merchant trades independently from shared-book trading policy", function()
 			local service, account = rig(false)
-			expect({ service.list(1, "ore", 1, 5).ok, service.npcSell(1, "ore", 1).ok, account[1].coin }):toEqual({
-				false,
-				true,
-				101,
-			})
-			expect({ service.npcBuy(1, "ore", 1).ok, account[1].coin }):toEqual({ true, 97 })
+			Spec.is(service.list(1, "ore", 1, 5).ok, false, service.npcSell(1, "ore", 1).ok, true, account[1].coin, 101)
+			Spec.equal({ service.npcBuy(1, "ore", 1).ok, account[1].coin }, { true, 97 })
 		end)
 		it("rejects forged filters and detaches item projections from profile authority", function()
 			local service, account = rig()
 			local listable = service.listable(1)
-			expect({ service.searchItems(1, { forged = true }).ok, #listable, listable[1].count }):toEqual({
-				false,
-				1,
-				1,
-			})
-			expect({ service.searchItems(1, { page = -1 }).ok, account[1].goods.blade }):toEqual({ false, 1 })
+			Spec.equal({ service.searchItems(1, { forged = true }).ok, #listable, listable[1].count }, { false, 1, 1 })
+			Spec.equal({ service.searchItems(1, { page = -1 }).ok, account[1].goods.blade }, { false, 1 })
 		end)
 		it("claims and projects material books across forgetting and readmission", function()
 			local service = rig()
-			expect({ service.list(1, "ore", 2, 5).ok, service.join(2).ok, service.buy(2, "ore", 2, 5).ok }):toEqual({
-				true,
-				true,
-				true,
-			})
+			Spec.equal(
+				{ service.list(1, "ore", 2, 5).ok, service.join(2).ok, service.buy(2, "ore", 2, 5).ok },
+				{ true, true, true }
+			)
 			service.forget(2)
-			expect({ service.join(2).ok, service.projection(2).materials[1].held }):toEqual({ true, 2 })
+			Spec.equal({ service.join(2).ok, service.projection(2).materials[1].held }, { true, 2 })
 		end)
 	end)
 end

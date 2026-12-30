@@ -3,72 +3,17 @@
 local Banks = require("../core/social/guildbank")
 local Bdd = require("@verify/src/bdd")
 local Host = require("./guild-bank")
-local Ledgers = require("../core/social/guildledger")
+local Scene = require("./internal/specs/bank-guild")
 local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
-type Profile = { inventory: { [string]: number }, ledger: Ledgers.Ledger }
+type Profile = Scene.Profile
 type Role = "member" | "steward"
 type Member = { fellowshipId: string, role: Role }
 
-local DAY = 86400
+local DAY, ROOM = Scene.DAY, Scene.ROOM
 local GUILD = "guild-1"
-local ROOM = 12
-local bank = Banks.guildbank({
-	maxKinds = 8,
-	maxStack = 9999,
-	maxReceipts = 64,
-	maxReceiptsPerOwner = 16,
-	maxLog = 20,
-	maxWithdrawals = 128,
-	daySec = DAY,
-	memberDailyWithdrawal = 20,
-	healRetentionSec = 41 * DAY,
-	receiptTtlSec = 30 * DAY,
-	maxOperations = 512,
-	maxOperationsPerActor = 128,
-	maxId = 64,
-	maxTime = 1000000000000,
-	maxMembers = 16,
-	roles = { member = true, steward = true },
-	privilegedRoles = { steward = true },
-})
-local ledger = Ledgers.guildledger({
-	readProfile = function(profile: Profile): Ledgers.ProfileInput
-		return { inventory = profile.inventory, guildBank = profile.ledger }
-	end,
-	writeProfile = function(profile: Profile, inventory: { [string]: number }?, value: Ledgers.Ledger): Profile
-		return { inventory = inventory or profile.inventory, ledger = value }
-	end,
-	maxUnacked = 16,
-	withdrawRoom = ROOM,
-	maxPending = 8,
-	maxId = 64,
-	maxCount = 9999,
-	maxTime = 1000000000000,
-	healRetentionSec = 40 * DAY,
-})
-local host = Host.configure({
-	ledger = ledger,
-	copy = function(profile: Profile): Profile
-		return { inventory = table.clone(profile.inventory), ledger = profile.ledger }
-	end,
-	profileLedger = function(profile: Profile): unknown
-		return profile.ledger
-	end,
-	inventory = function(profile: Profile): { [string]: number }
-		return profile.inventory
-	end,
-	capacity = Spec.always(8),
-	receiptsFor = bank.receiptsFor,
-	maxItemCount = 9999,
-	maxMove = 100,
-	joinRetrySec = 30,
-	healRetentionSec = 40 * DAY,
-	receiptTtlSec = 30 * DAY,
-	memberDailyWithdrawal = 20,
-	logRows = 5,
-})
+local bank, ledger, host = Scene.configure(20, 8)
 
 type World = {
 	store: typeof(Spec.faultStore()),
@@ -156,8 +101,6 @@ local function world(): World
 		saveFails = {},
 		freshReads = {},
 		freshFails = false,
-		bank = nil,
-		service = nil,
 	}
 	w = built
 	mount(w)

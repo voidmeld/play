@@ -1,57 +1,30 @@
 --!strict
+local Admission = require("./internal/quest-admission")
 local Atomic = require("../kernel/store")
 local Journal = require("../core/quest/journal")
+local LeaseHost = require("./internal/quest-lease")
 local LeaseRecordTypes = require("../core/identity/character-lease")
-local LeaseStore = require("../core/identity/character-lease-store")
 local ProfileSessionTypes = require("../core/persistence/profile-session")
 local Value = require("../kernel/value")
 
 export type Lease = LeaseRecordTypes.Record
 export type SessionState = ProfileSessionTypes.State
-export type Quests = { [string]: Journal.QuestProgress }
+export type Quests = LeaseHost.Quests
 export type QuestRecord = Journal.Record
 export type OutcomeStore = Atomic.Port
-export type SessionDependencies = {
-	store: OutcomeStore,
-	leaseKeyFor: (string) -> string,
-	zoneKeyFor: (string, string) -> string,
-	leaseZoneFamily: { string }?,
-	clock: () -> number,
-}
-export type Deps = SessionDependencies & {
-	schedule: (number, () -> ()) -> (),
-	scheduleLeaseRenewal: ((number, () -> ()) -> ())?,
-	saveDelaySeconds: number?,
-}
-export type Acquired<Z> = { ok: true, reason: string?, session: SessionState, lease: Lease, zoneSnapshot: Z }
-export type Refused = { ok: false, reason: string?, session: nil, lease: nil, zoneSnapshot: nil }
-export type Acquisition<Z> = Acquired<Z> | Refused
-export type Saved<Z> = { ok: true, reason: string?, lease: Lease, zoneSnapshot: Z }
-export type SaveRefused = { ok: false, reason: string?, lease: Lease?, zoneSnapshot: nil }
-export type SaveOutcome<Z> = Saved<Z> | SaveRefused
-export type SessionPort<Z> = {
-	read acquireAndHydrate: (SessionDependencies, string, string, string, string) -> Acquisition<Z>,
-	read saveZoneQuests: (SessionDependencies, SessionState, Lease, Z, Quests) -> SaveOutcome<Z>,
-}
-export type SnapshotView = { read found: boolean, read revision: number, read quests: unknown }
-export type LapseRecovery = { read reasons: { [string]: boolean }, read maxAttempts: number }
-export type RepairProgress = (string, string, string, Journal.QuestProgress) -> { [string]: number }?
-export type Config<Z> = {
-	read journal: Journal.API,
-	read copyLease: index<LeaseRecordTypes.API, "copy">,
-	read renew: index<LeaseStore.API, "renew">,
-	read release: index<LeaseStore.API, "release">,
-	read session: SessionPort<Z>,
-	read snapshot: (Z) -> SnapshotView,
-	read leaseSeconds: number,
-	read renewSeconds: number,
-	read retrySeconds: number,
-	read defaultSaveDelay: number,
-	read maxConsecutiveSaveFailures: number,
-	read fenceLossReasons: { [string]: boolean },
-	read lapseRecovery: LapseRecovery?,
-	read repairProgress: RepairProgress?,
-}
+export type SessionDependencies = LeaseHost.SessionDependencies
+export type Deps = LeaseHost.Deps
+export type Acquired<Z> = LeaseHost.Acquired<Z>
+export type Refused = LeaseHost.Refused
+export type Acquisition<Z> = LeaseHost.Acquisition<Z>
+export type Saved<Z> = LeaseHost.Saved<Z>
+export type SaveRefused = LeaseHost.SaveRefused
+export type SaveOutcome<Z> = LeaseHost.SaveOutcome<Z>
+export type SessionPort<Z> = LeaseHost.SessionPort<Z>
+export type SnapshotView = LeaseHost.SnapshotView
+export type LapseRecovery = LeaseHost.LapseRecovery
+export type RepairProgress = LeaseHost.RepairProgress
+export type Config<Z> = LeaseHost.Config<Z>
 export type AttachAccepted = {
 	ok: true,
 	reason: string?,
@@ -73,7 +46,7 @@ export type AttachRefused = {
 export type AttachOutcome = AttachAccepted | AttachRefused
 export type Result = { ok: boolean, reason: string?, skipped: boolean? }
 export type DirtyResult = { read ok: boolean, read reason: string? }
-export type DirtyRefusal = { read index: number, read characterId: string?, read reason: string }
+export type DirtyRefusal = Admission.DirtyRefusal
 export type DirtyBatchResult = { read ok: boolean, read refused: { DirtyRefusal } }
 export type Handle = {
 	read attach: (string, string, string, string) -> AttachOutcome,
@@ -91,27 +64,11 @@ export type Handle = {
 	read phase: (string) -> string?,
 }
 export type API = { read new: (Deps) -> Handle }
-type Entry<Z> = {
-	zoneId: string,
-	sessionId: string,
-	acquisitionId: string,
-	session: SessionState,
-	lease: Lease,
-	zoneSnapshot: Z,
-	failures: number,
-	phase: string,
-	reason: string?,
-	reacquiring: boolean?,
-	reacquireFailures: number,
-	reacquireAt: number?,
-	flushing: boolean?,
-	flushScheduled: boolean?,
-	renewBackoff: number?,
-	record: QuestRecord?,
-	dirtyRecord: QuestRecord?,
-	dirty: Quests?,
-}
-type PreparedDirty<Z> = { characterId: string, entry: Entry<Z>, stored: Quests, record: QuestRecord }
+type Entry<Z> = LeaseHost.Entry<Z>
+
+local function currentPhase<Z>(entry: Entry<Z>): string
+	return entry.phase
+end
 
 local function configure<Z>(config: Config<Z>): API
 	config = table.freeze(table.clone(config))
@@ -127,16 +84,11 @@ local function configure<Z>(config: Config<Z>): API
 		config.maxConsecutiveSaveFailures >= 1 and config.maxConsecutiveSaveFailures % 1 == 0,
 		"invalid quest failure limit"
 	)
-	local recovery = config.lapseRecovery
-	local recoverable: { [string]: boolean } = {}
-	local maxReacquireAttempts = 1
-	if recovery ~= nil then
-		assert(
-			Value.whole(recovery.maxAttempts, 1, 9007199254740991) ~= nil,
-			"invalid quest lease recovery attempt limit"
-		)
-		recoverable = table.freeze(table.clone(recovery.reasons))
-		maxReacquireAttempts = recovery.maxAttempts
+	local recovery: LapseRecovery? = nil
+	if config.lapseRecovery ~= nil then
+		local maxAttempts, reasons = config.lapseRecovery.maxAttempts, config.lapseRecovery.reasons
+		assert(Value.whole(maxAttempts, 1, 9007199254740991) ~= nil, "invalid quest lease recovery attempt limit")
+		recovery = { reasons = table.clone(reasons), maxAttempts = maxAttempts }
 	end
 	local FENCE_LOSS_REASONS = table.freeze(table.clone(config.fenceLossReasons))
 	local repairProgress = config.repairProgress
@@ -158,120 +110,14 @@ local function configure<Z>(config: Config<Z>): API
 		end
 	end
 
-	local function ownsLease(candidate: Lease, entry: Entry<Z>): boolean
-		return candidate.characterId == entry.lease.characterId
-			and candidate.sessionId == entry.sessionId
-			and candidate.acquisitionId == entry.acquisitionId
-	end
-
-	local function newerOwnedLease(candidate: Lease?, entry: Entry<Z>): boolean
-		return candidate ~= nil and ownsLease(candidate, entry) and candidate.revision > entry.lease.revision
-	end
-
 	local function new(deps: Deps): Handle
-		local sessionDeps = {
-			store = deps.store,
-			leaseKeyFor = deps.leaseKeyFor,
-			zoneKeyFor = deps.zoneKeyFor,
-			leaseZoneFamily = deps.leaseZoneFamily,
-			clock = deps.clock,
-		}
 		local saveDelay = deps.saveDelaySeconds or config.defaultSaveDelay
 		assert(Value.finite(saveDelay) and saveDelay >= 0, "invalid quest save delay")
 		local entries: { [string]: Entry<Z> } = {}
 
 		local handle = {}
-		local function currentPhase(entry: Entry<Z>): string
-			return entry.phase
-		end
-
-		local function releaseLease(characterId: string, entry: Entry<Z>, lease: Lease)
-			local sessionId, acquisitionId = entry.sessionId, entry.acquisitionId
-			return config.release(deps.store, deps.leaseKeyFor, characterId, sessionId, acquisitionId, lease.revision)
-		end
-
-		local function holdLease(entry: Entry<Z>, lease: Lease)
-			entry.lease = lease
-			if lease.expiresAt > deps.clock() then
-				entry.session.leaseExpiresAt = lease.expiresAt
-				entry.session.leaseLost = false
-			end
-		end
-
-		local function adoptOwnedLease(characterId: string, entry: Entry<Z>): (boolean, boolean)
-			local captured: unknown = nil
-			local read = pcall(deps.store.update, deps.leaseKeyFor(characterId), function(current): unknown
-				captured = current
-				return nil
-			end)
-			local current = if read then config.copyLease(captured) else nil
-			local owned = current ~= nil and ownsLease(current, entry)
-			if current == nil or not newerOwnedLease(current, entry) or current.expiresAt <= deps.clock() then
-				return false, owned
-			end
-			holdLease(entry, current)
-			return true, owned
-		end
-
-		local function reacquire(characterId: string, entry: Entry<Z>): boolean
-			if entry.reacquiring then
-				return false
-			end
-			entry.reacquiring = true
-			local outcome = config.session.acquireAndHydrate(
-				sessionDeps,
-				entry.zoneId,
-				characterId,
-				entry.sessionId,
-				entry.acquisitionId
-			)
-			entry.reacquiring = false
-			if not outcome.ok then
-				local reason = outcome.reason or "lease_lost"
-				entry.reason = reason
-				entry.reacquireFailures += 1
-				if recoverable[reason] and entry.reacquireFailures < maxReacquireAttempts then
-					entry.reacquireAt = deps.clock()
-						+ math.min(config.retrySeconds * 2 ^ (entry.reacquireFailures - 1), config.renewSeconds)
-				else
-					entry.phase = "fenced"
-				end
-				return false
-			end
-			local previous = config.snapshot(entry.zoneSnapshot)
-			local current = config.snapshot(outcome.zoneSnapshot)
-			if previous.found ~= current.found or previous.revision ~= current.revision then
-				releaseLease(characterId, entry, outcome.lease)
-				entry.phase = "fenced"
-				entry.reason = "quest_record_diverged"
-				return false
-			end
-			entry.session = outcome.session
-			entry.lease = outcome.lease
-			entry.zoneSnapshot = outcome.zoneSnapshot
-			entry.failures = 0
-			entry.reacquireFailures = 0
-			entry.reacquireAt = nil
-			entry.reason = nil
-			return true
-		end
-
-		local function leaseLapsed(characterId: string, entry: Entry<Z>): boolean
-			if entry.lease.expiresAt > deps.clock() then
-				return false
-			end
-			if entry.flushing or entry.reacquiring then
-				return true
-			end
-			if entry.reacquireFailures == 0 and adoptOwnedLease(characterId, entry) then
-				return false
-			end
-			if entry.reacquireAt ~= nil and deps.clock() < entry.reacquireAt then
-				return true
-			end
-			return not reacquire(characterId, entry)
-		end
-
+		local custody = LeaseHost(config, recovery, deps, entries)
+		local adoptOwnedLease, reacquire = custody.adopt, custody.reacquire
 		local function scheduleFlush(characterId: string, entry: Entry<Z>)
 			entry.flushScheduled = true
 			deps.schedule(saveDelay, function()
@@ -288,119 +134,7 @@ local function configure<Z>(config: Config<Z>): API
 			end
 		end
 
-		local function keepLeaseAlive(characterId: string, entry: Entry<Z>)
-			if entries[characterId] ~= entry or entry.phase ~= "active" then
-				return
-			end
-			local delay = config.renewSeconds
-			if entry.reacquiring then
-				delay = config.retrySeconds
-			elseif entry.reacquireAt ~= nil then
-				if leaseLapsed(characterId, entry) then
-					if currentPhase(entry) ~= "active" then
-						return
-					end
-					delay = math.max((entry.reacquireAt or 0) - deps.clock(), config.retrySeconds)
-				end
-			elseif not entry.flushing then
-				local renewed = config.renew(
-					deps.store,
-					deps.leaseKeyFor,
-					characterId,
-					entry.sessionId,
-					entry.acquisitionId,
-					entry.lease.revision,
-					deps.clock(),
-					config.leaseSeconds
-				)
-				if renewed.ok then
-					holdLease(entry, renewed.value)
-					entry.renewBackoff = nil
-				elseif entry.reacquireFailures == 0 and adoptOwnedLease(characterId, entry) then
-					entry.renewBackoff = nil
-				elseif entry.lease.expiresAt <= deps.clock() then
-					if reacquire(characterId, entry) then
-						entry.renewBackoff = nil
-					elseif currentPhase(entry) == "active" then
-						delay = config.retrySeconds
-					else
-						return
-					end
-				else
-					local backoff = if entry.renewBackoff == nil
-						then config.retrySeconds
-						else math.min(entry.renewBackoff * 2, config.renewSeconds)
-					entry.renewBackoff = backoff
-					local remaining = entry.lease.expiresAt - deps.clock() - config.retrySeconds
-					delay = math.max(config.retrySeconds, math.min(backoff, remaining))
-				end
-			end
-			if deps.scheduleLeaseRenewal ~= nil then
-				pcall(deps.scheduleLeaseRenewal, delay, function()
-					keepLeaseAlive(characterId, entry)
-				end)
-			end
-		end
-
-		local function unwritable(characterId: string, entry: Entry<Z>): string?
-			if entries[characterId] ~= entry then
-				return "not_attached"
-			end
-			if entry.phase ~= "active" then
-				return entry.reason or "writes_stopped"
-			end
-			return nil
-		end
-
-		local function admitRecord(
-			characterId: string,
-			entry: Entry<Z>,
-			rawRecord: unknown,
-			draft: boolean
-		): (PreparedDirty<Z>?, string?)
-			local fields = if Value.hasMetatable(rawRecord) then nil else Value.raw(rawRecord)
-			if fields == nil then
-				return nil, "record_invalid"
-			end
-			local decoded: QuestRecord?, reason: string? = nil, nil
-			if draft and fields.version == nil then
-				decoded, reason =
-					config.journal.create(entry.zoneId, characterId, fields.quests, fields.semanticEventIds)
-			else
-				decoded, reason = config.journal.decode(rawRecord)
-			end
-			if decoded == nil then
-				return nil, reason or "record_invalid"
-			end
-			if decoded.characterId ~= characterId or decoded.zoneId ~= entry.zoneId then
-				return nil, "identity_mismatch"
-			end
-			local stored, storedReason = config.journal.storageQuests(decoded)
-			if stored == nil then
-				return nil, storedReason or "record_invalid"
-			end
-			return { characterId = characterId, entry = entry, stored = stored, record = decoded }, nil
-		end
-
-		local function prepareDirty(characterId: string, rawRecord: unknown): (PreparedDirty<Z>?, string?)
-			local entry = entries[characterId]
-			if entry == nil then
-				return nil, "not_attached"
-			end
-			if entry.phase ~= "active" then
-				return nil, entry.reason or "writes_stopped"
-			end
-			if leaseLapsed(characterId, entry) then
-				return nil, if entry.reacquiring then "lease_reacquiring" else entry.reason or "lease_lost"
-			end
-			local stopped = unwritable(characterId, entry)
-			if stopped ~= nil then
-				return nil, stopped
-			end
-			return admitRecord(characterId, entry, rawRecord, true)
-		end
-
-		local function applyDirty(prepared: PreparedDirty<Z>)
+		local function applyDirty(prepared: Admission.Prepared<Z>)
 			local entry = prepared.entry
 			entry.dirty = prepared.stored
 			entry.dirtyRecord = prepared.record
@@ -408,6 +142,8 @@ local function configure<Z>(config: Config<Z>): API
 				entry.flushScheduled = false
 			end
 		end
+
+		local admission = Admission(config.journal, entries, custody.lapsed, applyDirty)
 
 		function handle.attach(
 			zoneId: string,
@@ -428,7 +164,7 @@ local function configure<Z>(config: Config<Z>): API
 			for _, staleId in staleIds do
 				handle.detach(staleId)
 			end
-			local outcome = config.session.acquireAndHydrate(sessionDeps, zoneId, characterId, sessionId, acquisitionId)
+			local outcome = custody.acquire(zoneId, characterId, sessionId, acquisitionId)
 			if not outcome.ok then
 				return { ok = false, reason = outcome.reason }
 			end
@@ -455,8 +191,7 @@ local function configure<Z>(config: Config<Z>): API
 			)
 			if entries[characterId] ~= attached then
 				return { ok = false, reason = "not_attached" }
-			end
-			if record == nil then
+			elseif record == nil then
 				handle.detach(characterId)
 				return {
 					ok = false,
@@ -474,7 +209,7 @@ local function configure<Z>(config: Config<Z>): API
 			end
 			if deps.scheduleLeaseRenewal ~= nil then
 				pcall(deps.scheduleLeaseRenewal, config.renewSeconds, function()
-					keepLeaseAlive(characterId, attached)
+					custody.keepAlive(characterId, attached)
 				end)
 			end
 			return {
@@ -491,11 +226,9 @@ local function configure<Z>(config: Config<Z>): API
 			local entry = entries[characterId]
 			if entry == nil then
 				return { ok = false, reason = "not_attached" }
-			end
-			if entry.phase == "release" or entry.phase == "fenced" then
+			elseif entry.phase == "release" or entry.phase == "fenced" then
 				return { ok = false, reason = entry.reason or "writes_stopped" }
-			end
-			if entry.flushing then
+			elseif entry.flushing then
 				entry.flushScheduled = false
 				if entry.dirty ~= nil then
 					retryFlush(characterId, entry, nil)
@@ -506,12 +239,10 @@ local function configure<Z>(config: Config<Z>): API
 			entry.flushScheduled = false
 			if quests == nil then
 				return { ok = true, skipped = true }
-			end
-			if entry.reacquiring then
+			elseif entry.reacquiring then
 				retryFlush(characterId, entry, nil)
 				return { ok = false, reason = "lease_reacquiring" }
-			end
-			if recovery ~= nil and entry.lease.expiresAt <= deps.clock() then
+			elseif recovery ~= nil and entry.lease.expiresAt <= deps.clock() then
 				if entry.reacquireFailures > 0 or not adoptOwnedLease(characterId, entry) then
 					local waiting = not direct and entry.reacquireAt ~= nil and deps.clock() < entry.reacquireAt
 					if waiting or not reacquire(characterId, entry) then
@@ -523,8 +254,7 @@ local function configure<Z>(config: Config<Z>): API
 				end
 				if entries[characterId] ~= entry then
 					return { ok = false, reason = "save_in_progress" }
-				end
-				if entry.flushing then
+				elseif entry.flushing then
 					retryFlush(characterId, entry, quests)
 					return { ok = false, reason = "save_in_progress" }
 				end
@@ -533,9 +263,9 @@ local function configure<Z>(config: Config<Z>): API
 			entry.dirty = nil
 			entry.flushing = true
 			local saved =
-				config.session.saveZoneQuests(sessionDeps, entry.session, entry.lease, entry.zoneSnapshot, quests)
+				config.session.saveZoneQuests(custody.session, entry.session, entry.lease, entry.zoneSnapshot, quests)
 			entry.flushing = false
-			local adoptedLease = if newerOwnedLease(saved.lease, entry) then saved.lease else nil
+			local adoptedLease = if custody.newer(saved.lease, entry) then saved.lease else nil
 			if adoptedLease then
 				entry.lease = adoptedLease
 			end
@@ -566,12 +296,10 @@ local function configure<Z>(config: Config<Z>): API
 			end
 			if currentPhase(entry) == "fenced" then
 				return { ok = false, reason = entry.reason or saved.reason }
-			end
-			if entry.reacquireFailures > 0 then
+			elseif entry.reacquireFailures > 0 then
 				retryFlush(characterId, entry, quests)
 				return { ok = false, reason = entry.reason or saved.reason }
-			end
-			if FENCE_LOSS_REASONS[saved.reason or ""] and not (saved.reason == "lease_stale" and adoptedLease) then
+			elseif FENCE_LOSS_REASONS[saved.reason or ""] and not (saved.reason == "lease_stale" and adoptedLease) then
 				entry.dirty = quests
 				entry.phase = "fenced"
 				entry.reason = saved.reason
@@ -592,56 +320,12 @@ local function configure<Z>(config: Config<Z>): API
 			return flush(characterId, false)
 		end
 
-		local function admitDirtyBatch(updates: { unknown }): { DirtyRefusal }
-			local prepared: { PreparedDirty<Z> } = {}
-			local indexes: { number } = {}
-			local refused: { DirtyRefusal } = {}
-			local seen: { [string]: boolean } = {}
-			local function refuse(index: number, characterId: string?, reason: string)
-				table.insert(refused, { index = index, characterId = characterId, reason = reason })
-			end
-			for index, rawUpdate in updates do
-				local update = if Value.hasMetatable(rawUpdate) then nil else Value.raw(rawUpdate)
-				local characterId = if update ~= nil then update.characterId else nil
-				if update == nil or type(characterId) ~= "string" then
-					refuse(index, nil, "update_invalid")
-				elseif seen[characterId] then
-					refuse(index, characterId, "character_duplicate")
-				else
-					seen[characterId] = true
-					local nextDirty, reason = prepareDirty(characterId, update.record)
-					if nextDirty == nil then
-						refuse(index, characterId, reason or "record_invalid")
-					else
-						table.insert(prepared, nextDirty)
-						table.insert(indexes, index)
-					end
-				end
-			end
-			for position, nextDirty in prepared do
-				local reason = unwritable(nextDirty.characterId, nextDirty.entry)
-				if reason ~= nil then
-					refuse(indexes[position], nextDirty.characterId, reason)
-				end
-			end
-			if #refused > 0 then
-				table.sort(refused, function(left: DirtyRefusal, right: DirtyRefusal): boolean
-					return left.index < right.index
-				end)
-				return refused
-			end
-			for _, nextDirty in prepared do
-				applyDirty(nextDirty)
-			end
-			return refused
-		end
-
 		function handle.markDirtyBatch(updates: { unknown }): boolean
-			return #admitDirtyBatch(updates) == 0
+			return #admission.batch(updates) == 0
 		end
 
 		function handle.admitDirty(characterId: string, record: unknown): DirtyResult
-			local prepared, reason = prepareDirty(characterId, record)
+			local prepared, reason = admission.prepare(characterId, record)
 			if prepared == nil then
 				return table.freeze({ ok = false, reason = reason or "record_invalid" })
 			end
@@ -654,7 +338,7 @@ local function configure<Z>(config: Config<Z>): API
 		end
 
 		function handle.admitDirtyBatch(updates: { unknown }): DirtyBatchResult
-			local refused = admitDirtyBatch(updates)
+			local refused = admission.batch(updates)
 			return Value.freezeDeep({ ok = #refused == 0, refused = refused })
 		end
 
@@ -662,8 +346,7 @@ local function configure<Z>(config: Config<Z>): API
 			local entry = entries[characterId]
 			if entry == nil then
 				return false
-			end
-			if entry.phase == "active" then
+			elseif entry.phase == "active" then
 				entry.phase = "stopping"
 			end
 			return entry.phase == "stopping" or entry.phase == "release"
@@ -674,7 +357,7 @@ local function configure<Z>(config: Config<Z>): API
 			if entry == nil or entry.phase ~= "active" then
 				return { ok = false, reason = "not_attached" }
 			end
-			local prepared, reason = admitRecord(characterId, entry, record, false)
+			local prepared, reason = admission.record(characterId, entry, record, false)
 			if prepared == nil then
 				return { ok = false, reason = reason or "record_invalid" }
 			end
@@ -697,11 +380,9 @@ local function configure<Z>(config: Config<Z>): API
 			local entry = entries[characterId]
 			if entry == nil then
 				return { ok = false, reason = "not_attached" }
-			end
-			if entry.phase == "fenced" then
+			elseif entry.phase == "fenced" then
 				return { ok = false, reason = entry.reason }
-			end
-			if entry.phase == "active" then
+			elseif entry.phase == "active" then
 				entry.phase = "stopping"
 			end
 			if entry.reacquiring then
@@ -714,7 +395,7 @@ local function configure<Z>(config: Config<Z>): API
 				return { ok = false, reason = flushed.reason }
 			end
 			entry.phase = "release"
-			local released = releaseLease(characterId, entry, entry.lease)
+			local released = custody.release(characterId, entry, entry.lease)
 			if not released.ok then
 				entry.reason = released.reason
 				return { ok = false, reason = released.reason }

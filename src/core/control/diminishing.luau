@@ -54,7 +54,8 @@ function Diminishing.rules(config: Config)
 	local resetSec = config.resetSec
 	local function apply(state: State, category: string, baseDurationSec: number, nowSec: number): Result
 		local policy = categories[category]
-		local familyState = if policy == nil then nil else state[policy.family]
+		local family = if policy == nil then "" else policy.family
+		local familyState = state[family]
 		if policy == nil or not finite(nowSec) or (familyState ~= nil and nowSec < familyState.windowExpiry) then
 			return { dr = Diminishing.clone(state), grantedSec = 0, multiplier = 0, step = "immune", immune = true }
 		end
@@ -68,7 +69,6 @@ function Diminishing.rules(config: Config)
 		local immunitySec = if grantedSec > 0 and policy.immunityMaxSec > 0
 			then math.clamp(policy.immunityPrice * grantedSec, policy.immunityMinSec, policy.immunityMaxSec)
 			else 0
-		local family = policy.family
 		local nextState: State = {}
 		for key, bucket in state do
 			if key ~= category and (key ~= family or immunitySec <= 0) then

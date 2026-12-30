@@ -44,9 +44,7 @@ local function rig(withPolicy: boolean?)
 		return membership[id]
 	end
 	local mounted = atomic.mount({
-		keyForParty = function(id: string): string
-			return id
-		end,
+		keyForParty = tostring,
 		readMembership = membershipFor,
 		store = {
 			read = function(key: string): Party.StoreOutcome
@@ -92,40 +90,34 @@ local function rig(withPolicy: boolean?)
 			return nil
 		end,
 		partyMembership = membershipFor,
-		candidateRows = function(_id: number): unknown
-			return {
-				{ userId = 2, displayName = "Second", source = "nearby" },
-				{ userId = 3, displayName = "Third", source = "nearby" },
-			}
-		end,
+		candidateRows = Spec.always({
+			{ userId = 2, displayName = "Second", source = "nearby" },
+			{ userId = 3, displayName = "Third", source = "nearby" },
+		}),
 		realmFor = function(id: number): string?
 			return if id == 3 then "beta" else "alpha"
 		end,
 		characterFor = function(id: number): string?
 			return "character-" .. id
 		end,
-		displayNameFor = function(_id: number): string?
-			return nil
-		end,
+		displayNameFor = Spec.none,
 		clock = function(): number
 			return now
 		end,
 		projectRallyJoin = function(_id: number, _objective: string?) end,
-		objectiveRows = function(): unknown
-			return {
-				{
-					objectiveId = "objective",
-					objectiveKind = "rally",
-					titleId = "call",
-					landmarkId = "post",
-					zoneId = "zone",
-					realmId = "alpha",
-					expiresAtSec = 105,
-					active = true,
-					serverAuthored = true,
-				},
-			}
-		end,
+		objectiveRows = Spec.always({
+			{
+				objectiveId = "objective",
+				objectiveKind = "rally",
+				titleId = "call",
+				landmarkId = "post",
+				zoneId = "zone",
+				realmId = "alpha",
+				expiresAtSec = 105,
+				active = true,
+				serverAuthored = true,
+			},
+		}),
 		inviteAllowed = if withPolicy
 			then function(inviter: number, target: number): boolean
 				local pair = `{inviter} {target}`
@@ -184,19 +176,16 @@ return function(suite: Verify.Harness)
 		end)
 		it("refuses missing failed or throwing membership reads instead of assuming solo", function()
 			local scene = rig()
-			local function solo(id: number): string
-				return tostring(id)
-			end
-			expect(Social.admission(nil, scene.service.party, solo)(1).reason):toBe("membership_unavailable")
-			expect(Social.admission(function(_id: string): Social.MembershipOutcome
-				return { ok = false, partyId = nil }
-			end, scene.service.party, solo)(1).reason):toBe("membership_unavailable")
+			expect(Social.admission(nil, scene.service.party, tostring)(1).reason):toBe("membership_unavailable")
+			expect(
+				Social.admission(Spec.always({ ok = false, partyId = nil }), scene.service.party, tostring)(1).reason
+			):toBe("membership_unavailable")
 			expect(Social.admission(function(_id: string): Social.MembershipOutcome
 				error("unavailable")
-			end, scene.service.party, solo)(1).reason):toBe("membership_unavailable")
-			expect(Social.admission(function(_id: string): Social.MembershipOutcome
-				return { ok = true, partyId = "missing" }
-			end, scene.service.party, solo)(1).reason):toBe("party_unavailable")
+			end, scene.service.party, tostring)(1).reason):toBe("membership_unavailable")
+			expect(
+				Social.admission(Spec.always({ ok = true, partyId = "missing" }), scene.service.party, tostring)(1).reason
+			):toBe("party_unavailable")
 		end)
 		it("admits only visible same-domain candidates and projects durable membership", function()
 			local scene = rig()

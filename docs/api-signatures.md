@@ -2305,8 +2305,9 @@ function System.roster<S, A>(config: Config<S, A>)
 function System.sharing<K>(config: SharingConfig<K>): Sharing<K>
 ```
 ## `core.social.shape`
-[Source](../src/core/social/shape.luau) · Aliases: `core.social.shape.Raw` = `core.internal.shape.Raw`
+[Source](../src/core/social/shape.luau)
 ```luau
+export type Raw = Value.Raw
 function Shape.array<T>(value: unknown, project: (unknown) -> T?): { T }?
 function Shape.boolean(value: unknown): boolean?
 function Shape.dense(value: unknown, maximum: number): number?
@@ -3387,9 +3388,13 @@ function Labels.rect(left: number, top: number, width: number, height: number): 
 function rectsOverlap(left: ScreenRect, right: ScreenRect): boolean
 ```
 ## `roblox.social-fellowship`
-[Source](../src/roblox/social-fellowship.luau) · Aliases: `roblox.social-fellowship.FellowshipMemberView` = `roblox.internal.social-views.FellowshipMemberView`, `roblox.social-fellowship.StewardAuditView` = `roblox.internal.social-views.StewardAuditView`, `roblox.social-fellowship.PendingFellowshipInviteView` = `roblox.internal.social-views.PendingFellowshipInviteView`, `roblox.social-fellowship.FellowshipView` = `roblox.internal.social-views.FellowshipView`
+[Source](../src/roblox/social-fellowship.luau)
 ```luau
 export type BankMembership = { fellowshipId: string, role: "member" | "steward", memberIds: { number } }
+export type FellowshipMemberView = { read userId: number, read displayName: string, read steward: boolean, read officer: boolean, read present: boolean, read canRemove: boolean, read canPromote: boolean, read canAppoint: boolean, read canDemote: boolean }
+export type StewardAuditView = { read userId: number, read fromUserId: number, read atSec: number }
+export type PendingFellowshipInviteView = { read fellowshipId: string, read nameId: string | false, read creed: FellowshipTypes.CreedDraft | false, read inviterDisplayName: string }
+export type FellowshipView = { read fellowshipId: string, read nameId: string, read realmId: string, read home: { read slotId: string, read label: string | false }, read foundedAtSec: number, read stewardUserId: number, read viewerUserId: number, read isSteward: boolean, read isOfficer: boolean, read creed: FellowshipTypes.CreedDraft | false, read canSetCreed: boolean, read canClaim: boolean, read audit: { StewardAuditView }, read revision: number, read members: { FellowshipMemberView } }
 export type FellowshipResponse = { read ok: boolean, read state: FellowshipState?, read replayed: boolean, read reason: string? }
 export type Dependencies = { read fellowshipRecords: RecordService?, read realmFor: (number) -> string?, read clock: () -> number, read guildHomeCatalog: (() -> unknown)?, read relationsFor: ((number, { number }, number) -> GroupCoreTypes.Relations?)? }
 export type Service = { read createFellowship: (number, string) -> FellowshipResponse, read fellowshipInvite: (number, number) -> FellowshipResponse, read pendingFellowshipInvite: (number) -> PendingFellowshipInviteView | false, read answerFellowshipInvite: (number, boolean) -> FellowshipResponse, read fellowshipMemberIntent: (number, string, number?, unknown?) -> FellowshipResponse, read bankMembership: (number, boolean) -> (BankMembership?, string?), read fellowshipProjection: (number) -> FellowshipView | false, read fellowshipAudience: (number) -> { number }, read fellowshipNoticed: (string) -> { number }, read fellowshipSeen: (number) -> FellowshipResponse, read fellowshipSettle: (number) -> string?, read fellowshipEnsureSettled: (number) -> (), read forgetPlayer: (number) -> () }
@@ -3398,9 +3403,13 @@ export type API = { read create: (Dependencies, SocialHost.Host, (number) -> str
 function configure(config: Config): API
 ```
 ## `roblox.social-formation`
-[Source](../src/roblox/social-formation.luau) · Aliases: `roblox.social-formation.FormationInviteView` = `roblox.internal.social-views.FormationInviteView`, `roblox.social-formation.FounderView` = `roblox.internal.social-views.FounderView`, `roblox.social-formation.ActiveFormationView` = `roblox.internal.social-views.ActiveFormationView`, `roblox.social-formation.FormationView` = `roblox.internal.social-views.FormationView`
+[Source](../src/roblox/social-formation.luau)
 ```luau
 export type FeePort = { read hold: (number, string) -> Transfer.Result, read commit: (number, string) -> Transfer.Result, read refund: (number, string) -> Transfer.Result }
+export type FormationInviteView = { read formationId: string, read nameId: string, read proposerName: string }
+export type FounderView = { read userId: number, read displayName: string }
+export type ActiveFormationView = { read active: boolean, read incoming: FormationInviteView | false, read feeCopper: number, read phase: string, read formationId: string?, read nameId: string, read founders: { FounderView }, read invitedCount: number, read needed: number, read expiresAtSec: number, read feeState: string, read isProposer: boolean, read canComplete: boolean }
+export type FormationView = { read active: false, read phase: string?, read incoming: FormationInviteView | false, read feeCopper: number } | ActiveFormationView
 export type FormationResponse = { read ok: boolean, read state: FormationState?, read replayed: boolean, read reason: string?, read fellowshipId: string?, read founderUserId: number? }
 export type Dependencies = { read fellowshipRecords: RecordService?, read realmFor: (number) -> string?, read clock: () -> number, read guildHomeCatalog: (() -> unknown)?, read relationsFor: ((number, { number }, number) -> GroupCoreTypes.Relations?)?, read guildFee: FeePort? }
 export type Service = { read start: (number, string) -> FormationResponse, read invite: (number, number) -> FormationResponse, read answer: (number, string) -> FormationResponse, read complete: (number) -> FormationResponse, read projection: (number) -> FormationView | false, read settle: (number) -> FormationResponse }

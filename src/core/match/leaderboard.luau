@@ -180,12 +180,18 @@ function Board.rules(config: Config)
 		whole(cursor, 0, MAX)
 		whole(limit, 1, 100)
 		local sorted: { Entry } = {}
+		local prior: Entry? = nil
+		local ordered = true
 		for _, entry in entries do
 			if entry.points > 0 and (not friends or actor == entry.userId or friends[entry.userId]) then
+				ordered = ordered and (prior == nil or before(prior, entry))
+				prior = entry
 				table.insert(sorted, entry)
 			end
 		end
-		table.sort(sorted, before)
+		if not ordered then
+			table.sort(sorted, before)
+		end
 		local rows: { Row } = {}
 		local own: Row? = nil
 		for rank, entry in sorted do

@@ -50,8 +50,7 @@ function System.decodeIntent(value: unknown): (Intent?, string?)
 	local kind, revision, talentId = raw.kind, raw.revision, Value.opaque(raw.talentId, 128)
 	if kind == "view" and revision == nil and raw.talentId == nil then
 		return { kind = "view" }, nil
-	end
-	if type(revision) == "number" and revision >= 0 and revision == math.floor(revision) then
+	elseif type(revision) == "number" and revision >= 0 and revision == math.floor(revision) then
 		if kind == "select" and talentId ~= nil then
 			return { kind = "select", revision = revision, talentId = talentId }, nil
 		elseif kind == "respec" and raw.talentId == nil then
@@ -69,11 +68,9 @@ function System.change(
 ): (State?, string?)
 	if intent.kind == "view" then
 		return state, nil
-	end
-	if intent.revision ~= state.revision then
+	elseif intent.revision ~= state.revision then
 		return nil, "stale_projection"
-	end
-	if intent.kind == "respec" and admission ~= true then
+	elseif intent.kind == "respec" and admission ~= true then
 		return nil, admission or "seek_trainer"
 	end
 	local result = advance(System.toLoadout(state), intent)

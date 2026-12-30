@@ -226,8 +226,7 @@ function System.create(config: {
 		if command.kind == "start" then
 			if state.phase ~= "ready" then
 				return nil
-			end
-			if available then
+			elseif available then
 				local completesAtSec = Read.finite(nowSec + node.gatherDurationSec)
 				if completesAtSec == nil then
 					return nil
@@ -243,8 +242,7 @@ function System.create(config: {
 			local result = report(state, true, node.materialId, eventId, prior)
 			result.replayed = true
 			return result
-		end
-		if state.phase ~= "gathering" then
+		elseif state.phase ~= "gathering" then
 			return nil
 		elseif nowSec < assert(state.completesAtSec) then
 			return report(state, true)

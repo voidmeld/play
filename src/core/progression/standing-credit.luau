@@ -37,13 +37,18 @@ function Credit.create(config: Config)
 		return not stopped and config.authority()
 	end
 	local function capacity(id: string): boolean
-		local retained: { [string]: boolean } = {}
-		for _, held in { config.read(), pending, floors } do
-			for key in held do
-				retained[key] = true
-			end
+		local totals = config.read()
+		if totals[id] ~= nil or pending[id] ~= nil or floors[id] ~= nil then
+			return true
 		end
-		return retained[id] == true or Read.count(retained) < config.capacity
+		local retained = Read.count(totals)
+		for key in pending do
+			retained += if totals[key] == nil then 1 else 0
+		end
+		for key in floors do
+			retained += if totals[key] == nil and pending[key] == nil then 1 else 0
+		end
+		return retained < config.capacity
 	end
 	local function unavailable(): Outcome
 		return { ok = false, reason = "war_authority_unavailable" }
@@ -67,19 +72,16 @@ function Credit.create(config: Config)
 	): Outcome
 		if not authorized() then
 			return unavailable()
-		end
-		if not delivery.writeReady() then
+		elseif not delivery.writeReady() then
 			return { ok = false, reason = "write_in_flight" }
 		end
 		local now = config.clock()
 		if not Value.finite(now) or now < lastFlush then
 			stopped = true
 			return { ok = false, reason = "war_clock_invalid" }
-		end
-		if not force and now - lastFlush < config.intervalSec then
+		elseif not force and now - lastFlush < config.intervalSec then
 			return { ok = true, deferred = true }
-		end
-		if next(pending) == nil and next(acknowledgments) == nil and not hasPatch then
+		elseif next(pending) == nil and next(acknowledgments) == nil and not hasPatch then
 			lastFlush = now
 			return { ok = true }
 		end
@@ -104,8 +106,7 @@ function Credit.create(config: Config)
 		if not ran or type(result) ~= "table" then
 			stopped = true
 			return { ok = false, reason = "war_checkpoint_failed" }
-		end
-		if result.ok ~= true then
+		elseif result.ok ~= true then
 			if result.reason == "write_in_flight" or result.reason == "budget_deferred" then
 				return result
 			end
@@ -132,11 +133,9 @@ function Credit.create(config: Config)
 	delivery.seed = function(id: string, paid: number): Outcome
 		if not authorized() or type(id) ~= "string" or not config.validId(id) then
 			return unavailable()
-		end
-		if not finite(paid) then
+		elseif not finite(paid) then
 			return { ok = false, reason = "realm_standing_invalid" }
-		end
-		if not capacity(id) then
+		elseif not capacity(id) then
 			return { ok = false, reason = "war_standing_capacity" }
 		end
 		retiring[id] = nil
@@ -164,8 +163,7 @@ function Credit.create(config: Config)
 		local value = (pending[id] or 0) + delta
 		if not finite(value) or not finite(math.max(config.read()[id] or 0, floors[id] or 0) + value) then
 			return false
-		end
-		if delta > 0 then
+		elseif delta > 0 then
 			pending[id] = value
 		end
 		return true
@@ -186,20 +184,14 @@ function Credit.create(config: Config)
 			return unavailable()
 		end
 		local totals = config.read()
-		local ids: { string } = {}
+		local first: string?, following: string? = nil, nil
 		for id, total in totals do
 			if floors[id] == nil and (acknowledgments[id] or -1) < total then
-				table.insert(ids, id)
+				first = if first == nil or id < first then id else first
+				following = if id > cursor and (following == nil or id < following) then id else following
 			end
 		end
-		table.sort(ids)
-		local id = ids[1]
-		for _, key in ids do
-			if key > cursor then
-				id = key
-				break
-			end
-		end
+		local id = following or first
 		if id == nil then
 			return { ok = true, idle = true }
 		end
@@ -208,12 +200,10 @@ function Credit.create(config: Config)
 		local outcome = write(id, captured, guarded)
 		if not guarded() then
 			return { ok = false, characterId = id, reason = "war_authority_unavailable" }
-		end
-		if not outcome.ok then
+		elseif not outcome.ok then
 			local reason = outcome.reason
 			return { ok = false, characterId = id, reason = reason, retryable = reason == "profile_locked" }
-		end
-		if outcome.characterId ~= id or outcome.standing ~= captured then
+		elseif outcome.characterId ~= id or outcome.standing ~= captured then
 			return { ok = false, characterId = id, reason = "profile_recovery_readback_conflict" }
 		end
 		acknowledge(id, captured)

@@ -1,11 +1,12 @@
 --!strict
 --!native
 
+local Mail = require("./internal/invitation-mail")
 local Read = require("../internal/read")
 
-export type Status = "pending" | "accepted" | "declined" | "cancelled"
+export type Status = Mail.Status
 export type Cursor = { id: string, createdAt: number }
-export type Terms<M, L> = { mode: M, language: L, sourceMatchId: string? }
+export type Terms<M, L> = Mail.Terms<M, L>
 export type Invitation<M, L> = {
 	mode: M,
 	language: L,
@@ -19,21 +20,7 @@ export type Invitation<M, L> = {
 	expiresAt: number,
 	status: Status,
 }
-export type Entry<M, L> = {
-	mode: M,
-	language: L,
-	sourceMatchId: string?,
-	id: string,
-	createdAt: number,
-	from: number,
-	to: number,
-	senderName: string,
-	matchId: string,
-	expiresAt: number,
-	status: Status,
-	seed: number,
-	ready: boolean,
-}
+export type Entry<M, L> = Mail.Entry<M, L>
 export type Reference<M, L> = {
 	mode: M,
 	language: L,
@@ -43,12 +30,7 @@ export type Reference<M, L> = {
 	userId: number,
 	invitation: Invitation<M, L>?,
 }
-export type Mailbox<M, L> = {
-	schemaVersion: number,
-	allowed: boolean,
-	blocked: { [string]: boolean },
-	entries: { [string]: Entry<M, L> },
-}
+export type Mailbox<M, L> = Mail.Mailbox<M, L>
 export type Outbox<M, L> = { schemaVersion: number, entries: { [string]: Reference<M, L> } }
 export type Store<T> = {
 	read: (number) -> (T?, string),
@@ -101,7 +83,7 @@ local function before(a: Cursor, b: Cursor): boolean
 end
 
 function Invitations.sameTerms<M, L>(a: Terms<M, L>, b: Terms<M, L>): boolean
-	return a.mode == b.mode and a.language == b.language and a.sourceMatchId == b.sourceMatchId
+	return Mail.sameTerms(a, b)
 end
 
 function Invitations.public<M, L>(entry: Entry<M, L>): Invitation<M, L>
@@ -137,58 +119,43 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 		if a == b then
 			return false, "SELF"
 		end
-		local first, code = mail.read(a)
-		if not first then
-			return false, code
-		end
-		if first.blocked[tostring(b)] then
-			return false, "UNAVAILABLE"
-		end
-		local second, reason = mail.read(b)
-		if not second then
-			return false, reason
-		end
-		if second.blocked[tostring(a)] then
-			return false, "UNAVAILABLE"
+		for index, owner in { a, b } do
+			local box, code = mail.read(owner)
+			if not box then
+				return false, code
+			elseif box.blocked[tostring(if index == 1 then b else a)] then
+				return false, "UNAVAILABLE"
+			end
 		end
 		return true, "READY"
 	end
-	local function same(a: Entry<M, L>, b: Entry<M, L>): boolean
-		return a.id == b.id
-			and a.from == b.from
-			and a.to == b.to
-			and a.matchId == b.matchId
-			and a.seed == b.seed
-			and a.createdAt == b.createdAt
-			and a.expiresAt == b.expiresAt
-			and Invitations.sameTerms(a, b)
-	end
-	local function settle(item: Entry<M, L>, ready: boolean): (boolean, string)
-		local box, code = mail.change(item.to, function(data: Mailbox<M, L>): string?
-			local current = data.entries[item.id]
-			if not current or not same(current, item) or current.status ~= "accepted" then
-				return "CONFLICT"
-			end
-			if ready then
-				current.ready = true
-			elseif not current.ready then
-				current.status = "declined"
-			else
-				return "CONFLICT"
-			end
-			return nil
+	local same = Mail.same
+	local function revise(
+		owner: number,
+		id: string,
+		missing: string,
+		change: (Entry<M, L>, Mailbox<M, L>) -> string?
+	): (Entry<M, L>?, string)
+		local box, code = mail.change(owner, function(data: Mailbox<M, L>): string?
+			local item = data.entries[id]
+			return if item then change(item, data) else missing
 		end)
 		if not box then
-			return false, code
+			return nil, code
 		end
-		local saved = box.entries[item.id]
-		if
-			not saved
-			or not same(saved, item)
-			or saved.ready ~= ready
-			or saved.status ~= (if ready then "accepted" else "declined")
-		then
-			return false, "PERSISTENCE"
+		return box.entries[id], "PERSISTENCE"
+	end
+	local function settle(item: Entry<M, L>, ready: boolean): (boolean, string)
+		local status: Status = if ready then "accepted" else "declined"
+		local saved, reason = revise(item.to, item.id, "CONFLICT", function(current: Entry<M, L>): string?
+			if not same(current, item) or current.status ~= "accepted" or (current.ready and not ready) then
+				return "CONFLICT"
+			end
+			current.ready, current.status = ready, status
+			return nil
+		end)
+		if not saved or not same(saved, item) or saved.ready ~= ready or saved.status ~= status then
+			return false, reason
 		end
 		return true, "SAVED"
 	end
@@ -211,27 +178,6 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 			end
 		end
 		return { ok = view ~= nil, code = code, view = view, invitation = Invitations.public(item) }
-	end
-	local function retained(item: Entry<M, L>, at: number): boolean
-		return at < item.expiresAt + config.retention or (item.status == "accepted" and not item.ready)
-	end
-	local function rematch(box: Mailbox<M, L>, actor: number, terms: Terms<M, L>, at: number): Entry<M, L>?
-		if not terms.sourceMatchId then
-			return nil
-		end
-		for _, item in box.entries do
-			if
-				item.from == actor
-				and Invitations.sameTerms(item, terms)
-				and (
-					(item.status == "pending" and at < item.expiresAt)
-					or (item.status == "accepted" and retained(item, at))
-				)
-			then
-				return item
-			end
-		end
-		return nil
 	end
 	local function record(from: number, to: number, id: string, terms: Terms<M, L>): string?
 		local at = now()
@@ -290,46 +236,8 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 		local at = now()
 		local resolved = id
 		local box, code = mail.change(to, function(data: Mailbox<M, L>): string?
-			resolved = id
-			local prior = data.entries[id]
-			local available = data.allowed and not data.blocked[tostring(from)]
-			if prior then
-				if prior.from ~= from or not Invitations.sameTerms(prior, terms) then
-					return "REQUEST_REUSED"
-				end
-				if prior.status ~= "accepted" and at >= prior.expiresAt then
-					return "EXPIRED"
-				end
-				if immediate and prior.status == "pending" then
-					if not available then
-						return "UNAVAILABLE"
-					end
-					prior.status = "accepted"
-				end
-				return nil
-			end
-			local existing = rematch(data, from, terms, at)
-			if existing then
-				resolved = existing.id
-				return nil
-			end
-			if not available then
-				return "UNAVAILABLE"
-			end
-			local size = 0
-			for key, item in data.entries do
-				if not retained(item, at) then
-					data.entries[key] = nil
-				elseif item.from == from and item.status == "pending" and at < item.expiresAt then
-					return "ALREADY_PENDING"
-				else
-					size += 1
-				end
-			end
-			if size >= config.capacity then
-				return "FULL"
-			end
-			data.entries[id] = {
+			local refusal: string?
+			refusal, resolved = Mail.deposit(data, {
 				id = id,
 				from = from,
 				to = to,
@@ -343,8 +251,8 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 				seed = seed,
 				ready = false,
 				status = if immediate then "accepted" else "pending",
-			}
-			return nil
+			}, at, config.retention, config.capacity)
+			return refusal
 		end)
 		if not box then
 			return fail(code)
@@ -406,39 +314,24 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 			end
 		end
 		local at = now()
-		local box, code = mail.change(actor, function(data: Mailbox<M, L>): string?
-			local item = data.entries[id]
-			if not item then
-				return "MISSING"
-			end
-			if observed and not same(observed, item) then
+		local status: Status = if accept then "accepted" else "declined"
+		local item, reason = revise(actor, id, "MISSING", function(current, data): string?
+			if observed and not same(observed, current) then
 				return "CONFLICT"
-			end
-			if item.status == "accepted" and accept then
+			elseif current.status == "accepted" and accept then
 				return nil
-			end
-			if item.status ~= "pending" then
+			elseif current.status ~= "pending" then
 				return "CLOSED"
-			end
-			if at >= item.expiresAt then
+			elseif at >= current.expiresAt then
 				return "EXPIRED"
-			end
-			if accept and data.blocked[tostring(item.from)] then
+			elseif accept and data.blocked[tostring(current.from)] then
 				return "UNAVAILABLE"
 			end
-			item.status = if accept then "accepted" else "declined"
+			current.status = status
 			return nil
 		end)
-		if not box then
-			return fail(code)
-		end
-		local item = box.entries[id]
-		if
-			not item
-			or (observed and not same(observed, item))
-			or item.status ~= (if accept then "accepted" else "declined")
-		then
-			return fail("PERSISTENCE")
+		if not item or (observed and not same(observed, item)) or item.status ~= status then
+			return fail(reason)
 		end
 		if accept then
 			return recover(item, actor)
@@ -446,23 +339,17 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 		return settled("DECLINED", item)
 	end
 	local function cancel(actor: number, to: number, id: string): Reply<M, L, G>
-		local box, code = mail.change(to, function(data: Mailbox<M, L>): string?
-			local item = data.entries[id]
-			if not item or item.from ~= actor then
+		local item, reason = revise(to, id, "FORBIDDEN", function(current: Entry<M, L>): string?
+			if current.from ~= actor then
 				return "FORBIDDEN"
-			end
-			if item.status ~= "pending" and item.status ~= "cancelled" then
+			elseif current.status ~= "pending" and current.status ~= "cancelled" then
 				return "CLOSED"
 			end
-			item.status = "cancelled"
+			current.status = "cancelled"
 			return nil
 		end)
-		if not box then
-			return fail(code)
-		end
-		local item = box.entries[id]
 		if not item or item.from ~= actor or item.status ~= "cancelled" then
-			return fail("PERSISTENCE")
+			return fail(reason)
 		end
 		return settled("CANCELLED", item)
 	end
@@ -503,20 +390,19 @@ function Invitations.new<M, L, G>(config: Config<M, L, G>): API<M, L, G>
 		for index = 1, math.min(#rows, config.pageSize) do
 			local ref = table.clone(rows[index])
 			ref.invitation = nil
-			local box = boxes[ref.userId]
+			local box: Mailbox<M, L>?, reason = boxes[ref.userId], ""
 			if not box then
-				local loaded, reason = mail.read(ref.userId)
-				if not loaded then
-					return fail(reason)
-				end
-				boxes[ref.userId] = loaded
-				box = loaded
+				box, reason = mail.read(ref.userId)
 			end
+			if not box then
+				return fail(reason)
+			end
+			boxes[ref.userId] = box
 			local item: Entry<M, L>? = box.entries[ref.id]
 			if item and (item.from ~= actor or item.to ~= ref.userId or not Invitations.sameTerms(item, ref)) then
 				item = nil
 			end
-			item = item or rematch(box, actor, ref, at)
+			item = item or Mail.rematch(box, actor, ref, at, config.retention)
 			if item then
 				if item.status == "accepted" and not item.ready then
 					recover(item, actor)

@@ -33,8 +33,7 @@ function System.hearth(config: Config)
 		local destinations = if type(zoneId) == "string" then DESTINATIONS[zoneId] else nil
 		if destinations == nil then
 			return nil
-		end
-		if npcId == nil then
+		elseif npcId == nil then
 			return destinations[1]
 		end
 		for _, destination in destinations do
@@ -87,8 +86,7 @@ function System.hearth(config: Config)
 		local destination = Core.destination(zoneId, npcId)
 		if destination == nil or type(zoneId) ~= "string" or type(npcId) ~= "string" then
 			return nil, "destination_invalid"
-		end
-		if not alive then
+		elseif not alive then
 			return nil, "not_alive"
 		end
 		local reach = nonnegative(distance)
@@ -106,21 +104,17 @@ function System.hearth(config: Config)
 		local current = Core.normalize(state)
 		if current.bind == nil then
 			return nil, "bind_missing"
-		end
-		if current.returningTo ~= nil then
+		elseif current.returningTo ~= nil then
 			return nil, "return_pending"
-		end
-		if not alive then
+		elseif not alive then
 			return nil, "not_alive"
-		end
-		if inCombat then
+		elseif inCombat then
 			return nil, "in_combat"
 		end
 		local at = nonnegative(now)
 		if at == nil then
 			return nil, "clock_invalid"
-		end
-		if at < current.hearthReadyAt then
+		elseif at < current.hearthReadyAt then
 			return nil, "cooldown"
 		end
 		return {

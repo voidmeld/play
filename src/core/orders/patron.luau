@@ -97,19 +97,12 @@ end
 local System = {}
 
 function System.patron(config: Config)
-	local WEEK_SEC = config.weekSec
-	local WEEK_ANCHOR_SEC = config.weekAnchorSec
-	local RECEIPT_WINDOW = config.receiptWindow
-	local MAX_ID = config.maxId
-	local MAX_ORDERS = config.maxOrders
-	local MAX_COUNT = config.maxCount
-	local MAX_COIN = config.maxCoin
-	local MAX_TIME = config.maxTime
-	local REALMS = config.realms
+	config = table.clone(config)
+	local WEEK_SEC, MAX_COIN, MAX_TIME = config.weekSec, config.maxCoin, config.maxTime
 	local MAX_WEEK = math.floor(MAX_TIME / WEEK_SEC)
 
 	local function identity(value: unknown): string?
-		return Value.opaque(value, MAX_ID)
+		return Value.opaque(value, config.maxId)
 	end
 
 	local function readReceipt(value: unknown): Receipt
@@ -131,7 +124,7 @@ function System.patron(config: Config)
 				receiptOrder = need(
 					Read.uniqueArrayOf(
 						raw.receiptOrder,
-						RECEIPT_WINDOW,
+						config.receiptWindow,
 						readReceipt,
 						function(receipt: Receipt): unknown
 							return receipt.turnInId
@@ -148,17 +141,17 @@ function System.patron(config: Config)
 	function PatronOrderCore.catalog(value: unknown): (Catalog?, string?)
 		local raw: Value.Raw = Value.raw(value) or {}
 		local weeklyCoinCap = Value.whole(raw.weeklyCoinCap, 1, MAX_COIN)
-		local rows = Value.dense(raw.orders, MAX_ORDERS)
+		local rows = Value.dense(raw.orders, config.maxOrders)
 		if weeklyCoinCap == nil or rows == nil or #rows == 0 then
 			return nil, "catalog_invalid"
 		end
-		local ordered = Read.uniqueArrayOf(raw.orders, MAX_ORDERS, function(row: unknown): Order?
+		local ordered = Read.uniqueArrayOf(raw.orders, config.maxOrders, function(row: unknown): Order?
 			return Read.from(Value.record(row, ORDER_FIELDS, false, false), function(order): Order
 				return {
 					orderId = need(identity(order.orderId)),
-					realmId = need(Read.known(REALMS, order.realmId)),
+					realmId = need(Read.known(config.realms, order.realmId)),
 					itemId = need(identity(order.itemId)),
-					count = need(Value.whole(order.count, 1, MAX_COUNT)),
+					count = need(Value.whole(order.count, 1, config.maxCount)),
 					payout = need(Value.whole(order.payout, 1, weeklyCoinCap)),
 					label = need(identity(order.label)),
 				}
@@ -191,7 +184,7 @@ function System.patron(config: Config)
 	end
 
 	function PatronOrderCore.weekOf(atSec: number): number
-		return math.max(0, math.floor((atSec - WEEK_ANCHOR_SEC) / WEEK_SEC))
+		return math.max(0, math.floor((atSec - config.weekAnchorSec) / WEEK_SEC))
 	end
 
 	function PatronOrderCore.allowance(value: unknown, catalogValue: Catalog, atSec: number): number?
@@ -238,7 +231,7 @@ function System.patron(config: Config)
 			return refused("weekly_cap_reached")
 		end
 		state.paidThisWeek += order.payout
-		Receipts.push(state.receiptOrder, { turnInId = turnInId, payout = order.payout }, RECEIPT_WINDOW)
+		Receipts.push(state.receiptOrder, { turnInId = turnInId, payout = order.payout }, config.receiptWindow)
 		return outcome(state, false, nil, order)
 	end
 

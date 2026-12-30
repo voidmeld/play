@@ -55,12 +55,8 @@ function Session.create(config: Config)
 		return {
 			leaseExpiresAt = leaseExpiresAt,
 			dirty = false,
-			dirtyDueAt = nil,
 			generation = 0,
-			inFlightGeneration = nil,
-			inFlightKind = nil,
 			closed = false,
-			shutdownDueAt = nil,
 			failed = false,
 			leaseLost = false,
 			released = false,

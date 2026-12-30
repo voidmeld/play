@@ -2,6 +2,7 @@
 --!native
 
 local Fields = require("../internal/fields")
+local Ledger = require("./internal/ledger")
 local Read = require("../internal/read")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
@@ -48,16 +49,10 @@ local System = {}
 
 function System.guildledger<T>(config: Config<T>)
 	local SCHEMA_VERSION = 1
-	local MAX_UNACKED = config.maxUnacked
-	local WITHDRAW_ROOM = config.withdrawRoom
-	local MAX_PENDING = config.maxPending
-	local MAX_ID = config.maxId
-	local MAX_COUNT = config.maxCount
-	local MAX_TIME = config.maxTime
-	local HEAL_RETENTION_SEC = config.healRetentionSec
+	config = table.clone(config)
 
 	local function readId(value: unknown): string?
-		return Value.opaque(value, MAX_ID)
+		return Value.opaque(value, config.maxId)
 	end
 
 	local function readPending(value: unknown): Pending?
@@ -65,8 +60,8 @@ function System.guildledger<T>(config: Config<T>)
 			return {
 				fellowshipId = need(readId(raw.fellowshipId)),
 				materialId = need(readId(raw.materialId)),
-				count = need(Value.whole(raw.count, 1, MAX_COUNT)),
-				startedAtSec = need(Value.whole(raw.startedAtSec, 0, MAX_TIME)),
+				count = need(Value.whole(raw.count, 1, config.maxCount)),
+				startedAtSec = need(Value.whole(raw.startedAtSec, 0, config.maxTime)),
 			}
 		end)
 	end
@@ -76,28 +71,48 @@ function System.guildledger<T>(config: Config<T>)
 			check(raw.schemaVersion == SCHEMA_VERSION)
 			return {
 				schemaVersion = SCHEMA_VERSION,
-				pending = need(Read.mapOf(Value.raw(raw.pending), MAX_PENDING, readId, readPending)),
-				unacked = need(Read.mapOf(Value.raw(raw.unacked), MAX_UNACKED, readId, readId)),
+				pending = need(Read.mapOf(Value.raw(raw.pending), config.maxPending, readId, readPending)),
+				unacked = need(Read.mapOf(Value.raw(raw.unacked), config.maxUnacked, readId, readId)),
 			}
 		end)
 	end
 
+	local project, admit = Ledger.trust(config, copyLedger)
+
+	local function draft(value: unknown): Ledger?
+		local ledger = project(value)
+		return if ledger == nil
+			then nil
+			else {
+				schemaVersion = SCHEMA_VERSION,
+				pending = table.clone(ledger.pending),
+				unacked = table.clone(ledger.unacked),
+			}
+	end
+
 	local function ledgerOf(profile: T): Ledger?
-		return copyLedger(config.readProfile(profile).guildBank)
+		return project(config.readProfile(profile).guildBank)
 	end
 
 	local function updated(profile: T, inventory: Vault.Inventory?, ledger: Ledger): T
-		return config.writeProfile(profile, inventory, freezeDeep(ledger))
+		return config.writeProfile(profile, inventory, admit(ledger))
 	end
 
-	local GuildBankLedgerCore = {}
+	local GuildBankLedgerCore = {
+		SCHEMA_VERSION = SCHEMA_VERSION,
+		MAX_UNACKED = config.maxUnacked,
+		WITHDRAW_ROOM = config.withdrawRoom,
+		MAX_PENDING = config.maxPending,
+		HEAL_RETENTION_SEC = config.healRetentionSec,
+	}
 
 	function GuildBankLedgerCore.emptyLedger(): Ledger
 		return freezeDeep({ schemaVersion = SCHEMA_VERSION, pending = {}, unacked = {} })
 	end
 
 	function GuildBankLedgerCore.projectLedger(value: unknown): Ledger?
-		return freezeDeep(copyLedger(value))
+		local ledger = copyLedger(value)
+		return if ledger == nil then nil else admit(ledger)
 	end
 
 	function GuildBankLedgerCore.beginDeposit(
@@ -110,7 +125,7 @@ function System.guildledger<T>(config: Config<T>)
 		limits: Limits
 	): (T?, string?)
 		local source = config.readProfile(profile)
-		local ledger = copyLedger(source.guildBank)
+		local ledger = draft(source.guildBank)
 		local pending =
 			readPending({ fellowshipId = fellowshipId, materialId = materialId, count = count, startedAtSec = nowSec })
 		if ledger == nil or pending == nil or readId(opId) == nil then
@@ -119,7 +134,7 @@ function System.guildledger<T>(config: Config<T>)
 		if ledger.pending[opId] ~= nil then
 			return nil, "operation_conflict"
 		end
-		if Read.count(ledger.pending) >= MAX_PENDING then
+		if Read.count(ledger.pending) >= config.maxPending then
 			return nil, "pending_full"
 		end
 		local inventory, reason = withGoods(source.inventory, materialId, -count, limits)
@@ -131,7 +146,7 @@ function System.guildledger<T>(config: Config<T>)
 	end
 
 	function GuildBankLedgerCore.settle(profile: T, opId: string): (T?, string?)
-		local ledger = ledgerOf(profile)
+		local ledger = draft(config.readProfile(profile).guildBank)
 		if ledger == nil then
 			return nil, "ledger_invalid"
 		end
@@ -144,7 +159,7 @@ function System.guildledger<T>(config: Config<T>)
 
 	function GuildBankLedgerCore.refund(profile: T, opId: string, limits: Limits): (T?, string?)
 		local source = config.readProfile(profile)
-		local ledger = copyLedger(source.guildBank)
+		local ledger = draft(source.guildBank)
 		if ledger == nil then
 			return nil, "ledger_invalid"
 		end
@@ -168,13 +183,13 @@ function System.guildledger<T>(config: Config<T>)
 		limits: Limits
 	): (T?, string?)
 		local source = config.readProfile(profile)
-		local ledger = copyLedger(source.guildBank)
+		local ledger = draft(source.guildBank)
 		if ledger == nil then
 			return nil, "ledger_invalid"
 		end
 		local row: Value.Raw = Value.raw(receipt) or {}
 		local receiptId, materialId = readId(row.receiptId), readId(row.materialId)
-		local count = Value.whole(row.count, 1, MAX_COUNT)
+		local count = Value.whole(row.count, 1, config.maxCount)
 		if
 			receiptId == nil
 			or materialId == nil
@@ -187,7 +202,7 @@ function System.guildledger<T>(config: Config<T>)
 		if ledger.unacked[receiptId] ~= nil then
 			return profile, nil
 		end
-		if Read.count(ledger.unacked) >= MAX_UNACKED then
+		if Read.count(ledger.unacked) >= config.maxUnacked then
 			return nil, "receipts_unacked"
 		end
 		local inventory, reason = withGoods(source.inventory, materialId, count, limits)
@@ -199,7 +214,7 @@ function System.guildledger<T>(config: Config<T>)
 	end
 
 	function GuildBankLedgerCore.acked(profile: T, receiptIds: { string }): (T?, string?)
-		local ledger = ledgerOf(profile)
+		local ledger = draft(config.readProfile(profile).guildBank)
 		if ledger == nil then
 			return nil, "ledger_invalid"
 		end
@@ -218,14 +233,8 @@ function System.guildledger<T>(config: Config<T>)
 
 	function GuildBankLedgerCore.canWithdraw(profile: T): boolean
 		local ledger = ledgerOf(profile)
-		return ledger ~= nil and Read.count(ledger.unacked) < WITHDRAW_ROOM
+		return ledger ~= nil and Read.count(ledger.unacked) < config.withdrawRoom
 	end
-
-	GuildBankLedgerCore.SCHEMA_VERSION = SCHEMA_VERSION
-	GuildBankLedgerCore.MAX_UNACKED = MAX_UNACKED
-	GuildBankLedgerCore.WITHDRAW_ROOM = WITHDRAW_ROOM
-	GuildBankLedgerCore.MAX_PENDING = MAX_PENDING
-	GuildBankLedgerCore.HEAL_RETENTION_SEC = HEAL_RETENTION_SEC
 
 	return freezeDeep(GuildBankLedgerCore)
 end

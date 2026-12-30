@@ -74,17 +74,8 @@ return function(suite: Verify.Harness)
 	local function statuses(stateValue: State, materialId: string): number
 		local row = censusRow(stateValue, materialId)
 		local live = 0
-		if row.carried > 0 then
-			live += 1
-		end
-		if row.dropped > 0 then
-			live += 1
-		end
-		if row.banked > 0 then
-			live += 1
-		end
-		if row.lost > 0 then
-			live += 1
+		for _, count in { row.carried, row.dropped, row.banked, row.lost } do
+			live += if count > 0 then 1 else 0
 		end
 		return live
 	end

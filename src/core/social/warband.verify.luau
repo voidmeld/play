@@ -3,23 +3,16 @@
 local Bdd = require("@verify/src/bdd")
 local Module = require("./warband")
 local Shape = require("./shape")
+local Social = require("../../../tools/fixtures/social")
 local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
-	local settings = {
-		maxParties = 20,
-		inviteSeconds = 60,
-		transferSeconds = 30,
-		successionSeconds = 60,
-		orders = { Attack = true, Defend = true, Regroup = true, NeedAid = true },
-		realms = { north = true, south = true, east = true },
-		maxId = 128,
-		maxInteger = 9007199254740991,
-		maxAssistants = 2,
-	}
+	local settings: Module.Config = table.clone(Social.warband)
+	settings.realms = { north = true, south = true, east = true }
 	local Core = Module.warband(settings)
 	describe("warband", function()
 		local function parties(): Module.Parties
@@ -49,6 +42,25 @@ return function(suite: Verify.Harness)
 				orderKind = "Attack",
 				objectiveId = "objective-a",
 			}, rows, now or 100)
+		end
+
+		local function issue(
+			config: Module.Config,
+			state: Module.State,
+			kind: string,
+			target: string?,
+			rows: Module.Parties?,
+			orderKind: string?
+		): Module.Result
+			return Module.warband(config).transition(state, {
+				kind = kind,
+				actorPartyId = "p1",
+				actorId = "1",
+				expectedRevision = state.revision,
+				targetPartyId = target,
+				objectiveId = "o",
+				orderKind = orderKind,
+			}, rows or parties(), 100)
 		end
 
 		local function joined(): Module.State
@@ -205,60 +217,27 @@ return function(suite: Verify.Harness)
 		end)
 		it("uses configured unit, identity, realm, assistant and order limits", function()
 			local state = joined()
+			local patches: { { [string]: unknown } } =
+				{ { maxParties = 2 }, { maxId = 1 }, { maxInteger = 100 }, { realms = { elsewhere = true } } }
+			for _, patch in patches do
+				expect(Module.warband(Tuned(settings, patch)).project(state)):toBeNil()
+			end
 			local cfg: Module.Config = table.clone(settings)
-			cfg.maxParties = 2
-			expect(Module.warband(cfg).project(state)):toBeNil()
-			cfg = table.clone(settings)
-			cfg.maxId = 1
-			expect(Module.warband(cfg).project(state)):toBeNil()
-			cfg = table.clone(settings)
-			cfg.maxInteger = 100
-			expect(Module.warband(cfg).project(state)):toBeNil()
-			cfg = table.clone(settings)
-			cfg.realms = { elsewhere = true }
-			expect(Module.warband(cfg).project(state)):toBeNil()
-			cfg = table.clone(settings)
 			cfg.maxAssistants = 0
-			expect(Module.warband(cfg).transition(state, {
-				kind = "assistant",
-				actorPartyId = "p1",
-				actorId = "1",
-				expectedRevision = state.revision,
-				targetPartyId = "p2",
-			}, parties(), 100).reason):toBe("warband_assistants_full")
+			expect(issue(cfg, state, "assistant", "p2").reason):toBe("warband_assistants_full")
 			cfg.orders = {}
-			expect(Module.warband(cfg).transition(state, {
-				kind = "order",
-				actorPartyId = "p1",
-				actorId = "1",
-				expectedRevision = state.revision,
-				objectiveId = "o",
-				orderKind = "Attack",
-			}, parties(), 100).reason):toBe("warband_order_invalid")
+			expect(issue(cfg, state, "order", nil, nil, "Attack").reason):toBe("warband_order_invalid")
 			cfg = table.clone(settings)
 			cfg.inviteSeconds = 2
-			local invited = assert(Module.warband(cfg).transition(state, {
-				kind = "invite",
-				actorPartyId = "p1",
-				actorId = "1",
-				expectedRevision = state.revision,
-				targetPartyId = "p4",
-			}, {
-				p1 = parties().p1,
-				p4 = { realmId = "north", leaderId = "4", characterId = "c4", connected = true },
-			}, 100).state)
+			local rows = parties()
+			rows.p4 = { realmId = "north", leaderId = "4", characterId = "c4", connected = true }
+			local invited = assert(issue(cfg, state, "invite", "p4", rows).state)
 			expect(invited.invites.p4.expiresAtSec):toBe(102)
 			cfg.transferSeconds = 2
-			local transfer = assert(Module.warband(cfg).transition(state, {
-				kind = "transfer",
-				actorPartyId = "p1",
-				actorId = "1",
-				expectedRevision = state.revision,
-				targetPartyId = "p2",
-			}, parties(), 100).state)
+			local transfer = assert(issue(cfg, state, "transfer", "p2").state)
 			expect(assert(transfer.transfer).expiresAtSec):toBe(102)
 			cfg.successionSeconds = 1
-			local rows = parties()
+			rows = parties()
 			rows.p1.connected, rows.p1.absentSinceSec = false, 100
 			local observed = assert(
 				Module.warband(cfg)

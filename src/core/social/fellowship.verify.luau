@@ -5,6 +5,7 @@ local Module = require("./fellowship")
 local Shape = require("./shape")
 local Social = require("../../../tools/fixtures/social")
 local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -210,27 +211,6 @@ return function(suite: Verify.Harness)
 	end)
 	it("uses configured membership, invitation, identity, receipt and creed limits", function()
 		local source = Spec.ok(invite(created(), 22, 101))
-		local function config(k: string, v: number): Module.Config
-			local c = table.clone(settings)
-			if k == "maxMembers" then
-				c.maxMembers = v
-			elseif k == "maxInvites" then
-				c.maxInvites = v
-			elseif k == "maxReceipts" then
-				c.maxReceipts = v
-			elseif k == "maxTime" then
-				c.maxTime = v
-			elseif k == "maxNameLength" then
-				c.maxNameLength = v
-			elseif k == "maxId" then
-				c.maxId = v
-			elseif k == "maxRevision" then
-				c.maxRevision = v
-			else
-				c.maxFingerprint = v
-			end
-			return c
-		end
 		local limits: { [string]: number } = {
 			maxMembers = 0,
 			maxInvites = 0,
@@ -242,7 +222,7 @@ return function(suite: Verify.Harness)
 			maxFingerprint = 1,
 		}
 		for k, v in limits do
-			is(Module.fellowship(config(k, v)).projectState(source), nil)
+			is(Module.fellowship(Tuned(settings, { [k] = v })).projectState(source), nil)
 		end
 		local c = table.clone(settings)
 		c.inviteTtlSec = 2

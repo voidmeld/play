@@ -11,8 +11,11 @@ type Buckets = { [string]: number }
 local Allowance = {}
 
 local function accounting(config: Config, key: string, suffix: string): (string?, string?)
-	local prefix = string.gsub(config.accountingPrefix, "(%W)", "%%%1")
-	local first, second = string.match(key, "^" .. prefix .. suffix .. "$")
+	local prefix = config.accountingPrefix
+	if string.sub(key, 1, #prefix) ~= prefix then
+		return nil, nil
+	end
+	local first, second = string.match(key, "^" .. suffix .. "$", #prefix + 1)
 	return first, second
 end
 

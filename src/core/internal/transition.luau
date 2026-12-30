@@ -1,7 +1,8 @@
 --!strict
 --!native
 
-local Shape = require("./shape")
+local Fields = require("./fields")
+local Read = require("./read")
 local Value = require("../../kernel/value")
 
 export type Held = {
@@ -48,6 +49,22 @@ export type Saga<S, P> = {
 local MAX_REVISION = 1000000000
 local MAX_FENCE = 1000000000
 
+local HELD_FIELDS = Fields.set(
+	"schemaVersion",
+	"userId",
+	"operationId",
+	"fingerprint",
+	"characterId",
+	"displayName",
+	"phase",
+	"revision",
+	"fence",
+	"leaseRevision",
+	"initialFence",
+	"initialLeaseRevision"
+)
+local need = Read.need
+
 local Transition = {
 	MAX_REVISION = MAX_REVISION,
 	MAX_FENCE = MAX_FENCE,
@@ -55,6 +72,14 @@ local Transition = {
 	MAX_ID_BYTES = 128,
 	MAX_FINGERPRINT_BYTES = 2048,
 }
+
+function Transition.fields(own: { [string]: boolean }): { [string]: boolean }
+	local fields = table.clone(HELD_FIELDS)
+	for name in own do
+		fields[name] = true
+	end
+	return fields
+end
 
 function Transition.newcomer(source: Newcomer, level: number)
 	local lastDestinationId: string | false = false
@@ -101,8 +126,8 @@ function Transition.receiptMatches(state: Held, candidate: unknown, field: strin
 	local revision, fence = raw.revision, raw.fence
 	if revision ~= state.revision or fence ~= state.fence then
 		if
-			type(revision) == "number" and Shape.whole(revision, 0, MAX_REVISION) and revision > state.revision
-			or type(fence) == "number" and Shape.whole(fence, 1, MAX_FENCE) and fence > state.fence
+			Value.whole(revision, state.revision + 1, MAX_REVISION) ~= nil
+			or Value.whole(fence, state.fence + 1, MAX_FENCE) ~= nil
 		then
 			return "future_readback"
 		end
@@ -127,12 +152,8 @@ function Transition.releaseMatches(state: Held, candidate: unknown): string?
 end
 
 function Transition.takeover(state: Held, event: Value.Raw): (Custody?, string)
-	local fence, leaseRevision = event.fence, event.leaseRevision
-	if
-		state.revision >= MAX_REVISION
-		or type(fence) ~= "number"
-		or not Shape.whole(fence, state.fence + 1, MAX_FENCE)
-	then
+	local fence = Value.whole(event.fence, state.fence + 1, MAX_FENCE)
+	if state.revision >= MAX_REVISION or fence == nil then
 		return nil, "stale_fence"
 	end
 	local readback = Value.raw(event.readback)
@@ -141,40 +162,37 @@ function Transition.takeover(state: Held, event: Value.Raw): (Custody?, string)
 		or not sameOperation(state, readback)
 		or readback.revision ~= state.revision + 1
 		or readback.fence ~= fence
-		or readback.leaseRevision ~= leaseRevision
+		or readback.leaseRevision ~= event.leaseRevision
 		or readback.acquired ~= true
 	then
 		return nil, "readback_mismatch"
 	end
-	if type(leaseRevision) ~= "number" or not Shape.whole(leaseRevision, state.leaseRevision + 1, MAX_REVISION) then
+	local leaseRevision = Value.whole(event.leaseRevision, state.leaseRevision + 1, MAX_REVISION)
+	if leaseRevision == nil then
 		return nil, "stale_lease_revision"
 	end
 	return { fence = fence, leaseRevision = leaseRevision }, ""
 end
 
-function Transition.custodies(raw: Value.Raw): Custodies?
-	local fingerprint = Value.opaque(raw.fingerprint, Transition.MAX_FINGERPRINT_BYTES)
-	local revision, fence = Value.whole(raw.revision, 0, MAX_REVISION), Value.whole(raw.fence, 1, MAX_FENCE)
-	local leaseRevision = Value.whole(raw.leaseRevision, 1, MAX_REVISION)
-	local initialFence = Value.whole(raw.initialFence, 1, MAX_FENCE)
-	local initialLeaseRevision = Value.whole(raw.initialLeaseRevision, 1, MAX_REVISION)
-	if
-		fingerprint == nil
-		or revision == nil
-		or fence == nil
-		or leaseRevision == nil
-		or initialFence == nil
-		or initialLeaseRevision == nil
-	then
-		return nil
-	end
+function Transition.custodies(raw: Value.Raw): Custodies
+	return {
+		fingerprint = need(Value.opaque(raw.fingerprint, Transition.MAX_FINGERPRINT_BYTES)),
+		revision = need(Value.whole(raw.revision, 0, MAX_REVISION)),
+		fence = need(Value.whole(raw.fence, 1, MAX_FENCE)),
+		leaseRevision = need(Value.whole(raw.leaseRevision, 1, MAX_REVISION)),
+		initialFence = need(Value.whole(raw.initialFence, 1, MAX_FENCE)),
+		initialLeaseRevision = need(Value.whole(raw.initialLeaseRevision, 1, MAX_REVISION)),
+	}
+end
+
+function Transition.opening(fingerprint: string, held: Custody): Custodies
 	return {
 		fingerprint = fingerprint,
-		revision = revision,
-		fence = fence,
-		leaseRevision = leaseRevision,
-		initialFence = initialFence,
-		initialLeaseRevision = initialLeaseRevision,
+		revision = 0,
+		fence = held.fence,
+		leaseRevision = held.leaseRevision,
+		initialFence = held.fence,
+		initialLeaseRevision = held.leaseRevision,
 	}
 end
 

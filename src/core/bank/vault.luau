@@ -91,10 +91,6 @@ function Bank.vault<T>(config: Config<T>): Vault<T>
 		return Value.identifier(value, config.itemIdLimit)
 	end
 
-	local function requestIdOf(value: unknown): string?
-		return Value.identifier(value, config.requestIdLimit)
-	end
-
 	local function countOf(value: unknown): number?
 		return stackCount(value, config.maxStack)
 	end
@@ -104,15 +100,17 @@ function Bank.vault<T>(config: Config<T>): Vault<T>
 	end
 
 	local function request(value: unknown): Request?
-		return Read.from(Value.record(value, REQUEST_FIELDS), function(found): Request
-			return {
-				kind = need(Read.lookup(KINDS, found.kind)),
-				itemId = need(itemIdOf(found.itemId)),
-				count = need(countOf(found.count)),
-				bankerId = need(Value.identifier(found.bankerId, config.bankerIdLimit)),
-				requestId = need(requestIdOf(found.requestId)),
-			}
-		end)
+		local found = Value.record(value, REQUEST_FIELDS)
+		if found == nil then
+			return nil
+		end
+		local kind, itemId, count = Read.lookup(KINDS, found.kind), itemIdOf(found.itemId), countOf(found.count)
+		local bankerId = Value.identifier(found.bankerId, config.bankerIdLimit)
+		local requestId = Value.identifier(found.requestId, config.requestIdLimit)
+		if kind == nil or itemId == nil or count == nil or bankerId == nil or requestId == nil then
+			return nil
+		end
+		return { kind = kind, itemId = itemId, count = count, bankerId = bankerId, requestId = requestId }
 	end
 
 	local function project(value: unknown): State?
@@ -137,9 +135,9 @@ function Bank.vault<T>(config: Config<T>): Vault<T>
 			local receipts: { [string]: Request } = {}
 			local receiptOrder: { string } = {}
 			for index, candidate in order do
-				local requestId = need(requestIdOf(candidate))
-				local normalized = need(request(candidates[requestId]))
-				check(normalized.requestId == requestId and receipts[requestId] == nil)
+				local normalized = need(request(candidates[candidate]))
+				local requestId = normalized.requestId
+				check(requestId == candidate and receipts[requestId] == nil)
 				receipts[requestId] = normalized
 				receiptOrder[index] = requestId
 			end
@@ -173,28 +171,28 @@ function Bank.vault<T>(config: Config<T>): Vault<T>
 		if deposit then
 			source, destination = inventory, bank.items
 		end
-		if (source[itemId] or 0) < count then
+		local available, held = source[itemId] or 0, destination[itemId] or 0
+		if available < count then
 			return nil, "item_insufficient"
 		end
-		if (destination[itemId] or 0) + count > config.maxStack then
+		if held + count > config.maxStack then
 			return nil, "destination_full"
 		end
-		local remaining = assert(Bank.adjust(source, itemId, -count, config.maxStack, math.huge))
-		local received = assert(Bank.adjust(destination, itemId, count, config.maxStack, math.huge))
+		local before = if deposit then destination else table.clone(destination)
+		source[itemId] = if available > count then available - count else nil
+		destination[itemId] = held + count
 		if
-			items(received, if deposit then config.maxBankSlots else config.maxBagSlots) == nil
-			or not deposit and not config.fits(profile, destination, received)
+			(held == 0 and Read.count(destination) > if deposit then config.maxBankSlots else config.maxBagSlots)
+			or not deposit and not config.fits(profile, before, destination)
 		then
 			return nil, "destination_full"
 		end
-		bank.items = if deposit then received else remaining
 		if #bank.receiptOrder == config.maxReceipts then
 			bank.receipts[assert(table.remove(bank.receiptOrder, 1))] = nil
 		end
 		table.insert(bank.receiptOrder, normalized.requestId)
 		bank.receipts[normalized.requestId] = normalized
-		return config.transfer(config.writeProfile(profile, if deposit then remaining else received, bank), normalized),
-			nil
+		return config.transfer(config.writeProfile(profile, inventory, bank), normalized), nil
 	end
 
 	return table.freeze({

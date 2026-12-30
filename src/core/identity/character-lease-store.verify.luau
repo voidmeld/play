@@ -3,6 +3,7 @@
 local Bdd = require("@verify/src/bdd")
 local Lease = require("./character-lease")
 local LeaseStore = require("./character-lease-store")
+local Leases = require("./internal/specs/leases")
 local Result = require("../../kernel/result")
 local Scene = require("../../../tools/fixtures/character-leases")
 local Spec = require("../../../tools/fixtures/spec")
@@ -10,29 +11,12 @@ local Verify = require("@verify/src/core")
 
 local ID, SESSION_A, ACQUISITION_A, SESSION_B, ACQUISITION_B =
 	"actor-a", "session-a", "acquire-a", "session-b", "acquire-b"
-local function idFn(v: unknown): unknown
-	return v
-end
-local function config(ch: number?, z: number?, s: number?): Lease.Config
-	return {
-		schemaVersion = 7,
-		maxRevision = 100,
-		maxTime = 10000,
-		maxFence = 100,
-		characterIdLimit = ch or 32,
-		zoneIdLimit = z or 16,
-		sessionIdLimit = s or 32,
-		acquisitionIdLimit = 32,
-		operationIdLimit = 32,
-		fingerprintLimit = 64,
-		migrate = idFn,
-	}
-end
-local baseRec = Lease.create(config())
-local function own(cid: string?, rev: number?, exp: number?, sid: string?, aid: string?): Lease.Record
-	local o = assert((baseRec.create(cid or ID)))
-	o.revision, o.sessionId, o.acquisitionId, o.expiresAt = rev or 4, sid or SESSION_A, aid or ACQUISITION_A, exp or 280
-	return o
+local config, keyFor, noRead, port, valueOf = Leases.config, Leases.keyFor, Leases.noRead, Leases.port, Leases.valueOf
+local actor =
+	Leases.create({ id = ID, session = SESSION_A, acquisition = ACQUISITION_A, operation = "retire-a", ttl = 10 })
+local witness, claim, raw, renew, release = actor.witness, actor.claim, actor.raw, actor.renew, actor.release
+local function own(id: string?, rev: number?, expiresAt: number?, session: string?, acquisition: string?): Lease.Record
+	return actor.own(rev, expiresAt, id, session, acquisition)
 end
 local function retRec(): Lease.Record
 	local r = own()
@@ -40,40 +24,9 @@ local function retRec(): Lease.Record
 	return r
 end
 local function free(rev: number): Lease.Record
-	local o = assert((baseRec.create(ID)))
+	local o = assert((actor.record.create(ID)))
 	o.revision = rev
 	return o
-end
-local function witness(n: number, o: string?, f: string?, c: string?): Lease.Witness
-	return {
-		characterId = c or ID,
-		operationId = o or "retire-a",
-		fingerprint = f or "identity",
-		fence = n,
-		atUnix = 900,
-	}
-end
-local function claim(n: number, r: number?, s: string?, a: string?): Lease.Claim
-	return {
-		characterId = ID,
-		sessionId = s or SESSION_A,
-		acquisitionId = a or ACQUISITION_A,
-		revision = r or 4,
-		fence = n,
-		atUnix = 900,
-	}
-end
-local function keyFor(id: string): string
-	return "lease/" .. id
-end
-local function noRead(): Result.Result<unknown>
-	error("unexpected readback")
-end
-local function port(
-	rd: (string) -> Result.Result<unknown>,
-	up: (string, (unknown) -> unknown) -> Result.Result<unknown>
-): LeaseStore.Store
-	return { read = rd, update = up }
 end
 local function ans(out: Result.Result<unknown>): LeaseStore.Store
 	return port(noRead, Spec.always(out))
@@ -121,29 +74,8 @@ local function silent(r: Lease.API, create: ((string) -> (Lease.Record?, string?
 		retired = r.retired,
 	}
 end
-local function valueOf(r: LeaseStore.Outcome): Lease.Record
-	assert(r.ok, if not r.ok then r.reason else nil)
-	return r.value
-end
-local function raw(state: LeaseStore.Store): unknown
-	return Result.unwrap(state.read(keyFor(ID)))
-end
 local function acquire(r: LeaseStore.API, state: LeaseStore.Store, s: string?, a: string?, now: number?, ttl: number?)
-	return r.acquire(state, keyFor, ID, s or SESSION_A, a or ACQUISITION_A, now or 100, ttl or 10)
-end
-local function renew(
-	r: LeaseStore.API,
-	state: LeaseStore.Store,
-	rev: number?,
-	now: number?,
-	ttl: number?,
-	s: string?,
-	a: string?
-)
-	return r.renew(state, keyFor, ID, s or SESSION_A, a or ACQUISITION_A, rev or 4, now or 100, ttl or 180)
-end
-local function release(r: LeaseStore.API, state: LeaseStore.Store, rev: number?, s: string?, a: string?, id: string?)
-	return r.release(state, keyFor, id or ID, s or SESSION_A, a or ACQUISITION_A, rev or 4)
+	return actor.acquire(r, state, now, ttl, s, a)
 end
 
 return function(suite: Verify.Harness)
@@ -155,7 +87,7 @@ return function(suite: Verify.Harness)
 		is(r.ok, false, r.value, nil, r.reason, why)
 	end
 	local function fresh(v: unknown?)
-		local scene = Scene.new(config())
+		local scene = Scene.new(config({}))
 		if v ~= nil then
 			scene.seed(keyFor(ID), v)
 		end
@@ -245,7 +177,7 @@ return function(suite: Verify.Harness)
 			for _, c in cases do
 				local scene, _, state = fresh()
 				local l = LeaseStore.create({
-					record = Lease.create(config(c.ch, c.z, c.s)),
+					record = Lease.create(config({ character = c.ch, zone = c.z, session = c.s })),
 					identityLimit = 32,
 					zoneIdLimit = 16,
 				})

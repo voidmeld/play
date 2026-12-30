@@ -4,6 +4,7 @@ local Bdd = require("@verify/src/bdd")
 local Module = require("./guildledger")
 local Shape = require("./shape")
 local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -136,30 +137,22 @@ return function(suite: Verify.Harness)
 
 	it("uses configured pending, unacknowledged, identity, count and time bounds", function()
 		local source = profile(3)
-		local cfg: Module.Config<Profile> = table.clone(settings)
-		cfg.maxPending = 0
-		local _, reason = Module.guildledger(cfg).beginDeposit(source, "d", "g", REEDS, 1, 1, LIMITS)
-		expect(reason):toBe("pending_full")
-		cfg = table.clone(settings)
-		cfg.maxCount = 2
-		_, reason = Module.guildledger(cfg).beginDeposit(source, "d", "g", REEDS, 3, 1, LIMITS)
-		expect(reason):toBe("request_invalid")
-		cfg = table.clone(settings)
-		cfg.maxTime = 0
-		_, reason = Module.guildledger(cfg).beginDeposit(source, "d", "g", REEDS, 1, 1, LIMITS)
-		expect(reason):toBe("request_invalid")
-		cfg = table.clone(settings)
-		cfg.maxId = 1
-		_, reason = Module.guildledger(cfg).beginDeposit(source, "d", "g", REEDS, 1, 1, LIMITS)
-		expect(reason):toBe("request_invalid")
-		cfg = table.clone(settings)
-		cfg.maxUnacked = 0
-		_, reason = Module.guildledger(cfg).claim(source, receipt("r", 1), 7, "g", LIMITS)
+		local function tuned(patch: { [string]: unknown })
+			return Module.guildledger(Tuned(settings, patch))
+		end
+		local refusals: { { patch: { [string]: unknown }, count: number, reason: string } } = {
+			{ patch = { maxPending = 0 }, count = 1, reason = "pending_full" },
+			{ patch = { maxCount = 2 }, count = 3, reason = "request_invalid" },
+			{ patch = { maxTime = 0 }, count = 1, reason = "request_invalid" },
+			{ patch = { maxId = 1 }, count = 1, reason = "request_invalid" },
+		}
+		for _, row in refusals do
+			local _, reason = tuned(row.patch).beginDeposit(source, "d", "g", REEDS, row.count, 1, LIMITS)
+			expect(reason):toBe(row.reason)
+		end
+		local _, reason = tuned({ maxUnacked = 0 }).claim(source, receipt("r", 1), 7, "g", LIMITS)
 		expect(reason):toBe("receipts_unacked")
-		cfg = table.clone(settings)
-		cfg.withdrawRoom = 0
-		expect(Module.guildledger(cfg).canWithdraw(source)):toBe(false)
-		cfg.healRetentionSec = 1
-		expect(Module.guildledger(cfg).HEAL_RETENTION_SEC):toBe(1)
+		expect(tuned({ withdrawRoom = 0 }).canWithdraw(source)):toBe(false)
+		expect(tuned({ healRetentionSec = 1 }).HEAL_RETENTION_SEC):toBe(1)
 	end)
 end

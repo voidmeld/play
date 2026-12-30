@@ -22,15 +22,9 @@ local function empty(): State
 	return assert(Book.emptyState("north", "ore"))
 end
 local function listCommand(op: string, u: number, n: number, p: number, r: string?, item: string?)
-	return {
-		kind = "list",
-		opId = op,
-		actorId = u,
-		actorRealmId = r or "north",
-		count = n,
-		unitPrice = p,
-		itemId = item,
-	}
+	local c: { [string]: unknown } = { kind = "list", opId = op, actorId = u, actorRealmId = r or "north" }
+	c.count, c.unitPrice, c.itemId = n, p, item
+	return c
 end
 local function fillCommand(op: string, u: number, q: number, ceil: number, h: number, r: string?, item: string?)
 	local c: { [string]: unknown } = { kind = "fill", opId = op, actorId = u, actorRealmId = r or "north" }
@@ -59,10 +53,15 @@ local function ok(r: Books.Result): State
 	assert(r.ok, r.reason or "expected ok")
 	return assert(r.state)
 end
+local function run(b: BookApi, s: State?, at: number, ...: unknown): State
+	for _, command in { ... } do
+		s = ok(b.apply(s, command, at))
+	end
+	return assert(s)
+end
 local function seeded(): State
-	return ok(
-		list(list(list(empty(), "l1", 11, 3, 10, T0).state, "l2", 12, 5, 8, T0 + 1).state, "l3", 13, 4, 8, T0 + 2)
-	)
+	local two = list(list(empty(), "l1", 11, 3, 10, T0).state, "l2", 12, 5, 8, T0 + 1).state
+	return ok(list(two, "l3", 13, 4, 8, T0 + 2))
 end
 local function mkBook(patch: (Books.Config) -> ()): BookApi
 	local c = table.clone(config)
@@ -150,11 +149,9 @@ return function(suite: Verify.Harness)
 			local cat = Book.emptyState("north", "category.gear_weapon")
 			is(Book.apply(cat, listCommand("n1", 11, 1, 10), T0).reason, "command_invalid")
 			is(Book.apply(empty(), listCommand("n2", 11, 1, 10, nil, "sword"), T0).reason, "command_invalid")
-			local s = Book.apply(
-				Book.apply(cat, listCommand("a", 11, 1, 30, nil, "sword_fine"), T0).state,
-				listCommand("b", 11, 1, 10, nil, "sword"),
-				T0
-			).state
+			local fine, plain =
+				listCommand("a", 11, 1, 30, nil, "sword_fine"), listCommand("b", 11, 1, 10, nil, "sword")
+			local s = run(Book, cat, T0, fine, plain)
 			local b = Book.apply(s, fillCommand("buy-fine", 20, 1, 50, 50, nil, "sword_fine"), T0 + 1)
 			local bs, br = ok(b), assert(b.receipts)[2]
 			is(Book.apply(s, fillCommand("buy-nil", 20, 1, 50, 50), T0 + 1).reason, "command_invalid")
@@ -223,13 +220,7 @@ return function(suite: Verify.Harness)
 		)
 		it("keeps hashed list, cancel, and fill operations but never acks or sweeps", function()
 			local sold = ok(fill(seeded(), "b1", 20, 2, 10, 20, T0 + 10))
-			local sw = ok(
-				Book.apply(
-					Book.apply(sold, acknowledgeCommand("a1", 20, { "b1:purchase" }), T0 + 11).state,
-					sweepCommand("s1"),
-					T0 + 12
-				)
-			)
+			local sw = run(Book, sold, T0 + 12, acknowledgeCommand("a1", 20, { "b1:purchase" }), sweepCommand("s1"))
 			is(#sold.operations.b1.fingerprint, 16, #sw.operationOrder, #sold.operationOrder)
 			is(Book.knowsOperation(sw, "a1"), false)
 		end)
@@ -239,16 +230,11 @@ return function(suite: Verify.Harness)
 				s = list(s, "l" .. i, 11, 1, 5, T0 + i).state
 			end
 			for i = 1, config.maxOperationsPerActor do
-				at += 1
-				local l = list(loop, "x" .. i, 12, 1, 5, at)
-				if not l.ok then
-					why = l.reason
-					break
-				end
-				at += 1
+				at += 2
+				local l = list(loop, "x" .. i, 12, 1, 5, at - 1)
 				local c = Book.apply(l.state, cancelCommand("c" .. i, 12, "x" .. i), at)
-				if not c.ok then
-					why = c.reason
+				if not l.ok or not c.ok then
+					why = if l.ok then c.reason else l.reason
 					break
 				end
 				loop = Book.apply(c.state, acknowledgeCommand("a" .. i, 12, { "return:x" .. i }), at).state
@@ -260,14 +246,9 @@ return function(suite: Verify.Harness)
 			local s = table.clone(seeded())
 			s.receipts = makeReceipts(1, 2000, 1, 30, "r")
 			local full = Book.projectState(s)
-			local sw = ok(Book.apply(full, sweepCommand("s1"), T0 + config.listingTtlSec + 5))
-			local ak = ok(
-				Book.apply(
-					sw,
-					acknowledgeCommand("a1", 30, { sw.receipts[1].receiptId }),
-					T0 + config.listingTtlSec + 6
-				)
-			)
+			local later = T0 + config.listingTtlSec + 5
+			local sw = run(Book, full, later, sweepCommand("s1"))
+			local ak = run(Book, sw, later + 1, acknowledgeCommand("a1", 30, { sw.receipts[1].receiptId }))
 			is(full ~= nil, true, fill(full, "b1", 20, 1, 10, 10, T0 + 10).reason, "book_saturated")
 			is(#sw.receipts, 2003, Book.projectState(sw) ~= nil, true, #ak.receipts, 2002)
 		end)
@@ -282,12 +263,9 @@ return function(suite: Verify.Harness)
 			local s: State?, at = empty(), T0
 			for i = 1, config.maxOperationsPerActor / 2 do
 				at += 1
-				s = list(s, "x" .. i, 12, 1, 5, at).state
-				s = Book.apply(
-					Book.apply(s, cancelCommand("c" .. i, 12, "x" .. i), at).state,
-					acknowledgeCommand("a" .. i, 12, { "return:x" .. i }),
-					at
-				).state
+				local x = "x" .. i
+				local a = acknowledgeCommand("a" .. i, 12, { "return:" .. x })
+				s = run(Book, s, at, listCommand(x, 12, 1, 5), cancelCommand("c" .. i, 12, x), a)
 			end
 			is(list(s, "blocked", 12, 1, 5, at + 1).reason, "actor_saturated")
 			is(list(s, "fresh", 12, 1, 5, at + 86400).ok, true)
@@ -352,10 +330,8 @@ return function(suite: Verify.Harness)
 			local sec = b.apply(f.state, listCommand("b", 2, 1, 1), 0)
 			is(b.apply(f.state, listCommand("b", 1, 1, 1), 0).reason, "seller_listing_cap")
 			is(b.apply(sec.state, listCommand("c", 3, 1, 1), 0).reason, "book_full")
-			is(
-				b.apply(b.apply(f.state, cancelCommand("c", 1, "a"), 0).state, listCommand("d", 1, 1, 1), 0).reason,
-				"receipts_unclaimed"
-			)
+			local cancelled = run(b, f.state, 0, cancelCommand("c", 1, "a"))
+			is(b.apply(cancelled, listCommand("d", 1, 1, 1), 0).reason, "receipts_unclaimed")
 			c.maxReceipts = 1
 			is(Books.book(c).apply(f.state, fillCommand("buy", 2, 1, 1, 1), 0).reason, "book_saturated")
 			c.maxOperations = 1
@@ -374,9 +350,7 @@ return function(suite: Verify.Harness)
 			local s = assert(b.emptyState("north", "ore", nil))
 			for u = 1, 4 do
 				local id = "l" .. u
-				s = ok(
-					b.apply(ok(b.apply(s, listCommand(id, u, 1, 5), 0)), acknowledgeCommand("settle", u, {}, { id }), 0)
-				)
+				s = run(b, s, 0, listCommand(id, u, 1, 5), acknowledgeCommand("settle", u, {}, { id }))
 			end
 			local o = ok(b.apply(s, listCommand("open", 9, 1, 5), 10))
 			is(b.apply(s, listCommand("early", 9, 1, 5), 9).reason, "book_saturated")
@@ -398,14 +372,9 @@ return function(suite: Verify.Harness)
 		end)
 		it("settles only the named operations of the acknowledging actor", function()
 			local b = short(2, 0)
-			local s = ok(b.apply(b.emptyState("north", "ore", nil), listCommand("l1", 1, 1, 5), 0))
-			s = ok(
-				b.apply(
-					ok(b.apply(s, listCommand("l2", 1, 1, 5), 0)),
-					acknowledgeCommand("settle", 2, {}, { "l1", "l2" }),
-					1
-				)
-			)
+			local two = { listCommand("l1", 1, 1, 5), listCommand("l2", 1, 1, 5) }
+			local s = run(b, b.emptyState("north", "ore", nil), 0, two[1], two[2])
+			s = run(b, s, 1, acknowledgeCommand("settle", 2, {}, { "l1", "l2" }))
 			is(b.apply(s, listCommand("foreign", 9, 1, 5), 50).reason, "book_saturated")
 			s = ok(b.apply(s, acknowledgeCommand("settle", 1, {}, { "l2", "unknown" }), 2))
 			local o = ok(b.apply(s, listCommand("open", 9, 1, 5), 50))
@@ -428,9 +397,8 @@ return function(suite: Verify.Harness)
 		it("burns the same commission however a listing is split between purchases", function()
 			for _, price in { 1, 3, 7, 10, 333 } do
 				local base = list(empty(), "l", 11, 20, price, T0).state
-				local whole, want =
-					ok(fill(base, "b", 20, 20, price, 20 * price, T0 + 1)),
-					Book.feeFor(20 * price, config.defaultFeeBps)
+				local want = Book.feeFor(20 * price, config.defaultFeeBps)
+				local whole = ok(fill(base, "b", 20, 20, price, 20 * price, T0 + 1))
 				local s, paid = assert(base), 0
 				for i = 1, 20 do
 					local sold = fill(s, "b" .. i, 20 + i, 1, price, price, T0 + i)

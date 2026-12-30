@@ -37,6 +37,13 @@ local POINTER_FIELDS = Fields.set("tradeId", "receipt")
 
 local need, check = Read.need, Read.check
 
+local function take(map: Value.Raw, key: string, userId: number): unknown
+	local named, numbered = map[key], map[userId]
+	check(named == nil or numbered == nil)
+	map[key], map[userId] = nil, nil
+	return if named ~= nil then named else numbered
+end
+
 local Receipts = {}
 
 function Receipts.receipts(config: Config)
@@ -57,28 +64,17 @@ function Receipts.receipts(config: Config)
 			}
 			local offers, characters = need(Value.raw(raw.offers)), need(Value.raw(raw.characters))
 			local grants = need(Value.raw(raw.grants))
-			local allowed: { [unknown]: boolean } = {}
 			for index, candidate in players do
 				local userId = need(Value.whole(candidate, 1, config.maxUserId))
 				local key = tostring(userId)
 				record.players[index] = userId
-				allowed[key], allowed[userId] = true, true
-				for _, map in { offers, characters, grants } do
-					check(map[key] == nil or map[userId] == nil)
-				end
-				local offer = config.offer(offers[key] or offers[userId])
-				local grant = if grants[key] ~= nil then grants[key] else grants[userId]
+				local grant = take(grants, key, userId)
 				check(grant == nil or grant == true)
-				record.offers[userId] = need(offer)
-				record.characters[userId] =
-					need(Value.opaque(characters[key] or characters[userId], config.characterIdLimit))
+				record.offers[userId] = need(config.offer(take(offers, key, userId)))
+				record.characters[userId] = need(Value.opaque(take(characters, key, userId), config.characterIdLimit))
 				record.grants[userId] = if grant == true then true else nil
 			end
-			for _, map in { offers, characters, grants } do
-				for key in map do
-					check(allowed[key] == true)
-				end
-			end
+			check(next(offers) == nil and next(characters) == nil and next(grants) == nil)
 			return record
 		end)
 	end

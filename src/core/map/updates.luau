@@ -6,10 +6,7 @@ local MapRead = require("../internal/map-read")
 local Read = require("../internal/read")
 local Value = require("../../kernel/value")
 
-export type NormalizedPoint = {
-	u: number,
-	v: number,
-}
+export type NormalizedPoint = MapRead.NormalizedPoint
 
 export type Sample = {
 	atSeconds: number,
@@ -46,31 +43,31 @@ export type Result = {
 
 local STATE_FIELDS: { [string]: boolean } = Fields.set("lastSampleAtSeconds", "lastPanAtSeconds", "markerRevision")
 local SAMPLE_FIELDS: { [string]: boolean } = Fields.set("atSeconds", "player", "markerRevision")
-local need, check = Read.need, Read.check
 
 local function readState(value: unknown): State?
-	return Read.from(Value.record(value, STATE_FIELDS, false, false), function(state): State
-		if next(state) == nil then
-			return {}
-		end
-		local sample, pan = need(Read.finite(state.lastSampleAtSeconds)), need(Read.finite(state.lastPanAtSeconds))
-		check(pan <= sample)
-		return {
-			lastSampleAtSeconds = sample,
-			lastPanAtSeconds = pan,
-			markerRevision = need(Value.whole(state.markerRevision, 0, math.huge)),
-		}
-	end)
+	local state = Value.record(value, STATE_FIELDS, false, false)
+	if state == nil or next(state) == nil then
+		return if state == nil then nil else {}
+	end
+	local sample, pan = Read.finite(state.lastSampleAtSeconds), Read.finite(state.lastPanAtSeconds)
+	local revision = Value.whole(state.markerRevision, 0, math.huge)
+	if sample == nil or pan == nil or revision == nil or pan > sample then
+		return nil
+	end
+	return { lastSampleAtSeconds = sample, lastPanAtSeconds = pan, markerRevision = revision }
 end
 
 local function readSample(value: unknown): Sample?
-	return Read.from(Value.record(value, SAMPLE_FIELDS, false, false), function(sample): Sample
-		return {
-			atSeconds = need(Read.finite(sample.atSeconds)),
-			player = need(MapRead.uv(sample.player)),
-			markerRevision = need(Value.whole(sample.markerRevision, 0, math.huge)),
-		}
-	end)
+	local sample = Value.record(value, SAMPLE_FIELDS, false, false)
+	if sample == nil then
+		return nil
+	end
+	local at, player = Read.finite(sample.atSeconds), MapRead.uv(sample.player)
+	local revision = Value.whole(sample.markerRevision, 0, math.huge)
+	if at == nil or player == nil or revision == nil then
+		return nil
+	end
+	return { atSeconds = at, player = player, markerRevision = revision }
 end
 
 local Updates = {}

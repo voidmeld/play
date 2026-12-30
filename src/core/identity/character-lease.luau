@@ -194,7 +194,12 @@ local function create(config: Config): API
 			if revision == nil or characterId == nil or (source.zoneId ~= nil and zoneId == nil) then
 				return nil, "record_invalid"
 			end
-			local lease = kernel.copy(source)
+			local lease = kernel.copy({
+				revision = revision,
+				sessionId = source.sessionId,
+				acquisitionId = source.acquisitionId,
+				expiresAt = source.expiresAt,
+			})
 			if not lease.ok then
 				return nil, lease.reason
 			end
@@ -238,8 +243,6 @@ local function create(config: Config): API
 			schemaVersion = Record.SCHEMA_VERSION,
 			revision = 0,
 			characterId = characterId,
-			sessionId = nil,
-			acquisitionId = nil,
 			expiresAt = 0,
 			retirement = false,
 			arrival = false,

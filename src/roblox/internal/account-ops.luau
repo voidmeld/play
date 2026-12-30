@@ -59,6 +59,31 @@ function Ops.owner(value: unknown): number?
 	return Value.whole(value, 1, MAX_SAFE_INTEGER)
 end
 
+function Ops.whole(value: unknown, minimum: number): boolean
+	return Value.whole(value, minimum, MAX_SAFE_INTEGER) ~= nil
+end
+
+function Ops.plain(value: unknown): boolean
+	return type(value) == "table" and getmetatable(value) == nil
+end
+
+function Ops.detailed(base: string, detail: unknown): string
+	return if type(detail) == "string" and #detail > 0 then base .. ":" .. detail else base
+end
+
+function Ops.call<Args...>(callback: (Args...) -> boolean, ...: Args...): boolean
+	local called, accepted = pcall(callback, ...)
+	return called and accepted == true
+end
+
+function Ops.detailedCall<Args...>(callback: (Args...) -> (boolean, unknown), ...: Args...): (boolean, unknown)
+	local called, accepted, detail = pcall(callback, ...)
+	if called and accepted == true then
+		return true, nil
+	end
+	return false, if called then detail else accepted
+end
+
 function Ops.accepted(outcome: unknown): boolean
 	local row = Value.raw(outcome)
 	return row ~= nil and row.ok == true

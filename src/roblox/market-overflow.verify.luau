@@ -1,10 +1,8 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
-local Books = require("../core/market/book")
 local Conservation = require("../core/market/conservation")
-local Economy = require("../../tools/fixtures/economy")
-local Lockers = require("../core/market/locker")
+local Scene = require("./internal/specs/market-scene")
 local Settlement = require("./market-settlement")
 local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
@@ -14,28 +12,9 @@ local SELLERS, BUYER, UNITS, PRICE = { 11, 12, 13 }, 20, 2, 10
 local WALLET_FAULTS: { "unsaved" | "refused" } = { "unsaved", "refused" }
 local nextOp = Spec.serial("op-")
 
-local bookConfig, walletConfig = table.clone(Economy.book), table.clone(Economy.wallet)
-bookConfig.listingTtlSec, bookConfig.maxReceipts, bookConfig.operationRetentionSec, bookConfig.actorWindowSec =
-	3600, 4, 50000, 5000
-bookConfig.maxOperations, bookConfig.maxOperationsPerActor, bookConfig.maxParcels, bookConfig.maxListingsPerSeller =
-	400, 200, 2, 20
-bookConfig.maxCount, bookConfig.maxPrice, bookConfig.maxTime, bookConfig.maxCoin = 1000, 1000, 100000000, 100000000
-walletConfig.claimedWindow, walletConfig.healRetentionSec, walletConfig.maxPending = 40, 40000, 16
-walletConfig.maxCount, walletConfig.maxCoin, walletConfig.maxTime = 1000, 100000000, 100000000
-local book, wallet = Books.book(bookConfig), Wallets.wallet(walletConfig)
-local locker = Lockers.locker({
-	projectReceipt = book.projectReceipt,
-	maxRows = 100,
-	maxBooks = 4,
-	maxId = 64,
-	maxTime = 100000000,
-	realms = Economy.book.realms,
-})
-local audit = Conservation.conservation({
-	projectBook = book.projectState,
-	projectWallet = wallet.projectState,
-	projectLocker = locker.projectState,
-})
+local book, wallet, locker, audit = Scene.market(function(config)
+	config.maxReceipts, config.maxParcels = 4, 2
+end)
 
 local function world(withLockers: boolean, threshold: number?, unclaimed: number?)
 	local host = Settlement.configure({
@@ -47,20 +26,7 @@ local function world(withLockers: boolean, threshold: number?, unclaimed: number
 	})
 	local clock = Spec.always(1000)
 	local fs = Spec.faultStore(nil, clock)
-	local books = assert(Settlement.bookLedger(book, {
-		store = fs.store,
-		keyFor = function(r: string, id: string): string
-			return "book/" .. r .. "/" .. id
-		end,
-		clock = clock,
-	}))
-	local lockers = assert(Settlement.lockerLedger(locker, {
-		store = fs.store,
-		keyFor = function(r: string, u: number): string
-			return "locker/" .. r .. "/" .. u
-		end,
-		clock = clock,
-	}))
+	local books, lockers = Scene.books(book, fs.store, clock), Scene.lockers(locker, fs.store, clock)
 	local ws: { [number]: Wallets.State }, dur: { [number]: Wallets.State } = {}, {}
 	local ps: { [number]: Settlement.Service } = {}
 	local fault: string?, before: ((string) -> ())?, wf: "unsaved" | "refused" = nil, nil, "unsaved"
@@ -199,10 +165,8 @@ return function(suite: Verify.Harness)
 			local w = world(false)
 			sellOut(w)
 			local r = w.p[BUYER].buy("north", "ore", 1, PRICE)
-			equal(
-				{ r.reason, r.pending, w.w[BUYER].goods.ore < #SELLERS * UNITS, balanced(w).ok },
-				{ "book_saturated", false, true, true }
-			)
+			is(r.reason, "book_saturated", r.pending, false, w.w[BUYER].goods.ore < #SELLERS * UNITS, true)
+			is(balanced(w).ok, true)
 		end)
 		it("keeps trading past the receipt cap and pays every absent seller once", function()
 			local w = world(true)
@@ -351,14 +315,8 @@ return function(suite: Verify.Harness)
 			is(w.p[11].consign("north", "ore", 1, PRICE).ok, true)
 			w.p[BUYER].buy("north", "ore", 1, PRICE)
 			w.restart()
-			equal(
-				{ w.p[11].consign("north", "ore", 1, PRICE).reason, w.w[11].goods.ore },
-				{ "receipts_unclaimed", UNITS - 1 }
-			)
-			equal(
-				{ w.p[11].claimEvery("north", { "ore" }).ok, w.p[11].consign("north", "ore", 1, PRICE).ok },
-				{ true, true }
-			)
+			is(w.p[11].consign("north", "ore", 1, PRICE).reason, "receipts_unclaimed", w.w[11].goods.ore, UNITS - 1)
+			is(w.p[11].claimEvery("north", { "ore" }).ok, true, w.p[11].consign("north", "ore", 1, PRICE).ok, true)
 		end)
 	end)
 end
