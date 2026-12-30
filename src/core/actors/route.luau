@@ -7,6 +7,10 @@ local Path = {}
 
 local EPSILON = 1e-6
 
+local function flat(point: Point): Point
+	return { x = point.x, z = point.z }
+end
+
 function Path.distance(a: Point, b: Point): number
 	return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2)
 end
@@ -24,7 +28,7 @@ function Path.pointAt(points: { Point }, s: number): Point
 		return { x = 0, z = 0 }
 	end
 	if s <= 0 or #points == 1 then
-		return { x = points[1].x, z = points[1].z }
+		return flat(points[1])
 	end
 	local walked = 0
 	for index = 2, #points do
@@ -36,8 +40,7 @@ function Path.pointAt(points: { Point }, s: number): Point
 		end
 		walked += leg
 	end
-	local last = points[#points]
-	return { x = last.x, z = last.z }
+	return flat(points[#points])
 end
 
 function Path.headingAt(points: { Point }, s: number): Point
@@ -45,19 +48,17 @@ function Path.headingAt(points: { Point }, s: number): Point
 	local ahead = Path.pointAt(points, s + 2)
 	local dx, dz = ahead.x - behind.x, ahead.z - behind.z
 	local length = math.sqrt(dx * dx + dz * dz)
-	if length <= EPSILON then
-		return { x = 1, z = 0 }
-	end
-	return { x = dx / length, z = dz / length }
+	return if length <= EPSILON then { x = 1, z = 0 } else { x = dx / length, z = dz / length }
 end
 
-local function project(from: Point, to: Point, target: Point): (Point, number)
+local function project(from: Point, to: Point, target: Point): (number, number, number, number)
 	local dx, dz = to.x - from.x, to.z - from.z
 	local squared = dx * dx + dz * dz
 	local fraction = if squared <= EPSILON * EPSILON
 		then 0
 		else math.clamp(((target.x - from.x) * dx + (target.z - from.z) * dz) / squared, 0, 1)
-	return { x = from.x + dx * fraction, z = from.z + dz * fraction }, fraction
+	local x, z = from.x + dx * fraction, from.z + dz * fraction
+	return math.sqrt((x - target.x) ^ 2 + (z - target.z) ^ 2), fraction, x, z
 end
 
 function Path.nearestS(points: { Point }, target: Point): number
@@ -68,11 +69,9 @@ function Path.nearestS(points: { Point }, target: Point): number
 		local from, to = points[index - 1], points[index]
 		local leg = Path.distance(from, to)
 		if leg > EPSILON then
-			local point, t = project(from, to, target)
-			local away = Path.distance(point, target)
+			local away, t = project(from, to, target)
 			if away < best - EPSILON then
-				best = away
-				bestS = walked + leg * t
+				best, bestS = away, walked + leg * t
 			end
 		end
 		walked += leg
@@ -85,7 +84,7 @@ function Path.truncate(points: { Point }, s: number): { Point }
 	local walked = 0
 	for index, point in points do
 		if index == 1 then
-			out[1] = { x = point.x, z = point.z }
+			out[1] = flat(point)
 			continue
 		end
 		local leg = Path.distance(points[index - 1], point)
@@ -96,7 +95,7 @@ function Path.truncate(points: { Point }, s: number): { Point }
 			return out
 		end
 		walked += leg
-		out[#out + 1] = { x = point.x, z = point.z }
+		out[#out + 1] = flat(point)
 	end
 	return out
 end
@@ -128,13 +127,9 @@ function Path.roads(routes: { { points: { Point } } }, joinDistance: number): Ro
 					break
 				end
 			end
-			local at: number
+			local at = found or #nodes + 1
 			if found == nil then
-				nodes[#nodes + 1] = { x = point.x, z = point.z }
-				links[#nodes] = {}
-				at = #nodes
-			else
-				at = found
+				nodes[at], links[at] = flat(point), {}
 			end
 			if previous ~= nil then
 				link(previous, at)
@@ -154,7 +149,7 @@ end
 
 local function segmentClear(a: Point, b: Point, avoid: { Avoid }): boolean
 	for _, zone in avoid do
-		if Path.distance(project(a, b, zone.at), zone.at) < zone.radius then
+		if project(a, b, zone.at) < zone.radius then
 			return false
 		end
 	end
@@ -163,7 +158,7 @@ end
 
 Path.SNAP_SLACK = 30
 
-type Foot = { at: Point, a: number, b: number }
+type Foot = { at: Point, a: number, b: number, away: number }
 
 local function feet(roads: Roads, point: Point, avoid: { Avoid }): { Foot }
 	local found: { Foot } = {}
@@ -171,15 +166,17 @@ local function feet(roads: Roads, point: Point, avoid: { Avoid }): { Foot }
 	for a, edges in roads.links do
 		for b in edges do
 			if a < b and segmentClear(roads.nodes[a], roads.nodes[b], avoid) then
-				local foot = project(roads.nodes[a], roads.nodes[b], point)
-				found[#found + 1] = { at = foot, a = a, b = b }
-				best = math.min(best, Path.distance(foot, point))
+				local away, _, x, z = project(roads.nodes[a], roads.nodes[b], point)
+				if away <= best + Path.SNAP_SLACK then
+					found[#found + 1] = { at = { x = x, z = z }, a = a, b = b, away = away }
+					best = math.min(best, away)
+				end
 			end
 		end
 	end
 	local near: { Foot } = {}
 	for _, foot in found do
-		if Path.distance(foot.at, point) <= best + Path.SNAP_SLACK then
+		if foot.away <= best + Path.SNAP_SLACK then
 			near[#near + 1] = foot
 		end
 	end
@@ -188,14 +185,13 @@ end
 
 function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?): { Point }
 	local zones = avoid or {}
-	local straight: { Point } = { { x = from.x, z = from.z }, { x = to.x, z = to.z } }
+	local straight: { Point } = { flat(from), flat(to) }
 	local starts, finishes = feet(roads, from, zones), feet(roads, to, zones)
 	if #starts == 0 or #finishes == 0 then
 		return straight
 	end
 	local count = #roads.nodes
-	local origin = count + 1
-	local goal = count + 2
+	local origin, goal = count + 1, count + 2
 	local points: { [number]: Point } = { [origin] = from, [goal] = to }
 	local extra: { [number]: { [number]: number } } = { [origin] = {} }
 	local function join(a: number, b: number, length: number)
@@ -221,33 +217,21 @@ function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?
 		join(foot.b, id, Path.distance(roads.nodes[foot.b], foot.at))
 		join(id, goal, Path.distance(foot.at, to))
 	end
-	local function position(index: number): Point
-		return points[index] or roads.nodes[index]
-	end
-	local function neighbours(index: number): { [number]: number }
-		local out: { [number]: number } = {}
-		if index <= count then
-			for next, length in roads.links[index] do
-				if segmentClear(roads.nodes[index], roads.nodes[next], zones) then
-					out[next] = length
-				end
-			end
-		end
-		for next, length in extra[index] or {} do
-			out[next] = length
-		end
-		return out
-	end
 	local best: { [number]: number } = { [origin] = 0 }
 	local via: { [number]: number } = {}
 	local settled: { [number]: boolean } = {}
+	local function relax(here: number, next: number, length: number)
+		local cost = best[here] + length
+		if best[next] == nil or cost < best[next] - EPSILON then
+			best[next], via[next] = cost, here
+		end
+	end
 	while true do
 		local current: number? = nil
 		local currentCost = 0
 		for index, cost in best do
 			if not settled[index] and (current == nil or cost < currentCost - EPSILON) then
-				current = index
-				currentCost = cost
+				current, currentCost = index, cost
 			end
 		end
 		if current == nil or current == goal then
@@ -255,12 +239,15 @@ function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?
 		end
 		local here: number = current
 		settled[here] = true
-		for next, length in neighbours(here) do
-			local cost = best[here] + length
-			if best[next] == nil or cost < best[next] - EPSILON then
-				best[next] = cost
-				via[next] = here
+		if here <= count then
+			for next, length in roads.links[here] do
+				if not settled[next] and segmentClear(roads.nodes[here], roads.nodes[next], zones) then
+					relax(here, next, length)
+				end
 			end
+		end
+		for next, length in extra[here] or {} do
+			relax(here, next, length)
 		end
 	end
 	if best[goal] == nil then
@@ -269,14 +256,14 @@ function Path.alongRoads(roads: Roads, from: Point, to: Point, avoid: { Avoid }?
 	local reversed: { Point } = {}
 	local step: number? = goal
 	while step ~= nil do
-		reversed[#reversed + 1] = position(step)
+		reversed[#reversed + 1] = points[step] or roads.nodes[step]
 		step = via[step]
 	end
 	local out: { Point } = {}
 	for index = #reversed, 1, -1 do
 		local point = reversed[index]
 		if #out == 0 or Path.distance(out[#out], point) > EPSILON then
-			out[#out + 1] = { x = point.x, z = point.z }
+			out[#out + 1] = flat(point)
 		end
 	end
 	return out

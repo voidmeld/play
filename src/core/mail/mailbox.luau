@@ -1,6 +1,9 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
+local Read = require("../internal/read")
+local Trust = require("../internal/trust")
 local Value = require("../../kernel/value")
 
 export type Inventory = { [unknown]: unknown }
@@ -60,82 +63,76 @@ export type Mailbox<T> = {
 
 local identifier = Value.identifier
 local raw = Value.raw
-local exact = Value.record
+local need = Read.need
+local ATTACHMENT_FIELDS = Fields.set("coin", "items")
+local STACK_FIELDS = Fields.set("itemId", "count")
+local POINTER_FIELDS = Fields.set("id", "envelope", "intent")
+local ENVELOPE_FIELDS = Fields.set(
+	"id",
+	"senderId",
+	"recipientId",
+	"attachments",
+	"createdAt",
+	"expiresAt",
+	"phase",
+	"senderCharacterId",
+	"recipientCharacterId",
+	"returnedAt"
+)
+local PHASES: { [string]: Phase } = {
+	prepared = "prepared",
+	in_transit = "in_transit",
+	claiming = "claiming",
+	returning = "returning",
+	expired = "expired",
+	claimed = "claimed",
+	returned = "returned",
+	cancelled = "cancelled",
+}
+local ACTIONS: { [string]: { [string]: Phase } } = {
+	prepared = { dispatch = "in_transit", cancel = "cancelled" },
+	in_transit = { claim = "claiming", ["return"] = "returning", expire = "expired" },
+	expired = { ["return"] = "returning" },
+	claiming = { deliver = "claimed" },
+	returning = { restore = "returned" },
+}
 
 local function whole(value: unknown, low: number, high: number): number?
-	if type(value) == "number" and value == math.floor(value) and value >= low and value <= high then
-		return value
-	end
-	return nil
+	return if type(value) == "number"
+			and value == math.floor(value)
+			and value >= low
+			and value <= high
+		then value
+		else nil
 end
 
-local function phase(value: unknown): Phase?
-	if
-		value == "prepared"
-		or value == "in_transit"
-		or value == "claiming"
-		or value == "returning"
-		or value == "expired"
-		or value == "claimed"
-		or value == "returned"
-		or value == "cancelled"
-	then
-		return value
-	end
-	return nil
-end
-
-local function freezeAttachments(value: Attachments)
-	for _, stack in value.items do
-		table.freeze(stack)
-	end
-	table.freeze(value.items)
-	table.freeze(value)
+local function stackId(stack: Stack): unknown
+	return stack.itemId
 end
 
 local Mail = {}
 
 function Mail.mailbox<T>(config: Config<T>): Mailbox<T>
+	local function readStack(value: unknown): Stack?
+		local stack = Value.record(value, STACK_FIELDS)
+		if stack == nil then
+			return nil
+		end
+		local itemId, count = identifier(stack.itemId, config.itemIdLimit), whole(stack.count, 1, config.maxCount)
+		return if itemId ~= nil and count ~= nil then { itemId = itemId, count = count } else nil
+	end
+
+	local readItems = Trust(function(value: unknown): { Stack }?
+		return Read.uniqueArrayOf(value, config.maxItems, readStack, stackId, false)
+	end)
+
 	local function attachments(value: unknown): Attachments?
-		local found = exact(value, { coin = true, items = true })
-		if found == nil then
-			return nil
-		end
-		local coin = whole(found.coin, 0, config.maxCoin)
-		local candidates = raw(found.items)
-		if coin == nil or candidates == nil or #candidates > config.maxItems then
-			return nil
-		end
-		local items: { Stack } = {}
-		local seen: { [string]: boolean } = {}
-		local count = 0
-		for key, candidate in candidates do
-			count += 1
-			local index = whole(key, 1, config.maxItems)
-			local stack = exact(candidate, { itemId = true, count = true })
-			if index == nil or stack == nil then
-				return nil
-			end
-			local itemId = identifier(stack.itemId, config.itemIdLimit)
-			local amount = whole(stack.count, 1, config.maxCount)
-			if itemId == nil or amount == nil or seen[itemId] then
-				return nil
-			end
-			seen[itemId] = true
-			local normalized: Stack = { itemId = itemId, count = amount }
-			items[index] = normalized
-		end
-		if count ~= #candidates or (coin == 0 and count == 0) then
-			return nil
-		end
-		for index = 1, count do
-			if items[index] == nil then
-				return nil
-			end
-		end
-		local normalized: Attachments = { coin = coin, items = items }
-		freezeAttachments(normalized)
-		return normalized
+		return Read.from(Value.record(value, ATTACHMENT_FIELDS), function(found): Attachments
+			local coin = need(whole(found.coin, 0, config.maxCoin))
+			local items = need(readItems(found.items))
+			Read.check(coin ~= 0 or #items > 0)
+			return Value.freezeDeep({ coin = coin, items = items })
+		end)
 	end
 
 	local function id(senderId: number, requestId: unknown): string?
@@ -146,62 +143,47 @@ function Mail.mailbox<T>(config: Config<T>): Mailbox<T>
 		return ("%d:%s"):format(senderId, request)
 	end
 
+	local function named(mailId: string, senderId: number): boolean
+		return id(senderId, string.match(mailId, "^[^:]+:(.+)$") or "") == mailId
+	end
+
 	local function envelope(value: unknown): Envelope?
-		local found = exact(value, {
-			id = true,
-			senderId = true,
-			recipientId = true,
-			attachments = true,
-			createdAt = true,
-			expiresAt = true,
-			phase = true,
-			senderCharacterId = true,
-			recipientCharacterId = true,
-			returnedAt = true,
-		})
-		if found == nil or type(found.id) ~= "string" then
-			return nil
-		end
-		local senderId = whole(found.senderId, 1, config.maxUserId)
-		local recipientId = whole(found.recipientId, 1, config.maxUserId)
-		local createdAt = whole(found.createdAt, 0, config.maxTimestamp)
-		local normalized = attachments(found.attachments)
-		local current = phase(found.phase)
-		local returnedAt = whole(found.returnedAt, 0, config.maxTimestamp)
-		local senderCharacterId = identifier(found.senderCharacterId, config.characterIdLimit)
-		local recipientCharacterId = identifier(found.recipientCharacterId, config.characterIdLimit)
-		if
-			senderId == nil
-			or recipientId == nil
-			or senderId == recipientId
-			or createdAt == nil
-			or normalized == nil
-			or current == nil
-			or id(senderId, string.match(found.id, "^[^:]+:(.+)$") or "") ~= found.id
-			or (found.returnedAt ~= nil and returnedAt == nil)
-			or (
-				(found.senderCharacterId ~= nil or found.recipientCharacterId ~= nil)
-				and (senderCharacterId == nil or recipientCharacterId == nil)
+		return Read.from(Value.record(value, ENVELOPE_FIELDS), function(found): Envelope
+			local mailId = need(if type(found.id) == "string" then found.id else nil)
+			local senderId = need(whole(found.senderId, 1, config.maxUserId))
+			local recipientId = need(whole(found.recipientId, 1, config.maxUserId))
+			local createdAt = need(whole(found.createdAt, 0, config.maxTimestamp))
+			local returnedAt = whole(found.returnedAt, 0, config.maxTimestamp)
+			local senderCharacterId = identifier(found.senderCharacterId, config.characterIdLimit)
+			local recipientCharacterId = identifier(found.recipientCharacterId, config.characterIdLimit)
+			local anonymous = found.senderCharacterId == nil and found.recipientCharacterId == nil
+			Read.check(
+				senderId ~= recipientId
+					and named(mailId, senderId)
+					and (found.returnedAt == nil or returnedAt ~= nil)
+					and (anonymous or (senderCharacterId ~= nil and recipientCharacterId ~= nil))
 			)
-		then
-			return nil
-		end
-		local expiresAt = whole(found.expiresAt, createdAt + 1, createdAt + config.maxTtl)
-		if expiresAt == nil then
-			return nil
-		end
-		return {
-			id = found.id,
-			senderId = senderId,
-			recipientId = recipientId,
-			attachments = normalized,
-			createdAt = createdAt,
-			expiresAt = expiresAt,
-			phase = current,
-			senderCharacterId = senderCharacterId,
-			recipientCharacterId = recipientCharacterId,
-			returnedAt = returnedAt,
-		}
+			return {
+				id = mailId,
+				senderId = senderId,
+				recipientId = recipientId,
+				attachments = need(attachments(found.attachments)),
+				createdAt = createdAt,
+				expiresAt = need(whole(found.expiresAt, createdAt + 1, createdAt + config.maxTtl)),
+				phase = need(Read.lookup(PHASES, found.phase)),
+				senderCharacterId = senderCharacterId,
+				recipientCharacterId = recipientCharacterId,
+				returnedAt = returnedAt,
+			}
+		end)
+	end
+
+	local function readPointer(value: unknown): Pointer?
+		return Read.from(Value.record(value, POINTER_FIELDS), function(pointer): Pointer
+			local mail, intent = need(envelope(pointer.envelope)), pointer.intent
+			Read.check(pointer.id == mail.id and (intent == "hold" or intent == "claim"))
+			return { id = mail.id, envelope = mail, intent = if intent == "hold" then "hold" else "claim" }
+		end)
 	end
 
 	local function account(profile: T): Account?
@@ -231,7 +213,7 @@ function Mail.mailbox<T>(config: Config<T>): Mailbox<T>
 		): Envelope?
 			local normalized = attachments(value)
 			if
-				id(senderId, string.match(mailId, "^[^:]+:(.+)$") or "") ~= mailId
+				not named(mailId, senderId)
 				or whole(recipientId, 1, config.maxUserId) == nil
 				or senderId == recipientId
 				or normalized == nil
@@ -254,27 +236,14 @@ function Mail.mailbox<T>(config: Config<T>): Mailbox<T>
 			return envelope(value) ~= nil
 		end,
 		pointers = function(value: unknown): { [string]: Pointer }?
-			if type(value) ~= "table" or getmetatable(value) ~= nil then
-				return nil
-			end
-			local found = raw(value)
-			if found == nil then
-				return nil
-			end
-			local out: { [string]: Pointer } = {}
-			local count = 0
-			for mailId, candidate in found do
-				count += 1
-				local pointer = exact(candidate, { id = true, envelope = true, intent = true })
-				if count > config.maxPointers or type(mailId) ~= "string" or pointer == nil or pointer.id ~= mailId then
+			local found = if Value.hasMetatable(value) then nil else raw(value)
+			local out = Read.mapOf(found, config.maxPointers, function(key: unknown): string?
+				return if type(key) == "string" then key else nil
+			end, readPointer)
+			for mailId, pointer in out or {} do
+				if pointer.id ~= mailId then
 					return nil
 				end
-				local mail = envelope(pointer.envelope)
-				local intent = pointer.intent
-				if mail == nil or mail.id ~= mailId or (intent ~= "hold" and intent ~= "claim") then
-					return nil
-				end
-				out[mailId] = { id = mailId, envelope = mail, intent = intent }
 			end
 			return out
 		end,
@@ -306,21 +275,9 @@ function Mail.mailbox<T>(config: Config<T>): Mailbox<T>
 			if mail == nil then
 				return nil
 			end
-			local nextPhase: Phase? = if mail.phase == "prepared" and action == "dispatch"
-				then "in_transit"
-				elseif mail.phase == "prepared" and action == "cancel" then "cancelled"
-				elseif mail.phase == "in_transit" and action == "claim" then "claiming"
-				elseif mail.phase == "in_transit" and action == "return" then "returning"
-				elseif
-					mail.phase == "in_transit"
-					and action == "expire"
-					and whole(at, 0, config.maxTimestamp) ~= nil
-				then "expired"
-				elseif mail.phase == "expired" and action == "return" then "returning"
-				elseif mail.phase == "claiming" and action == "deliver" then "claimed"
-				elseif mail.phase == "returning" and action == "restore" then "returned"
-				else nil
-			if nextPhase == nil then
+			local steps = ACTIONS[mail.phase]
+			local nextPhase: Phase? = if steps ~= nil then steps[action] else nil
+			if nextPhase == nil or (nextPhase == "expired" and whole(at, 0, config.maxTimestamp) == nil) then
 				return nil
 			end
 			mail.phase = nextPhase
@@ -337,7 +294,7 @@ function Mail.mailbox<T>(config: Config<T>): Mailbox<T>
 			if before.coin < value.coin then
 				return nil, "coin_insufficient"
 			end
-			local inventory = table.clone(before.inventory)
+			local inventory = before.inventory
 			for _, stack in value.items do
 				local count = whole(inventory[stack.itemId] or 0, 0, config.maxCount)
 				if count == nil or count < stack.count then

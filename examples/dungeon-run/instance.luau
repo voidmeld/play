@@ -102,12 +102,16 @@ local core = Run.run({
 	maxMembers = package.group.maxPlayers,
 })
 
-local function spawnFor(tracker: Run.Tracker, placementId: string): Spawn
-	return {
-		placementId = placementId,
-		instanceId = `{tracker.runId}/{tracker.attempt}/{placementId}`,
-		maxHp = health[placementId],
-	}
+local function spawnsFor(tracker: Run.Tracker, placementIds: { string }): { Spawn }
+	local spawns: { Spawn } = {}
+	for _, placementId in placementIds do
+		local instanceId = `{tracker.runId}/{tracker.attempt}/{placementId}`
+		spawns[#spawns + 1] = { placementId = placementId, instanceId = instanceId, maxHp = health[placementId] }
+	end
+	return spawns
+end
+local function never(): boolean
+	return false
 end
 
 local waves: Run.WaveConfig<{ Room }, Room, Spawn> = {
@@ -118,18 +122,14 @@ local waves: Run.WaveConfig<{ Room }, Room, Spawn> = {
 		return { kind = room.kind, position = room.position, waves = room.waves, adds = room.adds }
 	end,
 	wave = function(room: Room, tracker: Run.Tracker, index: number): { Spawn }
-		local spawns: { Spawn } = {}
+		local placementIds: { string } = {}
 		for _, placement in room.waves[index] do
-			spawns[#spawns + 1] = spawnFor(tracker, placement.placementId)
+			placementIds[#placementIds + 1] = placement.placementId
 		end
-		return spawns
+		return spawnsFor(tracker, placementIds)
 	end,
 	adds = function(room: Room, tracker: Run.Tracker): { Spawn }
-		local spawns: { Spawn } = {}
-		for _, placementId in room.addPlacements do
-			spawns[#spawns + 1] = spawnFor(tracker, placementId)
-		end
-		return spawns
+		return spawnsFor(tracker, room.addPlacements)
 	end,
 	call = function(): Spawn?
 		return nil
@@ -137,25 +137,20 @@ local waves: Run.WaveConfig<{ Room }, Room, Spawn> = {
 	ids = function(spawn: Spawn): (string, string)
 		return spawn.placementId, spawn.instanceId
 	end,
-	isCall = function(): boolean
-		return false
-	end,
-	isCallerSpawn = function(): boolean
-		return false
-	end,
+	isCall = never,
+	isCallerSpawn = never,
 	perCast = 1,
 	liveCap = 4,
 	checkpointRadius = 6,
 }
 local encounters = Run.encounters(waves)
 
-local function fingerprint(runId: string, leaderId: string, members: { Member }): string
+local function memberIds(members: { Member }): { string }
 	local ids: { string } = {}
 	for _, member in members do
 		ids[#ids + 1] = member.id
 	end
-	table.sort(ids)
-	return runId .. "/" .. leaderId .. "/" .. table.concat(ids, ",")
+	return ids
 end
 
 local function admitRequest(value: unknown): (Acceptance?, string?)
@@ -194,7 +189,7 @@ local function admitRequest(value: unknown): (Acceptance?, string?)
 		runId = request.runId,
 		leaderId = request.leaderId,
 		members = members,
-		fingerprint = fingerprint(request.runId, request.leaderId, members),
+		fingerprint = `{request.runId}/{request.leaderId}/{table.concat(memberIds(members), ",")}`,
 	},
 		nil
 end
@@ -207,16 +202,12 @@ local function ledgerOver(): Ledger
 		instanced = true,
 		admit = admitRequest,
 		identity = function(acceptance: Acceptance): PartyRun.Identity
-			local ids: { string } = {}
-			for _, member in acceptance.members do
-				ids[#ids + 1] = member.id
-			end
 			return {
 				requestId = acceptance.requestId,
 				runId = acceptance.runId,
 				leaderId = acceptance.leaderId,
 				fingerprint = acceptance.fingerprint,
-				memberIds = ids,
+				memberIds = memberIds(acceptance.members),
 			}
 		end,
 		memberId = function(member: Member): string
@@ -240,15 +231,10 @@ end
 
 local function seatsFor(projection: PartyRun.PartyProjection, records: { [number]: Record }): { Seat }
 	local seats: { Seat } = {}
-	local party = projection.party
-	if party then
-		for _, member in party.members do
-			local record = records[member.userId]
-			seats[#seats + 1] = {
-				userId = member.userId,
-				characterId = if record ~= nil then record.characterId else false,
-			}
-		end
+	for _, member in if projection.party then projection.party.members else {} do
+		local record = records[member.userId]
+		local characterId = if record ~= nil then record.characterId else false
+		seats[#seats + 1] = { userId = member.userId, characterId = characterId }
 	end
 	return seats
 end
@@ -333,11 +319,8 @@ local function journeyOver(ledger: Ledger, host: Host): Journey
 			}
 		end,
 		replacement = function(userId: number, record: Record): PartyRun.Replacement<Member, Seat>
-			return {
-				ok = true,
-				member = { id = record.characterId },
-				row = { userId = userId, characterId = record.characterId },
-			}
+			local row: Seat = { userId = userId, characterId = record.characterId }
+			return { ok = true, member = { id = record.characterId }, row = row }
 		end,
 		project = function(view: PartyRun.View<Ready, Seat, Extension>): Projection
 			return {

@@ -3,6 +3,8 @@
 local Bdd = require("@verify/src/bdd")
 local Module = require("./notes")
 local Shape = require("./shape")
+local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -41,8 +43,7 @@ return function(suite: Verify.Harness)
 	describe("PhraseNoteCore authored phrases", function()
 		it("accepts the authored phrase catalog", function()
 			local phrases = Core.phrases(SocialPhrases)
-			expect((phrases ~= nil)):toBe(true)
-			expect((#assert(phrases))):toBe(#SocialPhrases.phrases)
+			Spec.is(phrases ~= nil, true, #assert(phrases), #SocialPhrases.phrases)
 		end)
 
 		it("refuses a catalog with duplicate or malformed phrase ids", function()
@@ -69,22 +70,8 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("authors only gameplay intent: no greeting, schedule, question, or relationship line", function()
-			local banned = {
-				"hi",
-				"hello",
-				"hey",
-				"met",
-				"friend",
-				"later",
-				"soon",
-				"today",
-				"tonight",
-				"tomorrow",
-				"you",
-				"where",
-				"why",
-				"how",
-			}
+			local banned =
+				string.split("hi hello hey met friend later soon today tonight tomorrow you where why how", " ")
 			for _, phrase in SocialPhrases.phrases do
 				for word in string.gmatch(string.lower(phrase.text), "%a+") do
 					expect((table.find(banned, word))):toBeNil()
@@ -97,13 +84,10 @@ return function(suite: Verify.Harness)
 	describe("PhraseNoteCore stores phrase ids, never player text", function()
 		it("delivers a phrase note unread and holds no text field", function()
 			local result = deliver(empty(), "n1", 5)
-			expect(result.ok):toBe(true)
-			expect(result.changed):toBe(true)
+			Spec.is(result.ok, true, result.changed, true)
 			assert(result.state ~= nil)
 			local note = result.state.notes[1]
-			expect(note.phraseId):toBe("need_help")
-			expect(note.read):toBe(false)
-			expect(assert(Shape.raw(note)).text):toBeNil()
+			Spec.is(note.phraseId, "need_help", note.read, false, assert(Shape.raw(note)).text, nil)
 		end)
 
 		it("refuses free text in place of a phrase id and any extra field", function()
@@ -147,8 +131,7 @@ return function(suite: Verify.Harness)
 		it("replays a delivered note id without a change", function()
 			local first = deliver(empty(), "n1", 5)
 			local again = deliver(first.state, "n1", 5)
-			expect(again.ok):toBe(true)
-			expect(again.changed):toBe(false)
+			Spec.is(again.ok, true, again.changed, false)
 			assert(again.state ~= nil)
 			expect(#again.state.notes):toBe(1)
 		end)
@@ -162,8 +145,7 @@ return function(suite: Verify.Harness)
 				phraseId = "ready",
 			}, 100 + Core.NOTE_TTL_SEC)
 			assert(first.state ~= nil and later.state ~= nil)
-			expect(#later.state.notes):toBe(1)
-			expect(later.state.notes[1].id):toBe("n2")
+			Spec.is(#later.state.notes, 1, later.state.notes[1].id, "n2")
 			expect((#Core.live(first.state.notes, 100 + Core.NOTE_TTL_SEC - 1))):toBe(1)
 			expect((#Core.live(first.state.notes, 100 + Core.NOTE_TTL_SEC))):toBe(0)
 		end)
@@ -175,8 +157,7 @@ return function(suite: Verify.Harness)
 				assert(nextState ~= nil)
 				state = nextState
 			end
-			expect(#state.notes):toBe(Core.MAX_NOTES)
-			expect(state.notes[1].id):toBe("n3")
+			Spec.is(#state.notes, Core.MAX_NOTES, state.notes[1].id, "n3")
 		end)
 
 		it("marks a note read once and reports no change on a repeat", function()
@@ -186,50 +167,29 @@ return function(suite: Verify.Harness)
 			assert(marked.state ~= nil)
 			expect(marked.state.notes[1].read):toBe(true)
 			local again = Core.markRead(marked.state, "n1")
-			expect(again.ok):toBe(true)
-			expect(again.changed):toBe(false)
+			Spec.is(again.ok, true, again.changed, false)
 			expect(Core.markRead(marked.state, "missing").reason):toBe("note_unknown")
 		end)
 	end)
 
 	it("uses configured note, receipt, identity, text and lifetime limits", function()
 		local source = assert(deliver(empty(), "n1", 5).state)
-		local changes: { (Module.Config) -> () } = {
-			function(cfg)
-				cfg.maxNotes = 0
-			end,
-			function(cfg)
-				cfg.maxReceipts = 0
-			end,
-			function(cfg)
-				cfg.maxTime = 99
-			end,
-			function(cfg)
-				cfg.maxNameLength = 3
-			end,
-			function(cfg)
-				cfg.maxIdLength = 1
-			end,
-			function(cfg)
-				cfg.maxPhraseIdLength = 1
-			end,
+		local bounds: { [string]: number } = {
+			maxNotes = 0,
+			maxReceipts = 0,
+			maxTime = 99,
+			maxNameLength = 3,
+			maxIdLength = 1,
+			maxPhraseIdLength = 1,
 		}
-		for _, change in changes do
-			local cfg: Module.Config = table.clone(settings)
-			change(cfg)
-			expect(Module.notes(cfg).projectState(source)):toBeNil()
+		for key, limit in bounds do
+			expect(Module.notes(Tuned(settings, { [key] = limit })).projectState(source)):toBeNil()
 		end
-		local cfg: Module.Config = table.clone(settings)
-		cfg.maxPhrases = 1
-		expect(Module.notes(cfg).phrases(SocialPhrases)):toBeNil()
-		cfg = table.clone(settings)
-		cfg.maxPhraseTextLength = 2
-		expect(Module.notes(cfg).phrases(SocialPhrases)):toBeNil()
-		cfg = table.clone(settings)
-		cfg.presetLabel = "Authored"
-		expect(Module.notes(cfg).phrases(SocialPhrases)):toBeNil()
-		cfg = table.clone(settings)
-		cfg.noteTtlSec = 1
-		expect(#Module.notes(cfg).live(source.notes, 101)):toBe(0)
+		local patches: { { [string]: unknown } } =
+			{ { maxPhrases = 1 }, { maxPhraseTextLength = 2 }, { presetLabel = "Authored" } }
+		for _, patch in patches do
+			expect(Module.notes(Tuned(settings, patch)).phrases(SocialPhrases)):toBeNil()
+		end
+		expect(#Module.notes(Tuned(settings, { noteTtlSec = 1 })).live(source.notes, 101)):toBe(0)
 	end)
 end

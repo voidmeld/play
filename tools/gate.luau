@@ -32,7 +32,6 @@ end
 
 local Gate = require("@verify/src/gate")
 local Lute = require("@verify/src/lute")
-local Packages = require("./lib/packages")
 local Repository = require("@verify/src/checks/repository")
 
 local luauFiles = Repository.selected({
@@ -101,7 +100,7 @@ local producers: { Gate.ProducerDraft } = {
 	command("verify-check", {
 		"lute",
 		"run",
-		Packages.directory("verify") .. "/tools/verify-check.luau",
+		".lpm/" .. locked.verify .. "/tools/verify-check.luau",
 		"--ruleset",
 		"generic",
 		"src",

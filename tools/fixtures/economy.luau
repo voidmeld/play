@@ -3,10 +3,10 @@
 local Books = require("../../src/core/market/book")
 local Ports = require("./ports")
 local Scene = require("./persistence/store")
+local Spec = require("./spec")
 local Transfer = require("../../src/roblox/profile-transfer")
 local Wallets = require("../../src/core/market/wallet")
 
-export type Goods = { [string]: number }
 export type Access = {
 	read: () -> Wallets.State?,
 	write: (Wallets.State) -> boolean,
@@ -73,25 +73,6 @@ local function market(accounts: { [number]: Wallets.State }, room: number)
 	}
 end
 
-local function context(userId: number): Transfer.Identity
-	return {
-		userId = userId,
-		characterId = "character-" .. userId,
-		key = "profile-" .. userId,
-		sessionId = "session-" .. userId,
-		acquisitionId = "acquisition-" .. userId,
-		leaseRevision = 1,
-	}
-end
-
-local function entries(bag: Goods): number
-	local count = 0
-	for _ in bag do
-		count += 1
-	end
-	return count
-end
-
 local function commit<P>(
 	recorded: { [string]: boolean },
 	id: string,
@@ -115,7 +96,7 @@ return table.freeze({
 	book = bookConfig,
 	wallet = walletConfig,
 	market = market,
-	context = context,
-	entries = entries,
+	context = Spec.context,
+	entries = Spec.count,
 	commit = commit,
 })

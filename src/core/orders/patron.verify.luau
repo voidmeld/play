@@ -3,6 +3,8 @@
 local Bdd = require("@verify/src/bdd")
 local Module = require("./patron")
 local Shape = require("../social/shape")
+local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("../social/internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -104,15 +106,11 @@ return function(suite: Verify.Harness)
 			local first = turnIn(Core.emptyState(), "t1", REEDS, 7, MONDAY + 10)
 			expect(first.ok):toBe(true)
 			assert(first.state ~= nil)
-			expect(first.payout):toBe(24)
-			expect(first.consume):toBe(6)
-			expect(first.itemId):toBe("material.reed")
+			Spec.is(first.payout, 24, first.consume, 6, first.itemId, "material.reed")
 			local replay = turnIn(first.state, "t1", REEDS, 7, MONDAY + 11)
 			expect(replay.replayed):toBe(true)
 			assert(replay.state ~= nil)
-			expect(replay.payout):toBe(0)
-			expect(replay.consume):toBe(0)
-			expect(replay.state.paidThisWeek):toBe(24)
+			Spec.is(replay.payout, 0, replay.consume, 0, replay.state.paidThisWeek, 24)
 		end)
 
 		it("refuses short goods, a foreign realm and an unknown order without a state", function()
@@ -126,8 +124,7 @@ return function(suite: Verify.Harness)
 			local state, paid = payUntilRefused(Core.emptyState(), "a", MONDAY + 5)
 			expect(paid):toBe(240)
 			local refusal = turnIn(state, "over", CLOAKS, 1, MONDAY + 6)
-			expect(refusal.reason):toBe("weekly_cap_reached")
-			expect(refusal.consume):toBe(0)
+			Spec.is(refusal.reason, "weekly_cap_reached", refusal.consume, 0)
 			expect((Core.allowance(state, catalog(), MONDAY + 6))):toBe(0)
 		end)
 
@@ -151,8 +148,7 @@ return function(suite: Verify.Harness)
 			assert(later ~= nil)
 			local earlier = turnIn(later, "early", CLOAKS, 1, MONDAY)
 			assert(earlier.state ~= nil)
-			expect(earlier.state.weekIndex):toBe(later.weekIndex)
-			expect(earlier.state.paidThisWeek):toBe(80)
+			Spec.is(earlier.state.weekIndex, later.weekIndex, earlier.state.paidThisWeek, 80)
 		end)
 
 		it("keeps only the last 64 turn-in ids and refuses a malformed stored state", function()
@@ -162,8 +158,7 @@ return function(suite: Verify.Harness)
 				assert(nextState ~= nil)
 				state = nextState
 			end
-			expect(#state.receiptOrder):toBe(settings.receiptWindow)
-			expect(state.receiptOrder[1].turnInId):toBe("k7")
+			Spec.is(#state.receiptOrder, settings.receiptWindow, state.receiptOrder[1].turnInId, "k7")
 			expect((Core.projectState(state) ~= nil)):toBe(true)
 			local broken = assert(Shape.raw(table.clone(state)))
 			broken.paidThisWeek = -1
@@ -175,27 +170,10 @@ return function(suite: Verify.Harness)
 	end)
 
 	it("uses configured catalog bounds, calendar anchor, receipt window and time limit", function()
-		local changes: { (Module.Config) -> () } = {
-			function(cfg)
-				cfg.maxOrders = 1
-			end,
-			function(cfg)
-				cfg.maxCount = 1
-			end,
-			function(cfg)
-				cfg.maxCoin = 100
-			end,
-			function(cfg)
-				cfg.maxId = 1
-			end,
-			function(cfg)
-				cfg.realms = { elsewhere = true }
-			end,
-		}
-		for _, change in changes do
-			local cfg: Module.Config = table.clone(settings)
-			change(cfg)
-			expect((Module.patron(cfg).catalog(Orders))):toBeNil()
+		local patches: { { [string]: unknown } } =
+			{ { maxOrders = 1 }, { maxCount = 1 }, { maxCoin = 100 }, { maxId = 1 }, { realms = { elsewhere = true } } }
+		for _, patch in patches do
+			expect((Module.patron(Tuned(settings, patch)).catalog(Orders))):toBeNil()
 		end
 		local cfg: Module.Config = table.clone(settings)
 		cfg.weekSec, cfg.weekAnchorSec, cfg.receiptWindow, cfg.maxTime = 2, 1, 1, 10
@@ -212,8 +190,7 @@ return function(suite: Verify.Harness)
 		local second = assert(
 			core.turnIn(first, authored, { turnInId = "b", orderId = CLOAKS, realmId = "north", held = 1, atSec = 5 }).state
 		)
-		expect(#second.receiptOrder):toBe(1)
-		expect(second.receiptOrder[1].turnInId):toBe("b")
+		Spec.is(#second.receiptOrder, 1, second.receiptOrder[1].turnInId, "b")
 		expect(
 			core.turnIn(second, authored, { turnInId = "c", orderId = CLOAKS, realmId = "north", held = 1, atSec = 11 }).reason
 		):toBe("turn_in_invalid")

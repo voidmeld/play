@@ -1,7 +1,9 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
+local Economy = require("../../tools/fixtures/economy")
 local Host = require("./bank")
+local Spec = require("../../tools/fixtures/spec")
 local Transfer = require("./profile-transfer")
 local Vault = require("../core/bank/vault")
 local Verify = require("@verify/src/core")
@@ -63,9 +65,7 @@ local vault = Vault.vault({
 	permanent = function(id: string): boolean
 		return id == "token"
 	end,
-	fits = function(_profile: Profile, _before: Vault.Inventory, _after: Vault.Inventory): boolean
-		return true
-	end,
+	fits = Spec.always(true),
 	transfer = function(profile: Profile, _request: Vault.Request): Profile
 		return profile
 	end,
@@ -85,16 +85,12 @@ local host = Host.configure({
 	): Transfer.Result
 		local w = surface.world()
 		assert(context == w.context, "a replaced session must not receive an old write")
-		local outcome: Transfer.Outcome = "replayed"
-		if not w.profile.recorded[id] then
-			local updated, reason = effect(w.profile)
-			if updated == nil then
-				return { ok = false, outcome = "rejected", reason = reason }
-			end
-			updated.recorded = table.clone(updated.recorded)
-			updated.recorded[id] = true
-			w.profile = updated
-			outcome = "committed"
+		local recorded = table.clone(w.profile.recorded)
+		local result = Economy.commit(recorded, id, w.profile, effect, function(updated: Profile)
+			updated.recorded, w.profile = recorded, updated
+		end)
+		if not result.ok then
+			return result
 		end
 		w.saves += 1
 		local saved = w.profile
@@ -108,7 +104,7 @@ local host = Host.configure({
 		if w.saveFault == "after" then
 			return { ok = false, outcome = "not_durable", reason = "profile_write_failed" }
 		end
-		return { ok = true, outcome = outcome }
+		return result
 	end,
 	bank = function(profile: Profile): unknown
 		return profile.bank
@@ -132,29 +128,23 @@ local function fresh(characterId: string?): Profile
 	}
 end
 
-local function world(): World
-	local w: World
-	local surface: Surface = {
-		world = function(): World
-			return w
-		end,
-	}
-	local hub = assert(host.hub({
-		profiles = surface,
+local function hubFor(current: () -> World, slotCap: number): (Host.Hub?, string?)
+	return host.hub({
+		profiles = { world = current },
 		contextFor = function(userId: number): Context?
-			return if userId == 11 and w.online then w.context else nil
+			return if userId == 11 and current().online then current().context else nil
 		end,
 		playerFor = function(userId: number): Host.Subject?
-			return if userId == 11 and w.online then w.player else nil
+			return if userId == 11 and current().online then current().player else nil
 		end,
 		positionFor = function(_userId: number): Host.Location?
-			return w.position
+			return current().position
 		end,
 		banker = function(): Host.Site?
-			return SITES[w.place]
+			return SITES[current().place]
 		end,
 		bankerPositionFor = function(_id: string): Host.Point?
-			return w.bankerPosition
+			return current().bankerPosition
 		end,
 		itemFor = function(id: string): Host.Item?
 			return ITEMS[id]
@@ -162,22 +152,30 @@ local function world(): World
 		bankable = function(id: string): boolean
 			return id ~= "token"
 		end,
-		carried = function(current: Profile): { [string]: number }
-			return current.inventory
+		carried = function(profile: Profile): { [string]: number }
+			return profile.inventory
 		end,
-		owns = function(current: Profile, context: Context): boolean
-			return current.characterId == context.characterId
+		owns = function(profile: Profile, context: Context): boolean
+			return profile.characterId == context.characterId
 		end,
 		sameSession = Transfer.sameSession,
-		slotCap = SLOTS,
+		slotCap = slotCap,
 		clock = function(): number
-			return w.now
+			return current().now
 		end,
 		newRequestId = function(): string
+			local w = current()
 			w.sequence += 1
 			return "request-" .. w.sequence
 		end,
-	}))
+	})
+end
+
+local function world(): World
+	local w: World
+	local hub = assert(hubFor(function(): World
+		return w
+	end, SLOTS))
 	local profile = fresh()
 	local built: World = {
 		player = { UserId = 11 },
@@ -187,27 +185,22 @@ local function world(): World
 		sequence = 0,
 		profile = profile,
 		durable = profile,
-		context = table.freeze({
-			userId = 11,
-			characterId = "first",
-			key = "profile/first",
-			sessionId = "session/first",
-			acquisitionId = "acquisition/first",
-			leaseRevision = 1,
-		}),
+		context = Spec.context(11, "first"),
 		position = { placeId = "harbor", position = { x = 0, y = 0, z = 0 } },
 		bankerPosition = { x = 12, y = 0, z = 0 },
-		saveFault = nil,
 		saves = 0,
-		onSave = nil,
 		hub = hub,
 	}
 	w = built
 	return built
 end
 
+local function panel(w: World): Host.View
+	return assert(w.hub.projection(11))
+end
+
 local function request(w: World, kind: "deposit" | "withdraw", id: string, count: number): Vault.Request
-	local view = assert(w.hub.projection(11))
+	local view = panel(w)
 	return { kind = kind, itemId = id, count = count, bankerId = view.bankerId, requestId = view.requestId }
 end
 
@@ -219,16 +212,12 @@ local function restarted(from: World, sequence: number): World
 	return w
 end
 
-local function replaced(w: World, field: "characterId" | "sessionId" | "acquisitionId" | "leaseRevision")
-	local context = w.context
-	w.context = table.freeze({
-		userId = context.userId,
-		characterId = if field == "characterId" then "second" else context.characterId,
-		key = context.key,
-		sessionId = if field == "sessionId" then "session/second" else context.sessionId,
-		acquisitionId = if field == "acquisitionId" then "acquisition/second" else context.acquisitionId,
-		leaseRevision = if field == "leaseRevision" then context.leaseRevision + 1 else context.leaseRevision,
-	})
+local function deposit(w: World): Vault.Request
+	return request(w, "deposit", "ore", 1)
+end
+
+local function submit(w: World, transfer: unknown): Host.Result
+	return w.hub.intent(w.player, transfer)
 end
 
 return function(suite: Verify.Harness)
@@ -238,98 +227,102 @@ return function(suite: Verify.Harness)
 	local function conserve(w: World)
 		expect((w.profile.inventory.ore or 0) + (w.profile.bank.items.ore or 0)):toBe(5)
 		expect((w.profile.inventory.cloak or 0) + (w.profile.bank.items.cloak or 0)):toBe(1)
-		expect(w.profile.inventory.token):toBe(1)
-		expect(w.profile.coin):toBe(20)
+		Spec.is(w.profile.inventory.token, 1, w.profile.coin, 20)
+	end
+
+	local function suspended(w: World, transfer: Vault.Request): thread
+		w.onSave = function()
+			coroutine.yield("saving")
+		end
+		local job = coroutine.create(function(): Host.Result
+			return submit(w, transfer)
+		end)
+		local started, status = coroutine.resume(job)
+		expect({ started, status }):toEqual({ true, "saving" })
+		return job
 	end
 
 	describe("roblox bank hub", function()
 		it("shows the local banker panel and moves stacks both ways under fresh server tokens", function()
 			local w = world()
-			local first = assert(w.hub.projection(11))
-			expect(first.bankerId):toBe("keeper.harbor")
-			expect(first.bankerLabel):toBe("Harbor Keeper")
-			expect(first.available):toBe(true)
+			local first = panel(w)
+			Spec.is(first.bankerId, "keeper.harbor", first.bankerLabel, "Harbor Keeper", first.available, true)
 			expect(first.slotCap):toBe(SLOTS)
 			expect(first.items):toEqual({
 				{ itemId = "cloak", label = "Cloak", category = "items", carried = 1, stored = 0 },
 				{ itemId = "ore", label = "Ore", category = "materials", carried = 5, stored = 0 },
 			})
-			local deposit = request(w, "deposit", "ore", 5)
-			expect(w.hub.intent(w.player, deposit).ok):toBe(true)
+			local stored = request(w, "deposit", "ore", 5)
+			expect(submit(w, stored).ok):toBe(true)
 			conserve(w)
 			expect(w.durable.bank.items.ore):toBe(5)
-			local after = assert(w.hub.projection(11))
+			local after = panel(w)
 			expect(after.slotsUsed):toBe(1)
 			expect(after.reply):toEqual({ ok = true, reason = nil, kind = "deposit", count = 5, label = "Ore" })
-			expect(after.requestId == deposit.requestId):toBe(false)
-			expect(w.hub.intent(w.player, deposit).reason):toBe("request_stale")
-			expect(w.saves):toBe(1)
-			expect(w.hub.intent(w.player, request(w, "withdraw", "ore", 5)).ok):toBe(true)
+			Spec.is(after.requestId == stored.requestId, false, submit(w, stored).reason, "request_stale")
+			Spec.is(w.saves, 1, submit(w, request(w, "withdraw", "ore", 5)).ok, true)
 			conserve(w)
 			expect(w.durable.inventory.ore):toBe(5)
 		end)
 
 		it("keeps deposits through server restarts and returns them from a fresh hub", function()
 			local first = world()
-			expect(first.hub.intent(first.player, request(first, "deposit", "ore", 5)).ok):toBe(true)
-			expect(first.hub.intent(first.player, request(first, "deposit", "cloak", 1)).ok):toBe(true)
+			expect(submit(first, request(first, "deposit", "ore", 5)).ok):toBe(true)
+			expect(submit(first, request(first, "deposit", "cloak", 1)).ok):toBe(true)
 			local second = restarted(first, 100)
 			conserve(second)
-			expect(assert(second.hub.projection(11)).slotsUsed):toBe(2)
-			expect(second.hub.intent(second.player, request(second, "withdraw", "ore", 5)).ok):toBe(true)
+			expect(panel(second).slotsUsed):toBe(2)
+			expect(submit(second, request(second, "withdraw", "ore", 5)).ok):toBe(true)
 			local third = restarted(second, 200)
 			conserve(third)
 			expect(third.profile.inventory.ore):toBe(5)
-			expect(third.hub.intent(third.player, request(third, "withdraw", "cloak", 1)).ok):toBe(true)
+			expect(submit(third, request(third, "withdraw", "cloak", 1)).ok):toBe(true)
 			expect(third.durable.inventory.cloak):toBe(1)
 		end)
 
 		it("refuses forged players, other bankers, distance, absence and other places without saving", function()
 			local w = world()
-			local transfer = request(w, "deposit", "ore", 1)
+			local transfer = deposit(w)
 			expect(w.hub.intent({ UserId = 11 }, transfer).reason):toBe("actor_or_rate_invalid")
 			local forged = table.clone(transfer)
 			forged.bankerId = SITES.ridge.id
-			expect(w.hub.intent(w.player, forged).reason):toBe("banker_unreachable")
+			expect(submit(w, forged).reason):toBe("banker_unreachable")
 			local position = assert(w.position)
 			w.position = { placeId = "harbor", position = { x = -0.01, y = 0, z = 0 } }
-			expect(assert(w.hub.projection(11)).available):toBe(false)
-			expect(w.hub.intent(w.player, transfer).reason):toBe("banker_unreachable")
+			Spec.is(panel(w).available, false, submit(w, transfer).reason, "banker_unreachable")
 			w.position = position
 			w.bankerPosition = nil
-			expect(w.hub.intent(w.player, transfer).reason):toBe("banker_unreachable")
+			expect(submit(w, transfer).reason):toBe("banker_unreachable")
 			w.bankerPosition = { x = 0, y = 0, z = 0 }
 			w.position = nil
-			expect(w.hub.intent(w.player, transfer).reason):toBe("banker_unreachable")
+			expect(submit(w, transfer).reason):toBe("banker_unreachable")
 			w.position = { placeId = "ridge", position = { x = 0, y = 0, z = 0 } }
-			expect(w.hub.intent(w.player, transfer).reason):toBe("banker_unreachable")
+			expect(submit(w, transfer).reason):toBe("banker_unreachable")
 			w.place = "nowhere"
 			expect(w.hub.projection(11)):toBeNil()
 			w.online = false
-			expect(w.hub.intent(w.player, transfer).reason):toBe("actor_or_rate_invalid")
-			expect(w.saves):toBe(0)
+			Spec.is(submit(w, transfer).reason, "actor_or_rate_invalid", w.saves, 0)
 			conserve(w)
 		end)
 
 		it("keeps the exact pending transfer through refused and ambiguous saves for one replay", function()
 			for _, fault in { "before", "after" } do
 				local w = world()
-				local transfer = request(w, "deposit", "ore", 1)
+				local transfer = deposit(w)
 				w.saveFault = fault
-				expect(w.hub.intent(w.player, transfer).pending):toBe(true)
+				expect(submit(w, transfer).pending):toBe(true)
 				conserve(w)
-				local view = assert(w.hub.projection(11))
+				local view = panel(w)
 				expect(view.pending):toEqual(transfer)
 				expect(view.requestId):toBe(transfer.requestId)
 				local changed = table.clone(transfer)
 				changed.count = 2
-				expect(w.hub.intent(w.player, changed).reason):toBe("request_conflict")
+				expect(submit(w, changed).reason):toBe("request_conflict")
 				w.saveFault = nil
-				expect(w.hub.intent(w.player, transfer).outcome):toBe("replayed")
+				expect(submit(w, transfer).outcome):toBe("replayed")
 				conserve(w)
-				expect(w.durable.bank.items.ore):toBe(1)
-				expect(assert(w.hub.projection(11)).pending):toBe(false)
-				expect(w.hub.intent(w.player, transfer).reason):toBe("request_stale")
+				Spec.is(w.durable.bank.items.ore, 1, panel(w).pending, false)
+				expect(submit(w, transfer).reason):toBe("request_stale")
 			end
 		end)
 
@@ -338,102 +331,91 @@ return function(suite: Verify.Harness)
 			for index = 1, SLOTS do
 				w.profile.bank.items["stored-" .. index] = 1
 			end
-			expect(assert(w.hub.projection(11)).slotsUsed):toBe(SLOTS)
-			expect(w.hub.intent(w.player, request(w, "deposit", "ore", 1)).reason):toBe("destination_full")
-			expect(w.hub.intent(w.player, request(w, "deposit", "token", 1)).reason):toBe("item_bound")
-			expect(w.hub.intent(w.player, request(w, "deposit", "unknown", 1)).reason):toBe("item_bound")
-			expect(w.saves):toBe(0)
+			Spec.is(panel(w).slotsUsed, SLOTS, submit(w, deposit(w)).reason, "destination_full")
+			expect(submit(w, request(w, "deposit", "token", 1)).reason):toBe("item_bound")
+			Spec.is(submit(w, request(w, "deposit", "unknown", 1)).reason, "item_bound", w.saves, 0)
 			conserve(w)
 		end)
 
 		it("drops a late completion when the player departs mid-save", function()
 			local w = world()
-			local transfer = request(w, "deposit", "ore", 1)
+			local transfer = deposit(w)
 			w.onSave = function()
 				w.online = false
 				w.hub.forget(11)
 			end
-			expect(w.hub.intent(w.player, transfer).ok):toBe(true)
+			expect(submit(w, transfer).ok):toBe(true)
 			w.online = true
-			local view = assert(w.hub.projection(11))
-			expect(view.reply):toBe(false)
-			expect(view.requestId == transfer.requestId):toBe(false)
+			local view = panel(w)
+			Spec.is(view.reply, false, view.requestId == transfer.requestId, false)
 			conserve(w)
 		end)
 
 		it("refuses a second transfer while the first save is in flight", function()
 			local w = world()
-			local transfer = request(w, "deposit", "ore", 1)
+			local transfer = deposit(w)
 			w.onSave = function()
-				expect(w.hub.intent(w.player, transfer).reason):toBe("bank_busy")
+				expect(submit(w, transfer).reason):toBe("bank_busy")
 			end
-			expect(w.hub.intent(w.player, transfer).ok):toBe(true)
-			expect(w.saves):toBe(1)
+			Spec.is(submit(w, transfer).ok, true, w.saves, 1)
 			conserve(w)
 		end)
 
 		it("does not carry a pending transfer, reply or token into another character", function()
 			local w = world()
-			local transfer = request(w, "deposit", "ore", 1)
+			local transfer = deposit(w)
 			w.saveFault = "before"
-			expect(w.hub.intent(w.player, transfer).pending):toBe(true)
+			expect(submit(w, transfer).pending):toBe(true)
 			local old = w.profile
 			w.profile = fresh("second")
-			replaced(w, "characterId")
-			local view = assert(w.hub.projection(11))
-			expect(view.pending):toBe(false)
-			expect(view.reply):toBe(false)
-			expect(w.hub.intent(w.player, transfer).reason):toBe("request_stale")
-			expect(old.bank.items.ore):toBe(1)
+			w.context = {
+				userId = 11,
+				characterId = "second",
+				key = w.context.key,
+				sessionId = w.context.sessionId,
+				acquisitionId = w.context.acquisitionId,
+				leaseRevision = w.context.leaseRevision,
+			}
+			local view = panel(w)
+			Spec.is(view.pending, false, view.reply, false)
+			Spec.is(submit(w, transfer).reason, "request_stale", old.bank.items.ore, 1)
 			expect(w.profile.bank.items.ore):toBeNil()
 		end)
 
 		it("keeps an ambiguous yielding transfer for an exact retry in its own session", function()
 			local w = world()
-			local transfer = request(w, "deposit", "ore", 1)
+			local transfer = deposit(w)
 			w.saveFault = "after"
-			w.onSave = function()
-				coroutine.yield("saving")
-			end
-			local job = coroutine.create(function(): Host.Result
-				return w.hub.intent(w.player, transfer)
-			end)
-			local started, status = coroutine.resume(job)
-			expect({ started, status }):toEqual({ true, "saving" })
-			expect(assert(w.hub.projection(11)).requestId):toBe(transfer.requestId)
+			local job = suspended(w, transfer)
+			expect(panel(w).requestId):toBe(transfer.requestId)
 			local completed, result = coroutine.resume(job)
-			expect(completed):toBe(true)
-			expect(result.pending):toBe(true)
-			expect(assert(w.hub.projection(11)).pending):toEqual(transfer)
+			Spec.is(completed, true, result.pending, true)
+			expect(panel(w).pending):toEqual(transfer)
 			w.onSave = nil
 			w.saveFault = nil
-			expect(w.hub.intent(w.player, transfer).outcome):toBe("replayed")
-			expect(w.saves):toBe(2)
-			expect(w.durable.bank.items.ore):toBe(1)
+			expect(submit(w, transfer).outcome):toBe("replayed")
+			Spec.is(w.saves, 2, w.durable.bank.items.ore, 1)
 			conserve(w)
 		end)
 
 		it("refuses a pending retry once the same character's session identity changes", function()
-			for _, field in { "sessionId", "acquisitionId", "leaseRevision" } do
+			for _, replacement in
+				{
+					Spec.context(11, "first", nil, nil, "session/second"),
+					Spec.context(11, "first", "acquisition/second"),
+					Spec.context(11, "first", nil, 2),
+				}
+			do
 				local w = world()
-				local transfer = request(w, "deposit", "ore", 1)
+				local transfer = deposit(w)
 				w.saveFault = "before"
-				expect(w.hub.intent(w.player, transfer).pending):toBe(true)
-				if field == "sessionId" then
-					replaced(w, "sessionId")
-				elseif field == "acquisitionId" then
-					replaced(w, "acquisitionId")
-				else
-					replaced(w, "leaseRevision")
-				end
+				expect(submit(w, transfer).pending):toBe(true)
+				w.context = replacement
 				local before = w.profile
-				expect(w.hub.intent(w.player, transfer).reason):toBe("request_stale")
-				expect(w.profile):toBe(before)
-				expect(w.saves):toBe(1)
-				local view = assert(w.hub.projection(11))
-				expect(view.pending):toBe(false)
-				expect(view.reply):toBe(false)
-				expect(view.requestId == transfer.requestId):toBe(false)
+				expect(submit(w, transfer).reason):toBe("request_stale")
+				Spec.is(w.profile, before, w.saves, 1)
+				local view = panel(w)
+				Spec.is(view.pending, false, view.reply, false, view.requestId == transfer.requestId, false)
 			end
 		end)
 
@@ -442,33 +424,23 @@ return function(suite: Verify.Harness)
 				for _, refreshWhileSaving in { false, true } do
 					local w = world()
 					local replacement = w.profile
-					local transfer = request(w, "deposit", "ore", 1)
+					local transfer = deposit(w)
 					w.saveFault = fault
-					w.onSave = function()
-						coroutine.yield("saving")
-					end
-					local job = coroutine.create(function(): Host.Result
-						return w.hub.intent(w.player, transfer)
-					end)
-					expect(select(2, coroutine.resume(job))):toBe("saving")
+					local job = suspended(w, transfer)
 					local old = w.profile
-					replaced(w, "acquisitionId")
+					w.context = Spec.context(11, "first", "acquisition/second")
 					w.profile = replacement
-					local token = if refreshWhileSaving then assert(w.hub.projection(11)).requestId else nil
-					expect(coroutine.resume(job)):toBe(true)
-					expect(coroutine.status(job)):toBe("dead")
-					local view = assert(w.hub.projection(11))
-					expect(view.pending):toBe(false)
-					expect(view.reply):toBe(false)
-					expect(view.requestId == transfer.requestId):toBe(false)
+					local token = if refreshWhileSaving then panel(w).requestId else nil
+					Spec.is(coroutine.resume(job), true, coroutine.status(job), "dead")
+					local view = panel(w)
+					Spec.is(view.pending, false, view.reply, false, view.requestId == transfer.requestId, false)
 					if token ~= nil then
 						expect(view.requestId):toBe(token)
 					end
-					expect(w.hub.intent(w.player, transfer).reason):toBe("request_stale")
-					expect(old.bank.items.ore):toBe(1)
+					Spec.is(submit(w, transfer).reason, "request_stale", old.bank.items.ore, 1)
 					w.saveFault = nil
 					w.onSave = nil
-					expect(w.hub.intent(w.player, request(w, "deposit", "ore", 1)).ok):toBe(true)
+					expect(submit(w, deposit(w)).ok):toBe(true)
 					conserve(w)
 				end
 			end
@@ -476,46 +448,10 @@ return function(suite: Verify.Harness)
 
 		it("refuses a hub whose panel collaborators are missing", function()
 			local w = world()
-			local surface: Surface = {
-				world = function(): World
-					return w
-				end,
-			}
-			local hub, reason = host.hub({
-				profiles = surface,
-				contextFor = function(_userId: number): Context?
-					return nil
-				end,
-				playerFor = function(_userId: number): Host.Subject?
-					return nil
-				end,
-				positionFor = function(_userId: number): Host.Location?
-					return nil
-				end,
-				banker = function(): Host.Site?
-					return nil
-				end,
-				bankerPositionFor = function(_id: string): Host.Point?
-					return nil
-				end,
-				itemFor = function(_id: string): Host.Item?
-					return nil
-				end,
-				carried = function(current: Profile): { [string]: number }
-					return current.inventory
-				end,
-				owns = function(_current: Profile, _context: Context): boolean
-					return true
-				end,
-				sameSession = Transfer.sameSession,
-				slotCap = -1,
-				clock = os.clock,
-				newRequestId = function(): string
-					return "x"
-				end,
-			})
-			expect(hub):toBeNil()
-			expect(reason):toBe("dependencies_invalid")
+			local hub, reason = hubFor(function(): World
+				return w
+			end, -1)
+			Spec.is(hub, nil, reason, "dependencies_invalid")
 		end)
 	end)
 end

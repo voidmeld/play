@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Module = require("./debt")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local function xpForLevel(level: number): number
@@ -45,21 +46,16 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("settles only for a living character within reach of the echo", function()
-			expect(Debt.settles(true, 4, 6)):toBe(true)
-			expect(Debt.settles(true, 6, 6)):toBe(true)
-			expect(Debt.settles(true, 7, 6)):toBe(false)
-			expect(Debt.settles(false, 1, 6)):toBe(false)
-			expect(Debt.settles(true, nil, 6)):toBe(false)
-			expect(Debt.settles(true, math.nan, 6)):toBe(false)
+			Spec.is(Debt.settles(true, 4, 6), true, Debt.settles(true, 6, 6), true)
+			Spec.is(Debt.settles(true, 7, 6), false, Debt.settles(false, 1, 6), false)
+			Spec.is(Debt.settles(true, nil, 6), false, Debt.settles(true, math.nan, 6), false)
 		end)
 
 		it("refuses malformed configuration and non-finite inputs", function()
 			expect(pcall(Module.debt, { startLevel = 0, slice = 0.05 })):toBe(false)
 			expect(pcall(Module.debt, { startLevel = 6, slice = 2 })):toBe(false)
-			expect(Debt.amount(math.nan, 100, xpForLevel)):toBe(0)
-			expect(Debt.amount(7, math.huge, xpForLevel)):toBe(0)
-			expect(Debt.START_LEVEL):toBe(6)
-			expect(Debt.SLICE):toBe(0.05)
+			Spec.is(Debt.amount(math.nan, 100, xpForLevel), 0, Debt.amount(7, math.huge, xpForLevel), 0)
+			Spec.is(Debt.START_LEVEL, 6, Debt.SLICE, 0.05)
 		end)
 	end)
 end

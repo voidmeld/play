@@ -1,6 +1,10 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
+local Ledger = require("./internal/ledger")
+local Read = require("../internal/read")
+local Receipts = require("../internal/receipts")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
 local Vault = require("../bank/vault")
@@ -59,324 +63,163 @@ export type Config = {
 	privilegedRoles: { [string]: boolean },
 }
 
+local need, check = Read.need, Read.check
+local freezeDeep = SocialShape.freezeDeep
+
+local STATE_FIELDS = Fields.set(
+	"schemaVersion",
+	"fellowshipId",
+	"stock",
+	"receipts",
+	"withdrawals",
+	"log",
+	"operations",
+	"operationOrder",
+	"lastClockSec"
+)
+local RECEIPT_FIELDS = Fields.set("receiptId", "ownerId", "materialId", "count", "issuedAtSec")
+local OPERATION_FIELDS = Fields.set("fingerprint", "atSec", "actorId", "keepUntilSec")
+local WITHDRAWAL_FIELDS = Fields.set("actorId", "atSec", "count")
+local ENTRY_FIELDS = Fields.set("atSec", "actorId", "kind", "materialId", "count")
+local ENTRY_KINDS = Fields.set("deposit", "withdraw", "return")
+local MOVE_FIELDS = Fields.set("kind", "opId", "actorId", "role", "materialId", "count")
+local COMMAND_FIELDS: { [string]: { [string]: boolean } } = {
+	deposit = MOVE_FIELDS,
+	withdraw = MOVE_FIELDS,
+	ack = Fields.set("kind", "opId", "actorId", "receiptIds"),
+	void = Fields.set("kind", "opId"),
+	expire = Fields.set("kind", "opId", "memberIds"),
+}
+local VOID_MARK = "voidvoidvoidvoid"
+
+local function outcome(state: State, replayed: boolean, receipts: { Receipt }, fence: string?): Result
+	local result: Result =
+		{ ok = true, state = state, replayed = replayed, reason = nil, receipts = receipts, fence = fence }
+	return freezeDeep(result)
+end
+
+local function refused(reason: string): Result
+	local result: Result = { ok = false, state = nil, replayed = false, reason = reason, receipts = nil, fence = nil }
+	return freezeDeep(result)
+end
+
+local function hashText(text: string): string
+	local first = 2166136261
+	local second = 5381
+	for index = 1, #text do
+		local byte = string.byte(text, index)
+		first = bit32.bxor(first, byte)
+		first = (first * 16777619) % 4294967296
+		second = (second * 33 + byte) % 4294967296
+	end
+	return string.format("%08x%08x", first, second)
+end
+
+local function fingerprint(command: Value.Raw): string
+	local keys: { string } = {}
+	for key in command do
+		assert(type(key) == "string")
+		table.insert(keys, key)
+	end
+	table.sort(keys)
+	local parts: { string } = {}
+	for _, key in keys do
+		local value = command[key]
+		if type(value) == "table" then
+			local items = assert(SocialShape.array(value, function(item: unknown): (string | number)?
+				return if type(item) == "string" or type(item) == "number" then item else nil
+			end))
+			table.sort(items)
+			value = table.concat(items, ",")
+		end
+		table.insert(parts, key .. "=" .. tostring(value))
+	end
+	return hashText(table.concat(parts, "|"))
+end
+
 local System = {}
 
 function System.guildbank(config: Config)
-	local STATE_FIELDS = SocialShape.freezeDeep({
-		schemaVersion = true,
-		fellowshipId = true,
-		stock = true,
-		receipts = true,
-		withdrawals = true,
-		log = true,
-		operations = true,
-		operationOrder = true,
-		lastClockSec = true,
-	})
-	local RECEIPT_FIELDS = SocialShape.freezeDeep({
-		receiptId = true,
-		ownerId = true,
-		materialId = true,
-		count = true,
-		issuedAtSec = true,
-	})
-	local OPERATION_FIELDS =
-		SocialShape.freezeDeep({ fingerprint = true, atSec = true, actorId = true, keepUntilSec = true })
-	local WITHDRAWAL_FIELDS = SocialShape.freezeDeep({ actorId = true, atSec = true, count = true })
-	local ENTRY_FIELDS =
-		SocialShape.freezeDeep({ atSec = true, actorId = true, kind = true, materialId = true, count = true })
-	local function readReceipt(value: unknown): Receipt?
-		local raw = Value.record(value, RECEIPT_FIELDS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local receiptId = SocialShape.string(raw.receiptId)
-		local ownerId = SocialShape.number(raw.ownerId)
-		local materialId = SocialShape.string(raw.materialId)
-		local count = SocialShape.number(raw.count)
-		local issuedAtSec = SocialShape.number(raw.issuedAtSec)
-		if receiptId == nil or ownerId == nil or materialId == nil or count == nil or issuedAtSec == nil then
-			return nil
-		end
-		return {
-			receiptId = receiptId,
-			ownerId = ownerId,
-			materialId = materialId,
-			count = count,
-			issuedAtSec = issuedAtSec,
-		}
+	local SCHEMA_VERSION = 1
+	config = table.clone(config)
+	local MAX_TIME = config.maxTime
+
+	local function readId(value: unknown): string?
+		return Value.opaque(value, config.maxId)
 	end
 
-	local function readWithdrawal(value: unknown): Withdrawal?
-		local raw = Value.record(value, WITHDRAWAL_FIELDS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local actorId = SocialShape.number(raw.actorId)
-		local atSec = SocialShape.number(raw.atSec)
-		local count = SocialShape.number(raw.count)
-		if actorId == nil or atSec == nil or count == nil then
-			return nil
-		end
-		return { actorId = actorId, atSec = atSec, count = count }
+	local function readUser(value: unknown): number?
+		return Value.whole(value, 1, MAX_TIME)
 	end
 
-	local function readEntry(value: unknown): Entry?
-		local raw = Value.record(value, ENTRY_FIELDS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local atSec = SocialShape.number(raw.atSec)
-		local actorId = SocialShape.number(raw.actorId)
-		local kind = SocialShape.string(raw.kind)
-		local materialId = SocialShape.string(raw.materialId)
-		local count = SocialShape.number(raw.count)
-		if atSec == nil or actorId == nil or kind == nil or materialId == nil or count == nil then
-			return nil
-		end
-		return { atSec = atSec, actorId = actorId, kind = kind, materialId = materialId, count = count }
+	local function readTime(value: unknown): number?
+		return Value.whole(value, 0, MAX_TIME)
+	end
+
+	local function readCount(value: unknown): number?
+		return Value.whole(value, 1, config.maxStack)
 	end
 
 	local function readOperation(value: unknown): Operation?
-		local raw = Value.record(value, OPERATION_FIELDS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local fingerprint = SocialShape.string(raw.fingerprint)
-		local atSec = SocialShape.number(raw.atSec)
-		local actorId = SocialShape.number(raw.actorId)
-		local keepUntilSec = SocialShape.number(raw.keepUntilSec)
-		if fingerprint == nil or atSec == nil or actorId == nil or keepUntilSec == nil then
-			return nil
-		end
-		return { fingerprint = fingerprint, atSec = atSec, actorId = actorId, keepUntilSec = keepUntilSec }
-	end
-
-	local function readState(value: unknown): State?
-		local raw = Value.record(value, STATE_FIELDS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		local fellowshipId = SocialShape.string(raw.fellowshipId)
-		local stock = SocialShape.map(raw.stock, SocialShape.string, SocialShape.number)
-		local receipts = SocialShape.array(raw.receipts, readReceipt)
-		local withdrawals = SocialShape.array(raw.withdrawals, readWithdrawal)
-		local log = SocialShape.array(raw.log, readEntry)
-		local operations = SocialShape.map(raw.operations, SocialShape.string, readOperation)
-		local operationOrder = SocialShape.array(raw.operationOrder, SocialShape.string)
-		local lastClockSec = SocialShape.number(raw.lastClockSec)
-		if
-			schemaVersion == nil
-			or fellowshipId == nil
-			or stock == nil
-			or receipts == nil
-			or withdrawals == nil
-			or log == nil
-			or operations == nil
-			or operationOrder == nil
-			or lastClockSec == nil
-		then
-			return nil
-		end
+		local raw = need(Value.record(value, OPERATION_FIELDS, false, false))
 		return {
-			schemaVersion = schemaVersion,
-			fellowshipId = fellowshipId,
-			stock = stock,
-			receipts = receipts,
-			withdrawals = withdrawals,
-			log = log,
-			operations = operations,
-			operationOrder = operationOrder,
-			lastClockSec = lastClockSec,
+			fingerprint = need(Value.opaque(raw.fingerprint, 16)),
+			atSec = need(readTime(raw.atSec)),
+			actorId = need(Value.whole(raw.actorId, 0, MAX_TIME)),
+			keepUntilSec = need(Value.whole(raw.keepUntilSec, 0, MAX_TIME + config.healRetentionSec)),
 		}
-	end
-
-	local SCHEMA_VERSION = 1
-	local MAX_KINDS = config.maxKinds
-	local MAX_STACK = config.maxStack
-	local MAX_RECEIPTS = config.maxReceipts
-	local MAX_RECEIPTS_PER_OWNER = config.maxReceiptsPerOwner
-	local MAX_LOG = config.maxLog
-	local MAX_WITHDRAWALS = config.maxWithdrawals
-	local DAY_SEC = config.daySec
-	local MEMBER_DAILY_WITHDRAWAL = config.memberDailyWithdrawal
-	local HEAL_RETENTION_SEC = config.healRetentionSec
-	local RECEIPT_TTL_SEC = config.receiptTtlSec
-	local MAX_OPERATIONS = config.maxOperations
-	local MAX_OPERATIONS_PER_ACTOR = config.maxOperationsPerActor
-	local MAX_ID = config.maxId
-	local MAX_TIME = config.maxTime
-	local VOID_MARK = "voidvoidvoidvoid"
-	local ROLES = config.roles
-
-	local whole = SocialShape.whole
-	local opaque = SocialShape.opaque
-	local exact = SocialShape.exact
-	local dense = SocialShape.dense
-	local freezeDeep = SocialShape.freezeDeep
-
-	local ENTRY_KINDS = SocialShape.freezeDeep({ deposit = true, withdraw = true, ["return"] = true })
-	local MOVE_FIELDS = SocialShape.freezeDeep({
-		kind = true,
-		opId = true,
-		actorId = true,
-		role = true,
-		materialId = true,
-		count = true,
-	})
-	local COMMAND_FIELDS: { [string]: { [string]: boolean } } = SocialShape.freezeDeep({
-		deposit = MOVE_FIELDS,
-		withdraw = MOVE_FIELDS,
-		ack = SocialShape.freezeDeep({ kind = true, opId = true, actorId = true, receiptIds = true }),
-		void = SocialShape.freezeDeep({ kind = true, opId = true }),
-		expire = SocialShape.freezeDeep({ kind = true, opId = true, memberIds = true }),
-	})
-
-	local GuildBankCore = {}
-
-	local function copyList<T>(value: { T }, maximum: number, check: (T) -> boolean): { T }?
-		if maximum < 0 or #value > maximum then
-			return nil
-		end
-		for _, item in value do
-			if not check(item) then
-				return nil
-			end
-		end
-		return value
-	end
-
-	local function validReceipt(item: Receipt): boolean
-		return opaque(item.receiptId, MAX_ID)
-			and whole(item.ownerId, 1, MAX_TIME)
-			and opaque(item.materialId, MAX_ID)
-			and whole(item.count, 1, MAX_STACK)
-			and whole(item.issuedAtSec, 0, MAX_TIME)
-	end
-
-	local function validWithdrawal(item: Withdrawal): boolean
-		return whole(item.actorId, 1, MAX_TIME) and whole(item.atSec, 0, MAX_TIME) and whole(item.count, 1, MAX_STACK)
-	end
-
-	local function validEntry(item: Entry): boolean
-		return whole(item.atSec, 0, MAX_TIME)
-			and whole(item.actorId, 1, MAX_TIME)
-			and ENTRY_KINDS[item.kind] == true
-			and opaque(item.materialId, MAX_ID)
-			and whole(item.count, 1, MAX_STACK)
 	end
 
 	local function copyState(value: unknown): State?
-		if not exact(value, STATE_FIELDS) then
-			return nil
-		end
-		local raw = readState(value)
-		if
-			raw == nil
-			or raw.schemaVersion ~= SCHEMA_VERSION
-			or not opaque(raw.fellowshipId, MAX_ID)
-			or not whole(raw.lastClockSec, 0, MAX_TIME)
-			or type(raw.stock) ~= "table"
-			or type(raw.operations) ~= "table"
-		then
-			return nil
-		end
-		local kinds = 0
-		for materialId, count in raw.stock do
-			if not opaque(materialId, MAX_ID) or not whole(count, 1, MAX_STACK) then
-				return nil
+		return Read.from(Value.record(value, STATE_FIELDS, true), function(raw): State
+			check(raw.schemaVersion == SCHEMA_VERSION)
+			local operations = need(Read.mapOf(Value.raw(raw.operations), math.huge, readId, readOperation))
+			local operationOrder =
+				need(Read.uniqueStrings(raw.operationOrder, config.maxOperations, config.maxId, false))
+			for _, opId in operationOrder do
+				need(operations[opId])
 			end
-			kinds += 1
-		end
-		local receipts = copyList(raw.receipts, MAX_RECEIPTS, validReceipt)
-		local withdrawals = copyList(raw.withdrawals, MAX_WITHDRAWALS, validWithdrawal)
-		local log = copyList(raw.log, MAX_LOG, validEntry)
-		local operationOrder = raw.operationOrder
-		if
-			kinds > MAX_KINDS
-			or receipts == nil
-			or withdrawals == nil
-			or log == nil
-			or MAX_OPERATIONS < 0
-			or #operationOrder > MAX_OPERATIONS
-		then
-			return nil
-		end
-		local operations: { [string]: Operation } = {}
-		for _, opId in operationOrder do
-			local operation = raw.operations[opId]
-			if
-				not opaque(opId, MAX_ID)
-				or operations[opId] ~= nil
-				or operation == nil
-				or not opaque(operation.fingerprint, 16)
-				or not whole(operation.atSec, 0, MAX_TIME)
-				or not whole(operation.keepUntilSec, 0, MAX_TIME + HEAL_RETENTION_SEC)
-				or not whole(operation.actorId, 0, MAX_TIME)
-			then
-				return nil
-			end
-			operations[opId] = operation
-		end
-		for opId in raw.operations do
-			if operations[opId] == nil then
-				return nil
-			end
-		end
-		return {
-			schemaVersion = SCHEMA_VERSION,
-			fellowshipId = raw.fellowshipId,
-			stock = raw.stock,
-			receipts = receipts,
-			withdrawals = withdrawals,
-			log = log,
-			operations = operations,
-			operationOrder = operationOrder,
-			lastClockSec = raw.lastClockSec,
-		}
-	end
-
-	local function outcome(value: Result): Result
-		return freezeDeep(value)
-	end
-
-	local function refused(reason: string): Result
-		return outcome({ ok = false, state = nil, replayed = false, reason = reason, receipts = nil, fence = nil })
-	end
-
-	local function hashText(text: string): string
-		local first = 2166136261
-		local second = 5381
-		for index = 1, #text do
-			local byte = string.byte(text, index)
-			first = bit32.bxor(first, byte)
-			first = (first * 16777619) % 4294967296
-			second = (second * 33 + byte) % 4294967296
-		end
-		return string.format("%08x%08x", first, second)
-	end
-
-	local function fingerprint(command: SocialShape.Raw): string
-		local keys: { string } = {}
-		for key in command do
-			assert(type(key) == "string")
-			keys[#keys + 1] = key
-		end
-		table.sort(keys)
-		local parts: { string } = {}
-		for _, key in keys do
-			local value = command[key]
-			if type(value) == "table" then
-				local items = assert(SocialShape.array(value, function(item: unknown): (string | number)?
-					return if type(item) == "string" or type(item) == "number" then item else nil
-				end))
-				table.sort(items)
-				value = table.concat(items, ",")
-			end
-			parts[#parts + 1] = key .. "=" .. tostring(value)
-		end
-		return hashText(table.concat(parts, "|"))
+			check(Read.count(operations) == #operationOrder)
+			return {
+				schemaVersion = SCHEMA_VERSION,
+				fellowshipId = need(readId(raw.fellowshipId)),
+				stock = need(Read.mapOf(Value.raw(raw.stock), config.maxKinds, readId, readCount)),
+				receipts = Read.records(raw.receipts, config.maxReceipts, RECEIPT_FIELDS, function(row): Receipt
+					return {
+						receiptId = need(readId(row.receiptId)),
+						ownerId = need(readUser(row.ownerId)),
+						materialId = need(readId(row.materialId)),
+						count = need(readCount(row.count)),
+						issuedAtSec = need(readTime(row.issuedAtSec)),
+					}
+				end, false),
+				withdrawals = Read.records(
+					raw.withdrawals,
+					config.maxWithdrawals,
+					WITHDRAWAL_FIELDS,
+					function(row): Withdrawal
+						return {
+							actorId = need(readUser(row.actorId)),
+							atSec = need(readTime(row.atSec)),
+							count = need(readCount(row.count)),
+						}
+					end,
+					false
+				),
+				log = Read.records(raw.log, config.maxLog, ENTRY_FIELDS, function(row): Entry
+					return {
+						atSec = need(readTime(row.atSec)),
+						actorId = need(readUser(row.actorId)),
+						kind = need(Read.known(ENTRY_KINDS, row.kind)),
+						materialId = need(readId(row.materialId)),
+						count = need(readCount(row.count)),
+					}
+				end, false),
+				operations = operations,
+				operationOrder = operationOrder,
+				lastClockSec = need(readTime(raw.lastClockSec)),
+			}
+		end)
 	end
 
 	local function remember(
@@ -388,58 +231,95 @@ function System.guildbank(config: Config)
 		keepSec: number
 	): string?
 		local kept: { string } = {}
+		local recent = 0
 		for _, keptId in state.operationOrder do
-			if state.operations[keptId].keepUntilSec > nowSec then
-				kept[#kept + 1] = keptId
+			local operation = state.operations[keptId]
+			if operation.keepUntilSec > nowSec then
+				table.insert(kept, keptId)
+				recent += if operation.actorId == actorId and nowSec - operation.atSec < config.daySec then 1 else 0
 			else
 				state.operations[keptId] = nil
 			end
 		end
 		state.operationOrder = kept
-		if actorId ~= 0 then
-			local recent = 0
-			for _, operation in state.operations do
-				if operation.actorId == actorId and nowSec - operation.atSec < DAY_SEC then
-					recent += 1
-				end
-			end
-			if recent >= MAX_OPERATIONS_PER_ACTOR then
-				return "actor_saturated"
-			end
-		end
-		if #state.operationOrder >= MAX_OPERATIONS then
+		if actorId ~= 0 and recent >= config.maxOperationsPerActor then
+			return "actor_saturated"
+		elseif #kept >= config.maxOperations then
 			return "bank_saturated"
 		end
 		state.operations[opId] =
 			{ fingerprint = mark, atSec = nowSec, actorId = actorId, keepUntilSec = nowSec + keepSec }
-		state.operationOrder[#state.operationOrder + 1] = opId
+		table.insert(kept, opId)
 		return nil
 	end
 
-	local function withdrawnToday(state: State, actorId: number, nowSec: number): number
-		local total = 0
+	local function withdraw(
+		state: State,
+		opId: string,
+		actorId: number,
+		role: string,
+		materialId: string,
+		count: number,
+		nowSec: number
+	): string?
+		local recent: { Withdrawal } = {}
+		local withdrawn, owned = 0, 0
 		for _, withdrawal in state.withdrawals do
-			if withdrawal.actorId == actorId and nowSec - withdrawal.atSec < DAY_SEC then
-				total += withdrawal.count
+			if nowSec - withdrawal.atSec < config.daySec then
+				table.insert(recent, withdrawal)
+				withdrawn += if withdrawal.actorId == actorId then withdrawal.count else 0
 			end
 		end
-		return total
+		for _, receipt in state.receipts do
+			owned += if receipt.ownerId == actorId then 1 else 0
+		end
+		local refusal = if (state.stock[materialId] or 0) < count
+			then "stock_insufficient"
+			elseif
+				config.privilegedRoles[role] ~= true and withdrawn + count > config.memberDailyWithdrawal
+			then "withdrawal_limit"
+			elseif #state.receipts >= config.maxReceipts then "receipts_full"
+			elseif owned >= config.maxReceiptsPerOwner then "receipts_unclaimed"
+			elseif #recent >= config.maxWithdrawals then "bank_saturated"
+			else nil
+		if refusal ~= nil then
+			return refusal
+		end
+		state.stock = assert(Vault.adjust(state.stock, materialId, -count, config.maxStack, math.huge))
+		table.insert(recent, { actorId = actorId, atSec = nowSec, count = count })
+		state.withdrawals = recent
+		table.insert(
+			state.receipts,
+			{ receiptId = opId, ownerId = actorId, materialId = materialId, count = count, issuedAtSec = nowSec }
+		)
+		return nil
 	end
 
-	local function record(state: State, entry: Entry)
-		state.log[#state.log + 1] = entry
-		if #state.log > MAX_LOG then
-			table.remove(state.log, 1)
-		end
-	end
+	local project, admit = Ledger.trust(config, copyState, function(state: State): boolean
+		local newest = state.operations[state.operationOrder[#state.operationOrder]]
+		return Read.count(state.stock) <= config.maxKinds
+			and (newest == nil or newest.keepUntilSec <= MAX_TIME + config.healRetentionSec)
+	end)
+
+	local GuildBankCore = {
+		SCHEMA_VERSION = SCHEMA_VERSION,
+		MEMBER_DAILY_WITHDRAWAL = config.memberDailyWithdrawal,
+		MAX_KINDS = config.maxKinds,
+		MAX_STACK = config.maxStack,
+		MAX_RECEIPTS_PER_OWNER = config.maxReceiptsPerOwner,
+		HEAL_RETENTION_SEC = config.healRetentionSec,
+		RECEIPT_TTL_SEC = config.receiptTtlSec,
+		DAY_SEC = config.daySec,
+	}
 
 	function GuildBankCore.emptyState(fellowshipId: unknown): State?
-		if not opaque(fellowshipId, MAX_ID) then
+		local id = readId(fellowshipId)
+		if id == nil then
 			return nil
 		end
 		return freezeDeep({
 			schemaVersion = SCHEMA_VERSION,
-			fellowshipId = assert(SocialShape.string(fellowshipId)),
+			fellowshipId = id,
 			stock = {},
 			receipts = {},
 			withdrawals = {},
@@ -452,241 +332,142 @@ function System.guildbank(config: Config)
 
 	function GuildBankCore.projectState(value: unknown): State?
 		local state = copyState(value)
-		return if state == nil then nil else freezeDeep(state)
+		return if state == nil then nil else admit(state)
 	end
 
 	function GuildBankCore.knowsOperation(value: unknown, opId: unknown): boolean
-		local state = copyState(value)
+		local state = project(value)
 		return state ~= nil and type(opId) == "string" and state.operations[opId] ~= nil
 	end
 
 	function GuildBankCore.receiptsFor(value: unknown, ownerId: unknown): { Receipt }?
-		local state = copyState(value)
+		local state = project(value)
 		if state == nil then
 			return nil
 		end
 		local rows: { Receipt } = {}
 		for _, receipt in state.receipts do
 			if receipt.ownerId == ownerId then
-				rows[#rows + 1] = receipt
+				table.insert(rows, receipt)
 			end
 		end
 		return freezeDeep(rows)
 	end
 
 	function GuildBankCore.apply(previous: unknown, commandValue: unknown, nowSecValue: unknown): Result
-		local state = copyState(previous)
-		if state == nil then
+		local current = project(previous)
+		if current == nil then
 			return refused("state_invalid")
 		end
-		local command = SocialShape.raw(commandValue)
-		if command == nil or type(command.kind) ~= "string" then
+		local source = Value.raw(commandValue)
+		local kind = if source == nil then nil else SocialShape.string(source.kind)
+		local fields = Read.lookup(COMMAND_FIELDS, kind)
+		local command = if fields == nil then nil else Value.record(commandValue, fields, true)
+		local opId: string? = if command == nil then nil else readId(command.opId)
+		if kind == nil or command == nil or opId == nil then
 			return refused("command_invalid")
 		end
-		local kind = command.kind
-		local fields = COMMAND_FIELDS[kind]
-		local opId = SocialShape.string(command.opId)
-		if fields == nil or not exact(commandValue, fields) or opId == nil or not opaque(opId, MAX_ID) then
-			return refused("command_invalid")
-		end
-		if not whole(nowSecValue, 0, MAX_TIME) then
+		local nowSec = readTime(nowSecValue)
+		if nowSec == nil then
 			return refused("clock_invalid")
 		end
-		local nowSec = assert(SocialShape.number(nowSecValue))
-		local mark = fingerprint(command)
-		local prior = state.operations[opId]
-		if command.kind == "void" then
-			if prior ~= nil then
-				return outcome({
-					ok = true,
-					state = state,
-					replayed = true,
-					reason = nil,
-					receipts = {},
-					fence = if prior.fingerprint == VOID_MARK then "voided" else "known",
-				})
+		local mark = if kind == "void" then VOID_MARK else fingerprint(command)
+		local prior = current.operations[opId]
+		if prior ~= nil then
+			local voided = prior.fingerprint == VOID_MARK
+			if kind == "void" then
+				return outcome(current, true, {}, if voided then "voided" else "known")
+			elseif prior.fingerprint == mark then
+				return outcome(current, true, {})
 			end
-		elseif prior ~= nil then
-			if prior.fingerprint == mark then
-				return outcome({ ok = true, state = state, replayed = true, reason = nil, receipts = {}, fence = nil })
-			end
-			return refused(if prior.fingerprint == VOID_MARK then "operation_void" else "operation_conflict")
+			return refused(if voided then "operation_void" else "operation_conflict")
 		end
-		if nowSec < state.lastClockSec then
+		if nowSec < current.lastClockSec then
 			return refused("clock_regressed")
+		end
+		local state = table.clone(current)
+		state.stock, state.receipts = table.clone(state.stock), table.clone(state.receipts)
+		state.log, state.operations = table.clone(state.log), table.clone(state.operations)
+		local function record(entryKind: string, actorId: number, materialId: string, count: number)
+			Receipts.push(state.log, {
+				atSec = nowSec,
+				actorId = actorId,
+				kind = entryKind,
+				materialId = materialId,
+				count = count,
+			}, config.maxLog)
 		end
 		local issued: { Receipt } = {}
 		local actorId = 0
-		if command.kind == "deposit" or command.kind == "withdraw" then
-			if
-				not whole(command.actorId, 1, MAX_TIME)
-				or ROLES[if type(command.role) == "string" then command.role else ""] ~= true
-				or not opaque(command.materialId, MAX_ID)
-				or not whole(command.count, 1, MAX_STACK)
-			then
+		if kind == "deposit" or kind == "withdraw" then
+			local mover, role = readUser(command.actorId), SocialShape.string(command.role) or ""
+			local materialId, count = readId(command.materialId), readCount(command.count)
+			if mover == nil or config.roles[role] ~= true or materialId == nil or count == nil then
 				return refused("command_invalid")
 			end
-			local materialId, count =
-				assert(SocialShape.string(command.materialId)), assert(SocialShape.number(command.count))
-			actorId = assert(SocialShape.number(command.actorId))
-			local held = state.stock[materialId] or 0
-			if command.kind == "deposit" then
-				if held == 0 then
-					local kinds = 0
-					for _ in state.stock do
-						kinds += 1
-					end
-					if kinds >= MAX_KINDS then
-						return refused("bank_full")
-					end
-				end
-				if held + count > MAX_STACK then
+			actorId = mover
+			if kind == "deposit" then
+				local held = state.stock[materialId] or 0
+				if held == 0 and Read.count(state.stock) >= config.maxKinds or held + count > config.maxStack then
 					return refused("bank_full")
 				end
-				state.stock = assert(Vault.adjust(state.stock, materialId, count, MAX_STACK, MAX_KINDS))
+				state.stock = assert(Vault.adjust(state.stock, materialId, count, config.maxStack, config.maxKinds))
 			else
-				if held < count then
-					return refused("stock_insufficient")
+				local refusal = withdraw(state, opId, actorId, role, materialId, count, nowSec)
+				if refusal ~= nil then
+					return refused(refusal)
 				end
-				if
-					config.privilegedRoles[if type(command.role) == "string" then command.role else ""] ~= true
-					and withdrawnToday(state, actorId, nowSec) + count > MEMBER_DAILY_WITHDRAWAL
-				then
-					return refused("withdrawal_limit")
-				end
-				if #state.receipts >= MAX_RECEIPTS then
-					return refused("receipts_full")
-				end
-				local owned = 0
-				for _, receipt in state.receipts do
-					if receipt.ownerId == actorId then
-						owned += 1
-					end
-				end
-				if owned >= MAX_RECEIPTS_PER_OWNER then
-					return refused("receipts_unclaimed")
-				end
-				state.stock = assert(Vault.adjust(state.stock, materialId, -count, MAX_STACK, math.huge))
-				local kept = {}
-				for _, withdrawal in state.withdrawals do
-					if nowSec - withdrawal.atSec < DAY_SEC then
-						kept[#kept + 1] = withdrawal
-					end
-				end
-				if #kept >= MAX_WITHDRAWALS then
-					return refused("bank_saturated")
-				end
-				kept[#kept + 1] = { actorId = actorId, atSec = nowSec, count = count }
-				state.withdrawals = kept
-				local receipt = {
-					receiptId = opId,
-					ownerId = actorId,
-					materialId = materialId,
-					count = count,
-					issuedAtSec = nowSec,
-				}
-				state.receipts[#state.receipts + 1] = receipt
-				issued[1] = receipt
+				issued[1] = state.receipts[#state.receipts]
 			end
-			record(state, {
-				atSec = nowSec,
-				actorId = actorId,
-				kind = command.kind,
-				materialId = materialId,
-				count = count,
-			})
-		elseif command.kind == "ack" then
-			if not whole(command.actorId, 1, MAX_TIME) or dense(command.receiptIds, MAX_RECEIPTS) == nil then
+			record(kind, actorId, materialId, count)
+		elseif kind == "ack" then
+			local owner, acked = readUser(command.actorId), Read.arrayOf(command.receiptIds, config.maxReceipts, readId)
+			if owner == nil or acked == nil then
 				return refused("command_invalid")
-			end
-			local acked: { [string]: boolean } = {}
-			for _, value in assert(SocialShape.raw(command.receiptIds)) do
-				local receiptId = SocialShape.string(value)
-				if receiptId == nil or not opaque(receiptId, MAX_ID) then
-					return refused("command_invalid")
-				end
-				acked[receiptId] = true
 			end
 			local kept: { Receipt } = {}
 			for _, receipt in state.receipts do
-				if not (receipt.ownerId == command.actorId and acked[receipt.receiptId]) then
-					kept[#kept + 1] = receipt
+				if receipt.ownerId ~= owner or table.find(acked, receipt.receiptId) == nil then
+					table.insert(kept, receipt)
 				end
 			end
 			state.receipts = kept
 			state.lastClockSec = nowSec
-			return outcome({ ok = true, state = state, replayed = false, reason = nil, receipts = {}, fence = nil })
-		elseif command.kind == "expire" then
-			if dense(command.memberIds, config.maxMembers) == nil then
+			return outcome(admit(state), false, {})
+		elseif kind == "expire" then
+			local members = Read.arrayOf(command.memberIds, config.maxMembers, readUser)
+			if members == nil then
 				return refused("command_invalid")
 			end
-			local members: { [number]: boolean } = {}
-			for _, value in assert(SocialShape.raw(command.memberIds)) do
-				local memberId = SocialShape.number(value)
-				if memberId == nil or not whole(memberId, 1, MAX_TIME) then
-					return refused("command_invalid")
-				end
-				members[memberId] = true
-			end
 			local kept: { Receipt } = {}
-			local returned = 0
 			for _, receipt in state.receipts do
-				local held = state.stock[receipt.materialId] or 0
+				local restored = (state.stock[receipt.materialId] or 0) + receipt.count
 				if
-					not members[receipt.ownerId]
-					and nowSec - receipt.issuedAtSec >= RECEIPT_TTL_SEC
-					and held + receipt.count <= MAX_STACK
+					table.find(members, receipt.ownerId) == nil
+					and nowSec - receipt.issuedAtSec >= config.receiptTtlSec
+					and restored <= config.maxStack
 				then
-					state.stock[receipt.materialId] = held + receipt.count
-					record(state, {
-						atSec = nowSec,
-						actorId = receipt.ownerId,
-						kind = "return",
-						materialId = receipt.materialId,
-						count = receipt.count,
-					})
-					returned += 1
+					state.stock[receipt.materialId] = restored
+					record("return", receipt.ownerId, receipt.materialId, receipt.count)
 				else
-					kept[#kept + 1] = receipt
+					table.insert(kept, receipt)
 				end
 			end
-			if returned == 0 then
+			if #kept == #state.receipts then
 				return refused("nothing_expired")
 			end
 			state.receipts = kept
 		end
-		local saturated = remember(
-			state,
-			opId,
-			if command.kind == "void" then VOID_MARK else mark,
-			nowSec,
-			actorId,
-			if command.kind == "deposit" or command.kind == "void" then HEAL_RETENTION_SEC else DAY_SEC
-		)
+		local keepSec = if kind == "deposit" or kind == "void" then config.healRetentionSec else config.daySec
+		local saturated = remember(state, opId, mark, nowSec, actorId, keepSec)
 		if saturated ~= nil then
 			return refused(saturated)
 		end
 		state.lastClockSec = nowSec
-		return outcome({
-			ok = true,
-			state = state,
-			replayed = false,
-			reason = nil,
-			receipts = issued,
-			fence = if command.kind == "void" then "voided" else nil,
-		})
+		return outcome(admit(state), false, issued, if kind == "void" then "voided" else nil)
 	end
 
-	GuildBankCore.SCHEMA_VERSION = SCHEMA_VERSION
-	GuildBankCore.MEMBER_DAILY_WITHDRAWAL = MEMBER_DAILY_WITHDRAWAL
-	GuildBankCore.MAX_KINDS = MAX_KINDS
-	GuildBankCore.MAX_STACK = MAX_STACK
-	GuildBankCore.MAX_RECEIPTS_PER_OWNER = MAX_RECEIPTS_PER_OWNER
-	GuildBankCore.HEAL_RETENTION_SEC = HEAL_RETENTION_SEC
-	GuildBankCore.RECEIPT_TTL_SEC = RECEIPT_TTL_SEC
-	GuildBankCore.DAY_SEC = DAY_SEC
-
-	return SocialShape.freezeDeep(GuildBankCore)
+	return freezeDeep(GuildBankCore)
 end
 
 return table.freeze(System)

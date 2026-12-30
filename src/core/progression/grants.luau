@@ -1,6 +1,8 @@
 --!strict
 --!native
-local SocialShape = require("../social/shape")
+local Read = require("../internal/read")
+local Shape = require("../internal/shape")
+local Value = require("../../kernel/value")
 
 export type Grant = {
 	abilityId: string,
@@ -20,6 +22,15 @@ export type ProductionRegistryResult = {
 export type Config = { slotCount: number, maxLevel: number, kits: ProductionRegistry }
 local System = {}
 export type Lesson = { read abilityId: string, read requiredLevel: number }
+
+local function sortedKeys<T>(rows: { [string]: T }): { string }
+	local keys: { string } = {}
+	for key in rows do
+		table.insert(keys, key)
+	end
+	table.sort(keys)
+	return keys
+end
 
 function System.trainedKit(roster: { read [number]: Lesson }, level: number): ({ string }, { [string]: number })
 	local eligible: { Lesson } = {}
@@ -60,10 +71,7 @@ function System.grants(config: Config)
 
 	local function gateFor(index: GrantIndex, abilityId: string): number?
 		local level = index[abilityId]
-		if level == nil or level <= 1 then
-			return nil
-		end
-		return level
+		return if level ~= nil and level > 1 then level else nil
 	end
 
 	local function isGranted(index: GrantIndex, abilityId: string, level: number): boolean
@@ -80,8 +88,8 @@ function System.grants(config: Config)
 		return out
 	end
 
-	local function isWholeLevel(value: number): boolean
-		return value == value and value == math.floor(value) and math.abs(value) ~= math.huge
+	local function isWholeLevel(value: unknown): boolean
+		return Value.whole(value, -math.huge, math.huge) ~= nil
 	end
 
 	local function problemsFor(grants: { Grant }, curve: string): { string }
@@ -124,9 +132,8 @@ function System.grants(config: Config)
 			end
 		elseif curve == "class_schema" then
 			for index, grant in grants do
-				local expectedLevel = index
-				if grant.level ~= expectedLevel then
-					out[#out + 1] = ("class schema grant %d must unlock at level %d"):format(index, expectedLevel)
+				if grant.level ~= index then
+					out[#out + 1] = ("class schema grant %d must unlock at level %d"):format(index, index)
 				end
 			end
 		elseif curve ~= "slice" then
@@ -143,14 +150,14 @@ function System.grants(config: Config)
 		authoritiesValue: unknown,
 		expectedClassIds: { string }
 	): ProductionRegistryResult
-		local authorities = SocialShape.raw(authoritiesValue) or {}
+		local authorities = Value.raw(authoritiesValue) or {}
 		local problemSet: { [string]: boolean } = {}
 		local expected: { [string]: boolean } = {}
 		local providers: { [string]: { unknown } } = {}
 		local abilityOwners: { [string]: { [string]: boolean } } = {}
 
-		local function addProblem(problem: string)
-			problemSet[problem] = true
+		local function addProblem(message: string, ...: string | number)
+			problemSet[message:format(...)] = true
 		end
 
 		if #expectedClassIds == 0 then
@@ -160,148 +167,106 @@ function System.grants(config: Config)
 			if type(classId) ~= "string" or classId == "" then
 				addProblem("expected class id must be a nonempty string")
 			elseif expected[classId] then
-				addProblem(("expected class id %q is repeated"):format(classId))
+				addProblem("expected class id %q is repeated", classId)
 			else
 				expected[classId] = true
 			end
 		end
 
 		for _, authority in authorities do
-			local authorityFields = SocialShape.raw(authority)
-			local grantsByClass = if authorityFields ~= nil then SocialShape.raw(authorityFields.grantsByClass) else nil
-			if type(grantsByClass) ~= "table" then
+			local authorityFields = Value.raw(authority)
+			local grantsByClass = if authorityFields ~= nil then Value.raw(authorityFields.grantsByClass) else nil
+			if grantsByClass == nil then
 				addProblem("authority must expose a grantsByClass table")
-			else
-				for rawClassId, grants in grantsByClass do
-					if type(rawClassId) ~= "string" or rawClassId == "" then
-						addProblem("authority grantsByClass must use nonempty string class ids")
-					else
-						local classId = rawClassId
-						local bucket = providers[classId]
-						if bucket == nil then
-							bucket = {}
-							providers[classId] = bucket
-						end
-						bucket[#bucket + 1] = grants
-						if not expected[classId] then
-							addProblem(("unexpected class %q"):format(classId))
-						end
-					end
-				end
+				continue
 			end
-		end
-
-		local providerClassIds: { string } = {}
-		for classId in providers do
-			providerClassIds[#providerClassIds + 1] = classId
-		end
-		table.sort(providerClassIds)
-
-		for _, classId in providerClassIds do
-			local classProviders = providers[classId]
-			if #classProviders > 1 then
-				addProblem(("class %q has %d providers"):format(classId, #classProviders))
-			end
-			for _, grants in classProviders do
-				if type(grants) ~= "table" then
-					addProblem(("class %q grants must be an array table"):format(classId))
+			for classId, grants in grantsByClass do
+				if type(classId) ~= "string" or classId == "" then
+					addProblem("authority grantsByClass must use nonempty string class ids")
 					continue
 				end
-				local entryCount = 0
-				local hasNonArrayKey = false
-				for key in assert(SocialShape.raw(grants)) do
-					entryCount += 1
-					if type(key) ~= "number" or key ~= math.floor(key) or key < 1 then
-						hasNonArrayKey = true
-					end
+				local bucket = providers[classId] or {}
+				providers[classId] = bucket
+				table.insert(bucket, grants)
+				if not expected[classId] then
+					addProblem("unexpected class %q", classId)
 				end
+			end
+		end
+
+		for classId, classProviders in providers do
+			if #classProviders > 1 then
+				addProblem("class %q has %d providers", classId, #classProviders)
+			end
+			for _, provided in classProviders do
+				local grants = Value.raw(provided)
+				if grants == nil then
+					addProblem("class %q grants must be an array table", classId)
+					continue
+				end
+				local entryCount = Read.count(grants)
 				if entryCount ~= SLOT_COUNT then
-					addProblem(
-						("class %q must contain exactly %d grants; found %d"):format(classId, SLOT_COUNT, entryCount)
-					)
+					addProblem("class %q must contain exactly %d grants; found %d", classId, SLOT_COUNT, entryCount)
 				end
-				if hasNonArrayKey then
-					addProblem(("class %q grants must use positive whole array indexes"):format(classId))
+				for key in grants do
+					if type(key) ~= "number" or key ~= math.floor(key) or key < 1 then
+						addProblem("class %q grants must use positive whole array indexes", classId)
+					end
 				end
 				local seenAbilityIds: { [string]: boolean } = {}
 				for index = 1, SLOT_COUNT do
-					local grant = SocialShape.raw(assert(SocialShape.raw(grants))[index])
+					local grant = Value.raw(grants[index])
 					if grant == nil then
-						addProblem(("class %q grant %d must be a table"):format(classId, index))
+						addProblem("class %q grant %d must be a table", classId, index)
 						continue
 					end
 					local abilityId = grant.abilityId
 					if type(abilityId) ~= "string" or abilityId == "" then
-						addProblem(("class %q grant %d abilityId must be a nonempty string"):format(classId, index))
+						addProblem("class %q grant %d abilityId must be a nonempty string", classId, index)
 					elseif seenAbilityIds[abilityId] then
-						addProblem(("class %q repeats abilityId %q"):format(classId, abilityId))
+						addProblem("class %q repeats abilityId %q", classId, abilityId)
 					else
 						seenAbilityIds[abilityId] = true
-						local owners = abilityOwners[abilityId]
-						if owners == nil then
-							owners = {}
-							abilityOwners[abilityId] = owners
-						end
-						owners[classId] = true
+						abilityOwners[abilityId] = abilityOwners[abilityId] or {}
+						abilityOwners[abilityId][classId] = true
 					end
-					local level = grant.level
-					if type(level) ~= "number" or not isWholeLevel(level) then
-						addProblem(("class %q grant %d level must be a finite whole number"):format(classId, index))
+					local level = Shape.number(grant.level)
+					if level == nil or not isWholeLevel(level) then
+						addProblem("class %q grant %d level must be a finite whole number", classId, index)
 					elseif level ~= index then
-						addProblem(
-							("class %q grant %d must unlock at level %d; found %d"):format(classId, index, index, level)
-						)
+						addProblem("class %q grant %d must unlock at level %d; found %d", classId, index, index, level)
 					end
 				end
 			end
 		end
 
-		local expectedIds: { string } = {}
-		for classId in expected do
-			expectedIds[#expectedIds + 1] = classId
-		end
-		table.sort(expectedIds)
+		local expectedIds = sortedKeys(expected)
 		for _, classId in expectedIds do
-			local count = if providers[classId] ~= nil then #providers[classId] else 0
-			if count == 0 then
-				addProblem(("class %q is missing a provider"):format(classId))
+			if providers[classId] == nil then
+				addProblem("class %q is missing a provider", classId)
 			end
 		end
-
-		local abilityIds: { string } = {}
-		for abilityId in abilityOwners do
-			abilityIds[#abilityIds + 1] = abilityId
-		end
-		table.sort(abilityIds)
-		for _, abilityId in abilityIds do
-			local ownerIds: { string } = {}
-			for classId in abilityOwners[abilityId] do
-				ownerIds[#ownerIds + 1] = classId
-			end
-			table.sort(ownerIds)
+		for abilityId, owners in abilityOwners do
+			local ownerIds = sortedKeys(owners)
 			if #ownerIds > 1 then
-				addProblem(("abilityId %q collides across classes %s"):format(abilityId, table.concat(ownerIds, ",")))
+				addProblem("abilityId %q collides across classes %s", abilityId, table.concat(ownerIds, ","))
 			end
 		end
 
-		local problems: { string } = {}
-		for problem in problemSet do
-			problems[#problems + 1] = problem
-		end
-		table.sort(problems)
+		local problems = sortedKeys(problemSet)
 		if #problems > 0 then
 			return { ok = false, registry = nil, problems = problems }
 		end
 
 		local registry: ProductionRegistry = {}
 		for _, classId in expectedIds do
-			local source = assert(SocialShape.raw(providers[classId][1]))
+			local source = assert(Value.raw(providers[classId][1]))
 			local grants: { Grant } = {}
 			for index = 1, SLOT_COUNT do
-				local row = assert(SocialShape.raw(source[index]))
+				local row = assert(Value.raw(source[index]))
 				grants[index] = {
-					abilityId = assert(SocialShape.string(row.abilityId)),
-					level = assert(SocialShape.number(row.level)),
+					abilityId = assert(Shape.string(row.abilityId)),
+					level = assert(Shape.number(row.level)),
 				}
 			end
 			registry[classId] = grants

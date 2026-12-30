@@ -17,15 +17,22 @@ function Queue.empty<T>(): State<T>
 end
 
 function Queue.windows(now: number, gcdSec: number, castSec: number, channelSec: number): Windows
-	assert(finite(now), "invalid clock")
-	assert(finite(gcdSec) and gcdSec >= 0, "invalid global cooldown")
-	assert(finite(castSec) and castSec >= 0, "invalid cast duration")
-	assert(finite(channelSec) and channelSec >= 0, "invalid channel duration")
+	if not (now > -math.huge and now < math.huge) then
+		error("invalid clock", 0)
+	elseif not (gcdSec >= 0 and gcdSec < math.huge) then
+		error("invalid global cooldown", 0)
+	elseif not (castSec >= 0 and castSec < math.huge) then
+		error("invalid cast duration", 0)
+	elseif not (channelSec >= 0 and channelSec < math.huge) then
+		error("invalid channel duration", 0)
+	end
 	return { gcdReadyAt = now + gcdSec, castReadyAt = now + castSec, channelReadyAt = now + channelSec }
 end
 
 function Queue.remaining(windows: Windows, now: number): (number, number, number)
-	assert(finite(now), "invalid clock")
+	if not (now > -math.huge and now < math.huge) then
+		error("invalid clock", 0)
+	end
 	return math.max(0, windows.gcdReadyAt - now),
 		math.max(0, windows.castReadyAt - now),
 		math.max(0, windows.channelReadyAt - now)

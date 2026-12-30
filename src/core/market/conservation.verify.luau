@@ -3,43 +3,18 @@
 local Bdd = require("@verify/src/bdd")
 local Books = require("./book")
 local Conservation = require("./conservation")
+local Economy = require("../../../tools/fixtures/economy")
 local Lockers = require("./locker")
 local Verify = require("@verify/src/core")
 local Wallets = require("./wallet")
 
-local settings: Books.Config = {
-	listingTtlSec = 10,
-	minFeeBps = 300,
-	maxFeeBps = 500,
-	defaultFeeBps = 500,
-	maxListings = 10,
-	maxReceipts = 30,
-	operationRetentionSec = 50,
-	actorWindowSec = 10,
-	maxReceiptsPerOwner = 10,
-	maxOperations = 30,
-	maxOperationsPerActor = 10,
-	maxListingsPerSeller = 10,
-	maxCount = 100,
-	maxPrice = 100,
-	maxId = 30,
-	maxTime = 100,
-	maxCoin = 1000,
-	categoryPrefix = "category.",
-	maxSearch = 10,
-	realms = { zone = true },
-}
-local book = Books.book(settings)
-local wallet = Wallets.wallet({
-	claimedWindow = 30,
-	healRetentionSec = 40,
-	maxPending = 10,
-	maxId = 30,
-	maxCount = 100,
-	maxCoin = 1000,
-	maxTime = 100,
-	realms = { zone = true },
-})
+local settings, walletSettings = table.clone(Economy.book), table.clone(Economy.wallet)
+settings.listingTtlSec, settings.realms, walletSettings.realms = 10, { zone = true }, { zone = true }
+local book, wallet = Books.book(settings), Wallets.wallet(walletSettings)
+local function step(state: unknown, command: { [string]: unknown }, at: number): Books.State
+	return assert(book.apply(state, command, at).state)
+end
+local LIST = { kind = "list", opId = "l", actorId = 1, actorRealmId = "zone", count = 1, unitPrice = 1 }
 local audit = Conservation.conservation({ projectBook = book.projectState, projectWallet = wallet.projectState })
 
 return function(suite: Verify.Harness)
@@ -57,26 +32,16 @@ return function(suite: Verify.Harness)
 			conserved()
 			seller = assert(wallet.beginConsign(seller, "l", "zone", "ore", 2, 0).state)
 			conserved()
-			state = assert(
-				book.apply(
-					state,
-					{ kind = "list", opId = "l", actorId = 1, actorRealmId = "zone", count = 2, unitPrice = 5 },
-					0
-				).state
-			)
+			local listing = table.clone(LIST)
+			listing.count, listing.unitPrice = 2, 5
+			state = step(state, listing, 0)
 			conserved()
 			seller = assert(wallet.settleConsign(seller, "l").state)
 			buyer = assert(wallet.beginBuy(buyer, "b", "zone", "ore", 20, 0).state)
 			conserved()
-			state = assert(book.apply(state, {
-				kind = "fill",
-				opId = "b",
-				actorId = 2,
-				actorRealmId = "zone",
-				quantity = 2,
-				ceilingUnitPrice = 5,
-				holdCoin = 20,
-			}, 0).state)
+			local fill: { [string]: unknown } = { kind = "fill", opId = "b", actorId = 2, actorRealmId = "zone" }
+			fill.quantity, fill.ceilingUnitPrice, fill.holdCoin = 2, 5, 20
+			state = step(state, fill, 0)
 			conserved()
 			for _, receipt in state.receipts do
 				if receipt.ownerId == 1 then
@@ -86,25 +51,14 @@ return function(suite: Verify.Harness)
 				end
 				conserved()
 			end
-			state = assert(
-				book.apply(state, { kind = "ack", opId = "a1", actorId = 1, receiptIds = { "b:proceeds:1" } }, 0).state
-			)
-			state = assert(
-				book.apply(state, { kind = "ack", opId = "a2", actorId = 2, receiptIds = { "b:purchase" } }, 0).state
-			)
+			state = step(state, { kind = "ack", opId = "a1", actorId = 1, receiptIds = { "b:proceeds:1" } }, 0)
+			state = step(state, { kind = "ack", opId = "a2", actorId = 2, receiptIds = { "b:purchase" } }, 0)
 			conserved()
 		end)
 
 		it("counts expired returns once before and after their owner claims them", function()
 			local seller = assert(wallet.emptyState(1, 0, {}))
-			local state = assert(
-				book.apply(
-					book.emptyState("zone", "ore", nil),
-					{ kind = "list", opId = "l", actorId = 1, actorRealmId = "zone", count = 1, unitPrice = 1 },
-					0
-				).state
-			)
-			state = assert(book.apply(state, { kind = "sweep", opId = "s" }, 10).state)
+			local state = step(step(book.emptyState("zone", "ore", nil), LIST, 0), { kind = "sweep", opId = "s" }, 10)
 			expect(audit.audit({ seller }, { state }, { coin = 0, goods = { ore = 1 } }).ok):toBe(true)
 			seller = assert(wallet.claim(seller, state.receipts[1], "ore").state)
 			expect(audit.audit({ seller }, { state }, { coin = 0, goods = { ore = 1 } }).ok):toBe(true)
@@ -129,8 +83,7 @@ return function(suite: Verify.Harness)
 			})
 			local expected = { coin = 0, goods = { ore = 1 } }
 			local seller = assert(wallet.emptyState(1, 0, {}))
-			local listing = { kind = "list", opId = "l", actorId = 1, actorRealmId = "zone", count = 1, unitPrice = 1 }
-			local listed = spilling.apply(spilling.emptyState("zone", "ore", nil), listing, 0)
+			local listed = spilling.apply(spilling.emptyState("zone", "ore", nil), LIST, 0)
 			local moved = spilling.apply(listed.state, { kind = "spill", opId = "s", limit = 1 }, 10)
 			local state = assert(moved.state)
 			local empty = assert(locker.emptyState("zone", 1))

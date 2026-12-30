@@ -3,12 +3,14 @@
 
 local Creation = require("./creation")
 local Fields = require("../internal/fields")
-local HasMetatable = require("../../kernel/value")
+local Modes = require("./internal/modes")
 local Policy = require("./policy")
+local Read = require("../internal/read")
 local Roster = require("./roster")
+local Transition = require("../internal/transition")
+local Trust = require("../internal/trust")
 local Value = require("../../kernel/value")
 
-type RosterCharacter = Roster.CharacterIdentity
 export type Seed = {
 	schemaVersion: number,
 	userId: number,
@@ -77,114 +79,61 @@ local function create(policy: Policy.Policy)
 		"leaseRevision"
 	)
 
-	local function character(seed: Seed): RosterCharacter
-		return {
-			characterId = seed.characterId,
-			displayName = seed.displayName,
-			realmId = seed.realmId,
-			peopleId = seed.peopleId,
-			classId = seed.classId,
-			appearancePresetId = seed.appearancePresetId,
-			createdAtUnix = seed.createdAtUnix,
-			lastPlayedAtUnix = seed.createdAtUnix,
-			level = rosterRules.MIN_LEVEL,
-			lastDestinationId = rosterRules.NEVER_DEPARTED,
-		}
+	local need = Read.need
+
+	local function id(value: unknown): string
+		return need(Value.opaque(value, Record.MAX_ID_BYTES))
 	end
 
-	local function frozenSeed(seed: Seed): Seed
-		local value: Seed = {
-			schemaVersion = Record.SCHEMA_VERSION,
-			userId = seed.userId,
-			operationId = seed.operationId,
-			fingerprint = seed.fingerprint,
-			characterId = seed.characterId,
-			displayName = seed.displayName,
-			realmId = seed.realmId,
-			peopleId = seed.peopleId,
-			classId = seed.classId,
-			appearancePresetId = seed.appearancePresetId,
-			createdAtUnix = seed.createdAtUnix,
-			preparedRevision = seed.preparedRevision,
-			fence = seed.fence,
-			leaseRevision = seed.leaseRevision,
-		}
-		return Value.freezeDeep(value)
-	end
+	local validate = Modes(function(candidate: unknown, stored: boolean): Seed?
+		return Read.from(Value.record(candidate, SEED_FIELDS, true), function(raw): Seed
+			Read.check(raw.schemaVersion == Record.SCHEMA_VERSION)
+			local displayName, fingerprint = raw.displayName, raw.fingerprint
+			local seed: Seed = {
+				schemaVersion = Record.SCHEMA_VERSION,
+				userId = need(Value.whole(raw.userId, 1, Record.MAX_SAFE_INTEGER)),
+				operationId = id(raw.operationId),
+				characterId = id(raw.characterId),
+				realmId = id(raw.realmId),
+				peopleId = id(raw.peopleId),
+				classId = id(raw.classId),
+				appearancePresetId = id(raw.appearancePresetId),
+				displayName = need(if type(displayName) == "string" then displayName else nil),
+				fingerprint = need(if type(fingerprint) == "string" then fingerprint else nil),
+				createdAtUnix = need(Value.whole(raw.createdAtUnix, 0, Record.MAX_SAFE_INTEGER)),
+				preparedRevision = need(Value.whole(raw.preparedRevision, 0, Record.MAX_REVISION)),
+				fence = need(Value.whole(raw.fence, 1, Record.MAX_FENCE)),
+				leaseRevision = need(Value.whole(raw.leaseRevision, 1, Record.MAX_REVISION)),
+			}
+			Read.check(creation.fingerprint(seed) == fingerprint)
+			Read.check((pcall(if stored then rosterRules.validateStored else rosterRules.validate, {
+				schemaVersion = rosterRules.SCHEMA_VERSION,
+				userId = seed.userId,
+				characters = { Transition.newcomer(seed, rosterRules.MIN_LEVEL) },
+			})))
+			return seed
+		end)
+	end)
 
-	local function frozenReceipt(receipt: Receipt): Receipt
-		local value: Receipt = {
-			schemaVersion = Record.SCHEMA_VERSION,
-			userId = receipt.userId,
-			operationId = receipt.operationId,
-			fingerprint = receipt.fingerprint,
-			characterId = receipt.characterId,
-			committedRevision = receipt.committedRevision,
-			fence = receipt.fence,
-			leaseRevision = receipt.leaseRevision,
-		}
-		return Value.freezeDeep(value)
-	end
+	local validateReceipt = Trust(function(candidate: unknown): Receipt?
+		return Read.from(Value.record(candidate, RECEIPT_FIELDS, true), function(raw): Receipt
+			Read.check(raw.schemaVersion == Record.SCHEMA_VERSION)
+			return {
+				schemaVersion = Record.SCHEMA_VERSION,
+				userId = need(Value.whole(raw.userId, 1, Record.MAX_SAFE_INTEGER)),
+				operationId = id(raw.operationId),
+				fingerprint = need(Value.opaque(raw.fingerprint, Record.MAX_FINGERPRINT_BYTES)),
+				characterId = id(raw.characterId),
+				committedRevision = need(Value.whole(raw.committedRevision, 0, Record.MAX_REVISION)),
+				fence = need(Value.whole(raw.fence, 1, Record.MAX_FENCE)),
+				leaseRevision = need(Value.whole(raw.leaseRevision, 1, Record.MAX_REVISION)),
+			}
+		end)
+	end)
 
-	local function validate(candidate: unknown, stored: boolean?): Seed?
-		local raw = Value.record(candidate, SEED_FIELDS, true)
-		if raw == nil or raw.schemaVersion ~= Record.SCHEMA_VERSION then
-			return nil
-		end
-		local userId = Value.whole(raw.userId, 1, Record.MAX_SAFE_INTEGER)
-		local createdAtUnix = Value.whole(raw.createdAtUnix, 0, Record.MAX_SAFE_INTEGER)
-		local preparedRevision = Value.whole(raw.preparedRevision, 0, Record.MAX_REVISION)
-		local fence = Value.whole(raw.fence, 1, Record.MAX_FENCE)
-		local leaseRevision = Value.whole(raw.leaseRevision, 1, Record.MAX_REVISION)
-		local operationId = Value.opaque(raw.operationId, Record.MAX_ID_BYTES)
-		local characterId = Value.opaque(raw.characterId, Record.MAX_ID_BYTES)
-		local realmId = Value.opaque(raw.realmId, Record.MAX_ID_BYTES)
-		local peopleId = Value.opaque(raw.peopleId, Record.MAX_ID_BYTES)
-		local classId = Value.opaque(raw.classId, Record.MAX_ID_BYTES)
-		local appearance = Value.opaque(raw.appearancePresetId, Record.MAX_ID_BYTES)
-		local displayName, fingerprint = raw.displayName, raw.fingerprint
-		if
-			userId == nil
-			or createdAtUnix == nil
-			or preparedRevision == nil
-			or fence == nil
-			or leaseRevision == nil
-			or operationId == nil
-			or characterId == nil
-			or realmId == nil
-			or peopleId == nil
-			or classId == nil
-			or appearance == nil
-			or type(displayName) ~= "string"
-			or type(fingerprint) ~= "string"
-		then
-			return nil
-		end
-		local seed: Seed = {
-			schemaVersion = Record.SCHEMA_VERSION,
-			userId = userId,
-			operationId = operationId,
-			characterId = characterId,
-			realmId = realmId,
-			peopleId = peopleId,
-			classId = classId,
-			appearancePresetId = appearance,
-			displayName = displayName,
-			fingerprint = fingerprint,
-			createdAtUnix = createdAtUnix,
-			preparedRevision = preparedRevision,
-			fence = fence,
-			leaseRevision = leaseRevision,
-		}
-		if creation.fingerprint(seed) ~= fingerprint then
-			return nil
-		end
-		local ok = pcall(if stored == true then rosterRules.validateStored else rosterRules.validate, {
-			schemaVersion = rosterRules.SCHEMA_VERSION,
-			userId = userId,
-			characters = { character(seed) },
-		})
-		return if ok then frozenSeed(seed) else nil
+	local function transaction(raw: unknown, phase: Creation.Phase): Creation.State?
+		local state = if Value.hasMetatable(raw) then nil else creation.validate(raw)
+		return if state ~= nil and state.phase == phase then state else nil
 	end
 
 	function Record.validate(candidate: unknown): Seed?
@@ -200,11 +149,8 @@ local function create(policy: Policy.Policy)
 	end
 
 	function Record.fromTransaction(raw: unknown): Seed?
-		if type(raw) ~= "table" or HasMetatable.hasMetatable(raw) then
-			return nil
-		end
-		local state = creation.validate(raw)
-		if state == nil or state.phase ~= "profile_prepared" then
+		local state = transaction(raw, "profile_prepared")
+		if state == nil then
 			return nil
 		end
 		return Record.validate({
@@ -226,39 +172,7 @@ local function create(policy: Policy.Policy)
 	end
 
 	function Record.validateReceipt(candidate: unknown): Receipt?
-		local raw = Value.record(candidate, RECEIPT_FIELDS, true)
-		if raw == nil or raw.schemaVersion ~= Record.SCHEMA_VERSION then
-			return nil
-		end
-		local userId = Value.whole(raw.userId, 1, Record.MAX_SAFE_INTEGER)
-		local committedRevision = Value.whole(raw.committedRevision, 0, Record.MAX_REVISION)
-		local fence = Value.whole(raw.fence, 1, Record.MAX_FENCE)
-		local leaseRevision = Value.whole(raw.leaseRevision, 1, Record.MAX_REVISION)
-		local operationId = Value.opaque(raw.operationId, Record.MAX_ID_BYTES)
-		local characterId = Value.opaque(raw.characterId, Record.MAX_ID_BYTES)
-		local fingerprint = Value.opaque(raw.fingerprint, Record.MAX_FINGERPRINT_BYTES)
-		if
-			userId == nil
-			or committedRevision == nil
-			or fence == nil
-			or leaseRevision == nil
-			or operationId == nil
-			or characterId == nil
-			or fingerprint == nil
-		then
-			return nil
-		end
-		local receipt: Receipt = {
-			schemaVersion = Record.SCHEMA_VERSION,
-			userId = userId,
-			committedRevision = committedRevision,
-			fence = fence,
-			leaseRevision = leaseRevision,
-			operationId = operationId,
-			characterId = characterId,
-			fingerprint = fingerprint,
-		}
-		return frozenReceipt(receipt)
+		return validateReceipt(candidate)
 	end
 
 	function Record.copyReceipt(raw: unknown): Receipt?
@@ -266,11 +180,8 @@ local function create(policy: Policy.Policy)
 	end
 
 	function Record.receiptFromTransaction(raw: unknown): Receipt?
-		if type(raw) ~= "table" or HasMetatable.hasMetatable(raw) then
-			return nil
-		end
-		local state = creation.validate(raw)
-		if state == nil or state.phase ~= "committed" then
+		local state = transaction(raw, "committed")
+		if state == nil then
 			return nil
 		end
 		return Record.validateReceipt({
@@ -286,7 +197,7 @@ local function create(policy: Policy.Policy)
 	end
 
 	function Record.receiptMatchesSeed(receiptRaw: unknown, seedRaw: unknown, stored: boolean?): boolean
-		local receipt = Record.validateReceipt(receiptRaw)
+		local receipt = validateReceipt(receiptRaw)
 		local seed = validate(seedRaw, stored)
 		return receipt ~= nil
 			and seed ~= nil
@@ -302,7 +213,7 @@ local function create(policy: Policy.Policy)
 
 	function Record.matchesTransaction(seedRaw: unknown, candidate: unknown, stored: boolean?): boolean
 		local seed = validate(seedRaw, stored)
-		if seed == nil or type(candidate) ~= "table" or HasMetatable.hasMetatable(candidate) then
+		if seed == nil or Value.hasMetatable(candidate) then
 			return false
 		end
 		local state = if stored == true then creation.validateStored(candidate) else creation.validate(candidate)

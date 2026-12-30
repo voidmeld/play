@@ -2,6 +2,7 @@
 --!native
 
 local Fields = require("../internal/fields")
+local Read = require("../internal/read")
 local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 
@@ -60,23 +61,38 @@ local function create(config: Config): API
 		assert(Value.opaque(phase, config.phaseLimit) ~= nil, "invalid restoration phase")
 	end
 
-	local function exact(raw: unknown, fields: { [string]: boolean }): Shape.Raw?
-		return Value.record(raw, fields, true)
+	local need, text = Read.need, Value.opaque
+
+	local function fence(value: unknown): number
+		return need(Value.whole(value, 1, Plan.MAX_FENCE))
 	end
 
-	local text = Value.opaque
+	local function readDeletion(value: unknown): Deletion?
+		return Read.from(Value.record(value, DELETION_FIELDS, true), function(raw): Deletion
+			return {
+				characterId = need(text(raw.characterId, config.characterIdLimit)),
+				phase = need(text(raw.phase, config.phaseLimit)),
+				fence = fence(raw.fence),
+			}
+		end)
+	end
 
-	local function fence(value: unknown): number?
-		return Value.whole(value, 1, Plan.MAX_FENCE)
+	local function readRetirement(value: unknown): Retirement?
+		return Read.from(Value.record(value, RETIREMENT_FIELDS, true), function(raw): Retirement
+			return {
+				operationId = need(text(raw.operationId, config.operationIdLimit)),
+				fingerprint = need(text(raw.fingerprint, config.fingerprintLimit)),
+				fence = fence(raw.fence),
+			}
+		end)
 	end
 
 	local function decision(action: string, reason: string): Decision
-		local result: Decision = { action = action, reason = reason }
-		return Shape.freezeDeep(result)
+		return Shape.freezeDeep({ action = action, reason = reason })
 	end
 
 	function Plan.view(raw: unknown): (View?, string?)
-		local row = exact(raw, VIEW_FIELDS)
+		local row = Value.record(raw, VIEW_FIELDS, true)
 		if row == nil then
 			return nil, "view_invalid"
 		end
@@ -85,41 +101,15 @@ local function create(config: Config): API
 		if characterId == nil or type(rosterHolds) ~= "boolean" then
 			return nil, "view_invalid"
 		end
-		local deletion: Deletion | false = false
-		if row.deletion ~= false then
-			local candidate = exact(row.deletion, DELETION_FIELDS)
-			if candidate == nil then
-				return nil, "deletion_invalid"
-			end
-			local deletionCharacterId = text(candidate.characterId, config.characterIdLimit)
-			local phase = text(candidate.phase, config.phaseLimit)
-			local deletionFence = fence(candidate.fence)
-			if deletionCharacterId == nil or phase == nil or deletionFence == nil then
-				return nil, "deletion_invalid"
-			end
-			deletion = {
-				characterId = deletionCharacterId,
-				phase = phase,
-				fence = deletionFence,
-			}
+		local deletion: (Deletion | false)? = if row.deletion == false then false else readDeletion(row.deletion)
+		if deletion == nil then
+			return nil, "deletion_invalid"
 		end
-		local retirement: Retirement | false = false
-		if row.retirement ~= false then
-			local candidate = exact(row.retirement, RETIREMENT_FIELDS)
-			if candidate == nil then
-				return nil, "retirement_invalid"
-			end
-			local operationId = text(candidate.operationId, config.operationIdLimit)
-			local fingerprint = text(candidate.fingerprint, config.fingerprintLimit)
-			local retirementFence = fence(candidate.fence)
-			if operationId == nil or fingerprint == nil or retirementFence == nil then
-				return nil, "retirement_invalid"
-			end
-			retirement = {
-				operationId = operationId,
-				fingerprint = fingerprint,
-				fence = retirementFence,
-			}
+		local retirement: (Retirement | false)? = if row.retirement == false
+			then false
+			else readRetirement(row.retirement)
+		if retirement == nil then
+			return nil, "retirement_invalid"
 		end
 		local view: View = {
 			characterId = characterId,

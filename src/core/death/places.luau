@@ -1,6 +1,8 @@
 --!strict
 --!native
 
+local Read = require("../internal/read")
+
 export type Offset = { x: number, z: number }
 export type Point = { x: number, y: number, z: number }
 export type Place = { poiId: string, name: string, kind: string, wake: Offset? }
@@ -48,10 +50,10 @@ local function planar(a: Point, b: Point): number
 	return math.sqrt(dx * dx + dz * dz)
 end
 
-local function freezePlaces(rows: { [string]: { Place } }): { [string]: { Place } }
-	local out: { [string]: { Place } } = {}
+local function freezeRows<T>(rows: { [string]: { T } }): { [string]: { T } }
+	local out: { [string]: { T } } = {}
 	for zoneId, list in rows do
-		local copied: { Place } = {}
+		local copied: { T } = {}
 		for _, row in list do
 			table.insert(copied, table.clone(row))
 		end
@@ -60,28 +62,16 @@ local function freezePlaces(rows: { [string]: { Place } }): { [string]: { Place 
 	return table.freeze(out)
 end
 
-local function freezePosts(rows: { [string]: { Post } }): { [string]: { Post } }
-	local out: { [string]: { Post } } = {}
-	for zoneId, list in rows do
-		local copied: { Post } = {}
-		for _, row in list do
-			table.insert(copied, table.clone(row))
-		end
-		out[zoneId] = table.freeze(copied)
-	end
-	return table.freeze(out)
+local function listed<T>(rows: { [string]: { T } }, zoneId: string): { T }
+	return table.clone(rows[zoneId] or {})
 end
 
 local System = {}
 
 function System.places(config: Config): Places
-	local PLACES = freezePlaces(config.places)
-	local POSTS = freezePosts(config.posts)
-	local ARRIVALS: { [string]: Place } = {}
-	for zoneId, arrival in config.arrivals do
-		ARRIVALS[zoneId] = table.clone(arrival)
-	end
-	table.freeze(ARRIVALS)
+	local PLACES = freezeRows(config.places)
+	local POSTS = freezeRows(config.posts)
+	local ARRIVALS = Read.cloneMap(config.arrivals, table.clone)
 	local ZONES = table.freeze(table.clone(config.zones))
 
 	local function named(zoneId: string, poiId: string): (string?, Offset?)
@@ -109,10 +99,7 @@ function System.places(config: Config): Places
 
 	local function wakePointFor(zoneId: string, poiId: string, anchor: Point): Point
 		local offset = wakeOffsetFor(zoneId, poiId)
-		if offset == nil then
-			return anchor
-		end
-		return { x = anchor.x + offset.x, y = anchor.y, z = anchor.z + offset.z }
+		return if offset == nil then anchor else { x = anchor.x + offset.x, y = anchor.y, z = anchor.z + offset.z }
 	end
 
 	local function nameFor(zoneId: string, poiId: string): string?
@@ -139,11 +126,8 @@ function System.places(config: Config): Places
 		end
 		for _, place in PLACES[zoneId] or {} do
 			local position = positions[place.poiId]
-			if position == nil then
-				continue
-			end
-			local away = if fellAt ~= nil then planar(fellAt, position) else 0
-			if away < bestDistance then
+			local away = if position ~= nil and fellAt ~= nil then planar(fellAt, position) else 0
+			if position ~= nil and away < bestDistance then
 				best, bestDistance = place, away
 			end
 		end
@@ -181,13 +165,8 @@ function System.places(config: Config): Places
 		local post = postFor(zoneId, faction)
 		local nearest = nearestBeacon(fellAt, beacons)
 		local supplied = nearest ~= nil and nearest.holder == faction
-		if atKeep and not supplied then
-			for _, beacon in beacons do
-				if beacon.holder == faction then
-					supplied = true
-					break
-				end
-			end
+		for _, beacon in if atKeep then beacons else {} do
+			supplied = supplied or beacon.holder == faction
 		end
 		if post ~= nil and supplied then
 			table.insert(result, { id = POST_CHOICE, poiId = post.poiId, name = post.name, kind = POST_CHOICE })
@@ -215,8 +194,7 @@ function System.places(config: Config): Places
 			return table.clone(ZONES)
 		end,
 		forZone = function(zoneId: string): { Place }
-			local list = PLACES[zoneId]
-			return if list ~= nil then table.clone(list) else {}
+			return listed(PLACES, zoneId)
 		end,
 		arrivalFor = function(zoneId: string): Place?
 			return ARRIVALS[zoneId]
@@ -225,8 +203,7 @@ function System.places(config: Config): Places
 		wakePointFor = wakePointFor,
 		nameFor = nameFor,
 		postsFor = function(zoneId: string): { Post }
-			local list = POSTS[zoneId]
-			return if list ~= nil then table.clone(list) else {}
+			return listed(POSTS, zoneId)
 		end,
 		postFor = postFor,
 		pick = pick,

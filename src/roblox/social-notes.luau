@@ -1,6 +1,7 @@
 --!strict
 
 local PhraseNoteCore = require("../core/social/notes")
+local Read = require("../core/internal/read")
 local Records = require("./social-records")
 
 export type Response = { ok: boolean, reason: string? }
@@ -23,8 +24,6 @@ export type Dependencies = {
 	read notifyNote: ((number) -> ())?,
 	read canReadNotes: ((number) -> boolean)?,
 }
-type NoteResponse = Response
-type NoteRecipientView = Recipient
 export type FellowshipView = { read members: { { read userId: number, read displayName: string } } }
 export type Service = {
 	read recipients: (number) -> { Recipient },
@@ -36,6 +35,7 @@ export type Service = {
 	read forget: (number) -> (),
 }
 
+type Phrase = PhraseNoteCore.Phrase
 type NoteRow = { read id: string, read fromName: string, read text: string, read read: boolean }
 export type Config = {
 	read phrases: (unknown) -> { PhraseNoteCore.Phrase }?,
@@ -54,7 +54,6 @@ export type API = {
 local function configure(config: Config): API
 	config = table.freeze(table.clone(config))
 	assert(config.sendIntervalSec >= 0 and config.sendIntervalSec < math.huge, "invalid note interval")
-	local NOTE_SEND_INTERVAL_SEC = config.sendIntervalSec
 
 	local function create(
 		deps: Dependencies,
@@ -66,11 +65,12 @@ local function configure(config: Config): API
 		local noNotes: { NoteRow } = {}
 		table.freeze(noNotes)
 		local inboxCache: { [number]: { PhraseNoteCore.Note } } = {}
+		local function refuse(reason: string): Response
+			return { ok = false, reason = reason }
+		end
+
 		local function phraseCatalog(): { PhraseNoteCore.Phrase }
-			if deps.phraseCatalog == nil then
-				return {}
-			end
-			return config.phrases(deps.phraseCatalog()) or {}
+			return if deps.phraseCatalog == nil then {} else config.phrases(deps.phraseCatalog()) or {}
 		end
 
 		local function phraseText(phraseId: string): string?
@@ -83,88 +83,73 @@ local function configure(config: Config): API
 		end
 
 		local function noteRecipients(actorUserId: number)
-			local rows: { NoteRecipientView } = {}
+			local rows: { Recipient } = {}
 			local seen: { [number]: boolean } = { [actorUserId] = true }
-			local projected: FellowshipView | false = fellowshipProjection(actorUserId)
-			if projected ~= false then
-				for _, member in projected.members do
-					if not seen[member.userId] then
-						seen[member.userId] = true
-						local recipient: NoteRecipientView =
-							{ userId = member.userId, displayName = member.displayName, source = "guild" }
-						rows[#rows + 1] = table.freeze(recipient)
-					end
-				end
-			end
-			for _, candidate in candidateProjection(actorUserId) do
-				if not seen[candidate.userId] then
-					seen[candidate.userId] = true
-					local recipient: NoteRecipientView = {
-						userId = candidate.userId,
-						displayName = candidate.displayName,
-						source = candidate.source,
-					}
+			local function offer(userId: number, displayName: string, source: "guild" | "nearby" | "recent")
+				if not seen[userId] then
+					seen[userId] = true
+					local recipient: Recipient = { userId = userId, displayName = displayName, source = source }
 					rows[#rows + 1] = table.freeze(recipient)
 				end
+			end
+			local projected: FellowshipView | false = fellowshipProjection(actorUserId)
+			for _, member in if projected ~= false then projected.members else {} do
+				offer(member.userId, member.displayName, "guild")
+			end
+			for _, candidate in candidateProjection(actorUserId) do
+				offer(candidate.userId, candidate.displayName, candidate.source)
 			end
 			return rows
 		end
 
-		local function noteInboxRefresh(userId: number): NoteResponse
-			if deps.phraseNotes == nil then
-				return { ok = false, reason = "notes_unavailable" }
-			end
-			local outcome = deps.phraseNotes.inbox(userId)
+		local function settled(userId: number, outcome: Records.InboxResult): Response
 			if outcome.ok then
 				inboxCache[userId] = outcome.notes
 			end
 			return { ok = outcome.ok, reason = outcome.reason }
 		end
 
-		local function noteSend(
-			actorUserId: number,
-			targetUserId: number,
-			phraseId: string
-		): { ok: boolean, reason: string? }
+		local function noteInboxRefresh(userId: number): Response
 			if deps.phraseNotes == nil then
-				return { ok = false, reason = "notes_unavailable" }
+				return refuse("notes_unavailable")
+			end
+			return settled(userId, deps.phraseNotes.inbox(userId))
+		end
+
+		local function noteSend(actorUserId: number, targetUserId: number, phraseId: string): Response
+			if deps.phraseNotes == nil then
+				return refuse("notes_unavailable")
 			end
 			local text = phraseText(phraseId)
 			if text == nil then
-				return { ok = false, reason = "phrase_unknown" }
+				return refuse("phrase_unknown")
 			end
 			local nowSec = deps.clock()
 			local last = lastNoteSentAtByUser[actorUserId]
-			if last ~= nil and nowSec - last < NOTE_SEND_INTERVAL_SEC then
-				return { ok = false, reason = "note_cooldown" }
+			if last ~= nil and nowSec - last < config.sendIntervalSec then
+				return refuse("note_cooldown")
 			end
 			lastNoteSentAtByUser[actorUserId] = nowSec
-			local known = false
-			for _, recipient in noteRecipients(actorUserId) do
-				if recipient.userId == targetUserId then
-					known = true
-					break
-				end
-			end
-			if not known then
-				return { ok = false, reason = "recipient_unknown" }
+			local known = Read.indexOf(noteRecipients(actorUserId), function(recipient: Recipient): boolean
+				return recipient.userId == targetUserId
+			end)
+			if known == nil then
+				return refuse("recipient_unknown")
 			end
 			local senderName = memberNameFor(actorUserId)
 			if senderName == nil then
-				return { ok = false, reason = "name_unavailable" }
+				return refuse("name_unavailable")
 			end
-			if deps.notePermitted ~= nil then
-				local refusal = deps.notePermitted(actorUserId, targetUserId)
-				if refusal ~= nil then
-					return { ok = false, reason = refusal }
-				end
+			local denied = if deps.notePermitted ~= nil then deps.notePermitted(actorUserId, targetUserId) else nil
+			if denied ~= nil then
+				return refuse(denied)
 			end
 			if deps.filterPreset == nil then
-				return { ok = false, reason = "notes_unavailable" }
+				return refuse("notes_unavailable")
 			end
 			local filterRefusal = deps.filterPreset(actorUserId, text)
 			if filterRefusal ~= nil then
-				return { ok = false, reason = filterRefusal }
+				return refuse(filterRefusal)
 			end
 			local delivered = deps.phraseNotes.deliver(actorUserId, senderName, targetUserId, phraseId)
 			if delivered.ok then
@@ -178,71 +163,61 @@ local function configure(config: Config): API
 			return { ok = delivered.ok, reason = delivered.reason }
 		end
 
-		local function noteMarkRead(userId: number, noteId: string): { ok: boolean, reason: string? }
+		local function noteMarkRead(userId: number, noteId: string): Response
 			if deps.phraseNotes == nil then
-				return { ok = false, reason = "notes_unavailable" }
+				return refuse("notes_unavailable")
 			end
 			local cached = inboxCache[userId]
 			if cached ~= nil then
-				local found = false
-				for _, note in cached do
-					if note.id == noteId then
-						found = true
-						if note.read then
-							return { ok = true, reason = nil }
-						end
-					end
-				end
-				if not found then
-					return { ok = false, reason = "note_unknown" }
+				local index = Read.indexOf(cached, function(note: PhraseNoteCore.Note): boolean
+					return note.id == noteId
+				end)
+				if index == nil then
+					return refuse("note_unknown")
+				elseif cached[index].read then
+					return { ok = true, reason = nil }
 				end
 			end
-			local outcome = deps.phraseNotes.markRead(userId, noteId)
-			if outcome.ok then
-				inboxCache[userId] = outcome.notes
-			end
-			return { ok = outcome.ok, reason = outcome.reason }
+			return settled(userId, deps.phraseNotes.markRead(userId, noteId))
+		end
+
+		local function shown(hidden: boolean, loaded: boolean, notes: { NoteRow }, phrases: { Phrase }): Projection
+			local view: Projection = {
+				available = true,
+				hidden = hidden,
+				loaded = loaded,
+				notes = notes,
+				phrases = phrases,
+				label = config.presetLabel,
+			}
+			return table.freeze(view)
 		end
 
 		local function notesProjection(userId: number): Projection
 			if deps.phraseNotes == nil then
-				return table.freeze({
-					available = false,
-					hidden = false,
-					loaded = false,
-					notes = noNotes,
-					phrases = {},
-				})
+				local none: Projection =
+					{ available = false, hidden = false, loaded = false, notes = noNotes, phrases = {} }
+				return table.freeze(none)
 			end
 			local phrases = phraseCatalog()
 			if deps.canReadNotes ~= nil and not deps.canReadNotes(userId) then
-				return table.freeze({
-					available = true,
-					hidden = true,
-					loaded = false,
-					notes = noNotes,
-					phrases = phrases,
-					label = config.presetLabel,
-				})
+				return shown(true, false, noNotes, phrases)
 			end
 			local cached = inboxCache[userId]
-			local stored: { PhraseNoteCore.Note } = if cached ~= nil then config.live(cached, deps.clock()) else {}
-			local notes = {}
-			for _, note in stored do
-				local text = phraseText(note.phraseId)
+			local notes: { NoteRow }, texts: { [string]: string } = {}, {}
+			for _, phrase in phrases do
+				texts[phrase.id] = texts[phrase.id] or phrase.text
+			end
+			for _, note in if cached ~= nil then config.live(cached, deps.clock()) else {} do
+				local text = texts[note.phraseId]
 				if text ~= nil then
-					notes[#notes + 1] =
+					table.insert(
+						notes,
 						table.freeze({ id = note.id, fromName = note.fromName, text = text, read = note.read })
+					)
 				end
 			end
-			return table.freeze({
-				available = true,
-				hidden = false,
-				loaded = cached ~= nil,
-				notes = table.freeze(notes),
-				phrases = phrases,
-				label = config.presetLabel,
-			})
+			return shown(false, cached ~= nil, table.freeze(notes), phrases)
 		end
 
 		return table.freeze({

@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Module = require("./engagement")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -20,8 +21,7 @@ return function(suite: Verify.Harness)
 					resolved ..= left .. right
 				end,
 			})
-			expect(count):toBe(2)
-			expect(resolved):toBe("a1b1a2b2")
+			Spec.is(count, 2, resolved, "a1b1a2b2")
 		end)
 		it("retains reachable engagements before distributing unclaimed members", function()
 			local attackers: { Module.Fighter } = {
@@ -34,11 +34,8 @@ return function(suite: Verify.Harness)
 				{ id = "near", pos = { x = 1, z = 0 }, targetId = "a" },
 			}
 			local assigned = Module.assignTargets(attackers, rivals, 10)
-			expect(assigned.a):toBe("near")
-			expect(assigned.b):toBe("far")
-			expect(assigned.c):toBe("near")
-			expect(attackers[1].id):toBe("c")
-			expect(next(Module.assignTargets(attackers, {}, 10))):toBeNil()
+			Spec.is(assigned.a, "near", assigned.b, "far", assigned.c, "near")
+			Spec.is(attackers[1].id, "c", next(Module.assignTargets(attackers, {}, 10)), nil)
 			expect(next(Module.assignTargets(attackers, rivals, 1))):toBeNil()
 		end)
 

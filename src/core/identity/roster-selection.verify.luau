@@ -6,6 +6,7 @@ local Deletion = require("./deletion")
 local Result = require("../../kernel/result")
 local Roster = require("./roster")
 local Selection = require("./roster-selection")
+local Spec = require("../../../tools/fixtures/spec")
 local Value = require("../../kernel/value")
 local Verify = require("@verify/src/core")
 
@@ -59,8 +60,7 @@ end
 
 local function unsettled(characterId: string): State
 	local world = Accounts.new()
-	local value = world.begin(USER, characterId, "Pending Hero")
-	return value
+	return (world.begin(USER, characterId, "Pending Hero"))
 end
 
 local function grown(): (State, State)
@@ -73,20 +73,20 @@ return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
 
+	local function refused(state: Selection.State, why: string)
+		expect(reason(state)):toBe(why)
+	end
+
 	describe("roster selection projection", function()
 		it("projects a frozen card list for every configured realm in roster order", function()
 			local value = account()
 			local projection = ready(value).projection
-			expect(projection.schemaVersion):toBe(1)
-			expect(projection.userId):toBe(USER)
+			Spec.is(projection.schemaVersion, 1, projection.userId, USER)
 			expect(projection.accountRevision):toBe(value.revision)
 			expect(selection.REALMS):toEqual({ "blue", "green", "red" })
-			expect(#projection.realms.red):toBe(2)
-			expect(projection.realms.red[1].characterId):toBe(FIRST)
-			expect(projection.realms.red[2].characterId):toBe(SECOND)
-			expect(#projection.realms.green):toBe(1)
-			expect(#projection.realms.blue):toBe(0)
-			expect(table.isfrozen(projection)):toBe(true)
+			Spec.is(#projection.realms.red, 2, projection.realms.red[1].characterId, FIRST)
+			Spec.is(projection.realms.red[2].characterId, SECOND, #projection.realms.green, 1)
+			Spec.is(#projection.realms.blue, 0, table.isfrozen(projection), true)
 			expect(table.isfrozen(projection.realms.red[1])):toBe(true)
 			local fields = 0
 			for _ in assert(Value.raw(projection.realms.red[1])) do
@@ -98,13 +98,11 @@ return function(suite: Verify.Harness)
 		it("carries the first level and the never-departed value until a character leaves", function()
 			local value = account()
 			local card = ready(value).projection.realms.red[1]
-			expect(card.level):toBe(roster.MIN_LEVEL)
-			expect(card.lastDestinationId):toBe(roster.NEVER_DEPARTED)
+			Spec.is(card.level, roster.MIN_LEVEL, card.lastDestinationId, roster.NEVER_DEPARTED)
 			local moved = roster.markLevel(value.roster, FIRST, 7)
 			moved = roster.markDeparted(moved, FIRST, "door.harbor")
 			local departed = ready(withRoster(value, moved)).projection.realms.red
-			expect(departed[1].level):toBe(7)
-			expect(departed[1].lastDestinationId):toBe("door.harbor")
+			Spec.is(departed[1].level, 7, departed[1].lastDestinationId, "door.harbor")
 			expect(departed[2].lastDestinationId):toBe(false)
 		end)
 
@@ -114,11 +112,9 @@ return function(suite: Verify.Harness)
 				expect(selection.load(selection.initial(), value, USER).phase):toBe("refused")
 			end
 			local value = account()
-			expect(reason(selection.load(selection.initial(), value, 102))):toBe("user_mismatch")
-			expect(reason(selection.load(selection.initial(), value, 0))):toBe("user_invalid")
-			expect(reason(selection.load(selection.initial(), unsettled("character.p"), USER))):toBe(
-				"aggregate_unsettled"
-			)
+			refused(selection.load(selection.initial(), value, 102), "user_mismatch")
+			refused(selection.load(selection.initial(), value, 0), "user_invalid")
+			refused(selection.load(selection.initial(), unsettled("character.p"), USER), "aggregate_unsettled")
 			local prepared = deletion.prepare(nil, {
 				userId = USER,
 				operationId = "delete.9",
@@ -129,13 +125,13 @@ return function(suite: Verify.Harness)
 				leaseRevision = 1,
 			})
 			local deleting = assert(Accounts.accounts.transitionDeletion(value, prepared.state))
-			expect(reason(selection.load(selection.initial(), deleting, USER))):toBe("aggregate_unsettled")
+			refused(selection.load(selection.initial(), deleting, USER), "aggregate_unsettled")
 			local malformed = assert(Value.raw(value))
 			local rows = assert(Value.raw(value.roster))
 			rows.characters = { [2] = value.roster.characters[1] }
 			malformed.roster = rows
-			expect(reason(selection.load(selection.initial(), malformed, USER))):toBe("aggregate_invalid")
-			expect(reason(selection.load(ready(value), value, USER))):toBe("load_order")
+			refused(selection.load(selection.initial(), malformed, USER), "aggregate_invalid")
+			refused(selection.load(ready(value), value, USER), "load_order")
 		end)
 	end)
 
@@ -143,22 +139,18 @@ return function(suite: Verify.Harness)
 		it("opens on the most recently played character across every realm", function()
 			local value = account()
 			local opening = assert(selection.opening(ready(value)))
-			expect(opening.kind):toBe("character")
-			expect(opening.characterId):toBe(FIRST)
-			expect(table.isfrozen(opening)):toBe(true)
+			Spec.is(opening.kind, "character", opening.characterId, FIRST, table.isfrozen(opening), true)
 			local moved = withRoster(value, roster.markPlayed(value.roster, THIRD, 99))
 			expect(assert(selection.opening(ready(moved))).characterId):toBe(THIRD)
 		end)
 
 		it("opens an empty account on creation and reads only a ready state", function()
 			local empty = assert(selection.opening(ready(Accounts.accounts.empty(USER))))
-			expect(empty.kind):toBe("create")
-			expect(empty.characterId):toBe(false)
+			Spec.is(empty.kind, "create", empty.characterId, false)
 			local value = account()
 			expect(selection.opening(selection.initial())):toBeNil()
 			expect(selection.opening(selection.select(ready(value), value, USER, intent(value.revision, FIRST)))):toBeNil()
-			expect(selection.opening(nil)):toBeNil()
-			expect(selection.opening({ phase = "ready" })):toBeNil()
+			Spec.is(selection.opening(nil), nil, selection.opening({ phase = "ready" }), nil)
 		end)
 	end)
 
@@ -171,48 +163,42 @@ return function(suite: Verify.Harness)
 				selection = { userId = USER, accountRevision = value.revision, characterId = FIRST },
 			})
 			expect(selection.select(selected, value, USER, intent(value.revision, FIRST))):toBe(selected)
-			expect(reason(selection.select(selected, value, USER, intent(value.revision, SECOND)))):toBe(
-				"selection_terminal"
-			)
-			expect(reason(selection.select(selected, value, 102, intent(value.revision, FIRST)))):toBe("user_mismatch")
-			expect(reason(selection.select(selected, value, USER, intent(value.revision - 1, FIRST)))):toBe(
-				"intent_stale"
-			)
-			expect(reason(selection.select(selected, unsettled("character.p"), USER, intent(value.revision, FIRST)))):toBe(
+			refused(selection.select(selected, value, USER, intent(value.revision, SECOND)), "selection_terminal")
+			refused(selection.select(selected, value, 102, intent(value.revision, FIRST)), "user_mismatch")
+			refused(selection.select(selected, value, USER, intent(value.revision - 1, FIRST)), "intent_stale")
+			refused(
+				selection.select(selected, unsettled("character.p"), USER, intent(value.revision, FIRST)),
 				"aggregate_unsettled"
 			)
-			expect(reason(selection.select(selected, Accounts.accounts.empty(USER), USER, intent(0, FIRST)))):toBe(
+			refused(
+				selection.select(selected, Accounts.accounts.empty(USER), USER, intent(0, FIRST)),
 				"character_unowned"
 			)
 			local partial = table.freeze({ phase = "selected", selection = table.freeze({ userId = USER }) })
-			expect(reason(selection.select(partial, value, USER, intent(value.revision, FIRST)))):toBe("state_invalid")
+			refused(selection.select(partial, value, USER, intent(value.revision, FIRST)), "state_invalid")
 		end)
 
 		it("answers ownership only for a settled account of the exact user", function()
 			local value = account()
-			expect(selection.owned(value, USER, FIRST)):toBe(true)
-			expect(selection.owned(value, USER, THIRD)):toBe(true)
+			Spec.is(selection.owned(value, USER, FIRST), true, selection.owned(value, USER, THIRD), true)
 			expect(selection.owned(value, USER, "character.z")):toBe(false)
-			expect(selection.owned(value, 102, FIRST)):toBe(false)
-			expect(selection.owned(value, 0, FIRST)):toBe(false)
+			Spec.is(selection.owned(value, 102, FIRST), false, selection.owned(value, 0, FIRST), false)
 			expect(selection.owned(unsettled("character.p"), USER, "character.p")):toBe(false)
 			local hostileAccounts: { unknown } = { false, {}, (setmetatable({}, {})), { schemaVersion = 1 } }
 			for _, hostile in hostileAccounts do
 				local ok, result = pcall(selection.owned, hostile, USER, FIRST)
-				expect(ok):toBe(true)
-				expect(result):toBe(false)
+				Spec.is(ok, true, result, false)
 			end
 			local hostileIds: { unknown } = { "", string.rep("c", 65), 1, {}, false }
 			for _, hostile in hostileIds do
 				local ok, result = pcall(selection.owned, value, USER, hostile)
-				expect(ok):toBe(true)
-				expect(result):toBe(false)
+				Spec.is(ok, true, result, false)
 			end
 		end)
 
 		it("refuses picks before projection, stale, foreign, malformed and expanded intents", function()
 			local value, changed = grown()
-			expect(reason(selection.select(selection.initial(), value, USER, {}))):toBe("selection_order")
+			refused(selection.select(selection.initial(), value, USER, {}), "selection_order")
 			local state = ready(value)
 			local hostile: { unknown } =
 				{
@@ -230,13 +216,11 @@ return function(suite: Verify.Harness)
 					)),
 				}
 			for _, raw in hostile do
-				expect(reason(selection.select(state, value, USER, raw))):toBe("intent_invalid")
+				refused(selection.select(state, value, USER, raw), "intent_invalid")
 			end
-			expect(reason(selection.select(state, value, USER, intent(value.revision, "foreign")))):toBe(
-				"character_unowned"
-			)
-			expect(reason(selection.select(state, changed, USER, intent(value.revision, FIRST)))):toBe("revision_stale")
-			expect(reason(selection.select(state, value, USER, intent(value.revision - 1, FIRST)))):toBe("intent_stale")
+			refused(selection.select(state, value, USER, intent(value.revision, "foreign")), "character_unowned")
+			refused(selection.select(state, changed, USER, intent(value.revision, FIRST)), "revision_stale")
+			refused(selection.select(state, value, USER, intent(value.revision - 1, FIRST)), "intent_stale")
 		end)
 
 		it("refuses a pick recorded for another user than the account it meets", function()
@@ -245,7 +229,7 @@ return function(suite: Verify.Harness)
 				phase = "selected",
 				selection = table.freeze({ userId = 999, accountRevision = value.revision, characterId = FIRST }),
 			})
-			expect(reason(selection.select(forged, value, USER, intent(value.revision, FIRST)))):toBe("user_mismatch")
+			refused(selection.select(forged, value, USER, intent(value.revision, FIRST)), "user_mismatch")
 		end)
 
 		it("reads back only exact frozen states it could have produced", function()
@@ -262,14 +246,10 @@ return function(suite: Verify.Harness)
 					realms = table.freeze(cards),
 				}),
 			})
-			expect(reason(selection.select(misplaced, value, USER, intent(value.revision, FIRST)))):toBe(
-				"state_invalid"
-			)
+			refused(selection.select(misplaced, value, USER, intent(value.revision, FIRST)), "state_invalid")
 			local copied = table.freeze({ phase = "ready", projection = projection })
 			expect(selection.select(copied, value, USER, intent(value.revision, FIRST)).phase):toBe("selected")
-			expect(reason(selection.select({ phase = "unloaded" }, value, USER, intent(0, FIRST)))):toBe(
-				"state_invalid"
-			)
+			refused(selection.select({ phase = "unloaded" }, value, USER, intent(0, FIRST)), "state_invalid")
 		end)
 	end)
 
@@ -279,9 +259,7 @@ return function(suite: Verify.Harness)
 			local selected = selection.select(ready(value), value, USER, intent(value.revision, THIRD))
 			local profile = table.freeze({ characterId = THIRD, realmId = "green", level = 1 })
 			local revalidated = assert(selection.revalidateSelected(selected, value, USER, profile))
-			expect(revalidated.characterId):toBe(THIRD)
-			expect(revalidated.realmId):toBe("green")
-			expect(revalidated.level):toBe(1)
+			Spec.is(revalidated.characterId, THIRD, revalidated.realmId, "green", revalidated.level, 1)
 			expect(table.isfrozen(revalidated)):toBe(true)
 			local forged = table.freeze({
 				phase = "selected",
@@ -306,8 +284,7 @@ return function(suite: Verify.Harness)
 			}
 			for _, raw in hostile do
 				local ok, result = pcall(selection.revalidateSelected, selected, value, USER, raw)
-				expect(ok):toBe(true)
-				expect(result):toBeNil()
+				Spec.is(ok, true, result, nil)
 			end
 		end)
 	end)

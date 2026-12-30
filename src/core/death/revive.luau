@@ -74,20 +74,17 @@ function System.revive(config: Config): Revive
 	local function refusal(claim: Claim): Refusal?
 		if claim.reviverIsTarget then
 			return "self"
-		end
-		if not claim.targetDefeated then
+		elseif not claim.targetDefeated then
 			return "not_defeated"
 		end
 		if not claim.windowOpen then
 			return "no_window"
-		end
-		if not claim.reviverAlive then
+		elseif not claim.reviverAlive then
 			return "reviver_down"
 		end
 		if not sameParty(claim.reviverPartyId, claim.targetPartyId) then
 			return "not_allied"
-		end
-		if claim.reviverPosition == nil or distance(claim.reviverPosition, claim.echo) > config.reach then
+		elseif claim.reviverPosition == nil or distance(claim.reviverPosition, claim.echo) > config.reach then
 			return "out_of_reach"
 		end
 		return nil
@@ -102,10 +99,7 @@ function System.revive(config: Config): Revive
 	end
 
 	local function remainingSec(untilAt: unknown, now: number): number
-		if type(untilAt) ~= "number" or not finite(untilAt) then
-			return 0
-		end
-		return math.max(0, untilAt - now)
+		return if type(untilAt) == "number" and finite(untilAt) then math.max(0, untilAt - now) else 0
 	end
 
 	local function health(maxHp: number): number

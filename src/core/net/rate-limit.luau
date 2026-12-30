@@ -1,6 +1,8 @@
 --!strict
 --!native
 
+local spend = require("./internal/bucket")
+
 local RateLimit = {}
 
 export type Config = {
@@ -21,14 +23,8 @@ end
 RateLimit.newBucket = rl_newBucket
 
 local function rl_tryConsume(bucket: Bucket, cfg: Config, now: number, n: number?): (boolean, Bucket)
-	local cost = if n ~= nil then n else 1
-	local advanced = now == now and now ~= math.huge and now > bucket.lastRefill
-	local at = if advanced then now else bucket.lastRefill
-	local refilled = math.min(cfg.capacity, bucket.tokens + (at - bucket.lastRefill) * cfg.refillPerSec)
-	if cost ~= cost or cost < 0 or refilled < cost then
-		return false, { tokens = refilled, lastRefill = at }
-	end
-	return true, { tokens = refilled - cost, lastRefill = at }
+	local after: Bucket = { tokens = bucket.tokens, lastRefill = bucket.lastRefill }
+	return spend(after, cfg, now, if n ~= nil then n else 1), after
 end
 RateLimit.tryConsume = rl_tryConsume
 

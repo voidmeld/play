@@ -2,6 +2,7 @@
 
 local Bank = require("./vault")
 local Bdd = require("@verify/src/bdd")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 type Wear = { bag: { [string]: { number } }, bank: { [string]: { number } } }
@@ -35,13 +36,7 @@ local function config(): Bank.Config<Profile>
 		end,
 		fits = function(profile: Profile, before: Bank.Inventory, after: Bank.Inventory): boolean
 			local function entries(inventory: Bank.Inventory): number
-				local count = 0
-				for itemId in inventory do
-					if itemId ~= "keepsake" then
-						count += 1
-					end
-				end
-				return count
+				return Spec.count(inventory) - (if inventory.keepsake ~= nil then 1 else 0)
 			end
 			return entries(after) <= math.max(profile.bagSlots or 24, entries(before))
 		end,
@@ -87,18 +82,36 @@ local function request(kind: string, itemId: string, count: number, id: string)
 	return { kind = kind, itemId = itemId, count = count, bankerId = "keeper", requestId = id }
 end
 
+local function holding(inventory: Bank.Inventory, bank: Bank.State, bagSlots: number?): Profile
+	return { inventory = inventory, bank = bank, bagSlots = bagSlots }
+end
+
+local function turn(index: number, prefix: string)
+	return request(if index % 2 == 1 then "deposit" else "withdraw", "ore", 1, prefix .. index)
+end
+
+local function legacy(prefix: string, count: number)
+	local receipts: { [string]: Bank.Request } = {}
+	for index = 1, count do
+		local id = prefix .. index
+		receipts[id] = assert(vault.request(request("deposit", "ore", 1, id)))
+	end
+	return { items = {}, receipts = receipts }
+end
+
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
 
+	local function refused(expected: string, updated: unknown, reason: string?)
+		Spec.is(updated, nil, reason, expected)
+	end
+
 	describe("vault", function()
 		it("refuses permanent carried items without moving or duplicating them", function()
 			local source: Profile = { inventory = { keepsake = 1 }, bank = vault.default(), collections = {} }
-			local deposited, reason = vault.apply(source, request("deposit", "keepsake", 1, "permanent-deposit"))
-			expect(deposited):toBeNil()
-			expect(reason):toBe("item_permanent")
-			expect(source.inventory.keepsake):toBe(1)
-			expect(source.bank.items.keepsake):toBeNil()
+			refused("item_permanent", vault.apply(source, request("deposit", "keepsake", 1, "permanent-deposit")))
+			Spec.is(source.inventory.keepsake, 1, source.bank.items.keepsake, nil)
 		end)
 
 		it("moves only the deposited worn copy and does not replay its condition movement", function()
@@ -108,63 +121,49 @@ return function(suite: Verify.Harness)
 				{ inventory = { sword = 2 }, bank = vault.default(), collections = {}, itemWear = wear }
 			local deposited = assert(vault.apply(source, request("deposit", "sword", 1, "worn-deposit")))
 			expect(assert(deposited.itemWear).bank.sword):toEqual({ 71 })
-			expect(assert(deposited.itemWear).bag.sword):toBeNil()
-			expect(deposited.inventory.sword):toBe(1)
+			Spec.is(assert(deposited.itemWear).bag.sword, nil, deposited.inventory.sword, 1)
 			expect(assert(source.itemWear).bag.sword):toEqual({ 71 })
 			expect((vault.apply(deposited, request("deposit", "sword", 1, "worn-deposit")))):toBe(deposited)
 			local withdrawn = assert(vault.apply(deposited, request("withdraw", "sword", 1, "worn-withdraw")))
 			expect(assert(withdrawn.itemWear).bag.sword):toEqual({ 71 })
-			expect(assert(withdrawn.itemWear).bank.sword):toBeNil()
-			expect(withdrawn.inventory.sword):toBe(2)
+			Spec.is(assert(withdrawn.itemWear).bank.sword, nil, withdrawn.inventory.sword, 2)
 		end)
 
 		it("moves one owned stack between carried and bank without changing the total", function()
 			local source: Profile = { inventory = { ore = 3 }, bank = vault.default(), collections = {} }
 			local deposited = assert(vault.apply(source, request("deposit", "ore", 2, "d1")))
 			expect(source.inventory.ore):toBe(3)
-			expect(deposited.inventory.ore):toBe(1)
-			expect(deposited.bank.items.ore):toBe(2)
+			Spec.is(deposited.inventory.ore, 1, deposited.bank.items.ore, 2)
 			table.freeze(deposited.bank.items)
 			table.freeze(deposited.bank.receipts)
 			table.freeze(deposited.bank.receiptOrder)
 			local withdrawn = assert(vault.apply(deposited, request("withdraw", "ore", 1, "w1")))
-			expect(withdrawn.inventory.ore):toBe(2)
-			expect(withdrawn.bank.items.ore):toBe(1)
-			expect(deposited.bank.items.ore):toBe(2)
-			expect(withdrawn.inventory.ore + withdrawn.bank.items.ore):toBe(3)
+			Spec.is(withdrawn.inventory.ore, 2, withdrawn.bank.items.ore, 1)
+			Spec.is(deposited.bank.items.ore, 2, withdrawn.inventory.ore + withdrawn.bank.items.ore, 3)
 		end)
 
 		it("refuses invalid counts, unknown items, full slots and overflowing stacks", function()
 			expect(vault.request(request("deposit", "ore", math.huge - math.huge, "nan"))):toBeNil()
-			expect(vault.request({
-				kind = "deposit",
-				itemId = "ore",
-				count = 1,
-				bankerId = "b",
-				requestId = "x",
-				text = "hi",
-			})):toBeNil()
+			expect(vault.request(Spec.rawPatch(request("deposit", "ore", 1, "x"), { text = "hi" }))):toBeNil()
 			local source: Profile = { inventory = { ore = 3 }, bank = vault.default(), collections = {} }
 			expect((vault.apply(source, request("deposit", "wood", 1, "missing")))):toBeNil()
 			local full = vault.default()
 			for index = 1, settings.maxBankSlots do
 				full.items["item" .. index] = 1
 			end
-			expect((vault.apply({ inventory = { ore = 3 }, bank = full }, request("deposit", "ore", 1, "full")))):toBeNil()
+			expect((vault.apply(holding({ ore = 3 }, full), request("deposit", "ore", 1, "full")))):toBeNil()
 			local stacked = vault.default()
 			stacked.items.ore = settings.maxStack
-			expect((vault.apply({ inventory = { ore = 3 }, bank = stacked }, request("deposit", "ore", 1, "stack")))):toBeNil()
+			expect((vault.apply(holding({ ore = 3 }, stacked), request("deposit", "ore", 1, "stack")))):toBeNil()
 		end)
 
 		it("evicts old receipts and replays a request within the receipt ring", function()
 			local current: Profile = { inventory = { ore = 1 }, bank = vault.default(), collections = {} }
 			local transfers = settings.maxReceipts * 2
 			for index = 1, transfers do
-				local action = request(if index % 2 == 1 then "deposit" else "withdraw", "ore", 1, "turn" .. index)
-				current = assert(vault.apply(current, action))
+				current = assert(vault.apply(current, turn(index, "turn")))
 			end
-			expect(#current.bank.receiptOrder):toBe(settings.maxReceipts)
-			expect(current.bank.receipts.turn1):toBeNil()
+			Spec.is(#current.bank.receiptOrder, settings.maxReceipts, current.bank.receipts.turn1, nil)
 			expect(current.bank.receiptOrder[1]):toBe("turn" .. (settings.maxReceipts + 1))
 			local recent = request("withdraw", "ore", 1, "turn" .. transfers)
 			expect((vault.apply(current, recent))):toBe(current)
@@ -172,12 +171,7 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("compacts legacy receipt maps on projection", function()
-			local legacy: { items: Bank.Inventory, receipts: { [string]: Bank.Request } } =
-				{ items = {}, receipts = {} }
-			for index = 1, 100 do
-				legacy.receipts["old" .. index] = assert(vault.request(request("deposit", "ore", 1, "old" .. index)))
-			end
-			local projected = assert(vault.project(legacy))
+			local projected = assert(vault.project(legacy("old", 100)))
 			expect(#projected.receiptOrder):toBe(settings.maxReceipts)
 			expect(#assert(vault.project(projected)).receiptOrder):toBe(settings.maxReceipts)
 		end)
@@ -188,28 +182,15 @@ return function(suite: Verify.Harness)
 			local small = Bank.vault(settings)
 			local valid = { kind = "deposit", itemId = "ab", count = 3, bankerId = "abc", requestId = "abcd" }
 			expect(small.request(valid)):toEqual(valid)
-			local tooMany = table.clone(valid)
-			tooMany.count = 4
-			expect(small.request(tooMany)):toBeNil()
-			local longItem = table.clone(valid)
-			longItem.itemId = "abc"
-			expect(small.request(longItem)):toBeNil()
-			local longBanker = table.clone(valid)
-			longBanker.bankerId = "abcd"
-			expect(small.request(longBanker)):toBeNil()
-			local longRequest = table.clone(valid)
-			longRequest.requestId = "abcde"
-			expect(small.request(longRequest)):toBeNil()
+			expect(small.request(Spec.rawPatch(valid, { count = 4 }))):toBeNil()
+			expect(small.request(Spec.rawPatch(valid, { itemId = "abc" }))):toBeNil()
+			expect(small.request(Spec.rawPatch(valid, { bankerId = "abcd" }))):toBeNil()
+			expect(small.request(Spec.rawPatch(valid, { requestId = "abcde" }))):toBeNil()
 			expect(small.project({ items = { abc = 1 }, receipts = {} })):toBeNil()
 			expect(small.project({ items = { ab = 4 }, receipts = {} })):toBeNil()
 			local bank = small.default()
 			bank.items.ab = 3
-			local updated, reason = small.apply(
-				{ inventory = { ab = 1 }, bank = bank },
-				{ kind = "deposit", itemId = "ab", count = 1, bankerId = "a", requestId = "a" }
-			)
-			expect(updated):toBeNil()
-			expect(reason):toBe("destination_full")
+			refused("destination_full", small.apply(holding({ ab = 1 }, bank), Spec.rawPatch(valid, { count = 1 })))
 		end)
 
 		it("uses configured bank, bag and receipt capacities", function()
@@ -218,39 +199,24 @@ return function(suite: Verify.Harness)
 			local small = Bank.vault(settings)
 			local bank = small.default()
 			bank.items.other = 1
-			local updated, reason =
-				small.apply({ inventory = { ore = 1 }, bank = bank }, request("deposit", "ore", 1, "full"))
-			expect(updated):toBeNil()
-			expect(reason):toBe("destination_full")
+			refused("destination_full", small.apply(holding({ ore = 1 }, bank), request("deposit", "ore", 1, "full")))
 			expect(small.project({ items = { ore = 1, other = 1 }, receipts = {} })):toBeNil()
-			updated, reason = small.apply(
-				{ inventory = { a = 1, b = 1, c = 1 }, bank = small.default() },
-				request("deposit", "a", 1, "bag")
+			refused(
+				"bank_request_invalid",
+				small.apply(holding({ a = 1, b = 1, c = 1 }, small.default()), request("deposit", "a", 1, "bag"))
 			)
-			expect(updated):toBeNil()
-			expect(reason):toBe("bank_request_invalid")
-			updated, reason =
-				small.apply({ inventory = { a = 1, b = 1 }, bank = bank }, request("withdraw", "other", 1, "bag"))
-			expect(updated):toBeNil()
-			expect(reason):toBe("destination_full")
+			refused(
+				"destination_full",
+				small.apply(holding({ a = 1, b = 1 }, bank), request("withdraw", "other", 1, "bag"))
+			)
 			local current: Profile = { inventory = { ore = 1 }, bank = small.default() }
 			for index = 1, 4 do
-				current = assert(
-					small.apply(
-						current,
-						request(if index % 2 == 1 then "deposit" else "withdraw", "ore", 1, "r" .. index)
-					)
-				)
+				current = assert(small.apply(current, turn(index, "r")))
 			end
 			expect(current.bank.receiptOrder):toEqual({ "r3", "r4" })
 			expect(current.bank.receipts.r1):toBeNil()
 			expect((small.apply(current, request("withdraw", "ore", 1, "r4")))):toBe(current)
-			local legacy: { items: Bank.Inventory, receipts: { [string]: Bank.Request } } =
-				{ items = {}, receipts = {} }
-			for index = 1, 3 do
-				legacy.receipts["r" .. index] = assert(small.request(request("deposit", "ore", 1, "r" .. index)))
-			end
-			expect(#assert(small.project(legacy)).receiptOrder):toBe(2)
+			expect(#assert(small.project(legacy("r", 3))).receiptOrder):toBe(2)
 		end)
 
 		it("uses the game's permanent and fit policies and preserves over-capacity withdrawals", function()
@@ -259,37 +225,24 @@ return function(suite: Verify.Harness)
 				return itemId == "ore"
 			end
 			local restricted = Bank.vault(settings)
-			local updated, reason = restricted.apply(
-				{ inventory = { ore = 1 }, bank = restricted.default() },
-				request("deposit", "ore", 1, "blocked")
+			refused(
+				"item_permanent",
+				restricted.apply(holding({ ore = 1 }, restricted.default()), request("deposit", "ore", 1, "blocked"))
 			)
-			expect(updated):toBeNil()
-			expect(reason):toBe("item_permanent")
 			local bank = vault.default()
 			bank.items.ore = 1
-			updated, reason = vault.apply(
-				{ inventory = { other = 1 }, bank = bank, bagSlots = 1 },
-				request("withdraw", "ore", 1, "full")
+			refused(
+				"destination_full",
+				vault.apply(holding({ other = 1 }, bank, 1), request("withdraw", "ore", 1, "full"))
 			)
-			expect(updated):toBeNil()
-			expect(reason):toBe("destination_full")
-			expect(
-				vault.apply(
-					{ inventory = { ore = 1, other = 1 }, bank = bank, bagSlots = 1 },
-					request("withdraw", "ore", 1, "stack")
-				) ~= nil
-			):toBe(true)
+			expect(vault.apply(holding({ ore = 1, other = 1 }, bank, 1), request("withdraw", "ore", 1, "stack")) ~= nil):toBe(
+				true
+			)
 			settings = config()
-			settings.fits = function(_profile: Profile, _before: Bank.Inventory, _after: Bank.Inventory): boolean
-				return false
-			end
+			settings.fits = Spec.always(false)
 			local noFit = Bank.vault(settings)
-			expect(
-				noFit.apply({ inventory = { ore = 1 }, bank = bank }, request("deposit", "ore", 1, "deposit")) ~= nil
-			):toBe(true)
-			updated, reason = noFit.apply({ inventory = {}, bank = bank }, request("withdraw", "ore", 1, "withdraw"))
-			expect(updated):toBeNil()
-			expect(reason):toBe("destination_full")
+			expect(noFit.apply(holding({ ore = 1 }, bank), request("deposit", "ore", 1, "deposit")) ~= nil):toBe(true)
+			refused("destination_full", noFit.apply(holding({}, bank), request("withdraw", "ore", 1, "withdraw")))
 		end)
 
 		it("uses profile bindings and invokes metadata transfer only for successful new requests", function()
@@ -308,27 +261,19 @@ return function(suite: Verify.Harness)
 			local bound = Bank.vault(settings)
 			local source: Profile = { inventory = { ore = 1 }, bank = bound.default(), collections = { known = true } }
 			local deposited = assert(bound.apply(source, request("deposit", "ore", 1, "d")))
-			expect(deposited.collections):toEqual({ known = true })
-			expect(deposited.inventory):toEqual({})
+			Spec.equal(deposited.collections, { known = true }, deposited.inventory, {})
 			expect((bound.apply(deposited, request("deposit", "ore", 1, "d")))):toBe(deposited)
-			local rejected, reason = bound.apply(deposited, request("deposit", "ore", 2, "d"))
-			expect(rejected):toBeNil()
-			expect(reason):toBe("request_conflict")
-			expect(writes):toBe(1)
-			expect(transfers):toBe(1)
+			refused("request_conflict", bound.apply(deposited, request("deposit", "ore", 2, "d")))
+			Spec.is(writes, 1, transfers, 1)
 			settings = config()
 			settings.readProfile = function(_profile: Profile): unknown
 				return { inventory = {} }
 			end
-			rejected, reason = Bank.vault(settings).apply(source, request("deposit", "ore", 1, "d"))
-			expect(rejected):toBeNil()
-			expect(reason):toBe("bank_state_invalid")
+			refused("bank_state_invalid", Bank.vault(settings).apply(source, request("deposit", "ore", 1, "d")))
 			settings.readProfile = function(_profile: Profile): unknown
 				return false
 			end
-			rejected, reason = Bank.vault(settings).apply(source, request("deposit", "ore", 1, "d"))
-			expect(rejected):toBeNil()
-			expect(reason):toBe("bank_request_invalid")
+			refused("bank_request_invalid", Bank.vault(settings).apply(source, request("deposit", "ore", 1, "d")))
 		end)
 
 		it("validates exact plain records and dense, complete receipt orders", function()
@@ -364,15 +309,9 @@ return function(suite: Verify.Harness)
 			local source: Bank.Inventory = { ore = 2 }
 			expect((Bank.adjust(source, "ore", 1, 3, 0))):toEqual({ ore = 3 })
 			expect((Bank.adjust(source, "ore", -2, 3, 0))):toEqual({})
-			local adjusted, reason = Bank.adjust(source, "ore", -3, 3, 1)
-			expect(adjusted):toBeNil()
-			expect(reason):toBe("goods_insufficient")
-			adjusted, reason = Bank.adjust(source, "ore", 2, 3, 1)
-			expect(adjusted):toBeNil()
-			expect(reason):toBe("inventory_full")
-			adjusted, reason = Bank.adjust(source, "wood", 1, 3, 1)
-			expect(adjusted):toBeNil()
-			expect(reason):toBe("inventory_full")
+			refused("goods_insufficient", Bank.adjust(source, "ore", -3, 3, 1))
+			refused("inventory_full", Bank.adjust(source, "ore", 2, 3, 1))
+			refused("inventory_full", Bank.adjust(source, "wood", 1, 3, 1))
 			expect(source):toEqual({ ore = 2 })
 		end)
 
@@ -384,25 +323,19 @@ return function(suite: Verify.Harness)
 				for _, id in { "ore dust", "ore/dust", "" } do
 					expect(vault.request(request("deposit", id, 1, "d"))):toBeNil()
 					expect(vault.request(request("deposit", "ore", 1, id))):toBeNil()
-					expect(
-						vault.request({ kind = "deposit", itemId = "ore", count = 1, bankerId = id, requestId = "d" })
-					):toBeNil()
+					expect(vault.request(Spec.rawPatch(request("deposit", "ore", 1, "d"), { bankerId = id }))):toBeNil()
 					expect(vault.project({ items = { [id] = 1 }, receipts = {} })):toBeNil()
 				end
 				expect(assert(vault.request(request("deposit", "ore.dust-1_a:b", 1, "d.e-1_a:b"))).itemId):toBe(
 					"ore.dust-1_a:b"
 				)
 				local receipts: { [string]: Bank.Request } = {}
-				for _, id in { "d", "e", "f" } do
+				local ids = { "d", "e", "f" }
+				for _, id in ids do
 					receipts[id] = assert(vault.request(request("deposit", "ore", 1, id)))
 				end
-				expect(
-					assert(vault.project({ items = {}, receipts = receipts, receiptOrder = { "d", "e", "f" } })).receiptOrder
-				):toEqual({
-					"d",
-					"e",
-					"f",
-				})
+				local ordered = assert(vault.project({ items = {}, receipts = receipts, receiptOrder = ids }))
+				expect(ordered.receiptOrder):toEqual({ "d", "e", "f" })
 				local strays: { unknown } = {
 					{ "d", "e", nil, "f", extra = "g" },
 					{ "d", "e", nil, "f", [9] = "g" },

@@ -1,10 +1,9 @@
 --!strict
 --!native
-local Run = require("./run")
+local Read = require("../internal/read")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 type Raw = { [unknown]: unknown }
-type RunState = Run.RunState
-type RunMember = Run.Member
 export type Invitation = {
 	userId: number,
 	priorId: string,
@@ -61,80 +60,55 @@ export type Config = {
 	maxText: number,
 	retryDelaysSec: { number },
 }
+local MAX_SAFE_INTEGER = 9007199254740991
+local STATUSES: { [string]: "reserved" | "active" | "closed" } =
+	{ reserved = "reserved", active = "active", closed = "closed" }
+local need, check = Read.need, Read.check
+
+local function positiveInteger(value: unknown): number?
+	return Value.whole(value, 1, MAX_SAFE_INTEGER)
+end
+
+local function instant(value: unknown): number?
+	local at = Shape.number(value)
+	return if at ~= nil and at >= 0 and at <= MAX_SAFE_INTEGER then at else nil
+end
+
+local function copyRaw(value: Raw): Raw
+	local function copy(entry: unknown): unknown
+		local raw = Value.raw(entry)
+		return if raw == nil then entry else copyRaw(raw)
+	end
+	local result: Raw = {}
+	for key, child in value do
+		result[copy(key)] = copy(child)
+	end
+	return table.freeze(result)
+end
+
+local function copyRecord(value: Record): Record
+	local record = table.clone(value)
+	record.request, record.rows = copyRaw(value.request), copyRaw(value.rows)
+	record.members = Read.cloneArray(value.members, table.clone)
+	record.runState = if value.runState == nil then nil else copyRaw(value.runState)
+	record.replacementInvitation = if value.replacementInvitation == nil
+		then nil
+		else copyRaw(value.replacementInvitation)
+	return Value.freezeDeep(record)
+end
+
 local System = {}
 function System.claims(config: Config)
-	local SCHEMA_VERSION = 1
-	local RECORD_TTL_SEC = config.recordTtlSec
-	local CLAIM_LEASE_SEC = config.claimLeaseSec
-	local CARRIER_CONTRACT = config.carrierContract
+	local Core = {
+		SCHEMA_VERSION = 1,
+		RECORD_TTL_SEC = config.recordTtlSec,
+		CLAIM_LEASE_SEC = config.claimLeaseSec,
+		CARRIER_CONTRACT = config.carrierContract,
+	}
 	local RETRY_DELAYS_SEC = config.retryDelaysSec
 	local MAX_TEXT = config.maxText
-	local MAX_SAFE_INTEGER = 9007199254740991
-	local Core = {}
-	local function text(value: unknown): boolean
-		return type(value) == "string" and #value > 0 and #value <= MAX_TEXT
-	end
-
-	local function positiveInteger(value: unknown): boolean
-		return type(value) == "number"
-			and value == value
-			and value >= 1
-			and value <= MAX_SAFE_INTEGER
-			and value == math.floor(value)
-	end
-
-	local function instant(value: unknown): boolean
-		return type(value) == "number" and value == value and value >= 0 and value <= MAX_SAFE_INTEGER
-	end
-
-	local function copyValue(value: unknown): unknown
-		local raw = Value.raw(value)
-		if raw == nil then
-			return value
-		end
-		local result: Raw = {}
-		for key, child in raw do
-			result[copyValue(key)] = copyValue(child)
-		end
-		return table.freeze(result)
-	end
-	local function copyRaw(value: Raw): Raw
-		local result: Raw = {}
-		for key, child in value do
-			result[copyValue(key)] = copyValue(child)
-		end
-		return table.freeze(result)
-	end
-	local function copyRecord(value: Record): Record
-		local members: { Member } = {}
-		for _, member in value.members do
-			local copy: Member = { userId = member.userId, characterId = member.characterId }
-			table.insert(members, Value.freezeDeep(copy))
-		end
-		local record: Record = {
-			schemaVersion = value.schemaVersion,
-			runId = value.runId,
-			packageId = value.packageId,
-			placeId = value.placeId,
-			accessCode = value.accessCode,
-			privateServerId = value.privateServerId,
-			partyId = value.partyId,
-			leaderUserId = value.leaderUserId,
-			request = copyRaw(value.request),
-			rows = copyRaw(value.rows),
-			members = Value.freezeDeep(members),
-			createdAtSec = value.createdAtSec,
-			expiresAtSec = value.expiresAtSec,
-			stateRevision = value.stateRevision,
-			status = value.status,
-			runState = if value.runState == nil then nil else copyRaw(value.runState),
-			replacementInvitation = if value.replacementInvitation == nil
-				then nil
-				else copyRaw(value.replacementInvitation),
-			claimedByJobId = value.claimedByJobId,
-			claimedAtSec = value.claimedAtSec,
-		}
-		return Value.freezeDeep(record)
+	local function text(value: unknown): string?
+		return Value.opaque(value, MAX_TEXT)
 	end
 
 	function Core.runKey(runId: string): string
@@ -150,110 +124,52 @@ function System.claims(config: Config)
 	end
 
 	function Core.isReservedServer(privateServerId: unknown, privateServerOwnerId: unknown): boolean
-		return (type(privateServerId) == "string" and text(privateServerId)) and privateServerOwnerId == 0
+		return text(privateServerId) ~= nil and privateServerOwnerId == 0
 	end
 
 	function Core.retryDelaysSec(): { number }
 		return table.clone(RETRY_DELAYS_SEC)
 	end
 
-	local function validMembers(value: unknown): { Member }?
-		local rows = Value.raw(value)
-		if rows == nil or type(value) ~= "table" or #value < 1 then
-			return nil
-		end
-		local seen: { [number]: boolean } = {}
-		local characters: { [string]: boolean } = {}
+	local function readMembers(value: unknown): { Member }
+		check(type(value) == "table" and #value >= 1)
+		local seen: { [unknown]: boolean } = {}
 		local members: { Member } = {}
-		for _, candidate in rows do
-			local row = Value.raw(candidate)
-			if row == nil then
-				return nil
-			end
-			local userId, characterId = row.userId, row.characterId
-			if
-				type(userId) ~= "number"
-				or not (type(userId) == "number" and positiveInteger(userId))
-				or type(characterId) ~= "string"
-				or not (type(characterId) == "string" and text(characterId))
-				or seen[userId]
-				or characters[characterId]
-			then
-				return nil
-			end
-			seen[userId] = true
-			characters[characterId] = true
+		for _, candidate in need(Value.raw(value)) do
+			local row = need(Value.raw(candidate))
+			local userId, characterId = need(positiveInteger(row.userId)), need(text(row.characterId))
+			check(not seen[userId] and not seen[characterId])
+			seen[userId], seen[characterId] = true, true
 			table.insert(members, { userId = userId, characterId = characterId })
 		end
 		return members
 	end
 
 	function Core.readRecord(value: unknown): Record?
-		local raw = Value.raw(value)
-		if raw == nil then
-			return nil
-		end
-		local runId, packageId, accessCode, privateServerId, partyId =
-			raw.runId, raw.packageId, raw.accessCode, raw.privateServerId, raw.partyId
-		local placeId, leaderUserId, created, expires, revision =
-			raw.placeId, raw.leaderUserId, raw.createdAtSec, raw.expiresAtSec, raw.stateRevision
-		local status, job, claimed = raw.status, raw.claimedByJobId, raw.claimedAtSec
-		local request, rows = Value.raw(raw.request), Value.raw(raw.rows)
-		local members = validMembers(raw.members)
-		local runState, invitation = Value.raw(raw.runState), Value.raw(raw.replacementInvitation)
-		if
-			raw.schemaVersion ~= SCHEMA_VERSION
-			or type(runId) ~= "string"
-			or not (type(runId) == "string" and text(runId))
-			or type(packageId) ~= "string"
-			or not (type(packageId) == "string" and text(packageId))
-			or type(accessCode) ~= "string"
-			or not (type(accessCode) == "string" and text(accessCode))
-			or type(privateServerId) ~= "string"
-			or not (type(privateServerId) == "string" and text(privateServerId))
-			or type(partyId) ~= "string"
-			or not (type(partyId) == "string" and text(partyId))
-			or type(placeId) ~= "number"
-			or not (type(placeId) == "number" and positiveInteger(placeId))
-			or type(leaderUserId) ~= "number"
-			or not (type(leaderUserId) == "number" and positiveInteger(leaderUserId))
-			or type(created) ~= "number"
-			or not (type(created) == "number" and instant(created))
-			or type(expires) ~= "number"
-			or not (type(expires) == "number" and instant(expires))
-			or type(revision) ~= "number"
-			or request == nil
-			or rows == nil
-			or members == nil
-			or (raw.runState ~= nil and runState == nil)
-			or (raw.replacementInvitation ~= nil and invitation == nil)
-			or (job ~= nil and type(job) ~= "string")
-			or (claimed ~= nil and type(claimed) ~= "number")
-			or (status ~= "reserved" and status ~= "active" and status ~= "closed")
-		then
-			return nil
-		end
-		return {
-			schemaVersion = SCHEMA_VERSION,
-			runId = runId,
-			packageId = packageId,
-			accessCode = accessCode,
-			privateServerId = privateServerId,
-			partyId = partyId,
-			placeId = placeId,
-			leaderUserId = leaderUserId,
-			createdAtSec = created,
-			expiresAtSec = expires,
-			stateRevision = revision,
-			request = request,
-			rows = rows,
-			members = members,
-			runState = runState,
-			replacementInvitation = invitation,
-			status = status,
-			claimedByJobId = job,
-			claimedAtSec = claimed,
-		}
+		return Read.from(Value.raw(value), function(raw): Record
+			check(raw.schemaVersion == Core.SCHEMA_VERSION)
+			return {
+				schemaVersion = Core.SCHEMA_VERSION,
+				runId = need(text(raw.runId)),
+				packageId = need(text(raw.packageId)),
+				accessCode = need(text(raw.accessCode)),
+				privateServerId = need(text(raw.privateServerId)),
+				partyId = need(text(raw.partyId)),
+				placeId = need(positiveInteger(raw.placeId)),
+				leaderUserId = need(positiveInteger(raw.leaderUserId)),
+				createdAtSec = need(instant(raw.createdAtSec)),
+				expiresAtSec = need(instant(raw.expiresAtSec)),
+				stateRevision = need(Shape.number(raw.stateRevision)),
+				request = need(Value.raw(raw.request)),
+				rows = need(Value.raw(raw.rows)),
+				members = readMembers(raw.members),
+				runState = Read.optional(raw.runState, Value.raw),
+				replacementInvitation = Read.optional(raw.replacementInvitation, Value.raw),
+				status = need(Read.lookup(STATUSES, raw.status)),
+				claimedByJobId = Read.optional(raw.claimedByJobId, Shape.string),
+				claimedAtSec = Read.optional(raw.claimedAtSec, Shape.number),
+			}
+		end)
 	end
 
 	function Core.validRecord(value: unknown): boolean
@@ -262,36 +178,24 @@ function System.claims(config: Config)
 
 	function Core.newRecord(input: unknown, nowSec: number): (Record?, string?)
 		local raw = Value.raw(input)
-		if raw == nil or not (type(nowSec) == "number" and instant(nowSec)) then
+		local state = if raw == nil then nil else Value.raw(raw.runState)
+		if
+			raw == nil
+			or state == nil
+			or instant(nowSec) == nil
+			or state.runId ~= raw.runId
+			or type(state.revision) ~= "number"
+			or state.revision < 1
+		then
 			return nil, "record_invalid"
 		end
-		local state = Value.raw(raw.runState)
-		if state == nil or state.runId ~= raw.runId or type(state.revision) ~= "number" or state.revision < 1 then
-			return nil, "record_invalid"
-		end
-		local record = Core.readRecord({
-			schemaVersion = SCHEMA_VERSION,
-			runId = raw.runId,
-			packageId = raw.packageId,
-			placeId = raw.placeId,
-			accessCode = raw.accessCode,
-			privateServerId = raw.privateServerId,
-			partyId = raw.partyId,
-			leaderUserId = raw.leaderUserId,
-			request = raw.request,
-			rows = raw.rows,
-			members = raw.members,
-			createdAtSec = nowSec,
-			expiresAtSec = nowSec + RECORD_TTL_SEC,
-			stateRevision = state.revision,
-			runState = state,
-			status = "reserved",
-		})
-		if record == nil then
-			return nil, "record_invalid"
-		end
-		for _, member in record.members do
-			if member.userId == record.leaderUserId then
+		raw.schemaVersion, raw.status = Core.SCHEMA_VERSION, "reserved"
+		raw.createdAtSec, raw.expiresAtSec = nowSec, nowSec + Core.RECORD_TTL_SEC
+		raw.runState, raw.stateRevision = state, state.revision
+		raw.replacementInvitation, raw.claimedByJobId, raw.claimedAtSec = nil, nil, nil
+		local record = Core.readRecord(raw)
+		for _, member in if record ~= nil then record.members else {} do
+			if record ~= nil and member.userId == record.leaderUserId then
 				return copyRecord(record), nil
 			end
 		end
@@ -299,31 +203,32 @@ function System.claims(config: Config)
 	end
 
 	function Core.readReplacementIdentity(value: unknown): ReplacementIdentity?
-		if type(value) ~= "table" then
-			return nil
-		end
-		local row = assert(Value.raw(value))
-		if type(row.userId) ~= "number" or type(row.priorId) ~= "string" or type(row.leaderUserId) ~= "number" then
-			return nil
-		end
-		return {
-			userId = row.userId,
-			priorId = row.priorId,
-			leaderUserId = row.leaderUserId,
-		}
+		return Read.from(Value.raw(value), function(row): ReplacementIdentity
+			return {
+				userId = need(Shape.number(row.userId)),
+				priorId = need(Shape.string(row.priorId)),
+				leaderUserId = need(Shape.number(row.leaderUserId)),
+			}
+		end)
 	end
 
 	function Core.createTransform(record: Record): Transform
 		return function(currentValue: unknown): Record?
-			if currentValue ~= nil then
-				return nil
-			end
-			return record
+			return if currentValue ~= nil then nil else record
 		end
 	end
 
+	local function leased(current: Record, nowSec: number): boolean
+		return nowSec <= (current.claimedAtSec or 0) + Core.CLAIM_LEASE_SEC
+	end
+
 	local function claimHeld(current: Record, jobId: string, nowSec: number): boolean
-		return current.claimedByJobId == jobId and nowSec <= (current.claimedAtSec or 0) + CLAIM_LEASE_SEC
+		return current.claimedByJobId == jobId and leased(current, nowSec)
+	end
+
+	local function readRun(value: unknown, runId: string): Record?
+		local current = Core.readRecord(value)
+		return if current ~= nil and current.runId == runId then current else nil
 	end
 
 	function Core.claimTransform(privateServerId: string, jobId: string, nowSec: number): Transform
@@ -331,129 +236,95 @@ function System.claims(config: Config)
 			local current = Core.readRecord(currentValue)
 			if
 				current == nil
-				or (current).privateServerId ~= privateServerId
-				or (current).status == "closed"
-				or not (type(jobId) == "string" and text(jobId))
-				or (
-					(current).claimedByJobId ~= nil
-					and (current).claimedByJobId ~= jobId
-					and nowSec <= ((current).claimedAtSec or 0) + CLAIM_LEASE_SEC
-				)
+				or current.privateServerId ~= privateServerId
+				or current.status == "closed"
+				or text(jobId) == nil
+				or current.claimedByJobId ~= nil and current.claimedByJobId ~= jobId and leased(current, nowSec)
 			then
 				return nil
 			end
-			local nextRecord = table.clone(current)
-			nextRecord.claimedByJobId = jobId
-			nextRecord.claimedAtSec = nowSec
-			return copyRecord(nextRecord)
+			current.claimedByJobId, current.claimedAtSec = jobId, nowSec
+			return copyRecord(current)
 		end
 	end
 
 	function Core.renewTransform(runId: string, jobId: string, nowSec: number): Transform
 		return function(currentValue: unknown): Record?
-			local current = Core.readRecord(currentValue)
-			if
-				current == nil
-				or (current).runId ~= runId
-				or (current).status == "closed"
-				or not claimHeld(current, jobId, nowSec)
-			then
+			local current = readRun(currentValue, runId)
+			if current == nil or current.status == "closed" or not claimHeld(current, jobId, nowSec) then
 				return nil
 			end
-			local nextRecord = table.clone(current)
-			nextRecord.claimedAtSec = nowSec
-			return copyRecord(nextRecord)
+			current.claimedAtSec = nowSec
+			return copyRecord(current)
 		end
 	end
 
 	function Core.closeTransform(runId: string): Transform
 		return function(currentValue: unknown): Record?
-			local current = Core.readRecord(currentValue)
-			if current == nil or (current).runId ~= runId or (current).status == "closed" then
+			local current = readRun(currentValue, runId)
+			if current == nil or current.status == "closed" then
 				return nil
 			end
-			local nextRecord = table.clone(current)
-			nextRecord.status = "closed"
-			return copyRecord(nextRecord)
+			current.status = "closed"
+			return copyRecord(current)
 		end
 	end
 
 	function Core.writeThroughTransform(runId: string, runStateValue: unknown, jobId: string, nowSec: number): Transform
 		return function(currentValue: unknown): Record?
-			local runState = Value.raw(runStateValue)
-			local current = Core.readRecord(currentValue)
+			local runState, current = Value.raw(runStateValue), readRun(currentValue, runId)
 			if
 				current == nil
-				or (current).runId ~= runId
-				or (current).status == "closed"
+				or current.status == "closed"
 				or not claimHeld(current, jobId, nowSec)
-				or type(runState) ~= "table"
-				or (runState).runId ~= runId
-				or type((runState).revision) ~= "number"
-				or (runState).revision <= (current).stateRevision
+				or runState == nil
+				or runState.runId ~= runId
+				or type(runState.revision) ~= "number"
+				or runState.revision <= current.stateRevision
 			then
 				return nil
 			end
-			local nextRecord = table.clone(current)
-			nextRecord.runState = runState
-			nextRecord.stateRevision = (runState).revision
-			nextRecord.status = if (runState).status == "completed" then "closed" else "active"
-			nextRecord.claimedAtSec = nowSec
-			return copyRecord(nextRecord)
+			current.runState, current.stateRevision = runState, runState.revision
+			current.status = if runState.status == "completed" then "closed" else "active"
+			current.claimedAtSec = nowSec
+			return copyRecord(current)
 		end
 	end
 
 	function Core.inviteReplacementTransform(invitationValue: unknown, jobId: string, nowSec: number): Transform
 		return function(currentValue: unknown): Record?
-			local invitation = Value.raw(invitationValue)
 			local current = Core.readRecord(currentValue)
-			if
-				current == nil
-				or not claimHeld(current, jobId, nowSec)
-				or (current).status == "closed"
-				or type(invitation) ~= "table"
-				or not (type((invitation).userId) == "number" and positiveInteger((invitation).userId))
-				or not (type((invitation).priorId) == "string" and text((invitation).priorId))
-			then
+			if current == nil or not claimHeld(current, jobId, nowSec) or current.status == "closed" then
 				return nil
 			end
-			local state = current.runState
-			if
-				type(state) ~= "table"
-				or (state).status ~= "active"
-				or (state).checkpointId == nil
-				or type(state.members) ~= "table"
-				or (state).revision ~= (invitation).expectedRevision
-				or type(invitation.recoveryWindowSec) ~= "number"
-			then
-				return nil
-			end
-			local held = false
-			for _, candidate in assert(Value.raw(state.members)) do
-				local member = Value.raw(candidate)
-				if member == nil then
-					return nil
+			return Read.from(Value.raw(invitationValue), function(invitation): Record
+				local state = need(current.runState)
+				local userId, priorId = need(positiveInteger(invitation.userId)), need(text(invitation.priorId))
+				local window = need(Shape.number(invitation.recoveryWindowSec))
+				check(
+					state.status == "active"
+						and state.checkpointId ~= nil
+						and state.revision == invitation.expectedRevision
+				)
+				local lapsed = false
+				for _, candidate in need(Value.raw(state.members)) do
+					local member = need(Value.raw(candidate))
+					if
+						member.id == priorId
+						and not member.connected
+						and type(member.disconnectedAtSec) == "number"
+						and nowSec > member.disconnectedAtSec + window
+					then
+						lapsed = true
+					end
 				end
-				if
-					member.id == (invitation).priorId
-					and not member.connected
-					and type(member.disconnectedAtSec) == "number"
-					and nowSec > member.disconnectedAtSec + (invitation).recoveryWindowSec
-				then
-					held = true
+				for _, member in current.members do
+					check(member.userId ~= userId)
 				end
-			end
-			for _, member in (current).members do
-				if member.userId == (invitation).userId then
-					return nil
-				end
-			end
-			if not held then
-				return nil
-			end
-			local nextRecord = table.clone(current)
-			nextRecord.replacementInvitation = invitation
-			return copyRecord(nextRecord)
+				check(lapsed)
+				current.replacementInvitation = invitation
+				return copyRecord(current)
+			end)
 		end
 	end
 
@@ -465,120 +336,85 @@ function System.claims(config: Config)
 		nowSec: number
 	): Transform
 		return function(currentValue: unknown): Record?
-			local current = Core.readRecord(currentValue)
-			if type(rawPlan) ~= "table" then
-				return nil
-			end
-			local plan = assert(Value.raw(rawPlan))
-			local state = Value.raw(plan.state)
-			local acceptance = Value.raw(plan.acceptance)
-			local rows = validMembers(rawRows)
-			if type(state) ~= "table" or type(acceptance) ~= "table" or rows == nil then
-				return nil
-			end
-			local nextState = state
-			local accepted = acceptance
-			if
-				current == nil
-				or (current).runId ~= runId
-				or not claimHeld(current, jobId, nowSec)
-				or (current).status == "closed"
-				or (current).stateRevision ~= plan.expectedRevision
-				or type(plan.expectedRevision) ~= "number"
-				or type(nextState.revision) ~= "number"
-				or nextState.revision ~= plan.expectedRevision + 1
-				or type(nextState.members) ~= "table"
-			then
-				return nil
-			end
-			local invitation = (current).replacementInvitation
-			if type(invitation) ~= "table" or accepted.runId ~= runId or accepted.packageId ~= (current).packageId then
-				return nil
-			end
-			local selected = {}
-			for _, value in assert(Value.raw(nextState.members)) do
-				local candidate = Value.raw(value)
-				if type(candidate) ~= "table" or type((candidate).id) ~= "string" then
-					return nil
+			return Read.from(Value.raw(rawPlan), function(plan): Record
+				local state, accepted = need(Value.raw(plan.state)), need(Value.raw(plan.acceptance))
+				local members, current = readMembers(rawRows), need(readRun(currentValue, runId))
+				check(claimHeld(current, jobId, nowSec))
+				local invitation = need(current.replacementInvitation)
+				check(
+					current.status ~= "closed"
+						and current.stateRevision == plan.expectedRevision
+						and state.revision == current.stateRevision + 1
+						and accepted.runId == runId
+						and accepted.packageId == current.packageId
+						and #members == config.memberCount
+				)
+				local selected: { [string]: boolean } = {}
+				for _, value in need(Value.raw(state.members)) do
+					selected[need(Shape.string(need(Value.raw(value)).id))] = true
 				end
-				selected[(candidate).id] = true
-			end
-			local invited = false
-			local members = rows
-			for _, row in rows do
-				if not selected[row.characterId] or row.characterId == invitation.priorId then
-					return nil
+				local invited = false
+				for _, row in members do
+					check(selected[row.characterId] == true and row.characterId ~= invitation.priorId)
+					invited = invited or row.userId == invitation.userId
 				end
-				invited = invited or row.userId == invitation.userId
-			end
-			if not invited or #members ~= config.memberCount then
-				return nil
-			end
-			local nextRecord = table.clone(current)
-			nextRecord.request = {
-				requestId = accepted.requestId,
-				runId = runId,
-				packageId = accepted.packageId,
-				leaderId = accepted.leaderId,
-				members = accepted.members,
-			}
-			nextRecord.members = members
-			nextRecord.rows = assert(Value.raw(rawRows))
-			nextRecord.runState = nextState
-			nextRecord.stateRevision = nextState.revision
-			nextRecord.replacementInvitation = nil
-			nextRecord.claimedAtSec = nowSec
-			return copyRecord(nextRecord)
+				check(invited)
+				current.request = {
+					requestId = accepted.requestId,
+					runId = runId,
+					packageId = accepted.packageId,
+					leaderId = accepted.leaderId,
+					members = accepted.members,
+				}
+				current.members, current.rows = members, need(Value.raw(rawRows))
+				current.runState, current.stateRevision = state, current.stateRevision + 1
+				current.replacementInvitation, current.claimedAtSec = nil, nowSec
+				return copyRecord(current)
+			end)
 		end
 	end
 
-	function Core.rejoinTarget(record: unknown, userId: number, nowSec: number): (Target?, string?)
-		local current = Core.readRecord(record)
-		if current == nil then
-			return nil, "run_missing"
-		end
-		if nowSec > current.expiresAtSec then
-			return nil, "run_expired"
-		end
-		if current.status == "closed" then
-			return nil, "run_closed"
-		end
+	local function rejoinRefusal(current: Record, userId: number): string?
 		local characterId: string? = nil
 		for _, member in current.members do
 			if member.userId == userId then
 				characterId = member.characterId
 			end
 		end
+		local invitation = current.replacementInvitation
 		if characterId == nil then
-			local invitation = current.replacementInvitation
-			if type(invitation) ~= "table" or invitation.userId ~= userId then
-				return nil, "not_member"
+			return if invitation == nil or invitation.userId ~= userId then "not_member" else nil
+		elseif invitation ~= nil and invitation.priorId == characterId then
+			return "recovery_expired"
+		end
+		local members = if current.runState == nil then nil else Value.raw(current.runState.members)
+		local found = members == nil
+		for _, value in members or {} do
+			local member = Value.raw(value)
+			if member == nil then
+				return "not_member"
+			elseif member.id == characterId then
+				found = true
+				if member.departed then
+					return "member_departed"
+				end
 			end
 		end
-		if
-			characterId ~= nil
-			and type(current.replacementInvitation) == "table"
-			and (current.replacementInvitation).priorId == characterId
-		then
-			return nil, "recovery_expired"
+		return if found then nil else "not_member"
+	end
+
+	function Core.rejoinTarget(record: unknown, userId: number, nowSec: number): (Target?, string?)
+		local current = Core.readRecord(record)
+		if current == nil then
+			return nil, "run_missing"
+		elseif nowSec > current.expiresAtSec then
+			return nil, "run_expired"
+		elseif current.status == "closed" then
+			return nil, "run_closed"
 		end
-		if characterId ~= nil and type(current.runState) == "table" and type(current.runState.members) == "table" then
-			local found = false
-			for _, value in assert(Value.raw(current.runState.members)) do
-				local member = Value.raw(value)
-				if member == nil then
-					return nil, "not_member"
-				end
-				if member.id == characterId then
-					found = true
-				end
-				if member.id == characterId and member.departed then
-					return nil, "member_departed"
-				end
-			end
-			if not found then
-				return nil, "not_member"
-			end
+		local refusal = rejoinRefusal(current, userId)
+		if refusal ~= nil then
+			return nil, refusal
 		end
 		local target: Target = {
 			placeId = current.placeId,
@@ -595,24 +431,17 @@ function System.claims(config: Config)
 		for userId, carrier in carriers do
 			byUser[tostring(userId)] = carrier
 		end
-		return { contract = CARRIER_CONTRACT, carriers = byUser }
+		return { contract = Core.CARRIER_CONTRACT, carriers = byUser }
 	end
 
 	function Core.carrierFor(teleportData: unknown, userId: number): unknown
-		if type(teleportData) ~= "table" then
+		local data = Value.raw(teleportData)
+		if data == nil or data.contract ~= Core.CARRIER_CONTRACT then
 			return nil
 		end
-		local data = assert(Value.raw(teleportData))
-		if data.contract ~= CARRIER_CONTRACT or type(data.carriers) ~= "table" then
-			return nil
-		end
-		return assert(Value.raw(data.carriers))[tostring(userId)]
+		local carriers = Value.raw(data.carriers)
+		return if carriers == nil then nil else carriers[tostring(userId)]
 	end
-
-	Core.SCHEMA_VERSION = SCHEMA_VERSION
-	Core.RECORD_TTL_SEC = RECORD_TTL_SEC
-	Core.CARRIER_CONTRACT = CARRIER_CONTRACT
-	Core.CLAIM_LEASE_SEC = CLAIM_LEASE_SEC
 
 	return table.freeze(Core)
 end

@@ -222,20 +222,8 @@ local function align(a: Vector, b: Vector): Matrix
 		local other: Vector = if math.abs(a[1]) < 0.9 then { 1, 0, 0 } else { 0, 1, 0 }
 		local n = assert(unit(along(other, a, -dot(other, a))))
 		local x, y, z = n[1], n[2], n[3]
-		return {
-			0,
-			0,
-			0,
-			2 * x * x - 1,
-			2 * x * y,
-			2 * x * z,
-			2 * x * y,
-			2 * y * y - 1,
-			2 * y * z,
-			2 * x * z,
-			2 * y * z,
-			2 * z * z - 1,
-		}
+		local tx, ty, tz = 2 * x, 2 * y, 2 * z
+		return { 0, 0, 0, tx * x - 1, tx * y, tx * z, tx * y, ty * y - 1, ty * z, tx * z, ty * z, tz * z - 1 }
 	end
 	local x, y, z = a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1]
 	local f = 1 / (1 + c)

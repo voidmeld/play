@@ -21,8 +21,7 @@ function Motion.projection(tuning: { epsilon: number, facingEpsilon: number, min
 		if target == nil then
 			return nil
 		end
-		local x = (target).x - from.x
-		local z = (target).z - from.z
+		local x, z = target.x - from.x, target.z - from.z
 		local magnitude = math.sqrt(x * x + z * z)
 		if magnitude <= tuning.facingEpsilon then
 			return { x = 0, z = -1 }
@@ -37,22 +36,21 @@ function Motion.projection(tuning: { epsilon: number, facingEpsilon: number, min
 		target: Planar?,
 		dt: number
 	): (Projection, Changes)
-		local dx = position.x - observed.position.x
-		local dz = position.z - observed.position.z
+		local dx, dz = position.x - observed.position.x, position.z - observed.position.z
 		local projection = {
 			position = { x = position.x, z = position.z },
 			facing = facingToward(position, target) or { x = observed.facing.x, z = observed.facing.z },
 			planarSpeed = math.sqrt(dx * dx + dz * dz) / math.max(dt, tuning.minimumDt),
 		}
 		local cachedTransformChanged = previous == nil
-			or not samePlanar((previous).position, projection.position)
-			or not samePlanar((previous).facing, projection.facing)
+			or not samePlanar(previous.position, projection.position)
+			or not samePlanar(previous.facing, projection.facing)
 		local observedTransformChanged = not samePlanar(observed.position, projection.position)
 			or not samePlanar(observed.facing, projection.facing)
 		return projection,
 			{
 				transform = cachedTransformChanged or observedTransformChanged,
-				planarSpeed = previous == nil or not near((previous).planarSpeed, projection.planarSpeed),
+				planarSpeed = previous == nil or not near(previous.planarSpeed, projection.planarSpeed),
 			}
 	end
 
@@ -77,8 +75,7 @@ function Motion.projection(tuning: { epsilon: number, facingEpsilon: number, min
 end
 
 function Motion.distance(a: Point, b: Point): number
-	local dx = a.x - b.x
-	local dz = a.z - b.z
+	local dx, dz = a.x - b.x, a.z - b.z
 	return math.sqrt(dx * dx + dz * dz)
 end
 function Motion.movement(epsilon: number)
@@ -87,19 +84,13 @@ function Motion.movement(epsilon: number)
 		return origin == nil or radius == nil or Motion.distance(origin, point) <= radius + epsilon
 	end
 	function Movement.moveToward(pos: Point, target: Point, maxDistance: number): Point
-		local dx = target.x - pos.x
-		local dz = target.z - pos.z
+		local dx, dz = target.x - pos.x, target.z - pos.z
 		local distance = math.sqrt(dx * dx + dz * dz)
 		if distance <= epsilon or maxDistance <= 0 then
 			return { x = pos.x, y = pos.y, z = pos.z }
 		end
-		local step = math.min(maxDistance, distance)
-		local scale = step / distance
-		return {
-			x = pos.x + dx * scale,
-			y = pos.y,
-			z = pos.z + dz * scale,
-		}
+		local scale = math.min(maxDistance, distance) / distance
+		return { x = pos.x + dx * scale, y = pos.y, z = pos.z + dz * scale }
 	end
 	return table.freeze(Movement)
 end

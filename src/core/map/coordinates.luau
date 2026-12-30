@@ -1,6 +1,8 @@
 --!strict
 --!native
 local Fields = require("../internal/fields")
+local MapRead = require("../internal/map-read")
+local Read = require("../internal/read")
 local Value = require("../../kernel/value")
 
 export type Bounds = {
@@ -10,109 +12,53 @@ export type Bounds = {
 	maxZ: number,
 }
 
-export type WorldPoint = {
-	x: number,
-	z: number,
-}
+export type WorldPoint = MapRead.WorldPoint
 
-export type NormalizedPoint = {
-	u: number,
-	v: number,
-}
+export type NormalizedPoint = MapRead.NormalizedPoint
 
 local BOUNDS_FIELDS: { [string]: boolean } = Fields.set("minX", "maxX", "minZ", "maxZ")
 
-local WORLD_POINT_FIELDS: { [string]: boolean } = {
-	x = true,
-	z = true,
-}
-
-local NORMALIZED_POINT_FIELDS: { [string]: boolean } = {
-	u = true,
-	v = true,
-}
-
-local finite = Value.finite
-
-local function spans(value: unknown): (Bounds?, number?, number?)
+local function spans(value: unknown): (Bounds?, number, number)
 	local raw = Value.record(value, BOUNDS_FIELDS, false, false)
 	if raw == nil then
-		return nil, nil, nil
+		return nil, 0, 0
 	end
-	local minX, maxX, minZ, maxZ = raw.minX, raw.maxX, raw.minZ, raw.maxZ
-	if
-		type(minX) ~= "number"
-		or type(maxX) ~= "number"
-		or type(minZ) ~= "number"
-		or type(maxZ) ~= "number"
-		or not finite(minX)
-		or not finite(maxX)
-		or not finite(minZ)
-		or not finite(maxZ)
-	then
-		return nil, nil, nil
+	local minX, maxX = Read.finite(raw.minX), Read.finite(raw.maxX)
+	local minZ, maxZ = Read.finite(raw.minZ), Read.finite(raw.maxZ)
+	if minX == nil or maxX == nil or minZ == nil or maxZ == nil then
+		return nil, 0, 0
 	end
-	local spanX, spanZ = maxX - minX, maxZ - minZ
-	if not finite(spanX) or not finite(spanZ) or spanX <= 0 or spanZ <= 0 then
-		return nil, nil, nil
+	local x, z = maxX - minX, maxZ - minZ
+	if not (Value.finite(x) and x > 0 and Value.finite(z) and z > 0) then
+		return nil, 0, 0
 	end
-	return { minX = minX, maxX = maxX, minZ = minZ, maxZ = maxZ }, spanX, spanZ
-end
-
-local function worldPoint(value: unknown): WorldPoint?
-	local raw = Value.record(value, WORLD_POINT_FIELDS, false, false)
-	if raw == nil then
-		return nil
-	end
-	local x, z = raw.x, raw.z
-	if type(x) ~= "number" or type(z) ~= "number" or not finite(x) or not finite(z) then
-		return nil
-	end
-	return { x = x, z = z }
-end
-
-local function normalizedPoint(value: unknown): NormalizedPoint?
-	local raw = Value.record(value, NORMALIZED_POINT_FIELDS, false, false)
-	if raw == nil then
-		return nil
-	end
-	local u, v = raw.u, raw.v
-	if type(u) ~= "number" or type(v) ~= "number" or not finite(u) or not finite(v) then
-		return nil
-	end
-	return { u = u, v = v }
+	return { minX = minX, maxX = maxX, minZ = minZ, maxZ = maxZ }, x, z
 end
 
 local ZoneMapProjectionCore = {}
 
 function ZoneMapProjectionCore.worldToMap(boundsValue: unknown, worldValue: unknown): NormalizedPoint?
 	local bounds, spanX, spanZ = spans(boundsValue)
-	local world = worldPoint(worldValue)
-	if bounds == nil or spanX == nil or spanZ == nil or world == nil then
+	local world = MapRead.xz(worldValue)
+	if bounds == nil or world == nil then
 		return nil
 	end
-	local boundedX = math.clamp(world.x, bounds.minX, bounds.maxX)
-	local boundedZ = math.clamp(world.z, bounds.minZ, bounds.maxZ)
-	local result: NormalizedPoint = {
-		u = (boundedX - bounds.minX) / spanX,
-		v = (boundedZ - bounds.minZ) / spanZ,
-	}
-	return Value.freezeDeep(result)
+	return Value.freezeDeep({
+		u = (math.clamp(world.x, bounds.minX, bounds.maxX) - bounds.minX) / spanX,
+		v = (math.clamp(world.z, bounds.minZ, bounds.maxZ) - bounds.minZ) / spanZ,
+	})
 end
 
 function ZoneMapProjectionCore.mapToWorld(boundsValue: unknown, normalizedValue: unknown): WorldPoint?
 	local bounds, spanX, spanZ = spans(boundsValue)
-	local normalized = normalizedPoint(normalizedValue)
-	if bounds == nil or spanX == nil or spanZ == nil or normalized == nil then
+	local normalized = MapRead.uv(normalizedValue, Read.finite)
+	if bounds == nil or normalized == nil then
 		return nil
 	end
-	local boundedU = math.clamp(normalized.u, 0, 1)
-	local boundedV = math.clamp(normalized.v, 0, 1)
-	local result: WorldPoint = {
-		x = bounds.minX + boundedU * spanX,
-		z = bounds.minZ + boundedV * spanZ,
-	}
-	return Value.freezeDeep(result)
+	return Value.freezeDeep({
+		x = bounds.minX + math.clamp(normalized.u, 0, 1) * spanX,
+		z = bounds.minZ + math.clamp(normalized.v, 0, 1) * spanZ,
+	})
 end
 
 return table.freeze(ZoneMapProjectionCore)

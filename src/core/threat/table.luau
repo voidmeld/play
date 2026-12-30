@@ -45,33 +45,25 @@ function Threat.prune(state: State, candidates: { [string]: Candidate }): (State
 				bestActorId, bestThreat = actorId, value
 			end
 		else
-			if threat == nil then
-				threat = table.clone(source)
-			end
-			assert(threat ~= nil)
-			threat[actorId] = nil
+			local kept = threat or table.clone(source)
+			threat = kept
+			kept[actorId] = nil
 			removed[#removed + 1] = actorId
-			if actor ~= nil and actor.alive and not actor.insideLeash then
-				outsideLeash[#outsideLeash + 1] = actorId
-			end
 		end
 	end
+	local wasEngaged = state.targetActorId ~= "" or next(source) ~= nil
+	local pruned: Pruned = { removed = removed, outsideLeash = outsideLeash, wasEngaged = wasEngaged }
 	if threat == nil then
-		return state,
-			{
-				removed = removed,
-				outsideLeash = outsideLeash,
-				wasEngaged = state.targetActorId ~= "" or next(source) ~= nil,
-			}
+		return state, pruned
 	end
 	table.sort(removed)
-	table.sort(outsideLeash)
-	local kept = threat
-	return { threat = kept, targetActorId = bestActorId }, {
-		removed = removed,
-		outsideLeash = outsideLeash,
-		wasEngaged = state.targetActorId ~= "" or next(source) ~= nil,
-	}
+	for _, actorId in removed do
+		local actor = candidates[actorId]
+		if actor ~= nil and actor.alive and not actor.insideLeash then
+			table.insert(outsideLeash, actorId)
+		end
+	end
+	return { threat = threat, targetActorId = bestActorId }, pruned
 end
 
 function Threat.rules(config: Config)

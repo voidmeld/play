@@ -4,8 +4,10 @@ local Account = require("../core/identity/account")
 local CharacterLease = require("../core/identity/character-lease")
 local Creation = require("./character-creation")
 local Deletion = require("./character-deletion")
+local LeaseLoop = require("./internal/lease-loop")
 local LeaseStore = require("../core/identity/character-lease-store")
 local Lobby = require("./roster-lobby")
+local Ops = require("./internal/account-ops")
 local ProfileAdmission = require("./character-profile-admission")
 local Result = require("../kernel/result")
 local Roster = require("../core/identity/roster")
@@ -95,12 +97,8 @@ export type Assembly<E, S, F> = {
 	read loadAccount: (number) -> Loaded<Account.Account<E>>,
 }
 
-local function failed<T>(reason: string?): Loaded<T>
-	return { ok = false, value = nil, reason = reason }
-end
-
-local function prefixed(value: string, prefix: string): boolean
-	return string.sub(value, 1, #prefix) == prefix
+local function loadedOf<T>(read: Result.Result<T>): Loaded<T>
+	return { ok = read.ok, value = if read.ok then read.value else nil, reason = Result.reason(read) }
 end
 
 local function unsettled<E>(account: Account.Account<E>): Account.Account<E>
@@ -113,30 +111,24 @@ local function retiring<E>(deps: RetiringDependencies<E>): (number) -> Result.Re
 	local retirement = deps.retirement
 	local prefix = retirement.prefix
 	local function refused(userId: number, characterId: string, reason: string)
-		if retirement.refused ~= nil then
-			local hook = retirement.refused
-			pcall(function()
-				hook(userId, characterId, reason)
-			end)
+		local hook = retirement.refused
+		if hook ~= nil then
+			pcall(hook, userId, characterId, reason)
 		end
 	end
 	local function retiredRow(account: Account.Account<E>, userId: number): (Roster.CharacterIdentity?, boolean)
-		local pending = account.activeDeletion
+		local pending, characters = account.activeDeletion, account.roster.characters
 		if pending == false then
-			for _, row in account.roster.characters do
+			for _, row in characters do
 				if retirement.retiredId(row) ~= nil then
 					return row, true
 				end
 			end
 			return nil, false
 		end
-		for _, row in account.roster.characters do
-			if row.characterId == pending.characterId then
-				return row, true
-			end
-		end
-		if not prefixed(pending.operationId, prefix) then
-			return nil, true
+		local index = Ops.indexOf(characters, pending.characterId)
+		if index ~= nil or string.sub(pending.operationId, 1, #prefix) ~= prefix then
+			return if index ~= nil then characters[index] else nil, true
 		end
 		local held = deps.tombstoneFor(userId, pending.characterId)
 		if not held.ok or held.tombstone == nil then
@@ -168,10 +160,9 @@ local function retiring<E>(deps: RetiringDependencies<E>): (number) -> Result.Re
 			end
 			local retired = retirement.retired
 			if row ~= nil and retired ~= nil then
-				local userIdOf, characterIdOf = account.userId, row.characterId
 				local named = retirement.retiredId(row)
 				if named ~= nil then
-					pcall(retired, userIdOf, characterIdOf, named)
+					pcall(retired, account.userId, row.characterId, named)
 				end
 			end
 		end
@@ -207,20 +198,17 @@ local function chooseDestination(
 	if saved == false or saved == requested and resolved(requested) then
 		return requested
 	end
-	local home = config.homeZone(profile)
-	if home ~= nil then
+	local function starter(zone: string?): string?
 		for _, row in rows do
-			if row.isStarter and string.lower(row.zoneId) == string.lower(home) and resolved(row.id) then
+			local near = zone == nil or string.lower(row.zoneId) == string.lower(zone)
+			if row.isStarter and near and resolved(row.id) then
 				return row.id
 			end
 		end
+		return nil
 	end
-	for _, row in rows do
-		if row.isStarter and resolved(row.id) then
-			return row.id
-		end
-	end
-	return nil
+	local home = config.homeZone(profile)
+	return if home ~= nil then starter(home) or starter(nil) else starter(nil)
 end
 
 local function destinations(config: Destinations): Lobby.Destinations
@@ -241,6 +229,13 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 	local repository, store, keys, clock = config.repository, config.store, config.keys, config.clock
 	local records = config.records or store
 	local profiles, leases, roster = config.profiles, config.leases, config.roster
+	local stored: LeaseLoop.Records<F> = LeaseLoop.records(records, false)
+
+	local function heldLease(characterId: string): CharacterLease.Record?
+		local held = store.read(keys.lease(characterId))
+		local lease = if held.ok then config.leaseRecord.copy(held.value) else nil
+		return if lease ~= nil and lease.characterId == characterId then lease else nil
+	end
 
 	local function releaseLease(
 		_userId: number,
@@ -254,9 +249,8 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 	end
 
 	local function releaseArrival(userId: number, characterId: string, profileKey: string): boolean
-		local held = store.read(keys.lease(characterId))
-		local lease = if held.ok then config.leaseRecord.copy(held.value) else nil
-		if lease == nil or lease.characterId ~= characterId or lease.retirement ~= false or lease.arrival == false then
+		local lease = heldLease(characterId)
+		if lease == nil or lease.retirement ~= false or lease.arrival == false then
 			return false
 		end
 		local arrival = lease.arrival
@@ -270,87 +264,55 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 		return leases.release(store, keys.lease, characterId, arrival.sessionId, arrival.acquisitionId, lease.revision).ok
 	end
 
-	local function acquireLease(
-		userId: number,
-		characterId: string,
-		sessionId: string,
-		operationId: string
-	): Loaded<Lobby.Lease>
-		local keyed, profileKey = pcall(profiles.key, characterId)
-		local holderLive = true
-		if keyed and profileKey ~= nil then
-			local read = records.read(profileKey)
-			holderLive = not read.ok or profiles.live(read.value, clock()) == true
-		end
-		local function acquire(): LeaseStore.Outcome
-			return leases.acquire(
-				store,
-				keys.lease,
-				characterId,
-				sessionId,
-				operationId,
-				clock(),
-				config.leaseSeconds,
-				nil,
-				function(): boolean
-					return holderLive
-				end
-			)
-		end
-		local acquired = acquire()
-		if
-			not acquired.ok
-			and acquired.reason == "lease_held"
-			and keyed
-			and profileKey ~= nil
-			and releaseArrival(userId, characterId, profileKey)
-		then
-			acquired = acquire()
-		end
-		if not acquired.ok then
-			local refused: Loaded<Lobby.Lease> = { ok = false, reason = acquired.reason }
-			return refused
-		end
-		local lease = acquired.value
-		local held: Lobby.Lease = {
-			characterId = lease.characterId,
-			sessionId = lease.sessionId or sessionId,
-			acquisitionId = lease.acquisitionId or operationId,
-			revision = lease.revision,
-		}
-		return { ok = true, value = held }
-	end
-
 	local admit = config.admitter({
 		loadAccount = repository.loadAccount,
-		acquireLease = acquireLease,
-		releaseLease = function(
-			userId: number,
-			characterId: string,
-			sessionId: string,
-			operationId: string,
-			revision: number
-		): Loaded<unknown>
+		acquireLease = function(userId, characterId, sessionId, operationId): Loaded<Lobby.Lease>
+			local keyed, profileKey = pcall(profiles.key, characterId)
+			local holderLive = true
+			if keyed and profileKey ~= nil then
+				local read = records.read(profileKey)
+				holderLive = not read.ok or profiles.live(read.value, clock()) == true
+			end
+			local function live(): boolean
+				return holderLive
+			end
+			local seconds = config.leaseSeconds
+			local function acquire(): LeaseStore.Outcome
+				local now = clock()
+				return leases.acquire(store, keys.lease, characterId, sessionId, operationId, now, seconds, nil, live)
+			end
+			local acquired = acquire()
+			if
+				not acquired.ok
+				and acquired.reason == "lease_held"
+				and keyed
+				and profileKey ~= nil
+				and releaseArrival(userId, characterId, profileKey)
+			then
+				acquired = acquire()
+			end
+			if not acquired.ok then
+				local refused: Loaded<Lobby.Lease> = { ok = false, reason = acquired.reason }
+				return refused
+			end
+			local lease = acquired.value
+			local held: Lobby.Lease = {
+				characterId = lease.characterId,
+				sessionId = lease.sessionId or sessionId,
+				acquisitionId = lease.acquisitionId or operationId,
+				revision = lease.revision,
+			}
+			return { ok = true, value = held }
+		end,
+		releaseLease = function(userId, characterId, sessionId, operationId, revision): Loaded<unknown>
 			local released = releaseLease(userId, characterId, sessionId, operationId, revision)
-			return if released.ok then { ok = true } else failed("release_failed")
+			return if released.ok then { ok = true } else { ok = false, reason = "release_failed" }
 		end,
 		readProfile = function(context: ProfileAdmission.Context): Loaded<unknown>
-			local read = records.read(context.key)
-			if not read.ok then
-				return failed("store_failure")
-			end
-			return if read.value == nil then failed("not_found") else { ok = true, value = read.value }
+			return stored.read(context.key)
 		end,
 		createProfile = function(context: ProfileAdmission.Context, profile: F): Loaded<unknown>
-			local created = false
-			local stored = records.update(context.key, function(current: unknown): unknown
-				created = current == nil
-				return if created then profile else current
-			end)
-			if not stored.ok then
-				return failed("store_failure")
-			end
-			return if created then { ok = true, value = stored.value } else failed("already_exists")
+			return stored.create(context.key, profile)
 		end,
 		clock = clock,
 	})
@@ -377,23 +339,8 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 	if persistence == nil then
 		return nil, persistenceReason or "deletion_persistence"
 	end
-	local deletion, deletionReason = config.deletion({
-		repository = repository,
-		persistence = persistence,
-		now = clock,
-		identity = function(): string
-			return "delete:" .. config.guid()
-		end,
-	})
-	if deletion == nil then
-		return nil, deletionReason or "deletion_authority"
-	end
-
-	local load: (number) -> Result.Result<Account.Account<E>> = repository.loadAccount
-	local retirement = config.retirement
-	if retirement ~= nil then
-		local prefix = retirement.prefix
-		local retirer = config.deletion({
+	local function authority(prefix: string): (Deletion.Authority?, string?)
+		return config.deletion({
 			repository = repository,
 			persistence = persistence,
 			now = clock,
@@ -401,6 +348,16 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 				return prefix .. config.guid()
 			end,
 		})
+	end
+	local deletion, deletionReason = authority("delete:")
+	if deletion == nil then
+		return nil, deletionReason or "deletion_authority"
+	end
+
+	local load: (number) -> Result.Result<Account.Account<E>> = repository.loadAccount
+	local retirement = config.retirement
+	if retirement ~= nil then
+		local retirer = authority(retirement.prefix)
 		if retirer == nil then
 			return nil, "retirement_authority"
 		end
@@ -414,13 +371,7 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 	end
 
 	local function loadAccount(userId: number): Loaded<Account.Account<E>>
-		local read = load(userId)
-		if not read.ok then
-			local refused: Loaded<Account.Account<E>> = { ok = false, reason = read.reason }
-			return refused
-		end
-		local account: Account.Account<E> = read.value
-		return { ok = true, value = account }
+		return loadedOf(load(userId))
 	end
 
 	local function listed(userId: number): { unknown }?
@@ -464,9 +415,8 @@ local function assemble<E, S, F>(config: Config<E, S, F>): (Assembly<E, S, F>?, 
 		admission = table.freeze({
 			admit = admit,
 			leaseHeldSeconds = function(characterId: string): number?
-				local held = store.read(keys.lease(characterId))
-				local lease = if held.ok then config.leaseRecord.copy(held.value) else nil
-				if lease == nil or lease.characterId ~= characterId or lease.sessionId == nil then
+				local lease = heldLease(characterId)
+				if lease == nil or lease.sessionId == nil then
 					return nil
 				end
 				return math.max(0, math.floor(lease.expiresAt - clock()))

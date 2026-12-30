@@ -1,15 +1,14 @@
 --!strict
 --!native
 local Fields = require("../internal/fields")
+local MapRead = require("../internal/map-read")
+local Read = require("../internal/read")
 local Value = require("../../kernel/value")
 
 local MapRevealCore = require("./exploration")
 local MinimapGeometry = require("./geometry")
 
-export type NormalizedPoint = {
-	u: number,
-	v: number,
-}
+export type NormalizedPoint = MapRead.NormalizedPoint
 
 export type MarkerRow = {
 	zoneId: string,
@@ -49,136 +48,54 @@ local INPUT_FIELDS: { [string]: boolean } =
 
 local MARKER_FIELDS: { [string]: boolean } = Fields.set("zoneId", "poiId", "position")
 
-local WAYPOINT_FIELDS: { [string]: boolean } = {
-	zoneId = true,
-	position = true,
-}
+local WAYPOINT_FIELDS: { [string]: boolean } = Fields.set("zoneId", "position")
+local need, check = Read.need, Read.check
 
-local POINT_FIELDS: { [string]: boolean } = {
-	u = true,
-	v = true,
-}
-
-local function point(value: unknown): NormalizedPoint?
-	local raw = Value.record(value, POINT_FIELDS, false, false)
-	if raw == nil then
-		return nil
-	end
-	local u, v = raw.u, raw.v
-	if type(u) ~= "number" or type(v) ~= "number" or MinimapGeometry.projectMarker(0.5, 0.5, u, v, 2) == nil then
-		return nil
-	end
-	return { u = u, v = v }
-end
-
-local function marker(value: unknown): MarkerRow?
-	local raw = Value.record(value, MARKER_FIELDS, false, false)
-	if raw == nil then
-		return nil
-	end
-	local zone, poi, position = raw.zoneId, raw.poiId, point(raw.position)
-	if type(zone) ~= "string" or zone == "" or type(poi) ~= "string" or poi == "" or position == nil then
-		return nil
-	end
-	return { zoneId = zone, poiId = poi, position = position }
+local function marker(value: unknown): MarkerRow
+	local raw = need(Value.record(value, MARKER_FIELDS, false, false))
+	return {
+		zoneId = need(MapRead.text(raw.zoneId)),
+		poiId = need(MapRead.text(raw.poiId)),
+		position = need(MapRead.uv(raw.position)),
+	}
 end
 
 local MapViewportModel = {}
 function MapViewportModel.build(value: unknown): Viewport?
-	local input = Value.record(value, INPUT_FIELDS, false, false)
-	if input == nil then
-		return nil
-	end
-	local zone = input.zoneId
-	local playerPoint = point(input.player)
-	if type(zone) ~= "string" or zone == "" or playerPoint == nil then
-		return nil
-	end
-	local rawRows = Value.dense(input.markerRows, math.huge, false)
-	if rawRows == nil or #rawRows == 0 then
-		return nil
-	end
-	local rows: { MarkerRow } = {}
-	local index: { [string]: { [string]: boolean } } = {}
-	for _, value in rawRows do
-		local row = marker(value)
-		if row == nil then
-			return nil
+	return Read.from(Value.record(value, INPUT_FIELDS, false, false), function(input): Viewport
+		local zone, at, scale = need(MapRead.text(input.zoneId)), need(MapRead.uv(input.player)), input.imageScale
+		local index: MapRead.Index = {}
+		local rows = need(Read.arrayOf(input.markerRows, math.huge, function(value: unknown): MarkerRow?
+			local row = marker(value)
+			return if MapRead.claim(index, row.zoneId, row.poiId) then row else nil
+		end, false))
+		check(index[zone] ~= nil)
+		local explored = need((MapRead.explored(input.exploredMap, index)))
+		local tracked: MinimapGeometry.MarkerProjection? = nil
+		if input.trackedWaypoint ~= nil then
+			local raw = need(Value.record(input.trackedWaypoint, WAYPOINT_FIELDS, false, false))
+			check(raw.zoneId == zone)
+			local waypoint = need(MapRead.uv(raw.position))
+			tracked = need(MinimapGeometry.projectTrackedWaypoint(at.u, at.v, waypoint.u, waypoint.v, scale))
 		end
-		local bucket = index[row.zoneId]
-		if bucket == nil then
-			bucket = {}
-			index[row.zoneId] = bucket
-		end
-		if bucket[row.poiId] then
-			return nil
-		end
-		bucket[row.poiId] = true
-		table.insert(rows, row)
-	end
-	if index[zone] == nil then
-		return nil
-	end
-	local explored = Value.raw(input.exploredMap)
-	if explored == nil then
-		return nil
-	end
-	local revealed: { [string]: boolean } = {}
-	for zoneId, rawPois in explored do
-		if type(zoneId) ~= "string" or zoneId == "" or index[zoneId] == nil then
-			return nil
-		end
-		local pois = Value.raw(rawPois)
-		if pois == nil then
-			return nil
-		end
-		for poiId, visible in pois do
-			if type(poiId) ~= "string" or poiId == "" or index[zoneId][poiId] == nil or visible ~= true then
-				return nil
-			end
-			if zoneId == zone then
-				revealed[poiId] = true
+		local markers: { PoiMarker } = {}
+		local revealed = explored[zone] or {}
+		for _, row in rows do
+			if row.zoneId == zone and revealed[row.poiId] then
+				local projection =
+					need(MinimapGeometry.projectMarker(at.u, at.v, row.position.u, row.position.v, scale))
+				if projection.withinWindow then
+					table.insert(markers, { zoneId = zone, poiId = row.poiId, projection = projection })
+				end
 			end
 		end
-	end
-	local waypoint: NormalizedPoint? = nil
-	if input.trackedWaypoint ~= nil then
-		local raw = Value.record(input.trackedWaypoint, WAYPOINT_FIELDS, false, false)
-		if raw == nil or raw.zoneId ~= zone then
-			return nil
-		end
-		waypoint = point(raw.position)
-		if waypoint == nil then
-			return nil
-		end
-	end
-	local scale = input.imageScale
-	local imagePan = MinimapGeometry.imagePan(playerPoint.u, playerPoint.v, scale)
-	local player = MinimapGeometry.projectMarker(playerPoint.u, playerPoint.v, playerPoint.u, playerPoint.v, scale)
-	if imagePan == nil or player == nil then
-		return nil
-	end
-	local markers: { PoiMarker } = {}
-	for _, row in rows do
-		if row.zoneId == zone and revealed[row.poiId] then
-			local projection =
-				MinimapGeometry.projectMarker(playerPoint.u, playerPoint.v, row.position.u, row.position.v, scale)
-			if projection == nil then
-				return nil
-			end
-			if projection.withinWindow then
-				table.insert(markers, { zoneId = zone, poiId = row.poiId, projection = projection })
-			end
-		end
-	end
-	local tracked: MinimapGeometry.MarkerProjection? = nil
-	if waypoint ~= nil then
-		tracked = MinimapGeometry.projectTrackedWaypoint(playerPoint.u, playerPoint.v, waypoint.u, waypoint.v, scale)
-		if tracked == nil then
-			return nil
-		end
-	end
-	return { imagePan = imagePan, player = player, poiMarkers = markers, trackedWaypoint = tracked }
+		return {
+			imagePan = need(MinimapGeometry.imagePan(at.u, at.v, scale)),
+			player = need(MinimapGeometry.projectMarker(at.u, at.v, at.u, at.v, scale)),
+			poiMarkers = markers,
+			trackedWaypoint = tracked,
+		}
+	end)
 end
 
 return table.freeze(MapViewportModel)

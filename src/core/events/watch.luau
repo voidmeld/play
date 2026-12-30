@@ -1,7 +1,8 @@
 --!strict
 --!native
 local Fields = require("../internal/fields")
-local SocialShape = require("../social/shape")
+local Read = require("../internal/read")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 
 export type Phase = "dormant" | "active" | "succeeded" | "failed" | "recovery"
@@ -54,7 +55,6 @@ export type Result = {
 	rewardId: string?,
 	rewardTicket: string?,
 }
-type Raw = { [unknown]: unknown }
 
 export type Config = {
 	realms: { [string]: boolean },
@@ -64,277 +64,146 @@ export type Config = {
 	ticketPrefix: string,
 	ordinaryTiers: { [string]: boolean },
 }
+local EVENT_KEYS: { [string]: boolean } = Fields.set(
+	"workPoints",
+	"protectionPlacementIds",
+	"id",
+	"realmId",
+	"zoneKey",
+	"surfacePoiId",
+	"surfaceName",
+	"questId",
+	"mobId",
+	"arrivalText",
+	"activeText",
+	"successText",
+	"failureText",
+	"rewardId",
+	"durationSec",
+	"recoverySec",
+	"maxParticipants"
+)
+local WORK_POINT_KEYS: { [string]: boolean } = Fields.set("id", "actionText", "position")
+local POINT_KEYS: { [string]: boolean } = Fields.set("x", "y", "z")
+local SETTLED: { [string]: boolean } = Fields.set("succeeded", "failed", "recovery")
+local need, check = Read.need, Read.check
+
+local function text(value: unknown): string?
+	return Value.opaque(value, math.huge)
+end
+
+local function count(value: unknown): number?
+	return Value.whole(value, 1, math.huge)
+end
+
+local function readWorkPoint(value: unknown): WorkPoint
+	local raw = need(Value.record(value, WORK_POINT_KEYS, false, false))
+	local position = need(Value.record(raw.position, POINT_KEYS, false, false))
+	return {
+		id = need(text(raw.id)),
+		actionText = need(text(raw.actionText)),
+		position = {
+			x = need(Read.finite(position.x)),
+			y = need(Read.finite(position.y)),
+			z = need(Read.finite(position.z)),
+		},
+	}
+end
+
+local function copyState(state: State): State
+	local copy = table.clone(state)
+	copy.workDone, copy.participants = table.clone(state.workDone), table.clone(state.participants)
+	copy.contributions = table.clone(state.contributions)
+	copy.contributionEvents, copy.claims = table.clone(state.contributionEvents), table.clone(state.claims)
+	return copy
+end
+
+local function dormant(lastClockSec: number, cycle: number): State
+	return {
+		workDone = {},
+		protectionCount = 0,
+		lastClockSec = lastClockSec,
+		cycle = cycle,
+		phase = "dormant",
+		startedAtSec = nil,
+		endsAtSec = nil,
+		recoversAtSec = nil,
+		target = 0,
+		progress = 0,
+		participantCount = 0,
+		participants = {},
+		contributions = {},
+		contributionEvents = {},
+		claims = {},
+	}
+end
+
+local function refused(state: State, reason: string): Result
+	return { state = state, ok = false, reason = reason, replayed = false }
+end
+
+local function accepted(state: State, replayed: boolean, rewardId: string?, rewardTicket: string?): Result
+	return { state = state, ok = true, replayed = replayed, rewardId = rewardId, rewardTicket = rewardTicket }
+end
+
+local function credit(state: State, actorId: string)
+	state.contributions[actorId] = (state.contributions[actorId] or 0) + 1
+end
+
 local System = {}
 function System.watch(config: Config)
-	type Point = { x: number, y: number, z: number }
-	local POINT_KEYS: { [string]: boolean } = Fields.set("x", "y", "z")
-	local function readPoint(value: unknown): Point?
-		local raw = Value.record(value, POINT_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local x = SocialShape.number(raw.x)
-		local y = SocialShape.number(raw.y)
-		local z = SocialShape.number(raw.z)
-		if x == nil or y == nil or z == nil then
-			return nil
-		end
-		return { x = x, y = y, z = z }
-	end
-
-	local WORK_POINT_KEYS: { [string]: boolean } = Fields.set("id", "actionText", "position")
-	local function readWorkPoint(value: unknown): WorkPoint?
-		local raw = Value.record(value, WORK_POINT_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local id = SocialShape.string(raw.id)
-		local actionText = SocialShape.string(raw.actionText)
-		if id == nil or actionText == nil then
-			return nil
-		end
-		local position = readPoint(raw.position)
-		if position == nil then
-			return nil
-		end
-		return { id = id, actionText = actionText, position = position }
-	end
-
-	local EVENT_KEYS: { [string]: boolean } = Fields.set(
-		"workPoints",
-		"protectionPlacementIds",
-		"id",
-		"realmId",
-		"zoneKey",
-		"surfacePoiId",
-		"surfaceName",
-		"questId",
-		"mobId",
-		"arrivalText",
-		"activeText",
-		"successText",
-		"failureText",
-		"rewardId",
-		"durationSec",
-		"recoverySec",
-		"maxParticipants"
-	)
-	local function readEvent(value: unknown): Event?
-		local raw = Value.record(value, EVENT_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local workPoints = SocialShape.array(raw.workPoints, readWorkPoint)
-		local protectionPlacementIds = SocialShape.array(raw.protectionPlacementIds, SocialShape.string)
-		local id = SocialShape.string(raw.id)
-		local realmId = SocialShape.string(raw.realmId)
-		local zoneKey = SocialShape.string(raw.zoneKey)
-		local surfacePoiId = SocialShape.string(raw.surfacePoiId)
-		local surfaceName = SocialShape.string(raw.surfaceName)
-		local questId = SocialShape.string(raw.questId)
-		local mobId = SocialShape.string(raw.mobId)
-		local arrivalText = SocialShape.string(raw.arrivalText)
-		local activeText = SocialShape.string(raw.activeText)
-		local successText = SocialShape.string(raw.successText)
-		local failureText = SocialShape.string(raw.failureText)
-		local rewardId = SocialShape.string(raw.rewardId)
-		local durationSec = SocialShape.number(raw.durationSec)
-		local recoverySec = SocialShape.number(raw.recoverySec)
-		local maxParticipants = SocialShape.number(raw.maxParticipants)
-		if
-			workPoints == nil
-			or protectionPlacementIds == nil
-			or id == nil
-			or realmId == nil
-			or zoneKey == nil
-			or surfacePoiId == nil
-			or surfaceName == nil
-			or questId == nil
-			or mobId == nil
-			or arrivalText == nil
-			or activeText == nil
-			or successText == nil
-			or failureText == nil
-			or rewardId == nil
-			or durationSec == nil
-			or recoverySec == nil
-			or maxParticipants == nil
-		then
-			return nil
-		end
-		return {
-			workPoints = workPoints,
-			protectionPlacementIds = protectionPlacementIds,
-			id = id,
-			realmId = realmId,
-			zoneKey = zoneKey,
-			surfacePoiId = surfacePoiId,
-			surfaceName = surfaceName,
-			questId = questId,
-			mobId = mobId,
-			arrivalText = arrivalText,
-			activeText = activeText,
-			successText = successText,
-			failureText = failureText,
-			rewardId = rewardId,
-			durationSec = durationSec,
-			recoverySec = recoverySec,
-			maxParticipants = maxParticipants,
-		}
-	end
-
-	local EVENT_FIELDS = EVENT_KEYS
-
 	local REALMS = config.realms
-
-	local finite = Value.finite
-
-	local function integral(value: unknown): boolean
-		return finite(value) and value == math.floor(assert(SocialShape.number(value)))
-	end
-
-	local nonempty = Value.nonempty
-
-	local function exactFields(value: unknown, fields: { [string]: boolean }): boolean
-		if type(value) ~= "table" then
-			return false
-		end
-		for key in assert(SocialShape.raw(value)) do
-			if type(key) ~= "string" or fields[key] ~= true then
-				return false
-			end
-		end
-		return true
-	end
-
-	local function copyState(state: State): State
-		return {
-			workDone = table.clone(state.workDone),
-			protectionCount = state.protectionCount,
-			lastClockSec = state.lastClockSec,
-			cycle = state.cycle,
-			phase = state.phase,
-			startedAtSec = state.startedAtSec,
-			endsAtSec = state.endsAtSec,
-			recoversAtSec = state.recoversAtSec,
-			target = state.target,
-			progress = state.progress,
-			participantCount = state.participantCount,
-			participants = table.clone(state.participants),
-			contributions = table.clone(state.contributions),
-			contributionEvents = table.clone(state.contributionEvents),
-			claims = table.clone(state.claims),
-		}
-	end
-
-	local function result(state: State, ok: boolean, reason: string?, replayed: boolean): Result
-		return { state = state, ok = ok, reason = reason, replayed = replayed, rewardId = nil, rewardTicket = nil }
-	end
-
-	local function startCycle(state: State, event: Event, nowSec: number, actorId: string): State
-		local nextState = copyState(state)
-		nextState.lastClockSec = nowSec
-		nextState.cycle += 1
-		nextState.phase = "active"
-		nextState.startedAtSec = nowSec
-		nextState.endsAtSec = nowSec + event.durationSec
-		nextState.recoversAtSec = nil
-		nextState.target = config.workPointCount + config.protectionTarget
-		nextState.progress = 0
-		nextState.workDone = {}
-		nextState.protectionCount = 0
-		nextState.participantCount = 1
-		nextState.participants = { [actorId] = true }
-		nextState.contributions = {}
-		nextState.contributionEvents = {}
-		nextState.claims = {}
-		return nextState
-	end
-
 	local PublicWatchCore = {}
 
 	function PublicWatchCore.projectEvent(value: unknown): Event?
-		if not exactFields(value, EVENT_FIELDS) then
-			return nil
-		end
-		local source = readEvent(value)
-		if source == nil then
-			return nil
-		end
-		for _, key in
-			{
-				"id",
-				"realmId",
-				"zoneKey",
-				"surfacePoiId",
-				"surfaceName",
-				"questId",
-				"mobId",
-				"arrivalText",
-				"activeText",
-				"successText",
-				"failureText",
-				"rewardId",
-			}
-		do
-			if not nonempty(assert(SocialShape.raw(source))[key]) then
-				return nil
+		return Read.from(Value.record(value, EVENT_KEYS, false, false), function(raw): Event
+			local realmId = need(text(raw.realmId))
+			local workPoints = need(Read.arrayOf(raw.workPoints, math.huge, readWorkPoint, false))
+			local placementIds = need(Read.arrayOf(raw.protectionPlacementIds, math.huge, text, false))
+			check(
+				REALMS[realmId] == true
+					and #workPoints == config.workPointCount
+					and not (#placementIds < config.minProtectionPlacements)
+			)
+			local seen: { [string]: boolean } = {}
+			for _, point in workPoints do
+				check(not seen[point.id])
+				seen[point.id] = true
 			end
-		end
-		if REALMS[assert(SocialShape.string(source.realmId))] ~= true then
-			return nil
-		end
-		for _, key in { "durationSec", "recoverySec", "maxParticipants" } do
-			if
-				not integral(assert(SocialShape.raw(source))[key])
-				or assert(SocialShape.number(assert(SocialShape.raw(source))[key])) < 1
-			then
-				return nil
+			for _, id in placementIds do
+				check(not seen[id])
+				seen[id] = true
 			end
-		end
-		if
-			assert(SocialShape.number(source.maxParticipants)) < 1
-			or type(source.workPoints) ~= "table"
-			or #source.workPoints ~= config.workPointCount
-			or type(source.protectionPlacementIds) ~= "table"
-			or #source.protectionPlacementIds < config.minProtectionPlacements
-		then
-			return nil
-		end
-		local seen: { [string]: boolean } = {}
-		for _, point in source.workPoints do
-			if
-				not exactFields(point, { id = true, actionText = true, position = true })
-				or not nonempty(point.id)
-				or seen[point.id]
-				or not nonempty(point.actionText)
-				or not exactFields(point.position, { x = true, y = true, z = true })
-			then
-				return nil
-			end
-			for _, axis in { "x", "y", "z" } do
-				if not finite(assert(SocialShape.raw(point.position))[axis]) then
-					return nil
-				end
-			end
-			seen[point.id] = true
-		end
-		for _, id in source.protectionPlacementIds do
-			if not nonempty(id) or seen[id] then
-				return nil
-			end
-			seen[id] = true
-		end
-		return SocialShape.freezeDeep(source)
+			return Value.freezeDeep({
+				workPoints = workPoints,
+				protectionPlacementIds = placementIds,
+				id = need(text(raw.id)),
+				realmId = realmId,
+				zoneKey = need(text(raw.zoneKey)),
+				surfacePoiId = need(text(raw.surfacePoiId)),
+				surfaceName = need(text(raw.surfaceName)),
+				questId = need(text(raw.questId)),
+				mobId = need(text(raw.mobId)),
+				arrivalText = need(text(raw.arrivalText)),
+				activeText = need(text(raw.activeText)),
+				successText = need(text(raw.successText)),
+				failureText = need(text(raw.failureText)),
+				rewardId = need(text(raw.rewardId)),
+				durationSec = need(count(raw.durationSec)),
+				recoverySec = need(count(raw.recoverySec)),
+				maxParticipants = need(count(raw.maxParticipants)),
+			})
+		end)
 	end
 
 	function PublicWatchCore.protectionBindingsValid(event: Event, placements: unknown, mobs: unknown): boolean
-		if type(placements) ~= "table" or type(mobs) ~= "table" then
+		local entries, rows = Value.raw(placements), Value.raw(mobs)
+		if entries == nil or rows == nil then
 			return false
 		end
-		local ordinary: { [string]: boolean } = {}
-		for _, value in assert(SocialShape.raw(mobs)) do
-			local row = SocialShape.raw(value)
+		local ordinary: { [unknown]: boolean } = {}
+		for _, value in rows do
+			local row = Value.raw(value)
 			if
 				row ~= nil
 				and type(row.tier) == "string"
@@ -344,9 +213,8 @@ function System.watch(config: Config)
 				ordinary[row.id] = true
 			end
 		end
-		local entries = assert(SocialShape.raw(placements))
 		for _, id in event.protectionPlacementIds do
-			local placement = SocialShape.raw(entries[id])
+			local placement = Value.raw(entries[id])
 			if placement == nil or type(placement.mobId) ~= "string" or not ordinary[placement.mobId] then
 				return false
 			end
@@ -355,55 +223,23 @@ function System.watch(config: Config)
 	end
 
 	function PublicWatchCore.emptyState(): State
-		return {
-			workDone = {},
-			protectionCount = 0,
-			lastClockSec = 0,
-			cycle = 0,
-			phase = "dormant",
-			startedAtSec = nil,
-			endsAtSec = nil,
-			recoversAtSec = nil,
-			target = 0,
-			progress = 0,
-			participantCount = 0,
-			participants = {},
-			contributions = {},
-			contributionEvents = {},
-			claims = {},
-		}
+		return dormant(0, 0)
 	end
 
 	function PublicWatchCore.sync(state: State, event: Event, nowSec: number): Result
-		if not finite(nowSec) or nowSec < state.lastClockSec then
-			return result(state, false, "sync_refused", false)
+		if not Value.finite(nowSec) or nowSec < state.lastClockSec then
+			return refused(state, "sync_refused")
 		end
 		local nextState = copyState(state)
 		nextState.lastClockSec = nowSec
-		if nextState.phase == "active" and nowSec >= assert(SocialShape.number(nextState.endsAtSec)) then
+		if nextState.phase == "active" and nowSec >= assert(Shape.number(nextState.endsAtSec)) then
 			nextState.phase = if nextState.progress >= nextState.target then "succeeded" else "failed"
 			nextState.recoversAtSec = nowSec + event.recoverySec
 		end
-		if
-			(nextState.phase == "succeeded" or nextState.phase == "failed" or nextState.phase == "recovery")
-			and nextState.recoversAtSec ~= nil
-			and nowSec >= nextState.recoversAtSec
-		then
-			nextState.phase = "dormant"
-			nextState.startedAtSec = nil
-			nextState.endsAtSec = nil
-			nextState.recoversAtSec = nil
-			nextState.target = 0
-			nextState.progress = 0
-			nextState.workDone = {}
-			nextState.protectionCount = 0
-			nextState.participantCount = 0
-			nextState.participants = {}
-			nextState.contributions = {}
-			nextState.contributionEvents = {}
-			nextState.claims = {}
+		if SETTLED[nextState.phase] and nextState.recoversAtSec ~= nil and nowSec >= nextState.recoversAtSec then
+			nextState = dormant(nowSec, nextState.cycle)
 		end
-		return result(nextState, true, nil, false)
+		return accepted(nextState, false)
 	end
 
 	function PublicWatchCore.join(
@@ -417,25 +253,25 @@ function System.watch(config: Config)
 		if not synced.ok then
 			return synced
 		end
-		if not nonempty(actorId) or actorRealmId ~= event.realmId then
-			return result(synced.state, false, "participant_refused", false)
+		local nextState = synced.state
+		if text(actorId) == nil or actorRealmId ~= event.realmId then
+			return refused(nextState, "participant_refused")
 		end
-		if synced.state.phase == "dormant" then
-			return result(startCycle(synced.state, event, nowSec, actorId), true, nil, false)
+		if nextState.phase == "dormant" then
+			nextState = dormant(nowSec, nextState.cycle + 1)
+			nextState.phase = "active"
+			nextState.startedAtSec, nextState.endsAtSec = nowSec, nowSec + event.durationSec
+			nextState.target = config.workPointCount + config.protectionTarget
+		elseif nextState.phase ~= "active" then
+			return refused(nextState, "event_not_active")
+		elseif nextState.participants[actorId] then
+			return accepted(nextState, true)
+		elseif nextState.participantCount >= event.maxParticipants then
+			return refused(nextState, "watch_full")
 		end
-		if synced.state.phase ~= "active" then
-			return result(synced.state, false, "event_not_active", false)
-		end
-		if synced.state.participants[actorId] then
-			return result(synced.state, true, nil, true)
-		end
-		if synced.state.participantCount >= event.maxParticipants then
-			return result(synced.state, false, "watch_full", false)
-		end
-		local nextState = copyState(synced.state)
 		nextState.participants[actorId] = true
 		nextState.participantCount += 1
-		return result(nextState, true, nil, false)
+		return accepted(nextState, false)
 	end
 
 	local function finish(nextState: State, event: Event, nowSec: number): Result
@@ -447,7 +283,7 @@ function System.watch(config: Config)
 			nextState.phase = "succeeded"
 			nextState.recoversAtSec = nowSec + event.recoverySec
 		end
-		return result(nextState, true, nil, false)
+		return accepted(nextState, false)
 	end
 
 	function PublicWatchCore.work(
@@ -464,7 +300,7 @@ function System.watch(config: Config)
 		end
 		local nextState = synced.state
 		if realmId ~= event.realmId or not nextState.participants[actorId] then
-			return result(nextState, false, "contributor_refused", false)
+			return refused(nextState, "contributor_refused")
 		end
 		local authored = false
 		for _, point in event.workPoints do
@@ -473,16 +309,14 @@ function System.watch(config: Config)
 			end
 		end
 		if not authored then
-			return result(nextState, false, "work_refused", false)
-		end
-		if nextState.workDone[pointId] then
-			return result(nextState, true, nil, true)
-		end
-		if nextState.phase ~= "active" then
-			return result(nextState, false, "event_not_active", false)
+			return refused(nextState, "work_refused")
+		elseif nextState.workDone[pointId] then
+			return accepted(nextState, true)
+		elseif nextState.phase ~= "active" then
+			return refused(nextState, "event_not_active")
 		end
 		nextState.workDone[pointId] = true
-		nextState.contributions[actorId] = (nextState.contributions[actorId] or 0) + 1
+		credit(nextState, actorId)
 		return finish(nextState, event, nowSec)
 	end
 
@@ -499,10 +333,9 @@ function System.watch(config: Config)
 		end
 		local nextState = synced.state
 		if nextState.contributionEvents[eventId] ~= nil then
-			return result(nextState, true, nil, true)
-		end
-		if nextState.phase ~= "active" or nextState.protectionCount >= config.protectionTarget then
-			return result(nextState, false, "protection_complete", false)
+			return accepted(nextState, true)
+		elseif nextState.phase ~= "active" or nextState.protectionCount >= config.protectionTarget then
+			return refused(nextState, "protection_complete")
 		end
 		local eligible: { [string]: boolean } = {}
 		for _, actorId in actorIds do
@@ -510,11 +343,11 @@ function System.watch(config: Config)
 				eligible[actorId] = true
 			end
 		end
-		if next(eligible) == nil or not nonempty(eventId) then
-			return result(nextState, false, "contributor_refused", false)
+		if next(eligible) == nil or text(eventId) == nil then
+			return refused(nextState, "contributor_refused")
 		end
 		for actorId in eligible do
-			nextState.contributions[actorId] = (nextState.contributions[actorId] or 0) + 1
+			credit(nextState, actorId)
 		end
 		nextState.contributionEvents[eventId] = "protection"
 		nextState.protectionCount += 1
@@ -528,11 +361,11 @@ function System.watch(config: Config)
 		end
 		local nextState = synced.state
 		if nextState.phase ~= "active" or not nextState.participants[actorId] then
-			return result(nextState, true, nil, true)
+			return accepted(nextState, true)
 		end
 		nextState.participants[actorId] = nil
 		nextState.participantCount -= 1
-		return result(nextState, true, nil, false)
+		return accepted(nextState, false)
 	end
 
 	function PublicWatchCore.claim(
@@ -543,28 +376,19 @@ function System.watch(config: Config)
 		nowSec: number
 	): Result
 		local synced = PublicWatchCore.sync(state, event, nowSec)
-		if not synced.ok or synced.state.phase ~= "succeeded" then
-			return result(synced.state, false, "claim_unavailable", false)
+		local nextState = synced.state
+		if not synced.ok or nextState.phase ~= "succeeded" then
+			return refused(nextState, "claim_unavailable")
+		elseif text(actorId) == nil or actorRealmId ~= event.realmId or (nextState.contributions[actorId] or 0) < 1 then
+			return refused(nextState, "no_eligible_contribution")
 		end
-		state = synced.state
-		if not nonempty(actorId) or actorRealmId ~= event.realmId or (state.contributions[actorId] or 0) < 1 then
-			return result(state, false, "no_eligible_contribution", false)
-		end
-		local ticket = table.concat({ config.ticketPrefix, event.id, tostring(state.cycle), actorId }, ":")
-		local prior = state.claims[actorId]
+		local ticket = table.concat({ config.ticketPrefix, event.id, tostring(nextState.cycle), actorId }, ":")
+		local prior = nextState.claims[actorId]
 		if prior ~= nil then
-			local replay = result(state, true, nil, true)
-			replay.rewardId = event.rewardId
-			replay.rewardTicket = prior
-			return replay
+			return accepted(nextState, true, event.rewardId, prior)
 		end
-		local nextState = copyState(state)
-		nextState.lastClockSec = nowSec
 		nextState.claims[actorId] = ticket
-		local accepted = result(nextState, true, nil, false)
-		accepted.rewardId = event.rewardId
-		accepted.rewardTicket = ticket
-		return accepted
+		return accepted(nextState, false, event.rewardId, ticket)
 	end
 
 	return table.freeze(PublicWatchCore)

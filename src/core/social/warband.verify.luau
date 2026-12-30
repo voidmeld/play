@@ -3,22 +3,16 @@
 local Bdd = require("@verify/src/bdd")
 local Module = require("./warband")
 local Shape = require("./shape")
+local Social = require("../../../tools/fixtures/social")
+local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
-	local settings = {
-		maxParties = 20,
-		inviteSeconds = 60,
-		transferSeconds = 30,
-		successionSeconds = 60,
-		orders = { Attack = true, Defend = true, Regroup = true, NeedAid = true },
-		realms = { north = true, south = true, east = true },
-		maxId = 128,
-		maxInteger = 9007199254740991,
-		maxAssistants = 2,
-	}
+	local settings: Module.Config = table.clone(Social.warband)
+	settings.realms = { north = true, south = true, east = true }
 	local Core = Module.warband(settings)
 	describe("warband", function()
 		local function parties(): Module.Parties
@@ -50,6 +44,25 @@ return function(suite: Verify.Harness)
 			}, rows, now or 100)
 		end
 
+		local function issue(
+			config: Module.Config,
+			state: Module.State,
+			kind: string,
+			target: string?,
+			rows: Module.Parties?,
+			orderKind: string?
+		): Module.Result
+			return Module.warband(config).transition(state, {
+				kind = kind,
+				actorPartyId = "p1",
+				actorId = "1",
+				expectedRevision = state.revision,
+				targetPartyId = target,
+				objectiveId = "o",
+				orderKind = orderKind,
+			}, rows or parties(), 100)
+		end
+
 		local function joined(): Module.State
 			local state = assert(Core.found("w1", "p1", parties().p1, 1, 100).state)
 			for _, id in { "p2", "p3" } do
@@ -61,14 +74,10 @@ return function(suite: Verify.Harness)
 
 		it("joins whole party identities and records coordination without party loot or credit", function()
 			local state = joined()
-			expect(#state.units):toBe(3)
-			expect(state.units[2].partyId):toBe("p2")
-			expect(state.units[2].membershipRevision):toBe(1)
+			Spec.is(#state.units, 3, state.units[2].partyId, "p2", state.units[2].membershipRevision, 1)
 			local ordered = assert(step(state, "order", "p1", nil).state)
-			expect(assert(ordered.order).kind):toBe("Attack")
-			expect(state.order):toBe(nil)
-			expect(assert(Shape.raw(ordered)).lootMode):toBe(nil)
-			expect(assert(Shape.raw(ordered)).standing):toBe(nil)
+			Spec.is(assert(ordered.order).kind, "Attack", state.order, nil)
+			Spec.is(assert(Shape.raw(ordered)).lootMode, nil, assert(Shape.raw(ordered)).standing, nil)
 		end)
 
 		it("expires invites at sixty seconds and rechecks inviter authority and realm", function()
@@ -90,10 +99,8 @@ return function(suite: Verify.Harness)
 			expect(step(state, "marker", "p2", nil).reason):toBe("warband_not_command")
 			local assistant = assert(step(state, "assistant", "p1", "p2").state)
 			local marked = assert(step(assistant, "marker", "p2", nil).state)
-			expect(marked.targetObjectiveId):toBe("objective-a")
-			expect(marked.targetByActorId):toBe(parties().p2.leaderId)
-			expect(assistant.targetObjectiveId):toBe(nil)
-			expect((Core.project(marked))):toBe(marked)
+			Spec.is(marked.targetObjectiveId, "objective-a", marked.targetByActorId, parties().p2.leaderId)
+			Spec.is(assistant.targetObjectiveId, nil, Core.project(marked), marked)
 			expect(Core.read(marked)):toEqual(marked)
 			expect(Core.read({ schemaVersion = 1 })):toBeNil()
 			local malformed = table.clone(marked)
@@ -130,8 +137,7 @@ return function(suite: Verify.Harness)
 
 		it("assistants issue orders but cannot remove parties or take command", function()
 			local state = assert(step(joined(), "assistant", "p1", "p2").state)
-			expect(step(state, "order", "p2", nil).ok):toBe(true)
-			expect(step(state, "rally", "p2", nil).ok):toBe(true)
+			Spec.is(step(state, "order", "p2", nil).ok, true, step(state, "rally", "p2", nil).ok, true)
 			expect(step(state, "remove", "p2", "p3").reason):toBe("warband_not_commander")
 			expect(step(state, "transfer", "p2", "p3").reason):toBe("warband_not_commander")
 			state = assert(step(state, "leave", "p2", nil).state)
@@ -170,17 +176,14 @@ return function(suite: Verify.Harness)
 			end
 			state = assert(step(state, "observe", "p1", nil, 101, rows).state)
 			state = assert(step(state, "observe", "p1", nil, 1000, rows).state)
-			expect(#state.units):toBe(3)
-			expect(state.commanderPartyId):toBe("p1")
+			Spec.is(#state.units, 3, state.commanderPartyId, "p1")
 			rows.p2.connected = true
 			expect(assert(step(state, "observe", "p1", nil, 1001, rows).state).commanderPartyId):toBe("p2")
 		end)
 
 		it("voluntary commander departure transfers immediately without dissolving other units", function()
 			local state = assert(step(joined(), "leave", "p1", nil).state)
-			expect(state.commanderPartyId):toBe("p2")
-			expect(#state.units):toBe(2)
-			expect((Core.unitOf(state, "p1"))):toBe(nil)
+			Spec.is(state.commanderPartyId, "p2", #state.units, 2, Core.unitOf(state, "p1"), nil)
 		end)
 
 		it("enforces twenty accepted units at acceptance rather than invitation time", function()
@@ -209,66 +212,32 @@ return function(suite: Verify.Harness)
 			rows.p1.closed = true
 			rows.p1.connected = false
 			local nextState = assert(step(state, "observe", "p2", nil, 0, rows).state)
-			expect(nextState.commanderPartyId):toBe("p2")
-			expect(#nextState.units):toBe(1)
+			Spec.is(nextState.commanderPartyId, "p2", #nextState.units, 1)
 			expect((Core.project(nextState) ~= nil)):toBe(true)
 		end)
 		it("uses configured unit, identity, realm, assistant and order limits", function()
 			local state = joined()
+			local patches: { { [string]: unknown } } =
+				{ { maxParties = 2 }, { maxId = 1 }, { maxInteger = 100 }, { realms = { elsewhere = true } } }
+			for _, patch in patches do
+				expect(Module.warband(Tuned(settings, patch)).project(state)):toBeNil()
+			end
 			local cfg: Module.Config = table.clone(settings)
-			cfg.maxParties = 2
-			expect(Module.warband(cfg).project(state)):toBeNil()
-			cfg = table.clone(settings)
-			cfg.maxId = 1
-			expect(Module.warband(cfg).project(state)):toBeNil()
-			cfg = table.clone(settings)
-			cfg.maxInteger = 100
-			expect(Module.warband(cfg).project(state)):toBeNil()
-			cfg = table.clone(settings)
-			cfg.realms = { elsewhere = true }
-			expect(Module.warband(cfg).project(state)):toBeNil()
-			cfg = table.clone(settings)
 			cfg.maxAssistants = 0
-			expect(Module.warband(cfg).transition(state, {
-				kind = "assistant",
-				actorPartyId = "p1",
-				actorId = "1",
-				expectedRevision = state.revision,
-				targetPartyId = "p2",
-			}, parties(), 100).reason):toBe("warband_assistants_full")
+			expect(issue(cfg, state, "assistant", "p2").reason):toBe("warband_assistants_full")
 			cfg.orders = {}
-			expect(Module.warband(cfg).transition(state, {
-				kind = "order",
-				actorPartyId = "p1",
-				actorId = "1",
-				expectedRevision = state.revision,
-				objectiveId = "o",
-				orderKind = "Attack",
-			}, parties(), 100).reason):toBe("warband_order_invalid")
+			expect(issue(cfg, state, "order", nil, nil, "Attack").reason):toBe("warband_order_invalid")
 			cfg = table.clone(settings)
 			cfg.inviteSeconds = 2
-			local invited = assert(Module.warband(cfg).transition(state, {
-				kind = "invite",
-				actorPartyId = "p1",
-				actorId = "1",
-				expectedRevision = state.revision,
-				targetPartyId = "p4",
-			}, {
-				p1 = parties().p1,
-				p4 = { realmId = "north", leaderId = "4", characterId = "c4", connected = true },
-			}, 100).state)
+			local rows = parties()
+			rows.p4 = { realmId = "north", leaderId = "4", characterId = "c4", connected = true }
+			local invited = assert(issue(cfg, state, "invite", "p4", rows).state)
 			expect(invited.invites.p4.expiresAtSec):toBe(102)
 			cfg.transferSeconds = 2
-			local transfer = assert(Module.warband(cfg).transition(state, {
-				kind = "transfer",
-				actorPartyId = "p1",
-				actorId = "1",
-				expectedRevision = state.revision,
-				targetPartyId = "p2",
-			}, parties(), 100).state)
+			local transfer = assert(issue(cfg, state, "transfer", "p2").state)
 			expect(assert(transfer.transfer).expiresAtSec):toBe(102)
 			cfg.successionSeconds = 1
-			local rows = parties()
+			rows = parties()
 			rows.p1.connected, rows.p1.absentSinceSec = false, 100
 			local observed = assert(
 				Module.warband(cfg)
@@ -281,8 +250,7 @@ return function(suite: Verify.Harness)
 			cfg.orders = { Attack = true }
 			cfg.realms = { north = true }
 			local copied = Module.warband(cfg)
-			expect(table.isfrozen(cfg.orders)):toBe(false)
-			expect(table.isfrozen(cfg.realms)):toBe(false)
+			Spec.is(table.isfrozen(cfg.orders), false, table.isfrozen(cfg.realms), false)
 			cfg.orders.Defend, cfg.orders.Attack = true, nil
 			cfg.realms.south, cfg.realms.north = true, nil
 			expect(copied.ORDERS):toEqual({ Attack = true })
@@ -299,8 +267,7 @@ return function(suite: Verify.Harness)
 					orderKind = kind,
 				}, parties(), 100)
 			end
-			expect(ordered("Attack").ok):toBe(true)
-			expect(ordered("Defend").reason):toBe("warband_order_invalid")
+			Spec.is(ordered("Attack").ok, true, ordered("Defend").reason, "warband_order_invalid")
 			local elsewhere = assert(Shape.raw(table.clone(state)))
 			elsewhere.realmId = "south"
 			expect(copied.project(elsewhere)):toBeNil()

@@ -23,7 +23,6 @@ export type State = {
 export type Color = "orange" | "yellow" | "green" | "grey"
 type Thresholds = RecipesTypes.Thresholds
 type Recipe = RecipesTypes.Recipe
-type Raw = { [unknown]: unknown }
 
 export type Config = {
 	catalogue: { Profession },
@@ -44,7 +43,7 @@ local Skills = {}
 function Skills.create(config: Config)
 	local SKILL_CAP, PRIMARY_SLOTS, START_SKILL = config.skillCap, config.primarySlots, config.startSkill
 	local Recipes = config.recipes
-	local SKILL_UP_CHANCE = table.clone(config.skillUpChance)
+	local SKILL_UP_CHANCE = Value.freezeDeep(table.clone(config.skillUpChance))
 	local CATALOGUE: { Profession } = {}
 	local byId: { [string]: Profession } = {}
 	for index, source in config.catalogue do
@@ -52,16 +51,15 @@ function Skills.create(config: Config)
 		CATALOGUE[index] = row
 		byId[row.id] = row
 	end
-	local COLORS: { [string]: Color } = { orange = "orange", yellow = "yellow", green = "green", grey = "grey" }
 
-	local Core = {}
-
-	Core.SKILL_CAP = SKILL_CAP
-	Core.PRIMARY_SLOTS = PRIMARY_SLOTS
-	Core.START_SKILL = START_SKILL
-	Core.SKILL_UP_CHANCE = Value.freezeDeep(SKILL_UP_CHANCE)
-	Core.catalogue = Value.freezeDeep(CATALOGUE)
-	Core.byId = Value.freezeDeep(byId)
+	local Core = {
+		SKILL_CAP = SKILL_CAP,
+		PRIMARY_SLOTS = PRIMARY_SLOTS,
+		START_SKILL = START_SKILL,
+		SKILL_UP_CHANCE = SKILL_UP_CHANCE,
+		catalogue = Value.freezeDeep(CATALOGUE),
+		byId = Value.freezeDeep(byId),
+	}
 
 	function Core.profession(id: unknown): Profession?
 		return if type(id) == "string" then byId[id] else nil
@@ -78,31 +76,18 @@ function Skills.create(config: Config)
 			return out
 		end
 		local rawSkills = Value.raw(fields.skills)
-		if type(rawSkills) == "table" then
-			local primaries = 0
-			for _, row in CATALOGUE do
-				local value = (rawSkills)[row.id]
-				local skill = Value.whole(value, START_SKILL, SKILL_CAP)
-				if skill ~= nil and (not row.primary or primaries < PRIMARY_SLOTS) then
-					out.skills[row.id] = skill
-					if row.primary then
-						primaries += 1
-					end
-				end
+		local primaries = 0
+		for _, row in CATALOGUE do
+			local skill = if rawSkills ~= nil then Value.whole(rawSkills[row.id], START_SKILL, SKILL_CAP) else nil
+			if skill ~= nil and (not row.primary or primaries < PRIMARY_SLOTS) then
+				out.skills[row.id] = skill
+				primaries += if row.primary then 1 else 0
 			end
 		end
-		local rawRecipes = Value.raw(fields.recipes)
-		if type(rawRecipes) == "table" then
-			for recipeId, flag in rawRecipes do
-				local recipe = Recipes.get(recipeId)
-				if
-					type(recipeId) == "string"
-					and flag == true
-					and recipe ~= nil
-					and out.skills[recipe.profession] ~= nil
-				then
-					out.recipes[assert(Recipes.get(recipeId)).id] = true
-				end
+		for recipeId, flag in Value.raw(fields.recipes) or {} do
+			local recipe = if type(recipeId) == "string" and flag == true then Recipes.get(recipeId) else nil
+			if recipe ~= nil and out.skills[recipe.profession] ~= nil then
+				out.recipes[recipe.id] = true
 			end
 		end
 		out.questInputs = config.questInputs(raw)
@@ -144,11 +129,9 @@ function Skills.create(config: Config)
 		local row = Core.profession(professionId)
 		if row == nil then
 			return false, "unknown_profession"
-		end
-		if state.skills[row.id] ~= nil then
+		elseif state.skills[row.id] ~= nil then
 			return false, "already_known"
-		end
-		if row.primary and Core.primaryCount(state) >= PRIMARY_SLOTS then
+		elseif row.primary and Core.primaryCount(state) >= PRIMARY_SLOTS then
 			return false, "primary_slots_full"
 		end
 		return true, nil
@@ -168,11 +151,9 @@ function Skills.create(config: Config)
 		local row = Core.profession(professionId)
 		if row == nil then
 			return nil, "unknown_profession"
-		end
-		if state.skills[row.id] == nil then
+		elseif state.skills[row.id] == nil then
 			return nil, "not_known"
-		end
-		if not row.primary then
+		elseif not row.primary then
 			return nil, "secondary_cannot_unlearn"
 		end
 		local out = Core.copy(state)
@@ -190,13 +171,13 @@ function Skills.create(config: Config)
 		if skill < thresholds.orange then
 			return nil
 		elseif skill < thresholds.yellow then
-			return COLORS.orange
+			return "orange"
 		elseif skill < thresholds.green then
-			return COLORS.yellow
+			return "yellow"
 		elseif skill < thresholds.grey then
-			return COLORS.green
+			return "green"
 		end
-		return COLORS.grey
+		return "grey"
 	end
 
 	Core.colorFor = colorFor
@@ -245,20 +226,15 @@ function Skills.create(config: Config)
 		local recipe = Recipes.get(recipeId)
 		if recipe == nil then
 			return false, "unknown_recipe"
-		end
-		if state.skills[recipe.profession] == nil then
+		elseif state.skills[recipe.profession] == nil then
 			return false, "profession_not_known"
-		end
-		if state.recipes[recipe.id] == true then
+		elseif state.recipes[recipe.id] == true then
 			return false, "already_known"
-		end
-		if via == "trainer" and recipe.trainerCost == nil then
+		elseif via == "trainer" and recipe.trainerCost == nil then
 			return false, "not_taught_by_trainer"
-		end
-		if via == "item" and recipe.source == "trainer" then
+		elseif via == "item" and recipe.source == "trainer" then
 			return false, "no_recipe_item"
-		end
-		if state.skills[recipe.profession] < recipe.requiredSkill then
+		elseif state.skills[recipe.profession] < recipe.requiredSkill then
 			return false, "skill_too_low"
 		end
 		return true, nil
@@ -317,14 +293,10 @@ function Skills.create(config: Config)
 
 	function Core.sameState(left: State, right: State): boolean
 		local leftInputs, rightInputs = left.questInputs, right.questInputs
-		if leftInputs == nil or rightInputs == nil then
-			if leftInputs ~= rightInputs then
-				return false
-			end
-		elseif not sameEntries(leftInputs, rightInputs) then
-			return false
-		end
-		return sameEntries(left.skills, right.skills) and sameEntries(left.recipes, right.recipes)
+		local sameInputs = if leftInputs == nil or rightInputs == nil
+			then leftInputs == rightInputs
+			else sameEntries(leftInputs, rightInputs)
+		return sameInputs and sameEntries(left.skills, right.skills) and sameEntries(left.recipes, right.recipes)
 	end
 
 	function Core.freezeState(state: State): State

@@ -1,23 +1,22 @@
 --!strict
 
 local Admission = require("../../src/roblox/character-admission")
-local Chat = require("../../src/core/chat/channels")
-local Contact = require("../../src/core/combat/contact")
+local Chat = require("./chat")
+local Combat = require("./combat")
 local Content = require("./content")
 local Lock = require("../../src/core/persistence/session-lock")
 local Net = require("../../src/core/net/rate-limit")
-local Objectives = require("../../src/core/quest/objectives")
 local ProfileSession = require("../../src/core/persistence/profile-session")
+local Profiles = require("./profiles")
 local Protocol = require("./protocol")
 local Records = require("../../src/core/persistence/record-store")
 local Sessions = require("../../src/roblox/profile-sessions")
 local State = require("./state")
-local Threat = require("../../src/core/threat/table")
 local Trade = require("../../src/core/trade/exchange")
 local Transfer = require("../../src/roblox/profile-transfer")
 local Value = require("../../src/kernel/value")
 
-export type ContactEvidence = { distance: number, clear: boolean, bodyEpoch: number, alive: boolean }
+export type ContactEvidence = Combat.ContactEvidence
 export type Ports = {
 	store: Records.Store,
 	owner: Sessions.Owner,
@@ -32,7 +31,6 @@ export type Ports = {
 	elapsed: (() -> number)?,
 }
 type Active = { context: Admission.Context, token: string, session: ProfileSession.State }
-type Recipient = { userId: number, acquisitionId: string }
 local sessionRules = ProfileSession.create({
 	leaseSeconds = Content.leaseSeconds,
 	renewBeforeSeconds = 20,
@@ -41,21 +39,19 @@ local sessionRules = ProfileSession.create({
 	ordinaryReason = "change",
 	immediateReasons = {},
 })
-local threatRules = Threat.rules({ meleeTakeover = 1.1, rangedTakeover = 1.3, tauntLead = 1 })
 local budget = { capacity = 16, refillPerSec = 8 }
 local saveRetrySeconds = 2
-local contact = Contact.configure({
-	copyPayload = function(raw: unknown): (number?, string?)
-		return Value.whole(raw, 1, 30), nil
-	end,
-	epsilon = 1e-6,
-	idLimit = 128,
-})
+
+local function worldKey(): string
+	return "world:Harbor"
+end
+
+local function readWorld(store: Records.Store)
+	return State.records.read(store, worldKey, "Harbor", "world")
+end
 
 local function new(ports: Ports)
-	local snapshot = State.records.read(ports.store, function()
-		return "world:Harbor"
-	end, "Harbor", "world")
+	local snapshot = readWorld(ports.store)
 	local world: State.World? = if snapshot.ok then snapshot.value else nil
 	if not snapshot.ok then
 		ports.report(snapshot.reason or "read_failed")
@@ -71,11 +67,7 @@ local function new(ports: Ports)
 	local stopped = false
 	local buckets: Net.KeyedState = {}
 	local requesting: { [number]: boolean } = {}
-	local chatBuckets: { [number]: Chat.Bucket } = {}
 	local exchange: Trade.State? = nil
-	local enemy = { health = 30, threat = Threat.empty(), defeatId = ports.newId() }
-	local attacks: { [number]: boolean } = {}
-	local attackSerial = 0
 	local function schedule(seconds: number, callback: () -> ())
 		local completed = false
 		local detach: () -> () = function() end
@@ -103,9 +95,7 @@ local function new(ports: Ports)
 		end
 		busy = true
 		local ran, ok, reason = pcall(function(): (boolean, string?)
-			local read = State.records.read(ports.store, function()
-				return "world:Harbor"
-			end, "Harbor", "world")
+			local read = readWorld(ports.store)
 			if not read.ok then
 				return false, read.reason
 			end
@@ -114,9 +104,7 @@ local function new(ports: Ports)
 			if not accepted then
 				return false, refusal
 			end
-			local saved = State.records.update(ports.store, function()
-				return "world:Harbor"
-			end, read, candidate)
+			local saved = State.records.update(ports.store, worldKey, read, candidate)
 			if not saved.ok then
 				held = true
 				ports.report(saved.reason or "write_uncertain")
@@ -152,40 +140,7 @@ local function new(ports: Ports)
 		if profile == nil then
 			return nil
 		end
-		local progress = profile.journal.quests[Content.quest.id]
-		local loot: { string } = {}
-		for id in profile.loot do
-			table.insert(loot, id)
-		end
-		table.sort(loot)
-		return {
-			characterId = profile.characterId,
-			displayName = profile.roster.characters[1].displayName,
-			level = Content.levels.levelForXp(profile.xp),
-			xp = profile.xp,
-			coin = profile.coin,
-			inventory = table.clone(profile.inventory),
-			equipment = table.clone(profile.equipment),
-			questStatus = progress.status,
-			counts = table.clone(progress.counts or {}),
-			loot = loot,
-		}
-	end
-	local function credit(profile: State.Profile, event: Objectives.Event)
-		local progress = profile.journal.quests[Content.quest.id]
-		if progress.status ~= "active" then
-			return
-		end
-		local counts = assert(progress.counts)
-		for _, binding in Content.objectives.bindingsFor({ Content.quest }, event) do
-			counts[binding.objectiveId] = 1
-		end
-		progress.step = (counts.defeat or 0) + (counts.collect or 0)
-	end
-	local function xp(profile: State.Profile, amount: number)
-		profile.xp += amount
-		profile.roster =
-			Content.roster.markLevel(profile.roster, profile.characterId, Content.levels.levelForXp(profile.xp))
+		return Profiles.view(profile)
 	end
 	local function change(userId: number, edit: (State.World, State.Profile) -> (boolean, string?)): (boolean, string?)
 		if busy then
@@ -219,6 +174,13 @@ local function new(ports: Ports)
 			held = true
 		end
 		return ok and finished.ok, reason or finished.reason
+	end
+
+	local seats = { active = active, current = current, change = change, schedule = schedule }
+	local combat = Combat.new(ports, seats)
+	local say = Chat.new(ports, seats)
+	local function seated(profile: State.Profile?, userId: number): boolean
+		return live(profile, active[userId])
 	end
 
 	local sessions = Sessions.new(ports.owner, {
@@ -346,7 +308,7 @@ local function new(ports: Ports)
 			return if live(saved, active[userId], true) then saved else nil
 		end, function()
 			active[userId] = nil
-			enemy.threat = Threat.remove(enemy.threat, tostring(userId))
+			combat.forget(userId)
 		end)
 		return { ok = true, profile = assert(State.copyProfile(profile)), context = context, lease = { revision = 1 } }
 	end
@@ -374,6 +336,7 @@ local function new(ports: Ports)
 		return outcome.ok
 	end
 	local function response(userId: number, ok: boolean, reason: string?): Protocol.Response
+		local health, target = combat.enemy()
 		local listings: { Protocol.Listing } = {}
 		local record = world
 		if record ~= nil and record.market ~= nil then
@@ -390,197 +353,16 @@ local function new(ports: Ports)
 			ok = ok,
 			reason = reason,
 			view = view(userId),
-			activity = { health = enemy.health, target = enemy.threat.targetActorId, listings = listings },
+			activity = { health = health, target = target, listings = listings },
 			trade = if exchange ~= nil and table.find(exchange.players, userId) ~= nil
 				then Protocol.tradeView(exchange)
 				else nil,
 		}
 	end
-	local function settle(candidate: State.World, trade: Trade.State): (boolean, string?)
-		for _, userId in trade.players do
-			if not live(candidate.players[tostring(userId)], active[userId]) then
-				return false, "partner_unavailable"
-			end
-		end
-		for _, userId in trade.players do
-			local profile = candidate.players[tostring(userId)]
-			local offer = trade.offers[userId]
-			if profile.coin < offer.coin then
-				return false, "insufficient_coin"
-			end
-			profile.coin -= offer.coin
-			for _, stack in offer.items do
-				local removed
-				profile.inventory, removed = Content.stacks.removeFromBag(profile.inventory, stack.itemId, stack.count)
-				if not removed then
-					return false, "item_missing"
-				end
-			end
-		end
-		for index, userId in trade.players do
-			local profile = candidate.players[tostring(userId)]
-			local incoming = trade.offers[trade.players[3 - index]]
-			profile.coin += incoming.coin
-			if profile.coin > 100000 then
-				return false, "coin_full"
-			end
-			for _, stack in incoming.items do
-				if (profile.inventory[stack.itemId] or 0) + stack.count > 99 then
-					return false, "stack_full"
-				end
-				profile.inventory = Content.stacks.addToBag(profile.inventory, stack.itemId, stack.count)
-			end
-			if Content.stacks.entries(profile.inventory) > Content.stacks.capacity(nil) then
-				return false, "inventory_full"
-			end
-		end
-		return true, nil
-	end
-	local function hit(userId: number, damage: number): (boolean, string?)
-		if current(userId) == nil or enemy.health <= 0 or Value.whole(damage, 1, 30) == nil then
-			return false, "hit_invalid"
-		end
-		local candidates: { [string]: Threat.Candidate } = {}
-		for id in active do
-			candidates[tostring(id)] = { alive = current(id) ~= nil, eligible = true, insideLeash = true }
-		end
-		local pruned = Threat.prune(enemy.threat, candidates)
-		local nextThreat = threatRules.add(pruned, tostring(userId), damage, true)
-		local health = math.max(0, enemy.health - damage)
-		if health == 0 then
-			local winner = assert(tonumber(nextThreat.targetActorId))
-			local ok, reason = change(winner, function(_candidate, profile)
-				if profile.defeats[enemy.defeatId] then
-					return false, "defeat_recorded"
-				end
-				profile.defeats[enemy.defeatId] = true
-				local drop = assert(Content.loot.dropFor(Content.lootTables, "Warden", profile.characterId, 1))
-				profile.loot[enemy.defeatId] = { itemId = drop.itemId, count = drop.count }
-				xp(profile, 100)
-				credit(profile, { kind = "enemy_defeated", targets = { enemyId = "Warden" } })
-				return true, nil
-			end)
-			if not ok then
-				return false, reason
-			end
-		end
-		enemy.health, enemy.threat = health, nextThreat
-		return true, nil
-	end
 	local function publish()
 		for userId in active do
 			ports.deliver(userId, response(userId, true, nil))
 		end
-	end
-	local function observe(userId: number): ContactEvidence?
-		local callback = ports.contact
-		if callback == nil then
-			return nil
-		end
-		local read, evidence = pcall(callback, userId)
-		if not read then
-			ports.report("contact_unavailable")
-			return nil
-		end
-		return evidence
-	end
-	local function attack(userId: number): (boolean, string?)
-		local profile = current(userId)
-		if profile == nil or profile.equipment.hand == nil or enemy.health <= 0 then
-			return false, "attack_unavailable"
-		end
-		if attacks[userId] then
-			return false, "recovering"
-		end
-		local observed = observe(userId)
-		if observed == nil then
-			return false, "contact_unavailable"
-		end
-		local refreshed = current(userId)
-		if
-			refreshed == nil
-			or refreshed.acquisitionId ~= profile.acquisitionId
-			or refreshed.characterId ~= profile.characterId
-			or refreshed.equipment.hand == nil
-			or not observed.alive
-			or enemy.health <= 0
-		then
-			return false, "attack_unavailable"
-		end
-		attackSerial += 1
-		local sequence = attackSerial
-		local elapsed = ports.elapsed or ports.clock
-		local started = elapsed()
-		local identity: Contact.Identity = {
-			id = tostring(userId),
-			characterId = refreshed.characterId,
-			contentId = refreshed.acquisitionId,
-			epoch = observed.bodyEpoch,
-		}
-		local target: Contact.Identity = { id = "enemy", contentId = enemy.defeatId }
-		local admitted = contact.admit({
-			source = identity,
-			target = target,
-			equipmentToken = refreshed.equipment.hand,
-			sequence = sequence,
-			startedTick = 0,
-			anticipationSec = 0.25,
-			contactSec = 0,
-			recoverySec = 0.3,
-			rangeStuds = 4,
-			payload = 10,
-		})
-		if not admitted.ok then
-			return false, admitted.reason
-		end
-		attacks[userId] = true
-		schedule(0.25, function()
-			local evidence = observe(userId)
-			local latest = current(userId)
-			local source = {
-				identity = if latest ~= nil
-					then {
-						id = tostring(userId),
-						characterId = latest.characterId,
-						contentId = latest.acquisitionId,
-						epoch = if evidence ~= nil then evidence.bodyEpoch else nil,
-					}
-					else identity,
-				alive = latest ~= nil and evidence ~= nil and evidence.alive,
-				blocked = false,
-				equipmentToken = if latest ~= nil then latest.equipment.hand else nil,
-			}
-			local advanced = contact.advance(admitted.value, { tick = 1, dt = elapsed() - started, source = source })
-			local resolved = contact.resolve(advanced.next, {
-				source = source,
-				target = { identity = { id = "enemy", contentId = enemy.defeatId }, alive = enemy.health > 0 },
-				distanceStuds = if evidence ~= nil then evidence.distance else nil,
-				spatial = if evidence ~= nil
-					then { clear = evidence.clear, distanceStuds = evidence.distance }
-					else nil,
-				spatialExempt = false,
-				allowed = evidence ~= nil,
-			})
-			if resolved.status == "contact" then
-				local ok, reason = hit(userId, admitted.value.plan.payload)
-				if not ok then
-					ports.deliver(userId, response(userId, false, reason))
-					attacks[userId] = nil
-					return
-				end
-				if ok and enemy.health == 0 then
-					schedule(3, function()
-						enemy = { health = 30, threat = Threat.empty(), defeatId = ports.newId() }
-						publish()
-					end)
-				end
-			end
-			publish()
-			schedule(0.3, function()
-				attacks[userId] = nil
-			end)
-		end)
-		return true, nil
 	end
 	local function handle(userId: number, raw: unknown): Protocol.Response
 		if busy then
@@ -597,75 +379,15 @@ local function new(ports: Ports)
 			return response(userId, true, nil)
 		end
 		if intent.kind == "attack" then
-			local ok, reason = attack(userId)
-			return response(userId, ok, reason)
+			return response(
+				userId,
+				combat.attack(userId, publish, function(reason)
+					ports.deliver(userId, response(userId, false, reason))
+				end)
+			)
 		end
 		if intent.kind == "chat" then
-			local allowed, bucket = Chat.consume(chatBuckets[userId], { capacity = 2, refillPerSec = 1 }, ports.clock())
-			chatBuckets[userId] = bucket
-			if not allowed then
-				return response(userId, false, "chat_limited")
-			end
-			local sender = current(userId)
-			if sender == nil then
-				return response(userId, false, "not_admitted")
-			end
-			local acquisitionId = sender.acquisitionId
-			local function sameSender(): boolean
-				local profile = current(userId)
-				return profile ~= nil and profile.acquisitionId == acquisitionId
-			end
-			local listeners: { Recipient } = {}
-			for listenerId in active do
-				local profile = current(listenerId)
-				local member: Chat.Member =
-					{ id = listenerId, realm = "harbor", party = false, guild = false, warband = false }
-				local speaker: Chat.Member =
-					{ id = userId, realm = "harbor", party = false, guild = false, warband = false }
-				if
-					profile ~= nil
-					and Chat.allows(
-						{ audience = "say", sameRealm = true, selfDelivery = true },
-						speaker,
-						member,
-						true,
-						nil
-					)
-				then
-					table.insert(listeners, { userId = listenerId, acquisitionId = profile.acquisitionId })
-				end
-			end
-			table.sort(listeners, function(first: Recipient, second: Recipient): boolean
-				return first.userId < second.userId
-			end)
-			local lines: { [number]: string } = {}
-			for _, listener in listeners do
-				local filtered, line = pcall(ports.filter, userId, intent.text, listener.userId)
-				if not filtered then
-					ports.report("chat_unavailable")
-					return response(userId, false, "chat_unavailable")
-				end
-				if not sameSender() then
-					return response(userId, false, "chat_unavailable")
-				end
-				if type(line) == "string" and #line > 0 and #line <= 120 then
-					lines[listener.userId] = line
-				end
-			end
-			for _, listener in listeners do
-				if not sameSender() then
-					return response(userId, false, "chat_unavailable")
-				end
-				local profile = current(listener.userId)
-				local line = lines[listener.userId]
-				if profile ~= nil and profile.acquisitionId == listener.acquisitionId and line ~= nil then
-					ports.deliver(
-						listener.userId,
-						{ ok = true, line = { senderId = userId, text = line, at = ports.clock() } }
-					)
-				end
-			end
-			return response(userId, true, nil)
+			return response(userId, say(userId, intent.text))
 		end
 		if intent.kind == "trade" then
 			if current(intent.targetId) == nil then
@@ -690,7 +412,7 @@ local function new(ports: Ports)
 			end
 			if nextTrade.phase == "confirmed" then
 				local ok, refusal = change(userId, function(candidate)
-					return settle(candidate, nextTrade)
+					return Profiles.settle(candidate, nextTrade, seated)
 				end)
 				if not ok then
 					return response(userId, false, refusal)
@@ -704,143 +426,9 @@ local function new(ports: Ports)
 			end
 			return response(userId, true, nil)
 		end
+		local seat: Profiles.Seat = { userId = userId, clock = ports.clock, newId = ports.newId, live = seated }
 		local ok, reason = change(userId, function(candidate, profile)
-			local progress = profile.journal.quests[Content.quest.id]
-			if intent.kind == "accept" then
-				if progress.status ~= "offered" then
-					return false, "already_accepted"
-				end
-				progress.status = "active"
-			elseif intent.kind == "equip" then
-				local plan = Content.equipment.planEquip(
-					profile.inventory,
-					profile.equipment,
-					intent.itemId,
-					Content.levels.levelForXp(profile.xp),
-					"warden",
-					Content.item,
-					nil,
-					nil
-				)
-				if not plan.ok then
-					return false, plan.reason
-				end
-				profile.inventory, profile.equipment = plan.bag, plan.slots
-			elseif intent.kind == "loot" then
-				local drop = profile.loot[intent.defeatId]
-				if drop == nil then
-					return false, "loot_missing"
-				end
-				if (profile.inventory[drop.itemId] or 0) + drop.count > 99 then
-					return false, "inventory_full"
-				end
-				local nextBag = Content.stacks.addToBag(profile.inventory, drop.itemId, drop.count)
-				if
-					(nextBag[drop.itemId] or 0) > 99
-					or not Content.stacks.fits(profile.inventory, nextBag, Content.stacks.capacity(nil))
-				then
-					return false, "inventory_full"
-				end
-				profile.inventory = nextBag
-				profile.loot[intent.defeatId] = nil
-				credit(profile, { kind = "item_collected", targets = { itemId = drop.itemId } })
-			elseif intent.kind == "craft" then
-				local recipe = Content.recipe
-				local bag = table.clone(profile.inventory)
-				for _, input in recipe.inputs do
-					local removed
-					bag, removed = Content.stacks.removeFromBag(bag, input.materialId, input.quantity)
-					if not removed then
-						return false, "materials_missing"
-					end
-				end
-				if (bag[recipe.outputItemId] or 0) >= 99 then
-					return false, "stack_full"
-				end
-				bag = Content.stacks.addToBag(bag, recipe.outputItemId, 1)
-				if not Content.stacks.fits(profile.inventory, bag, Content.stacks.capacity(nil)) then
-					return false, "inventory_full"
-				end
-				profile.inventory = bag
-			elseif intent.kind == "list" or intent.kind == "buy" then
-				local book = candidate.market or assert(Content.market.emptyState("Harbor", "shield"))
-				local outcome
-				if intent.kind == "list" then
-					local removed
-					profile.inventory, removed = Content.stacks.removeFromBag(profile.inventory, "shield", 1)
-					if not removed then
-						return false, "item_missing"
-					end
-					outcome = Content.market.apply(book, {
-						kind = "list",
-						opId = ports.newId(),
-						actorId = userId,
-						actorRealmId = "Harbor",
-						count = 1,
-						unitPrice = 5,
-					}, ports.clock())
-				else
-					if profile.coin < 5 then
-						return false, "insufficient_coin"
-					end
-					if (profile.inventory.shield or 0) >= 99 then
-						return false, "stack_full"
-					end
-					outcome = Content.market.apply(book, {
-						kind = "fill",
-						opId = ports.newId(),
-						actorId = userId,
-						actorRealmId = "Harbor",
-						quantity = 1,
-						ceilingUnitPrice = 5,
-						holdCoin = 5,
-					}, ports.clock())
-				end
-				if not outcome.ok then
-					return false, outcome.reason
-				end
-				book = assert(outcome.state)
-				for _, receipt in outcome.receipts or {} do
-					local recipient = candidate.players[tostring(receipt.ownerId)]
-					if not live(recipient, active[receipt.ownerId]) then
-						return false, "partner_unavailable"
-					end
-					if receipt.kind == "proceeds" then
-						if recipient.coin + receipt.coin > 100000 then
-							return false, "coin_full"
-						end
-						recipient.coin += receipt.coin
-					elseif receipt.kind == "purchase" then
-						recipient.coin -= receipt.coin
-						recipient.inventory = Content.stacks.addToBag(recipient.inventory, "shield", receipt.goods)
-						if Content.stacks.entries(recipient.inventory) > Content.stacks.capacity(nil) then
-							return false, "inventory_full"
-						end
-					end
-					local acknowledged = Content.market.apply(book, {
-						kind = "ack",
-						opId = ports.newId(),
-						actorId = receipt.ownerId,
-						receiptIds = { receipt.receiptId },
-					}, ports.clock())
-					if not acknowledged.ok then
-						return false, acknowledged.reason
-					end
-					book = assert(acknowledged.state)
-				end
-				candidate.market = book
-			elseif intent.kind == "claim" then
-				if progress.status ~= "active" or progress.step ~= 2 then
-					return false, "quest_incomplete"
-				end
-				progress.status = "completed"
-				profile.journal.semanticEventIds["reward:Harbor Supplies"] = true
-				profile.coin += 25
-				xp(profile, 50)
-			else
-				return false, "request_invalid"
-			end
-			return true, nil
+			return Profiles.perform(seat, intent, candidate, profile)
 		end)
 		if ok and (intent.kind == "list" or intent.kind == "buy") then
 			publish()
@@ -863,7 +451,7 @@ local function new(ports: Ports)
 		join = join,
 		close = close,
 		request = request,
-		hit = hit,
+		hit = combat.hit,
 		view = view,
 		profile = function(context: Admission.Context?): State.Profile?
 			if context == nil then
@@ -885,9 +473,7 @@ local function new(ports: Ports)
 			local profile = stored(userId)
 			return profile ~= nil and profile.characterId == characterId, if profile ~= nil then profile.roster else nil
 		end,
-		enemy = function(): (number, string)
-			return enemy.health, enemy.threat.targetActorId
-		end,
+		enemy = combat.enemy,
 		drain = function(): boolean
 			if busy then
 				return false

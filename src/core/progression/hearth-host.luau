@@ -134,14 +134,15 @@ function System.new<P, C, R, B, F, S>(deps: Dependencies<P, C, R, B, F, S>): Hos
 		local travel, reason = rules.bind(prior, zoneId, npcId, distance(position, anchor.position), seen.alive)
 		if travel == nil then
 			return false, reason or "destination_invalid"
-		end
-		if prior.bind ~= nil and prior.bind.zoneId == travel.bind.zoneId and prior.bind.npcId == travel.bind.npcId then
+		elseif
+			prior.bind ~= nil
+			and prior.bind.zoneId == travel.bind.zoneId
+			and prior.bind.npcId == travel.bind.npcId
+		then
 			return true, "already_bound"
-		end
-		if not setTravel(context, record, travel) then
+		elseif not setTravel(context, record, travel) then
 			return false, "persistence_unavailable"
-		end
-		if not deps.present(subject) or deps.context(subject) ~= context then
+		elseif not deps.present(subject) or deps.context(subject) ~= context then
 			return false, "session_changed"
 		end
 		return true, "bound"
@@ -155,8 +156,7 @@ function System.new<P, C, R, B, F, S>(deps: Dependencies<P, C, R, B, F, S>): Hos
 		local context, record = current(subject)
 		if context == nil or record == nil then
 			return
-		end
-		if snapshot == nil then
+		elseif snapshot == nil then
 			if context ~= departure.context then
 				return
 			end
@@ -181,19 +181,16 @@ function System.new<P, C, R, B, F, S>(deps: Dependencies<P, C, R, B, F, S>): Hos
 		local restricted = if restriction ~= nil then restriction(subject, zoneId) else nil
 		if restricted ~= nil then
 			return restricted
-		end
-		if not seen.alive then
+		elseif not seen.alive then
 			return "not_alive"
-		end
-		if seen.inCombat then
+		elseif seen.inCombat then
 			return "in_combat"
 		end
 		local travel = rules.normalize(deps.travel(record))
 		local bound = travel.bind
 		if bound == nil then
 			return "bind_missing"
-		end
-		if bound.zoneId ~= rules.homeZone(deps.faction(record)) then
+		elseif bound.zoneId ~= rules.homeZone(deps.faction(record)) then
 			return "destination_invalid"
 		end
 		local departsFrom = deps.departsFrom
@@ -208,30 +205,27 @@ function System.new<P, C, R, B, F, S>(deps: Dependencies<P, C, R, B, F, S>): Hos
 		local destination = travel.returningTo
 		if destination == nil then
 			return false, "return_not_pending"
-		end
-		if destination.zoneId ~= deps.zoneId() then
+		elseif destination.zoneId ~= deps.zoneId() then
 			local accepted = deps.depart(subject, destination.zoneId)
 			return accepted, if accepted then "departing" else "departure_unavailable"
 		end
 		local anchor = deps.anchor(destination.zoneId, destination.npcId)
 		if anchor == nil then
 			return false, "anchor_unavailable"
-		end
-		if deps.context(subject) ~= context or deps.body(subject) ~= body then
+		elseif deps.context(subject) ~= context or deps.body(subject) ~= body then
 			return false, "session_changed"
 		end
 		local refusal = allowed(subject, record, body)
 		if refusal ~= nil then
 			return false, refusal
-		end
-		if not pcall(deps.place, body, anchor.frame) or not setTravel(context, record, rules.arrived(travel)) then
+		elseif not pcall(deps.place, body, anchor.frame) or not setTravel(context, record, rules.arrived(travel)) then
 			return false, "return_pending"
 		end
 		departures[subject] = nil
 		return true, "arrived"
 	end
 
-	local function hearth(subject: P): (boolean, string)
+	local function hearth(subject: P, _argument: unknown): (boolean, string)
 		local context, record, body, fault = current(subject)
 		if context == nil or record == nil or body == nil then
 			return false, fault or "character_unavailable"
@@ -250,8 +244,7 @@ function System.new<P, C, R, B, F, S>(deps: Dependencies<P, C, R, B, F, S>): Hos
 		local travel, reason = rules.hearth(deps.travel(record), deps.clock(), true, false)
 		if travel == nil then
 			return false, reason or "bind_missing"
-		end
-		if travel.bind.zoneId == deps.zoneId() and deps.anchor(travel.bind.zoneId, travel.bind.npcId) == nil then
+		elseif travel.bind.zoneId == deps.zoneId() and deps.anchor(travel.bind.zoneId, travel.bind.npcId) == nil then
 			return false, "anchor_unavailable"
 		end
 		departures[subject] = { context = context, travel = rules.normalize(deps.travel(record)) }
@@ -270,7 +263,7 @@ function System.new<P, C, R, B, F, S>(deps: Dependencies<P, C, R, B, F, S>): Hos
 		return ok, result
 	end
 
-	local function resume(subject: P): (boolean, string)
+	local function resume(subject: P, _argument: unknown): (boolean, string)
 		local context, record, body, fault = current(subject)
 		if context == nil or record == nil or body == nil then
 			return false, fault or "character_unavailable"
@@ -306,14 +299,10 @@ function System.new<P, C, R, B, F, S>(deps: Dependencies<P, C, R, B, F, S>): Hos
 			return request(subject, bind, npcId)
 		end,
 		hearth = function(subject: P): (boolean, string)
-			return request(subject, function(target: P): (boolean, string)
-				return hearth(target)
-			end, nil)
+			return request(subject, hearth, nil)
 		end,
 		resume = function(subject: P): (boolean, string)
-			return request(subject, function(target: P): (boolean, string)
-				return resume(target)
-			end, nil)
+			return request(subject, resume, nil)
 		end,
 		status = status,
 		recover = recover,

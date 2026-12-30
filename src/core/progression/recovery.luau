@@ -1,6 +1,6 @@
 --!strict
 --!native
-local SocialShape = require("../social/shape")
+local Value = require("../../kernel/value")
 
 export type Point = { x: number, y: number, z: number }
 export type Cost = { items: number, currency: number, experience: number, durability: number, delaySec: number }
@@ -38,21 +38,13 @@ export type AnchoredPosition = Raw & {
 export type Config = { coordinateLimit: number, lowHealthRatio: number, defaultCause: string }
 local System = {}
 function System.recovery(config: Config)
+	local function bounded(coordinate: unknown): boolean
+		return type(coordinate) == "number" and math.abs(coordinate) < config.coordinateLimit
+	end
+
 	local function finitePoint(point: unknown): boolean
-		local candidate = SocialShape.raw(point)
-		if candidate == nil then
-			return false
-		end
-		return type(point) == "table"
-			and type(candidate.x) == "number"
-			and type(candidate.y) == "number"
-			and type(candidate.z) == "number"
-			and candidate.x == candidate.x
-			and candidate.y == candidate.y
-			and candidate.z == candidate.z
-			and math.abs(candidate.x) < config.coordinateLimit
-			and math.abs(candidate.y) < config.coordinateLimit
-			and math.abs(candidate.z) < config.coordinateLimit
+		local candidate = Value.raw(point)
+		return candidate ~= nil and bounded(candidate.x) and bounded(candidate.y) and bounded(candidate.z)
 	end
 
 	local function die(
@@ -110,7 +102,7 @@ function System.recovery(config: Config)
 	end
 
 	local function anchoredLastPosition(current: unknown, death: Death): Raw
-		local out: Raw = if type(current) == "table" then assert(SocialShape.raw(current)) else {}
+		local out: Raw = Value.raw(current) or {}
 		out.x = death.anchor.x
 		out.y = death.anchor.y
 		out.z = death.anchor.z

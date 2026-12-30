@@ -19,6 +19,10 @@ local function fence(language: string, body: string, marker: string?): string
 	return m .. language .. "\n" .. body .. m .. "\n\n"
 end
 
+local function shell(commands: { string }): string
+	return fence("sh", table.concat(commands, "\n") .. "\n")
+end
+
 local function fragment(intro: string, body: string): string
 	return intro .. "\n\n" .. fence("luau", body)
 end
@@ -265,28 +269,22 @@ return function(suite: Verify.Harness)
 				"never reached the end of the statement that holds line 26 of ",
 				2
 			)
-			for _, body in
-				{
-					'local reached = {}\nif false then\n\ttable.insert(reached, "dead")\n\tassert(#reached == 1)\nend\nlocal function unused()\n',
-					'\ttable.insert(reached, "used")\n\treturn #reached\n',
-					"local settings = {\n\tlease = 30,\n",
-					"local sum = math.max(\n\tsettings.lease,\n\tsettings.renew,\n",
-				}
-			do
+			local live = {
+				'local reached = {}\nif false then\n\ttable.insert(reached, "dead")\n\tassert(#reached == 1)\nend\nlocal function unused()\n',
+				'\ttable.insert(reached, "used")\n\treturn #reached\n',
+				"local settings = {\n\tlease = 30,\n",
+				"local sum = math.max(\n\tsettings.lease,\n\tsettings.renew,\n",
+			}
+			for _, body in live do
 				expect(one(own, body).findings):toEqual({})
 			end
 			local utf =
 				'local function label()\n\tlocal mark = "é›" return mark\nend\nlocal first = "é›" local second = label()\nassert(first == second)\n'
 			expect(one(own, '\tlocal mark = "é›" return mark\n', utf).marks):toBe(2)
 			expect(one(own, 'local first = "é›" local second = label()\n', utf).findings):toEqual({})
-			hasFindings(
-				one(
-					own,
-					'\tlocal mark = "é›" return mark\n',
-					'local function label()\n\tlocal mark = "é›" return mark\nend\nassert(label ~= nil)\n'
-				),
-				{ "never reached the end of line 2, line 2 of " }
-			)
+			local uncalled = 'local function label()\n\tlocal mark = "é›" return mark\nend\nassert(label ~= nil)\n'
+			local dead = one(own, '\tlocal mark = "é›" return mark\n', uncalled)
+			hasFindings(dead, { "never reached the end of line 2, line 2 of " })
 			expect(
 				one(own, "assert(total == 6)\n\n", "local total = 6\nassert(total == 6)\n\nlocal after = total\n").findings
 			):toEqual({})
@@ -323,10 +321,8 @@ return function(suite: Verify.Harness)
 				"failing.luau: no document shows this snippet",
 			})
 			expect(#fs.listDirectory(brokenRoot .. "/scratch")):toBe(0)
-			hasFindings(
-				one(own, "local total = 0\n", "local total = 0\nlocal broken = = 1\n"),
-				{ "the file does not parse", "shown.luau: this file failed" }
-			)
+			local unparsed = one(own, "local total = 0\n", "local total = 0\nlocal broken = = 1\n")
+			hasFindings(unparsed, { "the file does not parse", "shown.luau: this file failed" })
 			local staleRoot = tree(own, {
 				["scratch/snippet-check-1-snippets/old.luau"] = "return 1\n",
 				["scratch/other/kept.luau"] = "return 1\n",
@@ -401,18 +397,14 @@ return function(suite: Verify.Harness)
 		it("resolves valid gate commands and rejects missing files, parse failures and unmatched titles", function(own)
 			local ok = guide(
 				own,
-				fence(
-					"sh",
-					table.concat({
-						door,
-						door .. ' --name "opens a door once"',
-						door .. ' --name "keeps a \\"quoted\\" word"',
-						door .. ' --file src/window.verify.luau --name "opens a window"',
-						"lute run tools/gate.luau --tier fast",
-						"lute run tools/other.luau --file src/absent.luau",
-						"",
-					}, "\n")
-				)
+				shell({
+					door,
+					door .. ' --name "opens a door once"',
+					door .. ' --name "keeps a \\"quoted\\" word"',
+					door .. ' --file src/window.verify.luau --name "opens a window"',
+					"lute run tools/gate.luau --tier fast",
+					"lute run tools/other.luau --file src/absent.luau",
+				})
 					.. fence("console", "$ " .. door .. " --name 'a door'\nok\n")
 					.. fence("text", "lute run tools/gate.luau --file src/absent.verify.luau\n"),
 				{
@@ -425,21 +417,17 @@ return function(suite: Verify.Harness)
 			hasFindings(
 				guide(
 					own,
-					fence(
-						"sh",
-						table.concat({
-							"lute run tools/gate.luau --file src/absent.verify.luau",
-							'lute run tools/gate.luau --file src/broken.verify.luau --name "opens"',
-							door .. ' --name "opens a window"',
-							door .. ' --name "group title"',
-							door .. ' --name "waits for later"',
-							"ls",
-							door .. ' --name "Opens a door once"',
-							'lute run tools/gate.luau --name "opens a door once"',
-							door .. ' --name "hides inside a case"',
-							"",
-						}, "\n")
-					)
+					shell({
+						"lute run tools/gate.luau --file src/absent.verify.luau",
+						'lute run tools/gate.luau --file src/broken.verify.luau --name "opens"',
+						door .. ' --name "opens a window"',
+						door .. ' --name "group title"',
+						door .. ' --name "waits for later"',
+						"ls",
+						door .. ' --name "Opens a door once"',
+						'lute run tools/gate.luau --name "opens a door once"',
+						door .. ' --name "hides inside a case"',
+					})
 						.. fence("console", "$ " .. door .. ' --file src/gone.verify.luau --name "opens a door once"\n'),
 					{ ["src/door.verify.luau"] = CASES, ["src/broken.verify.luau"] = "local broken = = 1\n" }
 				),

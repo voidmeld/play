@@ -1,5 +1,7 @@
 --!strict
 --!native
+local Read = require("../internal/read")
+local Value = require("../../kernel/value")
 export type Outcome = {
 	read ok: boolean,
 	read reason: string?,
@@ -26,10 +28,7 @@ function Credit.create(config: Config)
 	local retiring: { [string]: boolean } = {}
 	local acknowledgments: { [string]: number } = {}
 	local lastFlush = config.clock()
-	assert(
-		type(lastFlush) == "number" and lastFlush == lastFlush and math.abs(lastFlush) < math.huge,
-		"Invalid standing clock"
-	)
+	assert(Value.finite(lastFlush), "Invalid standing clock")
 	local stopped, busy = false, false
 	local function finite(value: unknown): boolean
 		return type(value) == "number" and value == value and value >= 0 and value <= config.maxPoints
@@ -38,24 +37,29 @@ function Credit.create(config: Config)
 		return not stopped and config.authority()
 	end
 	local function capacity(id: string): boolean
-		local retained: { [string]: boolean } = {}
-		for key in config.read() do
-			retained[key] = true
-		end
-		for key in pending do
-			retained[key] = true
-		end
-		for key in floors do
-			retained[key] = true
-		end
-		if retained[id] then
+		local totals = config.read()
+		if totals[id] ~= nil or pending[id] ~= nil or floors[id] ~= nil then
 			return true
 		end
-		local count = 0
-		for _ in retained do
-			count += 1
+		local retained = Read.count(totals)
+		for key in pending do
+			retained += if totals[key] == nil then 1 else 0
 		end
-		return count < config.capacity
+		for key in floors do
+			retained += if totals[key] == nil and pending[key] == nil then 1 else 0
+		end
+		return retained < config.capacity
+	end
+	local function unavailable(): Outcome
+		return { ok = false, reason = "war_authority_unavailable" }
+	end
+	local function acknowledge(id: string, paid: number)
+		acknowledgments[id] = math.max(acknowledgments[id] or 0, paid)
+	end
+	local function guard(stillCurrent: () -> boolean): () -> boolean
+		return function(): boolean
+			return authorized() and stillCurrent()
+		end
 	end
 	local delivery = { authority = authorized }
 	delivery.writeReady = function(): boolean
@@ -67,20 +71,17 @@ function Credit.create(config: Config)
 		commit: ({ [string]: number }, number) -> Outcome
 	): Outcome
 		if not authorized() then
-			return { ok = false, reason = "war_authority_unavailable" }
-		end
-		if not delivery.writeReady() then
+			return unavailable()
+		elseif not delivery.writeReady() then
 			return { ok = false, reason = "write_in_flight" }
 		end
 		local now = config.clock()
-		if type(now) ~= "number" or now ~= now or math.abs(now) == math.huge or now < lastFlush then
+		if not Value.finite(now) or now < lastFlush then
 			stopped = true
 			return { ok = false, reason = "war_clock_invalid" }
-		end
-		if not force and now - lastFlush < config.intervalSec then
+		elseif not force and now - lastFlush < config.intervalSec then
 			return { ok = true, deferred = true }
-		end
-		if next(pending) == nil and next(acknowledgments) == nil and not hasPatch then
+		elseif next(pending) == nil and next(acknowledgments) == nil and not hasPatch then
 			lastFlush = now
 			return { ok = true }
 		end
@@ -102,19 +103,15 @@ function Credit.create(config: Config)
 		busy = true
 		local ran, result = pcall(commit, totals, now)
 		busy = false
-		if not ran or type(result) ~= "table" or result.ok ~= true then
-			if
-				ran
-				and type(result) == "table"
-				and (result.reason == "write_in_flight" or result.reason == "budget_deferred")
-			then
+		if not ran or type(result) ~= "table" then
+			stopped = true
+			return { ok = false, reason = "war_checkpoint_failed" }
+		elseif result.ok ~= true then
+			if result.reason == "write_in_flight" or result.reason == "budget_deferred" then
 				return result
 			end
 			stopped = true
-			return {
-				ok = false,
-				reason = if ran and type(result) == "table" then result.reason else "war_checkpoint_failed",
-			}
+			return { ok = false, reason = result.reason }
 		end
 		for id, delta in captured do
 			local remaining = (pending[id] or 0) - delta
@@ -135,12 +132,10 @@ function Credit.create(config: Config)
 	end
 	delivery.seed = function(id: string, paid: number): Outcome
 		if not authorized() or type(id) ~= "string" or not config.validId(id) then
-			return { ok = false, reason = "war_authority_unavailable" }
-		end
-		if not finite(paid) then
+			return unavailable()
+		elseif not finite(paid) then
 			return { ok = false, reason = "realm_standing_invalid" }
-		end
-		if not capacity(id) then
+		elseif not capacity(id) then
 			return { ok = false, reason = "war_standing_capacity" }
 		end
 		retiring[id] = nil
@@ -168,8 +163,7 @@ function Credit.create(config: Config)
 		local value = (pending[id] or 0) + delta
 		if not finite(value) or not finite(math.max(config.read()[id] or 0, floors[id] or 0) + value) then
 			return false
-		end
-		if delta > 0 then
+		elseif delta > 0 then
 			pending[id] = value
 		end
 		return true
@@ -185,27 +179,19 @@ function Credit.create(config: Config)
 		write: (string, number, () -> boolean) -> Outcome,
 		stillCurrent: () -> boolean
 	): Outcome
-		local function guarded(): boolean
-			return authorized() and stillCurrent()
-		end
+		local guarded = guard(stillCurrent)
 		if not guarded() then
-			return { ok = false, reason = "war_authority_unavailable" }
+			return unavailable()
 		end
 		local totals = config.read()
-		local ids: { string } = {}
+		local first: string?, following: string? = nil, nil
 		for id, total in totals do
 			if floors[id] == nil and (acknowledgments[id] or -1) < total then
-				table.insert(ids, id)
+				first = if first == nil or id < first then id else first
+				following = if id > cursor and (following == nil or id < following) then id else following
 			end
 		end
-		table.sort(ids)
-		local id = ids[1]
-		for _, key in ids do
-			if key > cursor then
-				id = key
-				break
-			end
-		end
+		local id = following or first
 		if id == nil then
 			return { ok = true, idle = true }
 		end
@@ -214,19 +200,13 @@ function Credit.create(config: Config)
 		local outcome = write(id, captured, guarded)
 		if not guarded() then
 			return { ok = false, characterId = id, reason = "war_authority_unavailable" }
-		end
-		if not outcome.ok then
-			return {
-				ok = false,
-				characterId = id,
-				reason = outcome.reason,
-				retryable = outcome.reason == "profile_locked",
-			}
-		end
-		if outcome.characterId ~= id or outcome.standing ~= captured then
+		elseif not outcome.ok then
+			local reason = outcome.reason
+			return { ok = false, characterId = id, reason = reason, retryable = reason == "profile_locked" }
+		elseif outcome.characterId ~= id or outcome.standing ~= captured then
 			return { ok = false, characterId = id, reason = "profile_recovery_readback_conflict" }
 		end
-		acknowledgments[id] = math.max(acknowledgments[id] or 0, captured)
+		acknowledge(id, captured)
 		return { ok = true, characterId = id }
 	end
 	delivery.settle = function(
@@ -234,11 +214,9 @@ function Credit.create(config: Config)
 		write: (number, () -> boolean) -> Outcome,
 		stillCurrent: () -> boolean
 	): Outcome
-		local function guarded(): boolean
-			return authorized() and stillCurrent()
-		end
+		local guarded = guard(stillCurrent)
 		if not guarded() then
-			return { ok = false, reason = "war_authority_unavailable" }
+			return unavailable()
 		end
 		local captured = config.read()[id]
 		if captured == nil then
@@ -253,7 +231,7 @@ function Credit.create(config: Config)
 			return outcome
 		end
 		floors[id] = math.max(floors[id] or 0, total)
-		acknowledgments[id] = math.max(acknowledgments[id] or 0, captured)
+		acknowledge(id, captured)
 		return { ok = true, deferred = true }
 	end
 	return table.freeze(delivery)

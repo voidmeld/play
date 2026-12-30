@@ -16,36 +16,17 @@ export type Config = {
 	inProgressStatus: string,
 	unstartedStatus: string,
 }
+local RANKS: { [string]: number } = { turnIn = 4, available = 3, inProgress = 2, notCurrentlyAcceptable = 1 }
 local System = {}
 function System.markers(config: Config)
-	local function rank(state: MarkerState?): number
-		if state == "turnIn" then
-			return 4
-		elseif state == "available" then
-			return 3
-		elseif state == "inProgress" then
-			return 2
-		elseif state == "notCurrentlyAcceptable" then
-			return 1
-		end
-		return 0
-	end
-
-	local function normalizedStatus(status: QuestStatus): QuestStatus
-		return config.aliases[status] or status
-	end
-
 	local function stateForEntry(entry: QuestEntry): MarkerState?
-		local status = normalizedStatus(entry.status)
+		local status = config.aliases[entry.status] or entry.status
 		if status == config.completedStatus then
 			return "turnIn"
 		elseif status == config.inProgressStatus then
 			return "inProgress"
 		elseif status == config.unstartedStatus then
-			if entry.available then
-				return "available"
-			end
-			return "notCurrentlyAcceptable"
+			return if entry.available then "available" else "notCurrentlyAcceptable"
 		end
 		return nil
 	end
@@ -55,10 +36,9 @@ function System.markers(config: Config)
 		local best: MarkerState? = nil
 		for _, entry in entries do
 			local state: MarkerState? = stateForEntry(entry)
-			local stateRank = rank(state)
+			local stateRank = if state ~= nil then RANKS[state] else 0
 			if stateRank > bestRank then
-				bestRank = stateRank
-				best = state
+				best, bestRank = state, stateRank
 			end
 		end
 		return best
@@ -69,10 +49,7 @@ function System.markers(config: Config)
 	end
 
 	local function shownState(state: MarkerState?, occluded: boolean, visibleAtDistance: boolean): MarkerState?
-		if occluded or not visibleAtDistance then
-			return nil
-		end
-		return state
+		return if occluded or not visibleAtDistance then nil else state
 	end
 
 	local function colorForState<T>(

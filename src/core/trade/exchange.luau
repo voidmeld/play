@@ -1,6 +1,9 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
+local Read = require("../internal/read")
+local Trust = require("../internal/trust")
 local Value = require("../../kernel/value")
 
 export type Stack = { itemId: string, count: number }
@@ -25,54 +28,64 @@ export type Config = {
 	idLimit: number,
 }
 
+local OFFER_FIELDS = Fields.set("coin", "items")
+local STACK_FIELDS = Fields.set("itemId", "count")
+local COMMAND_FIELDS = Fields.set("kind", "revision", "offer")
+
+local need = Read.need
+
+local function with(state: State, phase: Phase): State
+	local nextState = table.clone(state)
+	nextState.phase = phase
+	return nextState
+end
+
+local function marked(state: State, marks: { [number]: boolean }, actorId: number): ({ [number]: boolean }, boolean)
+	local nextMarks = table.clone(marks)
+	nextMarks[actorId] = true
+	return nextMarks, nextMarks[state.players[1]] == true and nextMarks[state.players[2]] == true
+end
+
 local Trade = {}
 
 function Trade.exchange(config: Config)
 	local function whole(value: unknown, low: number, high: number): boolean
 		return Value.whole(value, low, high) ~= nil
 	end
-	local function id(value: unknown): boolean
-		return Value.identifier(value, config.idLimit) ~= nil
+	local function id(value: unknown): string?
+		return Value.identifier(value, config.idLimit)
 	end
+	local function decodeStack(value: unknown): Stack
+		local raw = need(Value.record(value, STACK_FIELDS))
+		return { itemId = need(id(raw.itemId)), count = need(Value.whole(raw.count, 1, config.maxCount)) }
+	end
+	local projectOffer = Trust(function(value: unknown): Offer?
+		return Read.from(Value.record(value, OFFER_FIELDS), function(raw): Offer
+			return {
+				coin = need(Value.whole(raw.coin, 0, config.maxCoin)),
+				items = need(
+					Read.uniqueArrayOf(raw.items, config.maxItems, decodeStack, function(stack: Stack): unknown
+						return stack.itemId
+					end, false)
+				),
+			}
+		end)
+	end)
 	local Core = {}
 	function Core.offer(value: unknown): Offer?
-		local raw = Value.record(value, { coin = true, items = true })
-		if raw == nil then
-			return nil
-		end
-		local coin = Value.whole(raw.coin, 0, config.maxCoin)
-		local candidates = Value.dense(raw.items, config.maxItems, false)
-		if coin == nil or candidates == nil then
-			return nil
-		end
-		local items: { Stack } = {}
-		local seen: { [string]: boolean } = {}
-		for _, candidate in candidates do
-			local stack = Value.record(candidate, { itemId = true, count = true })
-			if stack == nil then
-				return nil
-			end
-			local itemId = Value.identifier(stack.itemId, config.idLimit)
-			local count = Value.whole(stack.count, 1, config.maxCount)
-			if itemId == nil or count == nil or seen[itemId] then
-				return nil
-			end
-			seen[itemId] = true
-			table.insert(items, { itemId = itemId, count = count })
-		end
-		return Value.freezeDeep({ coin = coin, items = items })
+		return projectOffer(value)
 	end
 
 	function Core.empty(tradeId: string, firstUserId: number, secondUserId: number): State?
 		if
-			not id(tradeId)
+			id(tradeId) == nil
 			or not whole(firstUserId, 1, config.maxUserId)
 			or not whole(secondUserId, 1, config.maxUserId)
 			or firstUserId == secondUserId
 		then
 			return nil
 		end
-		local emptyOffer = Value.freezeDeep({ coin = 0, items = Value.freezeDeep({}) })
+		local emptyOffer = Value.freezeDeep({ coin = 0, items = {} })
 		return {
 			tradeId = tradeId,
 			expiresAt = 0,
@@ -86,7 +99,7 @@ function Trade.exchange(config: Config)
 	end
 
 	function Core.step(state: State, actorId: number, commandValue: unknown): (State?, string?)
-		local command = Value.record(commandValue, { kind = true, revision = true, offer = true })
+		local command = Value.record(commandValue, COMMAND_FIELDS)
 		if type(state) ~= "table" or command == nil then
 			return nil, "request_invalid"
 		end
@@ -101,9 +114,7 @@ function Trade.exchange(config: Config)
 			if command.offer ~= nil or state.phase == "settled" or state.phase == "confirmed" then
 				return nil, "trade_locked"
 			end
-			local nextState = table.clone(state)
-			nextState.phase = "cancelled"
-			return nextState, nil
+			return with(state, "cancelled"), nil
 		end
 		if state.phase == "cancelled" or state.phase == "settled" or state.phase == "confirmed" then
 			return nil, "trade_locked"
@@ -113,49 +124,36 @@ function Trade.exchange(config: Config)
 			if offer == nil or state.revision == config.maxRevision then
 				return nil, "offer_invalid"
 			end
-			local nextState = table.clone(state)
+			local nextState = with(state, "open")
 			nextState.offers = table.clone(state.offers)
 			nextState.offers[actorId] = offer
 			nextState.revision += 1
-			nextState.phase = "open"
-			nextState.locks = {}
-			nextState.confirms = {}
+			nextState.locks, nextState.confirms = {}, {}
 			return nextState, nil
 		end
 		if command.offer ~= nil then
 			return nil, "request_invalid"
 		end
 		if kind == "lock" then
-			local nextState = table.clone(state)
-			nextState.locks = table.clone(state.locks)
-			nextState.locks[actorId] = true
-			if nextState.locks[state.players[1]] and nextState.locks[state.players[2]] then
-				nextState.phase = "locked"
-			end
+			local locks, complete = marked(state, state.locks, actorId)
+			local nextState = with(state, if complete then "locked" else state.phase)
+			nextState.locks = locks
 			return nextState, nil
 		end
 		if kind == "confirm" then
 			if state.phase ~= "locked" then
 				return nil, "not_locked"
 			end
-			local nextState = table.clone(state)
-			nextState.confirms = table.clone(state.confirms)
-			nextState.confirms[actorId] = true
-			if nextState.confirms[state.players[1]] and nextState.confirms[state.players[2]] then
-				nextState.phase = "confirmed"
-			end
+			local confirms, complete = marked(state, state.confirms, actorId)
+			local nextState = with(state, if complete then "confirmed" else state.phase)
+			nextState.confirms = confirms
 			return nextState, nil
 		end
 		return nil, "request_invalid"
 	end
 
 	function Core.settled(state: State): State?
-		if state.phase ~= "confirmed" then
-			return nil
-		end
-		local nextState = table.clone(state)
-		nextState.phase = "settled"
-		return nextState
+		return if state.phase == "confirmed" then with(state, "settled") else nil
 	end
 
 	return table.freeze(Core)

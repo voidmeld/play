@@ -208,13 +208,9 @@ function Targeting.rules(config: Config): Rules
 	local function candidates(source: Source, subjects: { Subject }): { Candidate }
 		local out: { Candidate } = {}
 		for _, subject in subjects do
-			local candidate = measure(source, subject)
-			if
-				candidate.hostile
-				and candidate.distance <= config.rangeStuds
-				and reachable(subject, candidate.distance)
-			then
-				table.insert(out, candidate)
+			local distance = planar(subject.offsetX, subject.offsetZ)
+			if distance <= config.rangeStuds and reachable(subject, distance) and refusal(source, subject) == nil then
+				table.insert(out, measure(source, subject))
 			end
 		end
 		return out

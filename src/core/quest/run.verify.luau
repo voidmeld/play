@@ -2,38 +2,81 @@
 local Bdd = require("@verify/src/bdd")
 local Claims = require("./claims")
 local Run = require("./run")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
-local destination = 1
 
-local package: Run.Package = {
-	id = "route",
-	entryId = "entry",
-	returnId = "return",
-	recoveryWindowSec = 10,
-	group = { minPlayers = 2, maxPlayers = 2 },
-	phases = {
-		{ id = "first", kind = "checkpoint", contentId = "rest" },
-		{ id = "last", kind = "boss", contentId = "opponent" },
-	},
-}
-local Core = Run.run({
-	describe = function(value: Run.Package): Run.Package
-		return value
-	end,
-	readPackage = function(value: unknown): Run.Package?
-		return if value == package then package else nil
-	end,
-	validCheckpoint = function(_, state)
-		return state.checkpointId == (if state.phaseIndex == 1 then nil else "rest")
-	end,
-	wipePhase = function(_, state)
-		return state.phaseIndex
-	end,
-	replacementAllowed = function(_, state)
-		return state.status == "active" and state.checkpointId ~= nil
-	end,
-	maxMembers = 2,
+local destination = 1
+type WK = "encounter" | "checkpoint" | "boss"
+local function ph(id: string, kind: string, cid: string)
+	return { id = id, kind = kind, contentId = cid }
+end
+local function pkg(
+	id: string,
+	en: string,
+	ret: string,
+	w: number,
+	lo: number,
+	hi: number,
+	ps: { { id: string, kind: string, contentId: string } }
+): Run.Package
+	return {
+		id = id,
+		entryId = en,
+		returnId = ret,
+		recoveryWindowSec = w,
+		group = { minPlayers = lo, maxPlayers = hi },
+		phases = ps,
+	}
+end
+local function mkRun(
+	p: Run.Package,
+	m: number,
+	vc: (Run.Package, Run.RunState) -> boolean,
+	wp: (Run.Package, Run.RunState) -> number
+)
+	return Run.run({
+		describe = function(v: Run.Package): Run.Package
+			return v
+		end,
+		readPackage = function(v: unknown): Run.Package?
+			return if v == p then p else nil
+		end,
+		validCheckpoint = vc,
+		wipePhase = wp,
+		replacementAllowed = function(_, s)
+			return s.status == "active" and s.checkpointId ~= nil
+		end,
+		maxMembers = m,
+	})
+end
+local package =
+	pkg("route", "entry", "return", 10, 2, 2, { ph("first", "checkpoint", "rest"), ph("last", "boss", "opponent") })
+local route = pkg("delve", "gate", "exit", 300, 3, 5, {
+	ph("approach", "traversal", "path"),
+	ph("first", "encounter", "pack.one"),
+	ph("second", "encounter", "pack.two"),
+	ph("camp", "checkpoint", "campfire"),
+	ph("final", "boss", "warden"),
 })
+local Core = mkRun(package, 2, function(_, s)
+	return s.checkpointId == (if s.phaseIndex == 1 then nil else "rest")
+end, function(_, s)
+	return s.phaseIndex
+end)
+local Route = mkRun(route, 5, function(v, s)
+	if s.status == "completed" and s.phaseIndex ~= #v.phases then
+		return false
+	end
+	local latest: string? = if s.status == "completed" then "campfire" else nil
+	for i = 1, s.phaseIndex - 1 do
+		if s.status ~= "completed" and v.phases[i].kind == "checkpoint" then
+			latest = v.phases[i].contentId
+		end
+	end
+	return s.checkpointId == latest
+end, function(_, s)
+	return if s.checkpointId == nil then 1 else s.phaseIndex
+end)
 local Claim = Claims.claims({
 	recordTtlSec = 100,
 	claimLeaseSec = 10,
@@ -42,531 +85,331 @@ local Claim = Claims.claims({
 	maxText = 256,
 	retryDelaysSec = { 1 },
 })
+local function ok(r: Run.TransitionResult): Run.TransitionApplied
+	assert(r.ok, if r.ok then "" else r.reason)
+	return r
+end
+local function bad(r: Run.TransitionResult): Run.TransitionRejected
+	assert(not r.ok, "expected refused")
+	return r
+end
+local function sEv(id: string, runId: string, l: string, ms: { string }): { [string]: unknown }
+	return { kind = "start", eventId = id, runId = runId, leaderId = l, memberIds = ms }
+end
+local function event(
+	s: Run.RunState,
+	k: string,
+	id: string,
+	m: string?,
+	p: string?,
+	ms: { string }?,
+	rev: number?
+): { [string]: unknown }
+	return { kind = k, eventId = id, expectedRevision = rev or s.revision, memberId = m, phaseId = p, memberIds = ms }
+end
+local function go(s: Run.RunState?, e: unknown, at: number): Run.TransitionApplied
+	return ok(Route.transition(route, s, e, at))
+end
+local function why(s: Run.RunState?, e: unknown, at: number): string
+	return bad(Route.transition(route, s, e, at)).reason
+end
 local function start(): Run.RunState
-	local result = Core.transition(package, nil, {
-		kind = "start",
-		eventId = "start",
-		runId = "run",
-		leaderId = "a",
-		memberIds = { "b", "a" },
-	}, 0)
-	assert(result.ok)
-	return result.state
+	return ok(Core.transition(package, nil, sEv("start", "run", "a", { "b", "a" }), 0)).state
 end
-local route: Run.Package = {
-	id = "delve",
-	entryId = "gate",
-	returnId = "exit",
-	recoveryWindowSec = 300,
-	group = { minPlayers = 3, maxPlayers = 5 },
-	phases = {
-		{ id = "approach", kind = "traversal", contentId = "path" },
-		{ id = "first", kind = "encounter", contentId = "pack.one" },
-		{ id = "second", kind = "encounter", contentId = "pack.two" },
-		{ id = "camp", kind = "checkpoint", contentId = "campfire" },
-		{ id = "final", kind = "boss", contentId = "warden" },
-	},
-}
-local Route = Run.run({
-	describe = function(value: Run.Package): Run.Package
-		return value
-	end,
-	readPackage = function(value: unknown): Run.Package?
-		return if value == route then route else nil
-	end,
-	validCheckpoint = function(value: Run.Package, state: Run.RunState): boolean
-		if state.status == "completed" and state.phaseIndex ~= #value.phases then
-			return false
-		end
-		local latest: string? = nil
-		for index = 1, state.phaseIndex - 1 do
-			if value.phases[index].kind == "checkpoint" then
-				latest = value.phases[index].contentId
-			end
-		end
-		if state.status == "completed" then
-			latest = "campfire"
-		end
-		return state.checkpointId == latest
-	end,
-	wipePhase = function(_, state: Run.RunState): number
-		return if state.checkpointId == nil then 1 else state.phaseIndex
-	end,
-	replacementAllowed = function(_, state: Run.RunState): boolean
-		return state.status == "active" and state.checkpointId ~= nil
-	end,
-	maxMembers = 5,
-})
-local function applied(result: Run.TransitionResult): Run.TransitionApplied
-	if not result.ok then
-		error("expected an applied transition, got " .. result.reason, 2)
+local function begin(id: string): Run.RunState
+	return go(nil, sEv("start." .. id, id, "a", { "c", "a", "b" }), 100).state
+end
+local function advance(s: Run.RunState, a: number, b: number?): Run.RunState
+	for i = a, b or a do
+		s = go(s, event(s, "complete_phase", s.runId .. ".phase." .. i, nil, route.phases[i].id), 100 + i).state
 	end
-	return result
+	return s
 end
-local function refused(result: Run.TransitionResult): Run.TransitionRejected
-	if result.ok then
-		error("expected a refused transition", 2)
-	end
-	return result
-end
-local function begin(runId: string, memberIds: { string }?): Run.RunState
-	return applied(Route.transition(route, nil, {
-		kind = "start",
-		eventId = "start." .. runId,
-		runId = runId,
-		leaderId = "a",
-		memberIds = memberIds or { "c", "a", "b" },
-	}, 100)).state
-end
-local function advance(state: Run.RunState, index: number): Run.RunState
-	return applied(Route.transition(route, state, {
-		kind = "complete_phase",
-		eventId = state.runId .. ".phase." .. index,
-		expectedRevision = state.revision,
-		phaseId = route.phases[index].id,
-	}, 100 + index)).state
-end
-local function member(state: Run.RunState, id: string): Run.Member
-	for _, entry in state.members do
-		if entry.id == id then
-			return entry
+local function member(s: Run.RunState, id: string): Run.Member
+	for _, e in s.members do
+		if e.id == id then
+			return e
 		end
 	end
 	error("member missing " .. id)
 end
-local function event(state: Run.RunState, kind: string, memberId: string, eventId: string): { [string]: unknown }
-	return { kind = kind, eventId = eventId, expectedRevision = state.revision, memberId = memberId }
+local function rm(k: WK, x: number, z: number, ws: { { { placementId: string } } }, af: number?): Run.WaveRoom
+	return { kind = k, position = { x = x, z = z }, waves = ws, adds = if af then { atHealthFraction = af } else nil }
 end
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
+	local is = Spec.is
+	local rules = Run.encounters({
+		room = function(rs: { Run.WaveRoom }, i: number)
+			return rs[i]
+		end,
+		describe = function(r: Run.WaveRoom)
+			return r
+		end,
+		wave = function(r: Run.WaveRoom, _, i: number)
+			return { r.waves[i][1].placementId }
+		end,
+		adds = Spec.always({ "add" }),
+		call = function(_, _, c: string, seq: number, i: number)
+			return c .. "/call/" .. seq .. "/" .. i
+		end,
+		ids = function(id: string)
+			return id, "spawn/" .. id
+		end,
+		isCall = function(id: string)
+			return string.find(id, "/call/", 1, true) ~= nil
+		end,
+		isCallerSpawn = function(id: string, c: string)
+			return string.find(id, c .. "/call/", 1, true) == 1
+		end,
+		perCast = 1,
+		liveCap = 2,
+		checkpointRadius = 5,
+	})
+	local rooms: { Run.WaveRoom } = {
+		rm("encounter", 0, 0, { { { placementId = "a" } }, { { placementId = "b" } } }),
+		rm("checkpoint", 3, 4, {}),
+		rm("boss", 0, 0, { { { placementId = "c" } } }, 0.4),
+	}
+	local R = Route.Reason
 	describe("encounter progress", function()
-		local config: Run.WaveConfig<{ Run.WaveRoom }, Run.WaveRoom, string> = {
-			room = function(rooms, index)
-				return rooms[index]
-			end,
-			describe = function(room)
-				return room
-			end,
-			wave = function(room, _, index)
-				return { room.waves[index][1].placementId }
-			end,
-			adds = function()
-				return { "add" }
-			end,
-			call = function(_, _, caller, sequence, index)
-				return caller .. "/call/" .. sequence .. "/" .. index
-			end,
-			ids = function(id)
-				return id, "spawn/" .. id
-			end,
-			isCall = function(id)
-				return string.find(id, "/call/", 1, true) ~= nil
-			end,
-			isCallerSpawn = function(id, caller)
-				return string.find(id, caller .. "/call/", 1, true) == 1
-			end,
-			perCast = 1,
-			liveCap = 2,
-			checkpointRadius = 5,
-		}
-		local rules = Run.encounters(config)
-		local rooms: { Run.WaveRoom } = {
-			{
-				kind = "encounter",
-				position = { x = 0, z = 0 },
-				waves = { { { placementId = "a" } }, { { placementId = "b" } } },
-			},
-			{ kind = "checkpoint", position = { x = 3, z = 4 }, waves = {} },
-			{
-				kind = "boss",
-				position = { x = 0, z = 0 },
-				waves = { { { placementId = "c" } } },
-				adds = { atHealthFraction = 0.4 },
-			},
-		}
 		it("advances only after the wave and its called enemies are defeated", function()
-			local initial, first = rules.enterRoom(rooms, "party", 1, 1)
+			local init, first = rules.enterRoom(rooms, "party", 1, 1)
+			local rd: { [string]: Run.WaveReading } =
+				{ a = { hp = 1, maxHp = 1, resolvedAbilitySequence = 1, resolvedReinforcementCount = 3 } }
+			local called, spawns = rules.calledSpawns(rooms, init, rd)
 			expect(first):toEqual({ "a" })
-			local readings: { [string]: Run.WaveReading } = {
-				a = { hp = 1, maxHp = 1, resolvedAbilitySequence = 1, resolvedReinforcementCount = 3 },
-			}
-			local called, spawns = rules.calledSpawns(rooms, initial, readings)
 			expect(spawns):toEqual({ "a/call/1/1" })
-			expect(initial.calledSequences.a):toBeNil()
-			local _, replay = rules.calledSpawns(rooms, called, readings)
-			expect(#replay):toBe(0)
-			readings.a = { hp = 0, maxHp = 1 }
-			local partial, decision = rules.observe(rooms, called, readings)
-			expect(decision.kind):toBe("wait")
-			readings[spawns[1]] = { hp = 0, maxHp = 1 }
-			local installed = partial
-			local spawned: { string } = {}
-			local function track(nextTracker: Run.Tracker)
-				installed = nextTracker
+			rd.a = { hp = 0, maxHp = 1 }
+			local partial, dec = rules.observe(rooms, called, rd)
+			rd[spawns[1]] = { hp = 0, maxHp = 1 }
+			local inst: Run.Tracker, spawned: { string } = partial, {}
+			local function readMob(id: string): Run.WaveReading?
+				return rd[string.sub(id, 7)]
+			end
+			local function noPos(): never
+				error("no pos")
+			end
+			local function track(n: Run.Tracker)
+				inst = n
 			end
 			local function spawn(rows: { string })
 				for _, id in rows do
 					table.insert(spawned, id)
 				end
 			end
-			local function readMob(instanceId: string): Run.WaveReading?
-				return readings[string.sub(instanceId, #"spawn/" + 1)]
-			end
-			local function noPositions(): never
-				error("combat does not sample checkpoint positions")
-			end
-			expect(rules.advance(rooms, partial, readMob, noPositions, spawn, track)):toBe(false)
+			is(init.calledSequences.a, nil, #select(2, rules.calledSpawns(rooms, called, rd)), 0, dec.kind, "wait")
+			expect(rules.advance(rooms, partial, readMob, noPos, spawn, track)):toBe(false)
 			expect(spawned):toEqual({ "b" })
-			expect(installed.waveIndex):toBe(2)
-			expect(table.isfrozen(installed.pending)):toBe(true)
-			readings.b = { hp = 0, maxHp = 1 }
-			expect(rules.advance(rooms, installed, readMob, noPositions, spawn, track)):toBe(true)
+			rd.b = { hp = 0, maxHp = 1 }
+			is(inst.waveIndex, 2, table.isfrozen(inst.pending), true)
+			expect(rules.advance(rooms, inst, readMob, noPos, spawn, track)):toBe(true)
 		end)
 		it("requires positive observed health and an advancing call sequence", function()
-			local tracker = rules.enterRoom(rooms, "party", 1, 1)
-			for _, reading in
-				{
-					{ hp = math.nan, maxHp = 10, resolvedAbilitySequence = 1, resolvedReinforcementCount = 1 },
-					{ hp = 10, maxHp = 10, resolvedAbilitySequence = math.nan, resolvedReinforcementCount = 1 },
-				}
-			do
-				local observed, calls = rules.calledSpawns(rooms, tracker, { a = reading })
-				expect(#calls):toBe(0)
-				expect(observed.calledSequences.a):toBeNil()
+			local tr = rules.enterRoom(rooms, "party", 1, 1)
+			local r1 = { hp = math.nan, maxHp = 10, resolvedAbilitySequence = 1, resolvedReinforcementCount = 1 }
+			local r2 = { hp = 10, maxHp = 10, resolvedAbilitySequence = math.nan, resolvedReinforcementCount = 1 }
+			for _, r in { r1, r2 } do
+				local observed, calls = rules.calledSpawns(rooms, tr, { a = r })
+				is(#calls, 0, observed.calledSequences.a, nil)
 			end
 		end)
 		it("resets attempts, checks horizontal checkpoint reach and calls boss adds once", function()
 			local fresh, empty = rules.enterRoom(rooms, "party", 2, 2)
-			expect(#empty):toBe(0)
-			local function noCombat(): Run.WaveReading?
-				error("checkpoint sampled combat")
+			local function noC(): Run.WaveReading?
+				error("combat")
 			end
-			local function noEffects(_effect: unknown): ()
-				error("checkpoint emitted combat effects")
+			local function noF(_: unknown): ()
+				error("fx")
 			end
-			expect(rules.advance(rooms, fresh, noCombat, function(runId)
-				expect(runId):toBe("party")
+			local reached = rules.advance(rooms, fresh, noC, function(id)
+				expect(id):toBe("party")
 				return { { x = 3, z = 4 } }
-			end, noEffects, noEffects)):toBe(true)
-			expect(fresh.attempt):toBe(2)
-			expect(rules.reachedCheckpoint(rooms, 2, { { x = 0, z = 0 } })):toBe(true)
-			expect(rules.reachedCheckpoint(rooms, 2, { { x = -1, z = 0 } })):toBe(false)
-			expect(rules.reachedCheckpoint(rooms, 1, { rooms[1].position })):toBe(false)
-			local boss = rules.enterRoom(rooms, "party", 2, 3)
-			local observed, decision = rules.observe(rooms, boss, { c = { hp = 4, maxHp = 10 } })
-			expect(decision.kind):toBe("spawn_adds")
+			end, noF, noF)
+			local observed, dec =
+				rules.observe(rooms, rules.enterRoom(rooms, "party", 2, 3), { c = { hp = 4, maxHp = 10 } })
 			local withAdds, adds = rules.addSpawns(rooms, observed)
 			expect(adds):toEqual({ "add" })
-			local _, again = rules.addSpawns(rooms, withAdds)
-			expect(#again):toBe(0)
-			local _, cleared = rules.observe(rooms, withAdds, { c = { hp = 0, maxHp = 10 } })
-			expect(cleared.kind):toBe("room_cleared")
+			is(#empty, 0, reached, true, fresh.attempt, 2, dec.kind, "spawn_adds")
+			is(rules.reachedCheckpoint(rooms, 2, { { x = 0, z = 0 } }), true)
+			is(rules.reachedCheckpoint(rooms, 2, { { x = -1, z = 0 } }), false)
+			is(rules.reachedCheckpoint(rooms, 1, { rooms[1].position }), false)
+			is(#select(2, rules.addSpawns(rooms, withAdds)), 0)
+			expect(select(2, rules.observe(rooms, withAdds, { c = { hp = 0, maxHp = 10 } })).kind):toBe("room_cleared")
 		end)
 		it("starts a fresh warning after occupancy lifts or reaches its delay cap", function()
-			local cycle =
+			local c =
 				Run.sharedCycle({ warningSeconds = 3, perCast = 2, liveCap = 3, pocketRadius = 5, heightTolerance = 2 })
 			local row: Run.Repopulation = { dueAt = 10 }
-			local waiting = cycle.repopulation(row, 14, true, 5)
-			local warned, early = cycle.repopulation(waiting, 15, true, 5)
-			expect(early):toBe(false)
-			expect(warned.warnedAt):toBe(15)
-			local _, ready = cycle.repopulation(warned, 18, true, 5)
-			expect(ready):toBe(true)
-			expect(row.warnedAt):toBeNil()
-			local count, sequence =
-				cycle.rollCount(1, { hp = 3, resolvedAbilitySequence = 2, resolvedReinforcementCount = 4 }, 2)
-			expect(count):toBe(1)
-			expect(sequence):toBe(2)
+			local warned, early = c.repopulation(c.repopulation(row, 14, true, 5), 15, true, 5)
+			local n, seq = c.rollCount(1, { hp = 3, resolvedAbilitySequence = 2, resolvedReinforcementCount = 4 }, 2)
+			is(early, false, warned.warnedAt, 15, select(2, c.repopulation(warned, 18, true, 5)), true)
+			is(row.warnedAt, nil, n, 1, seq, 2)
 		end)
 	end)
 	describe("run authority over a five phase route", function()
-		local Reason = Route.Reason
 		it("starts a run only for a roster inside the group bounds that includes its leader", function()
-			for count = 3, 5 do
-				local members: { string } = {}
-				for index = 1, count do
-					members[#members + 1] = "m" .. index
+			for n = 3, 5 do
+				local ms: { string } = {}
+				for i = 1, n do
+					ms[i] = "m" .. i
 				end
-				local started = applied(Route.transition(route, nil, {
-					kind = "start",
-					eventId = "start." .. count,
-					runId = "run." .. count,
-					leaderId = "m1",
-					memberIds = members,
-				}, 10))
-				expect(#started.state.members):toBe(count)
-				expect(started.state.phaseIndex):toBe(1)
-				expect(started.state.attempt):toBe(1)
+				local s = go(nil, sEv("start." .. n, "run." .. n, "m1", ms), 10).state
+				is(#s.members, n, s.phaseIndex, 1, s.attempt, 1)
 			end
-			local function startWith(leaderId: string, members: { string }): Run.TransitionRejected
-				return refused(Route.transition(route, nil, {
-					kind = "start",
-					eventId = "start.bad",
-					runId = "run.bad",
-					leaderId = leaderId,
-					memberIds = members,
-				}, 10))
-			end
-			expect(startWith("a", { "a", "b" }).reason):toBe("group_too_small")
-			expect(startWith("a", { "a", "b", "c", "d", "e", "f" }).reason):toBe(Reason.invalidEvent)
-			expect(startWith("z", { "a", "b", "c" }).reason):toBe(Reason.invalidEvent)
+			is(why(nil, sEv("s.bad", "r.bad", "a", { "a", "b" }), 10), "group_too_small")
+			is(why(nil, sEv("s.bad", "r.bad", "a", { "a", "b", "c", "d", "e", "f" }), 10), R.invalidEvent)
+			is(why(nil, sEv("s.bad", "r.bad", "z", { "a", "b", "c" }), 10), R.invalidEvent)
 		end)
 		it("advances phases in order and records the checkpoint once it is cleared", function()
-			local state = begin("run.route")
-			for index = 1, 3 do
-				state = advance(state, index)
-				expect(state.checkpointId):toBeNil()
+			local s = begin("run.route")
+			for i = 1, 3 do
+				s = advance(s, i)
+				expect(s.checkpointId):toBeNil()
 			end
-			state = advance(state, 4)
-			expect(state.phaseIndex):toBe(5)
-			expect(state.checkpointId):toBe("campfire")
-			state = advance(state, 5)
-			expect(state.status):toBe("completed")
-			expect(state.phaseIndex):toBe(5)
+			s = advance(s, 4)
+			is(s.phaseIndex, 5, s.checkpointId, "campfire")
+			s = advance(s, 5)
+			is(s.status, "completed", s.phaseIndex, 5)
 		end)
 		it("refuses phase skips, stale revisions and clock reversal and returns the untouched state", function()
-			local state = begin("run.refuse")
-			local function complete(eventId: string, revision: number, phaseId: string, at: number): string
-				local result = refused(Route.transition(route, state, {
-					kind = "complete_phase",
-					eventId = eventId,
-					expectedRevision = revision,
-					phaseId = phaseId,
-				}, at))
-				if result.state ~= nil then
-					expect(result.state):toEqual(state)
+			local s = begin("run.refuse")
+			local function comp(id: string, rev: number, p: string, at: number): string
+				local r = bad(Route.transition(route, s, event(s, "complete_phase", id, nil, p, nil, rev), at))
+				if r.state ~= nil then
+					expect(r.state):toEqual(s)
 				end
-				return result.reason
+				return r.reason
 			end
-			expect(complete("skip", state.revision, "first", 101)):toBe(Reason.phaseConflict)
-			expect(complete("stale", state.revision + 1, "approach", 101)):toBe(Reason.revisionConflict)
-			expect(complete("reverse", state.revision, "approach", 99)):toBe(Reason.invalidClock)
+			is(comp("skip", s.revision, "first", 101), R.phaseConflict)
+			is(comp("stale", s.revision + 1, "approach", 101), R.revisionConflict)
+			expect(comp("reverse", s.revision, "approach", 99)):toBe(R.invalidClock)
 		end)
 		it("replays an accepted event without a new revision and refuses a changed payload", function()
-			local state = begin("run.replay")
-			local complete =
-				{ kind = "complete_phase", eventId = "replay", expectedRevision = state.revision, phaseId = "approach" }
-			local first = applied(Route.transition(route, state, complete, 101))
-			local replay = applied(Route.transition(route, first.state, complete, 120))
-			expect(replay.replayed):toBe(true)
-			expect(replay.state):toEqual(first.state)
-			expect(replay.state.lastClockSec):toBe(101)
-			local conflict = table.clone(complete)
+			local s = begin("run.replay")
+			local c = event(s, "complete_phase", "replay", nil, "approach")
+			local f = go(s, c, 101)
+			local replay = go(f.state, c, 120)
+			local conflict = table.clone(c)
 			conflict.phaseId = "first"
-			expect(refused(Route.transition(route, first.state, conflict, 120)).reason):toBe(Reason.receiptConflict)
+			expect(replay.state):toEqual(f.state)
+			is(replay.replayed, true, replay.state.lastClockSec, 101, why(f.state, conflict, 120), R.receiptConflict)
 		end)
 		it("restarts a wipe before any checkpoint at the entry with a new attempt", function()
-			local state = advance(begin("run.early"), 1)
-			local wiped = applied(Route.transition(route, state, {
-				kind = "wipe",
-				eventId = "wipe.early",
-				expectedRevision = state.revision,
-				memberIds = { "c", "a", "b" },
-			}, 110))
-			expect(wiped.state.phaseIndex):toBe(1)
-			expect(wiped.state.checkpointId):toBeNil()
-			expect(wiped.state.attempt):toBe(2)
-			expect(wiped.recovery):toEqual({ kind = "wipe", returnAnchorId = "gate", memberIds = { "a", "b", "c" } })
+			local s = advance(begin("run.early"), 1)
+			local w = go(s, event(s, "wipe", "wipe.early", nil, nil, { "c", "a", "b" }), 110)
+			is(w.state.phaseIndex, 1, w.state.checkpointId, nil, w.state.attempt, 2)
+			expect(w.recovery):toEqual({ kind = "wipe", returnAnchorId = "gate", memberIds = { "a", "b", "c" } })
 		end)
 		it("recovers a whole connected roster wipe at the reached checkpoint and replays it once", function()
-			local state = begin("run.checkpoint")
-			for index = 1, 4 do
-				state = advance(state, index)
-			end
-			local wipe = {
-				kind = "wipe",
-				eventId = "wipe.camp",
-				expectedRevision = state.revision,
-				memberIds = { "b", "c", "a" },
-			}
-			local wiped = applied(Route.transition(route, state, wipe, 120))
-			expect(wiped.state.phaseIndex):toBe(5)
-			expect(wiped.state.attempt):toBe(2)
-			expect(wiped.recovery):toEqual({
-				kind = "wipe",
-				returnAnchorId = "campfire",
-				memberIds = { "a", "b", "c" },
-			})
-			local replay = applied(Route.transition(route, wiped.state, wipe, 130))
-			expect(replay.replayed):toBe(true)
-			expect(replay.state.attempt):toBe(2)
+			local s = advance(begin("run.checkpoint"), 1, 4)
+			local we = event(s, "wipe", "wipe.camp", nil, nil, { "b", "c", "a" })
+			local w = go(s, we, 120)
+			local replay = go(w.state, we, 130)
+			expect(w.recovery):toEqual({ kind = "wipe", returnAnchorId = "campfire", memberIds = { "a", "b", "c" } })
+			is(w.state.phaseIndex, 5, w.state.attempt, 2, replay.replayed, true, replay.state.attempt, 2)
 		end)
 		it("refuses a wipe whose roster is not exactly the connected members", function()
-			local state = begin("run.partial")
-			local result = refused(Route.transition(route, state, {
-				kind = "wipe",
-				eventId = "wipe.partial",
-				expectedRevision = state.revision,
-				memberIds = { "a", "b" },
-			}, 101))
-			expect(result.reason):toBe(Reason.wipeRosterMismatch)
+			local s = begin("run.partial")
+			expect(why(s, event(s, "wipe", "wipe.partial", nil, nil, { "a", "b" }), 101)):toBe(R.wipeRosterMismatch)
 		end)
 		it("disconnects and reconnects a member at the injected clock and refuses a second reconnect", function()
-			local state = begin("run.reconnect")
-			local disconnected =
-				applied(Route.transition(route, state, event(state, "disconnect", "b", "lost.b"), 101)).state
-			expect(member(disconnected, "b").connected):toBe(false)
-			expect(member(disconnected, "b").disconnectedAtSec):toBe(101)
-			expect(member(disconnected, "b").departed):toBe(false)
-			local back =
-				applied(Route.transition(route, disconnected, event(disconnected, "reconnect", "b", "back.b"), 102))
-			expect(member(back.state, "b").connected):toBe(true)
-			expect(member(back.state, "b").disconnectedAtSec):toBeNil()
-			expect(back.recovery):toEqual({ kind = "reconnect", returnAnchorId = "gate", memberIds = { "b" } })
-			local twice =
-				refused(Route.transition(route, back.state, event(back.state, "reconnect", "b", "twice"), 103))
-			expect(twice.reason):toBe(Reason.alreadyConnected)
+			local s = begin("run.reconnect")
+			local d = go(s, event(s, "disconnect", "lost.b", "b"), 101).state
+			local b = go(d, event(d, "reconnect", "back.b", "b"), 102)
+			local md, mb = member(d, "b"), member(b.state, "b")
+			expect(b.recovery):toEqual({ kind = "reconnect", returnAnchorId = "gate", memberIds = { "b" } })
+			is(md.connected, false, md.disconnectedAtSec, 101, md.departed, false, mb.connected, true)
+			is(mb.disconnectedAtSec, nil)
+			is(why(b.state, event(b.state, "reconnect", "twice", "b"), 103), R.alreadyConnected)
 		end)
 		it("admits a reconnect at the recovery window boundary and refuses it one second later", function()
-			local state = begin("run.window")
-			local lost = applied(Route.transition(route, state, event(state, "disconnect", "b", "lost.b"), 101)).state
-			local early = refused(Route.transition(route, lost, event(lost, "reconnect", "b", "early"), 100))
-			expect(early.reason):toBe(Reason.invalidClock)
-			local late = refused(Route.transition(route, lost, event(lost, "reconnect", "b", "late"), 402))
-			expect(late.reason):toBe(Reason.recoveryWindowExpired)
-			local boundaryEvent = event(lost, "reconnect", "b", "boundary")
-			local boundary = applied(Route.transition(route, lost, boundaryEvent, 401))
-			expect(member(boundary.state, "b").connected):toBe(true)
-			local replay = applied(Route.transition(route, boundary.state, boundaryEvent, 999))
-			expect(replay.replayed):toBe(true)
-			expect(replay.state):toEqual(boundary.state)
+			local s = begin("run.window")
+			local lost = go(s, event(s, "disconnect", "lost.b", "b"), 101).state
+			local be = event(lost, "reconnect", "boundary", "b")
+			local b = go(lost, be, 401)
+			local replay = go(b.state, be, 999)
+			expect(replay.state):toEqual(b.state)
+			is(why(lost, event(lost, "reconnect", "early", "b"), 100), R.invalidClock)
+			is(why(lost, event(lost, "reconnect", "late", "b"), 402), R.recoveryWindowExpired)
+			is(member(b.state, "b").connected, true, replay.replayed, true)
 		end)
 		it("requires an explicit leader departure and hands leadership to the next connected member", function()
-			local state = begin("run.leader")
-			local direct = refused(Route.transition(route, state, event(state, "disconnect", "a", "lost.a"), 101))
-			expect(direct.reason):toBe(Reason.leaderDepartureRequired)
-			local departed =
-				applied(Route.transition(route, state, event(state, "leader_departure", "a", "left.a"), 101))
-			expect(departed.state.leaderId):toBe("b")
-			expect(member(departed.state, "a").connected):toBe(false)
-			expect(member(departed.state, "a").disconnectedAtSec):toBe(101)
-			expect(member(departed.state, "a").departed):toBe(true)
-			expect(departed.recovery):toEqual({
+			local s = begin("run.leader")
+			local dep = go(s, event(s, "leader_departure", "left.a", "a"), 101)
+			local ma = member(dep.state, "a")
+			expect(dep.recovery):toEqual({
 				kind = "leader_departure",
 				returnAnchorId = "gate",
 				memberIds = { "b", "c" },
 			})
-			local rejoin =
-				refused(Route.transition(route, departed.state, event(departed.state, "reconnect", "a", "back.a"), 102))
-			expect(rejoin.reason):toBe(Reason.memberDeparted)
+			is(why(s, event(s, "disconnect", "lost.a", "a"), 101), R.leaderDepartureRequired, dep.state.leaderId, "b")
+			is(ma.connected, false, ma.disconnectedAtSec, 101, ma.departed, true)
+			expect(why(dep.state, event(dep.state, "reconnect", "back.a", "a"), 102)):toBe(R.memberDeparted)
 		end)
 		it("refuses a leader departure when no connected successor remains", function()
-			local state = begin("run.alone")
+			local s = begin("run.alone")
 			for _, id in { "b", "c" } do
-				state = applied(
-					Route.transition(route, state, event(state, "disconnect", id, "lost." .. id), 101 + state.revision)
-				).state
+				s = go(s, event(s, "disconnect", "lost." .. id, id), 101 + s.revision).state
 			end
-			local result = refused(Route.transition(route, state, event(state, "leader_departure", "a", "left.a"), 120))
-			expect(result.reason):toBe(Reason.noConnectedSuccessor)
+			expect(why(s, event(s, "leader_departure", "left.a", "a"), 120)):toBe(R.noConnectedSuccessor)
 		end)
 		it("returns a member who reconnects after completion to the route's exit", function()
-			local state = begin("run.exit")
-			state = applied(Route.transition(route, state, event(state, "disconnect", "c", "lost.c"), 101)).state
-			for index = 1, 5 do
-				state = advance(state, index)
-			end
-			local back = applied(Route.transition(route, state, event(state, "reconnect", "c", "back.c"), 130))
-			expect(back.recovery):toEqual({ kind = "reconnect", returnAnchorId = "exit", memberIds = { "c" } })
+			local s = begin("run.exit")
+			s = advance(go(s, event(s, "disconnect", "lost.c", "c"), 101).state, 1, 5)
+			local record = go(s, event(s, "reconnect", "back.c", "c"), 130).recovery
+			expect(record):toEqual({ kind = "reconnect", returnAnchorId = "exit", memberIds = { "c" } })
 		end)
 		it("refuses every event after completion except a member reconnect", function()
-			local state = begin("run.done")
-			for index = 1, 5 do
-				state = advance(state, index)
-			end
-			local result = refused(Route.transition(route, state, {
-				kind = "wipe",
-				eventId = "wipe.done",
-				expectedRevision = state.revision,
-				memberIds = { "a", "b", "c" },
-			}, 130))
-			expect(result.reason):toBe(Reason.runNotActive)
+			local s = advance(begin("run.done"), 1, 5)
+			expect(why(s, event(s, "wipe", "wipe.done", nil, nil, { "a", "b", "c" }), 130)):toBe(R.runNotActive)
 		end)
 		it("refuses unknown event fields and malformed persisted state instead of repairing it", function()
-			local state = begin("run.malformed")
-			local extra = refused(Route.transition(route, state, {
-				kind = "complete_phase",
-				eventId = "extra",
-				expectedRevision = state.revision,
-				phaseId = "approach",
-				extra = true,
-			}, 101))
-			expect(extra.reason):toBe(Reason.invalidEvent)
-			local function corrupt(mutate: (Run.RunState) -> (), kind: string, memberId: string): string
-				local copy = table.clone(state)
-				local members: { Run.Member } = {}
-				for index, entry in state.members do
-					members[index] = table.clone(entry)
+			local s = begin("run.malformed")
+			local extra = event(s, "complete_phase", "extra", nil, "approach")
+			extra.extra = true
+			local function corrupt(mode: number, kind: string, mId: string?): string
+				local c, ms = table.clone(s), {}
+				for i, e in s.members do
+					ms[i] = table.clone(e)
 				end
-				copy.members = members
-				mutate(copy)
-				local raw: { [string]: unknown } = event(copy, kind, memberId, "corrupt." .. kind)
-				if kind == "complete_phase" then
-					raw = { kind = kind, eventId = "corrupt", expectedRevision = copy.revision, phaseId = "approach" }
+				c.members = ms
+				if mode == 1 then
+					c.revision += 1
+				elseif mode == 2 then
+					c.members[2].disconnectedAtSec = 100
+				else
+					c.members[2].connected = false
 				end
-				return refused(Route.transition(route, copy, raw, 101)).reason
+				local raw = event(c, kind, "c." .. mode, mId, if mId then nil else "approach")
+				return why(c, raw, 101)
 			end
-			expect(corrupt(function(copy: Run.RunState)
-				copy.revision += 1
-			end, "complete_phase", "")):toBe(Reason.invalidState)
-			expect(corrupt(function(copy: Run.RunState)
-				copy.members[2].disconnectedAtSec = 100
-			end, "disconnect", "b")):toBe(Reason.invalidState)
-			expect(corrupt(function(copy: Run.RunState)
-				copy.members[2].connected = false
-			end, "reconnect", "b")):toBe(Reason.invalidState)
+			is(why(s, extra, 101), R.invalidEvent, corrupt(1, "complete_phase"), R.invalidState)
+			is(corrupt(2, "disconnect", "b"), R.invalidState, corrupt(3, "reconnect", "b"), R.invalidState)
 		end)
 	end)
 	describe("run progress and claims", function()
 		it("replays accepted phases and refuses conflicts without progressing the caller", function()
-			local state = start()
-			local event = { kind = "complete_phase", eventId = "phase", expectedRevision = 1, phaseId = "first" }
-			local next = Core.transition(package, state, event, 1)
-			assert(next.ok)
-			expect(next.state.checkpointId):toBe("rest")
-			expect(state.phaseIndex):toBe(1)
-			local replay = Core.transition(package, next.state, event, 2)
-			assert(replay.ok)
-			expect(replay.replayed):toBe(true)
-			expect(replay.state.revision):toBe(2)
-			event.phaseId = "last"
-			local conflict = Core.transition(package, next.state, event, 2)
-			assert(not conflict.ok)
-			expect(conflict.reason):toBe("receipt_conflict")
-			local complete = Core.transition(package, next.state, {
-				kind = "complete_phase",
-				eventId = "end",
-				expectedRevision = 2,
-				phaseId = "last",
-			}, 3)
-			assert(complete.ok)
-			expect(complete.state.status):toBe("completed")
+			local s = start()
+			local e = event(s, "complete_phase", "phase", nil, "first")
+			local n = ok(Core.transition(package, s, e, 1))
+			local replay = ok(Core.transition(package, n.state, e, 2))
+			e.phaseId = "last"
+			is(n.state.checkpointId, "rest", s.phaseIndex, 1, replay.replayed, true, replay.state.revision, 2)
+			is(bad(Core.transition(package, n.state, e, 2)).reason, "receipt_conflict")
+			expect(
+				ok(Core.transition(package, n.state, event(n.state, "complete_phase", "end", nil, "last"), 3)).state.status
+			):toBe("completed")
 		end)
 		it("keeps a disconnected seat through its recovery window and admits replacement after expiry", function()
-			local state = start()
-			local phase = Core.transition(package, state, {
-				kind = "complete_phase",
-				eventId = "phase",
-				expectedRevision = 1,
-				phaseId = "first",
-			}, 1)
-			assert(phase.ok)
-			local disconnected = Core.transition(package, phase.state, {
-				kind = "disconnect",
-				eventId = "lost",
-				expectedRevision = 2,
-				memberId = "b",
-			}, 2)
-			assert(disconnected.ok)
+			local s =
+				ok(Core.transition(package, start(), event(start(), "complete_phase", "phase", nil, "first"), 1)).state
+			local d = ok(Core.transition(package, s, event(s, "disconnect", "lost", "b"), 2)).state
 			local request =
 				{ kind = "replace", eventId = "replace", expectedRevision = 3, memberId = "b", replacementId = "c" }
-			local held = Core.transition(package, disconnected.state, request, 12)
-			assert(not held.ok)
-			expect(held.reason):toBe("replacement_seat_reserved")
-			local replaced = Core.transition(package, disconnected.state, request, 13)
-			assert(replaced.ok)
-			expect(replaced.state.members[2].id):toBe("c")
+			is(bad(Core.transition(package, d, request, 12)).reason, "replacement_seat_reserved")
+			expect(ok(Core.transition(package, d, request, 13)).state.members[2].id):toBe("c")
 		end)
 		it("fences old jobs and stale revisions after claim takeover", function()
 			local record = assert(Claim.newRecord({
@@ -583,16 +426,15 @@ return function(suite: Verify.Harness)
 				members = { { userId = 1, characterId = "a" }, { userId = 2, characterId = "b" } },
 			}, 0))
 			local held = assert(Claim.claimTransform("server", "job-a", 0)(record))
-			expect(Claim.claimTransform("server", "job-b", 10)(held)):toBeNil()
 			local taken = assert(Claim.claimTransform("server", "job-b", 11)(held))
-			expect(Claim.renewTransform("run", "job-a", 11)(taken)):toBeNil()
-			expect(Claim.writeThroughTransform("run", start(), "job-b", 11)(taken)):toBeNil()
-			local advanced = table.clone(start())
-			advanced.revision = 2
-			local written = assert(Claim.writeThroughTransform("run", advanced, "job-b", 12)(taken))
-			expect(written.stateRevision):toBe(2)
-			expect(taken.stateRevision):toBe(1)
-			expect(Claim.claimTransform("other", "job-b", 12)(written)):toBeNil()
+			local advS = table.clone(start())
+			advS.revision = 2
+			local w = assert(Claim.writeThroughTransform("run", advS, "job-b", 12)(taken))
+			is(Claim.claimTransform("server", "job-b", 10)(held), nil)
+			is(Claim.renewTransform("run", "job-a", 11)(taken), nil)
+			is(Claim.writeThroughTransform("run", start(), "job-b", 11)(taken), nil, w.stateRevision, 2)
+			is(taken.stateRevision, 1)
+			expect(Claim.claimTransform("other", "job-b", 12)(w)):toBeNil()
 		end)
 	end)
 end

@@ -3,85 +3,25 @@
 local Banks = require("../core/social/guildbank")
 local Bdd = require("@verify/src/bdd")
 local Host = require("./guild-bank")
-local Ledgers = require("../core/social/guildledger")
-local Records = require("./social-records")
-local Result = require("../kernel/result")
-local Scene = require("../../tools/fixtures/persistence/store")
+local Scene = require("./internal/specs/bank-guild")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
-type Profile = { inventory: { [string]: number }, ledger: Ledgers.Ledger }
+type Profile = Scene.Profile
 type Role = "member" | "steward"
 type Member = { fellowshipId: string, role: Role }
 
-local DAY = 86400
+local DAY, ROOM = Scene.DAY, Scene.ROOM
 local GUILD = "guild-1"
-local ROOM = 12
-local bank = Banks.guildbank({
-	maxKinds = 8,
-	maxStack = 9999,
-	maxReceipts = 64,
-	maxReceiptsPerOwner = 16,
-	maxLog = 20,
-	maxWithdrawals = 128,
-	daySec = DAY,
-	memberDailyWithdrawal = 20,
-	healRetentionSec = 41 * DAY,
-	receiptTtlSec = 30 * DAY,
-	maxOperations = 512,
-	maxOperationsPerActor = 128,
-	maxId = 64,
-	maxTime = 1000000000000,
-	maxMembers = 16,
-	roles = { member = true, steward = true },
-	privilegedRoles = { steward = true },
-})
-local ledger = Ledgers.guildledger({
-	readProfile = function(profile: Profile): Ledgers.ProfileInput
-		return { inventory = profile.inventory, guildBank = profile.ledger }
-	end,
-	writeProfile = function(profile: Profile, inventory: { [string]: number }?, value: Ledgers.Ledger): Profile
-		return { inventory = inventory or profile.inventory, ledger = value }
-	end,
-	maxUnacked = 16,
-	withdrawRoom = ROOM,
-	maxPending = 8,
-	maxId = 64,
-	maxCount = 9999,
-	maxTime = 1000000000000,
-	healRetentionSec = 40 * DAY,
-})
-local host = Host.configure({
-	ledger = ledger,
-	copy = function(profile: Profile): Profile
-		return { inventory = table.clone(profile.inventory), ledger = profile.ledger }
-	end,
-	profileLedger = function(profile: Profile): unknown
-		return profile.ledger
-	end,
-	inventory = function(profile: Profile): { [string]: number }
-		return profile.inventory
-	end,
-	capacity = function(_profile: Profile?): number
-		return 8
-	end,
-	receiptsFor = bank.receiptsFor,
-	maxItemCount = 9999,
-	maxMove = 100,
-	joinRetrySec = 30,
-	healRetentionSec = 40 * DAY,
-	receiptTtlSec = 30 * DAY,
-	memberDailyWithdrawal = 20,
-	logRows = 5,
-})
+local bank, ledger, host = Scene.configure(20, 8)
 
 type World = {
-	values: { [string]: unknown },
+	store: typeof(Spec.faultStore()),
 	profiles: { [number]: Profile },
 	members: { [number]: Member },
 	cached: { [number]: Member },
 	clock: number,
 	sequence: number,
-	faults: { string },
 	saveFails: { boolean },
 	freshReads: { boolean },
 	freshFails: boolean,
@@ -89,29 +29,9 @@ type World = {
 	service: Host.Handle?,
 }
 
-local function storeFor(w: World): Records.Store
-	local scene = Scene.new(function(): number
-		return w.clock
-	end, nil, w.values)
-	return {
-		read = scene.store.read,
-		update = function(key: string, transform: (unknown) -> unknown): Result.Result<unknown>
-			local fault = table.remove(w.faults, 1)
-			if fault == "fail_before" then
-				return Result.fail("store_unavailable")
-			end
-			local written = scene.store.update(key, transform)
-			if written.ok and fault == "commit_then_fail" then
-				return Result.fail("reply_lost")
-			end
-			return written
-		end,
-	}
-end
-
 local function mount(w: World)
 	local ledgerPort = assert(Host.bankLedger(bank, {
-		store = storeFor(w),
+		store = w.store.store,
 		keyFor = function(fellowshipId: string): string
 			return "bank/" .. fellowshipId
 		end,
@@ -168,20 +88,21 @@ local function mount(w: World)
 end
 
 local function world(): World
-	local w: World = {
-		values = {},
+	local w: World
+	local built: World = {
+		store = Spec.faultStore(nil, function(): number
+			return w.clock
+		end),
 		profiles = {},
 		members = {},
 		cached = {},
 		clock = 1800000000,
 		sequence = 0,
-		faults = {},
 		saveFails = {},
 		freshReads = {},
 		freshFails = false,
-		bank = nil,
-		service = nil,
 	}
+	w = built
 	mount(w)
 	return w
 end
@@ -194,7 +115,8 @@ local function restart(w: World)
 	for userId, profile in w.profiles do
 		w.profiles[userId] = { inventory = table.clone(profile.inventory), ledger = profile.ledger }
 	end
-	w.cached, w.faults = {}, {}
+	w.cached = {}
+	table.clear(w.store.faults)
 	mount(w)
 end
 
@@ -204,7 +126,24 @@ local function add(w: World, userId: number, ore: number, role: Role?)
 end
 
 local function state(w: World): Banks.State?
-	return bank.projectState(w.values["bank/" .. GUILD])
+	return bank.projectState(w.store.values["bank/" .. GUILD])
+end
+
+local function staffed(): World
+	local w = world()
+	add(w, 11, 10, "steward")
+	add(w, 12, 0)
+	return w
+end
+
+local function fault(w: World, ...: string)
+	for _, outcome in { ... } do
+		table.insert(w.store.faults, outcome)
+	end
+end
+
+local function held(w: World, userId: number): number?
+	return w.profiles[userId].inventory.ore
 end
 
 local function stock(w: World): number
@@ -249,15 +188,12 @@ return function(suite: Verify.Harness)
 			add(w, 11, 10)
 			add(w, 12, 0)
 			expect(service(w).deposit(11, "ore", 6)):toEqual({ ok = true, pending = false })
-			expect(w.profiles[11].inventory.ore):toBe(4)
-			expect(stock(w)):toBe(6)
+			Spec.is(held(w, 11), 4, stock(w), 6)
 			expect(next(w.profiles[11].ledger.pending)):toBeNil()
 			w.freshReads = {}
 			expect(service(w).withdraw(12, "ore", 5)):toEqual({ ok = true, pending = false })
 			expect(table.find(w.freshReads, true)).never:toBeNil()
-			expect(w.profiles[12].inventory.ore):toBe(5)
-			expect(stock(w)):toBe(1)
-			expect(receipts(w)):toBe(0)
+			Spec.is(held(w, 12), 5, stock(w), 1, receipts(w), 0)
 			expect(total(w)):toBe(10)
 			local view = service(w).projection(12)
 			assert(view)
@@ -266,69 +202,47 @@ return function(suite: Verify.Harness)
 		end)
 
 		it("completes a deposit and a withdrawal across server restarts without losing a unit", function()
-			local w = world()
-			add(w, 11, 10, "steward")
-			add(w, 12, 0)
+			local w = staffed()
 			expect(service(w).deposit(11, "ore", 7).ok):toBe(true)
 			restart(w)
-			expect(service(w).join(11).ok):toBe(true)
-			expect(service(w).join(12).ok):toBe(true)
-			expect(stock(w)):toBe(7)
+			Spec.is(service(w).join(11).ok, true, service(w).join(12).ok, true, stock(w), 7)
 			expect(service(w).withdraw(12, "ore", 4).ok):toBe(true)
 			restart(w)
 			expect(service(w).join(12).ok):toBe(true)
-			expect(w.profiles[12].inventory.ore):toBe(4)
-			expect(w.profiles[11].inventory.ore):toBe(3)
-			expect(stock(w)):toBe(3)
+			Spec.is(held(w, 12), 4, held(w, 11), 3, stock(w), 3)
 			expect(total(w)):toBe(10)
 		end)
 
 		it("heals a withdrawal whose acknowledgement was lost when the server restarts before the join", function()
-			local w = world()
-			add(w, 11, 10, "steward")
-			add(w, 12, 0)
+			local w = staffed()
 			expect(service(w).deposit(11, "ore", 10).ok):toBe(true)
-			table.insert(w.faults, "ok")
-			table.insert(w.faults, "fail_before")
+			fault(w, "ok", "fail_before")
 			expect(service(w).withdraw(12, "ore", 6).pending):toBe(true)
 			restart(w)
 			expect(service(w).join(12).ok):toBe(true)
-			expect(w.profiles[12].inventory.ore):toBe(6)
-			expect(stock(w)):toBe(4)
-			expect(total(w)):toBe(10)
+			Spec.is(held(w, 12), 6, stock(w), 4, total(w), 10)
 		end)
 
 		it("lets only one of two members take the last stock and leaves the other untouched", function()
-			local w = world()
-			add(w, 11, 10, "steward")
-			add(w, 12, 0)
+			local w = staffed()
 			add(w, 13, 0)
-			expect(service(w).deposit(11, "ore", 6).ok):toBe(true)
-			expect(service(w).withdraw(12, "ore", 5).ok):toBe(true)
+			Spec.is(service(w).deposit(11, "ore", 6).ok, true, service(w).withdraw(12, "ore", 5).ok, true)
 			expect(service(w).withdraw(13, "ore", 5).reason):toBe("stock_insufficient")
-			expect(w.profiles[13].inventory.ore):toBe(0)
-			expect(stock(w)):toBe(1)
-			expect(total(w)):toBe(10)
+			Spec.is(held(w, 13), 0, stock(w), 1, total(w), 10)
 		end)
 
 		it("keeps a second member's draw exact while the first member's acknowledgement is lost", function()
-			local w = world()
-			add(w, 11, 10, "steward")
-			add(w, 12, 0)
+			local w = staffed()
 			add(w, 13, 0)
 			expect(service(w).deposit(11, "ore", 10).ok):toBe(true)
-			table.insert(w.faults, "ok")
-			table.insert(w.faults, "fail_before")
+			fault(w, "ok", "fail_before")
 			expect(service(w).withdraw(12, "ore", 6).pending):toBe(true)
 			expect(service(w).withdraw(13, "ore", 6).reason):toBe("stock_insufficient")
 			expect(service(w).withdraw(13, "ore", 4).ok):toBe(true)
 			service(w).forget(12)
 			expect(service(w).join(12).ok):toBe(true)
-			expect(w.profiles[12].inventory.ore):toBe(6)
-			expect(w.profiles[13].inventory.ore):toBe(4)
-			expect(stock(w)):toBe(0)
-			expect(receipts(w)):toBe(0)
-			expect(total(w)):toBe(10)
+			Spec.is(held(w, 12), 6, held(w, 13), 4, stock(w), 0)
+			Spec.is(receipts(w), 0, total(w), 10)
 		end)
 	end)
 
@@ -341,8 +255,7 @@ return function(suite: Verify.Harness)
 			w.members[11] = { fellowshipId = GUILD, role = "member" }
 			expect(service(w).deposit(11, "gem", 1).reason):toBe("material_unknown")
 			expect(service(w).deposit(11, "ore", 101).reason):toBe("guild_bank_request_invalid")
-			expect(service(w).projection(99)):toBe(false)
-			expect(w.profiles[11].inventory.ore):toBe(10)
+			Spec.is(service(w).projection(99), false, held(w, 11), 10)
 		end)
 
 		it("refunds a deposit the bank refuses definitively", function()
@@ -352,32 +265,24 @@ return function(suite: Verify.Harness)
 				service(w).deposit(11, "ore", 100)
 			end
 			expect(stock(w)):toBe(9900)
-			local refused = service(w).deposit(11, "ore", 100)
-			expect({ refused.reason, stock(w) }):toEqual({ "bank_full", 9900 })
-			expect(w.profiles[11].inventory.ore):toBe(100)
-			expect(next(w.profiles[11].ledger.pending)):toBeNil()
+			expect({ service(w).deposit(11, "ore", 100).reason, stock(w) }):toEqual({ "bank_full", 9900 })
+			Spec.is(held(w, 11), 100, next(w.profiles[11].ledger.pending), nil)
 		end)
 
 		it("keeps an ambiguous deposit pending and heals it at the next join, whichever way the write went", function()
 			local w = world()
 			add(w, 11, 10)
-			table.insert(w.faults, "commit_then_fail")
+			fault(w, "commit_then_fail")
 			expect(service(w).deposit(11, "ore", 4).pending):toBe(true)
-			table.insert(w.faults, "fail_before")
-			expect(service(w).deposit(11, "ore", 2).pending):toBe(true)
-			expect(total(w)):toBe(10)
+			fault(w, "fail_before")
+			Spec.is(service(w).deposit(11, "ore", 2).pending, true, total(w), 10)
 			service(w).forget(11)
-			table.insert(w.faults, "fail_before")
-			table.insert(w.faults, "fail_before")
-			expect(service(w).join(11).ok):toBe(false)
-			expect(w.profiles[11].inventory.ore):toBe(4)
+			fault(w, "fail_before", "fail_before")
+			Spec.is(service(w).join(11).ok, false, held(w, 11), 4)
 			expect(service(w).join(11).reason):toBe("guild_bank_settling")
 			w.clock += 30
-			expect(service(w).join(11).ok):toBe(true)
-			expect(next(w.profiles[11].ledger.pending)):toBeNil()
-			expect(stock(w)):toBe(4)
-			expect(w.profiles[11].inventory.ore):toBe(6)
-			expect(total(w)):toBe(10)
+			Spec.is(service(w).join(11).ok, true, next(w.profiles[11].ledger.pending), nil)
+			Spec.is(stock(w), 4, held(w, 11), 6, total(w), 10)
 			expect(service(w).deposit(11, "ore", 1).ok):toBe(true)
 		end)
 
@@ -385,8 +290,7 @@ return function(suite: Verify.Harness)
 			local w = world()
 			add(w, 11, 10)
 			table.insert(w.saveFails, true)
-			expect(service(w).deposit(11, "ore", 3).reason):toBe("guild_bank_not_durable")
-			expect(stock(w)):toBe(0)
+			Spec.is(service(w).deposit(11, "ore", 3).reason, "guild_bank_not_durable", stock(w), 0)
 		end)
 
 		it("refuses a withdrawal the bags cannot hold, the member's daily limit and a full receipt ledger", function()
@@ -394,8 +298,7 @@ return function(suite: Verify.Harness)
 			add(w, 11, 30, "steward")
 			add(w, 12, 9998)
 			service(w).deposit(11, "ore", 30)
-			expect(service(w).withdraw(12, "ore", 2).reason):toBe("inventory_full")
-			expect(stock(w)):toBe(30)
+			Spec.is(service(w).withdraw(12, "ore", 2).reason, "inventory_full", stock(w), 30)
 			w.profiles[12].inventory.ore = 0
 			expect(service(w).withdraw(12, "ore", 20).ok):toBe(true)
 			expect(service(w).withdraw(12, "ore", 1).reason):toBe("withdrawal_limit")
@@ -426,16 +329,12 @@ return function(suite: Verify.Harness)
 				w.cached[12] = w.members[12]
 				w.members[12] = nil
 				expect(move(12, "ore", 1).reason):toBe("fellowship_unknown")
-				expect(w.freshReads[#w.freshReads]):toBe(true)
-				expect(w.profiles[12].inventory.ore):toBe(10)
-				expect(stock(w)):toBe(before)
+				Spec.is(w.freshReads[#w.freshReads], true, held(w, 12), 10, stock(w), before)
 			end
 		end)
 
 		it("returns a departed member's unclaimed receipt to the bank after its window at a member's join", function()
-			local w = world()
-			add(w, 11, 10, "steward")
-			add(w, 12, 0)
+			local w = staffed()
 			service(w).deposit(11, "ore", 10)
 			local applied = assert(w.bank).apply(GUILD, {
 				kind = "withdraw",
@@ -450,8 +349,7 @@ return function(suite: Verify.Harness)
 			w.clock += 30 * DAY
 			service(w).forget(11)
 			expect(service(w).join(11).ok):toBe(true)
-			expect(stock(w)):toBe(10)
-			expect(receipts(w)):toBe(0)
+			Spec.is(stock(w), 10, receipts(w), 0)
 		end)
 
 		it(
@@ -464,14 +362,11 @@ return function(suite: Verify.Harness)
 						{ userId = 11, count = 3, ack = "commit_then_fail", move = false },
 					}
 				do
-					local w = world()
-					add(w, 11, 10, "steward")
-					add(w, 12, 0)
+					local w = staffed()
 					expect(service(w).deposit(11, "ore", 10).ok):toBe(true)
-					table.insert(w.faults, "ok")
-					table.insert(w.faults, row.ack)
+					fault(w, "ok", row.ack)
 					expect(service(w).withdraw(row.userId, "ore", row.count).pending):toBe(true)
-					expect(w.profiles[row.userId].inventory.ore):toBe(row.count)
+					expect(held(w, row.userId)):toBe(row.count)
 					expect(next(w.profiles[row.userId].ledger.unacked)).never:toBeNil()
 					if row.move then
 						w.members[row.userId] = { fellowshipId = "guild-2", role = "steward" }
@@ -480,10 +375,8 @@ return function(suite: Verify.Harness)
 						w.clock += elapsed
 						service(w).forget(row.userId)
 						expect(service(w).join(row.userId).ok):toBe(true)
-						expect(w.profiles[row.userId].inventory.ore):toBe(row.count)
-						expect(receipts(w)):toBe(0)
-						expect(next(w.profiles[row.userId].ledger.unacked)):toBeNil()
-						expect(total(w)):toBe(10)
+						Spec.is(held(w, row.userId), row.count, receipts(w), 0)
+						Spec.is(next(w.profiles[row.userId].ledger.unacked), nil, total(w), 10)
 					end
 				end
 			end

@@ -1,5 +1,6 @@
 --!strict
 local Consumables = require("../core/progression/consumables")
+local Value = require("../kernel/value")
 export type Actor = Consumables.ActorView & { read characterId: string? }
 export type Snapshot = { actor: Actor?, mobs: { read [string]: Consumables.Mob }?, now: number }
 export type Status = { cue: string, hpRemaining: number, manaRemaining: number, hpGained: number?, manaGained: number? }
@@ -48,20 +49,16 @@ type Request<C, B> = {
 	pending: { itemId: string, serial: number, receipt: string }?,
 }
 export type UseRequest = { kind: "use", itemId: string, order: number } | { kind: "refused" }
+local function remaining(channel: Consumables.Channel?, now: number): number
+	return if channel ~= nil then math.max(0, channel.endsAt - now) else 0
+end
 local Service = {}
 function Service.decodeUseRequest(item: (unknown) -> Consumables.Item?, itemId: unknown, order: unknown): UseRequest
-	if
-		type(itemId) ~= "string"
-		or item(itemId) == nil
-		or type(order) ~= "number"
-		or order ~= order
-		or order % 1 ~= 0
-		or order < 1
-		or order > 9007199254740991
-	then
+	local whole = Value.whole(order, 1, 9007199254740991)
+	if type(itemId) ~= "string" or item(itemId) == nil or whole == nil then
 		return { kind = "refused" }
 	end
-	return { kind = "use", itemId = itemId, order = order }
+	return { kind = "use", itemId = itemId, order = whole }
 end
 function Service.create<P, C, B>(deps: Dependencies<P, C, B>): Handle<P>
 	local Core = deps.core
@@ -82,15 +79,11 @@ function Service.create<P, C, B>(deps: Dependencies<P, C, B>): Handle<P>
 		if actor == nil or state == nil or not profile then
 			return { cue = deps.unavailableCue, hpRemaining = 0, manaRemaining = 0 }
 		end
-		local rest = actor.sustenance
-		local now = state.now
-		local function remaining(channel: Consumables.Channel?): number
-			return if channel ~= nil then math.max(0, channel.endsAt - now) else 0
-		end
+		local rest, now = actor.sustenance, state.now
 		return {
 			cue = if rest ~= nil then rest.cue else deps.idleCue,
-			hpRemaining = remaining(if rest ~= nil then rest.hp else nil),
-			manaRemaining = remaining(if rest ~= nil then rest.mana else nil),
+			hpRemaining = if rest ~= nil then remaining(rest.hp, now) else 0,
+			manaRemaining = if rest ~= nil then remaining(rest.mana, now) else 0,
 			hpGained = if rest ~= nil then rest.hpGained or 0 else 0,
 			manaGained = if rest ~= nil then rest.manaGained or 0 else 0,
 		}
@@ -115,11 +108,16 @@ function Service.create<P, C, B>(deps: Dependencies<P, C, B>): Handle<P>
 		if not deps.alive(player) or not deps.stationary(player) then
 			return false, "stand_still_alive_to_rest"
 		end
+		local function open(lastOrder: number): Request<C, B>
+			local opened: Request<C, B> =
+				{ context = context, character = character, lastOrder = lastOrder, busy = false }
+			requests[player] = opened
+			return opened
+		end
 		local request = requests[player]
 		if request ~= nil and request.busy then
 			return false, "use_pending"
-		end
-		if request == nil or request.context ~= context or request.character ~= character then
+		elseif request == nil or request.context ~= context or request.character ~= character then
 			if request ~= nil and request.pending ~= nil then
 				local profile = deps.profilePresent(context)
 				if
@@ -129,24 +127,12 @@ function Service.create<P, C, B>(deps: Dependencies<P, C, B>): Handle<P>
 					and profile
 				then
 					local consumed = deps.recorded(context, request.pending.receipt)
-					requests[player] = {
-						context = context,
-						character = character,
-						lastOrder = math.max(order, request.lastOrder),
-						busy = false,
-					}
+					open(math.max(order, request.lastOrder))
 					return false, if consumed then "session_changed_consumed" else "session_changed"
 				end
 				return false, "pending_previous_character"
 			end
-			local nextRequest: Request<C, B> = {
-				context = context,
-				character = character,
-				lastOrder = if request ~= nil then request.lastOrder else 0,
-				busy = false,
-			}
-			request = nextRequest
-			requests[player] = request
+			request = open(if request ~= nil then request.lastOrder else 0)
 		end
 		if order <= request.lastOrder then
 			return false, "stale_use"

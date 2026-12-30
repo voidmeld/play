@@ -53,10 +53,12 @@ return table.freeze(api)
 local passed = [[
 local Internal = require("../internal/shape")
 export type Raw = Internal.Raw
+export type Kind = Internal.Kind
 return Internal
 ]]
 
 local shape = [[
+export type Kind = "whole" | "text"
 local Shape = { LIMIT = 4, kept = true }
 function Shape.whole(value: unknown): number?
 	return nil
@@ -69,6 +71,10 @@ Shape.LIMIT = 8
 return table.freeze(Shape)
 ]]
 
+local function render(text: string, exports: { string }): string
+	return Reference.renderSource(text, "fixture", "fixture.luau", exports)
+end
+
 local function has(docs: string, text: string): boolean
 	return string.find(docs, text, 1, true) ~= nil
 end
@@ -77,16 +83,25 @@ return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
 	local describe, it, expect = test.describe, test.it, test.expect
 
+	local function contains(docs: string, ...: string)
+		for _, text in { ... } do
+			expect(has(docs, text)):toBe(true)
+		end
+	end
+
 	describe("API declarations", function()
 		it(
 			"compacts multiline types, unions and signatures while preserving generics and factory operations",
 			function()
-				local docs = Reference.renderSource(source, "fixture", "fixture.luau", { "named", "create" })
-				expect(has(docs, "export type State<T> = { values: { T } }\n")):toBe(true)
-				expect(has(docs, 'export type Verdict = "hold" | "leash"\n')):toBe(true)
-				expect(has(docs, "create = function build<T>(value: T)\n")):toBe(true)
-				expect(has(docs, "\tread = function read(): T\n")):toBe(true)
-				expect(has(docs, "\treset = function Operations.reset(value: number): boolean\n")):toBe(true)
+				local docs = render(source, { "named", "create" })
+				contains(
+					docs,
+					"export type State<T> = { values: { T } }\n",
+					'export type Verdict = "hold" | "leash"\n',
+					"create = function build<T>(value: T)\n",
+					"\tread = function read(): T\n",
+					"\treset = function Operations.reset(value: number): boolean\n"
+				)
 				expect((string.find(docs, "hiddenImplementation", 1, true))):toBeNil()
 				expect(
 					assert((string.find(docs, "create = function build", 1, true)))
@@ -96,18 +111,11 @@ return function(suite: Verify.Harness)
 		)
 
 		it("normalizes line endings and changes when an exported declaration changes", function()
-			local before = Reference.renderSource(source, "fixture", "fixture.luau", { "create" })
-			expect(Reference.renderSource(string.gsub(source, "\n", "\r\n"), "fixture", "fixture.luau", { "create" })):toBe(
-				before
+			local before = render(source, { "create" })
+			expect(render(string.gsub(source, "\n", "\r\n"), { "create" })):toBe(before)
+			expect(render(string.gsub(source, "values: { T }", "values: { T? }", 1), { "create" }) == before):toBe(
+				false
 			)
-			expect(
-				Reference.renderSource(
-					string.gsub(source, "values: { T }", "values: { T? }", 1),
-					"fixture",
-					"fixture.luau",
-					{ "create" }
-				) == before
-			):toBe(false)
 		end)
 
 		it("lists imported type aliases compactly and preserves entries and private import exclusion", function()
@@ -125,29 +133,26 @@ return function(suite: Verify.Harness)
 			):toBe(true)
 			expect(has(docs, "export type AlliesEntry")):toBe(false)
 			expect(has(docs, "local Allies") or has(docs, "local Kernel")):toBe(false)
-			for _, snippet in
-				{
-					"export type Mixed = Allies.Entry & { read extra: number }\n",
-					"export type Own = { read value: number }\n",
-					'allies = require("./social/allies")\n',
-					"limit = 4\n",
-					'label = "family"\n',
-					"function count(value: number): number\n",
-				}
-			do
-				expect(has(docs, snippet)):toBe(true)
-			end
+			contains(
+				docs,
+				"export type Mixed = Allies.Entry & { read extra: number }\n",
+				"export type Own = { read value: number }\n",
+				'allies = require("./social/allies")\n',
+				"limit = 4\n",
+				'label = "family"\n',
+				"function count(value: number): number\n"
+			)
 			local entries = Reference.entries(docs)
 			for _, name in
 				{ "AlliesEntry", "AlliesView", "Raw", "Node", "Mixed", "Own", "allies", "limit", "count", "label" }
 			do
 				expect(table.find(entries, "core.social." .. name) ~= nil):toBe(true)
 			end
-			expect(has(Reference.renderSource(source, "fixture", "fixture.luau", {}), "Aliases:")):toBe(false)
+			expect(has(render(source, {}), "Aliases:")):toBe(false)
 		end)
 
 		it("lists a factory's operations once across generic, single-line and intersection result types", function()
-			local typed = Reference.renderSource(
+			local typed = render(
 				[[
 export type Base = { read keep: () -> number }
 export type Rules<T> = Base & {
@@ -167,8 +172,6 @@ local function rules<T>(): Rules<T>
 end
 return { rules = rules, renamed = rules }
 ]],
-				"fixture",
-				"fixture.luau",
 				{ "rules", "renamed" }
 			)
 			expect(has(typed, "\tadd = function add") or has(typed, "\tkeep = function keep")):toBe(false)
@@ -185,16 +188,13 @@ return { rules = rules, renamed = rules }
 		it("reads members assigned after the table, pass-through modules and refuses unreadable exports", function()
 			local own =
 				Reference.renderSource(shape, "fixture", "src/fixture.luau", { "whole", "text", "LIMIT", "kept" })
-			for _, snippet in
-				{
-					"function Shape.whole(value: unknown): number?",
-					"\nfunction text(value: unknown): string?\n",
-					"\nLIMIT = 8\n",
-					"\nkept = true\n",
-				}
-			do
-				expect(has(own, snippet)):toBe(true)
-			end
+			contains(
+				own,
+				"function Shape.whole(value: unknown): number?",
+				"\nfunction text(value: unknown): string?\n",
+				"\nLIMIT = 8\n",
+				"\nkept = true\n"
+			)
 			for _, file in { "src/core/internal/shape.luau", "src/core/internal/shape/init.luau" } do
 				local docs = Reference.renderSource(
 					passed,
@@ -205,10 +205,14 @@ return { rules = rules, renamed = rules }
 						return if path == file then shape else nil
 					end
 				)
-				expect(has(docs, "Aliases: `core.social.shape.Raw` = `core.internal.shape.Raw`")):toBe(true)
-				expect(has(docs, "function Shape.whole(value: unknown): number?")):toBe(true)
-				expect(has(docs, "function text(value: unknown): string?")):toBe(true)
-				expect(has(docs, "LIMIT = 8")):toBe(true)
+				contains(
+					docs,
+					"Aliases: `core.social.shape.Raw` = `core.internal.shape.Raw`\n",
+					'export type Kind = "whole" | "text"',
+					"function Shape.whole(value: unknown): number?",
+					"function text(value: unknown): string?",
+					"LIMIT = 8"
+				)
 			end
 			local ran, failure = pcall(Reference.renderSource, passed, "fixture", "src/fixture.luau", { "whole" }, nil)
 			expect(ran):toBe(false)

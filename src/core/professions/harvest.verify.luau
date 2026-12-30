@@ -3,6 +3,7 @@ local Bdd = require("@verify/src/bdd")
 local Catalog = require("../../../tools/fixtures/profession-catalog")
 local Harvest = require("./harvest")
 local Skills = require("./skills")
+local Spec = require("../../../tools/fixtures/spec")
 local Types = require("./types")
 local Verify = require("@verify/src/core")
 
@@ -76,21 +77,16 @@ return function(suite: Verify.Harness)
 				return reason, outcome.reason
 			end
 			local absent, absentHarvest = both(known(8), node("absent", 1, 1, 1, {}))
-			expect(absent):toBe("unknown_profession")
-			expect(absentHarvest):toBe("unknown_profession")
+			Spec.is(absent, "unknown_profession", absentHarvest, "unknown_profession")
 			local stale: Skills.State = { skills = { absent = 8 }, recipes = {} }
 			local carried, carriedHarvest = both(stale, node("absent", 1, 1, 1, {}))
-			expect(carried):toBe("unknown_profession")
-			expect(carriedHarvest):toBe("unknown_profession")
+			Spec.is(carried, "unknown_profession", carriedHarvest, "unknown_profession")
 			local unlearned, unlearnedHarvest = both(known(8), node("fish", 1, 1, 1, {}))
-			expect(unlearned):toBe("profession_not_known")
-			expect(unlearnedHarvest):toBe("profession_not_known")
+			Spec.is(unlearned, "profession_not_known", unlearnedHarvest, "profession_not_known")
 			local low, lowHarvest = both(known(1), node("primary", 2, 1, 1, {}))
-			expect(low):toBe("skill_too_low")
-			expect(lowHarvest):toBe("skill_too_low")
+			Spec.is(low, "skill_too_low", lowHarvest, "skill_too_low")
 			local allowed, allowedHarvest = both(known(2), node("primary", 2, 1, 1, {}))
-			expect(allowed):toBeNil()
-			expect(allowedHarvest):toBeNil()
+			Spec.is(allowed, nil, allowedHarvest, nil)
 			local skinner: Skills.State = { skills = { other = 2 }, recipes = {} }
 			local unknownSkin = Harvest.create({ core = core, skinningId = "absent" })
 			expect(select(2, unknownSkin.canAttempt(skinner, "absent", hide(1)))):toBe("unknown_profession")
@@ -113,11 +109,8 @@ return function(suite: Verify.Harness)
 			local function quantity(roll: number): number
 				return harvest.harvestNode(known(1), row, fixed({ roll })).yields[1].quantity
 			end
-			expect(quantity(-0.001)):toBe(1)
-			expect(quantity(-0.5)):toBe(1)
-			expect(quantity(-1e308)):toBe(1)
-			expect(quantity(1e308)):toBe(3)
-			expect(quantity(50)):toBe(3)
+			Spec.is(quantity(-0.001), 1, quantity(-0.5), 1, quantity(-1e308), 1)
+			Spec.is(quantity(1e308), 3, quantity(50), 3)
 		end)
 
 		it("never adds a chance-zero extra, whatever finite roll is drawn", function()
@@ -146,16 +139,12 @@ return function(suite: Verify.Harness)
 					skillUp = false,
 					skill = 0,
 				})
-				expect(unrolled.state == before):toBe(true)
-				expect(yieldUsed()):toBe(1)
+				Spec.is(unrolled.state == before, true, yieldUsed(), 1)
 				local extraRolls, extraUsed = rolls({ 0.5, value, 0 })
 				local unlucky = harvest.harvestNode(before, node("primary", 1, 1, 3, extras), extraRolls)
-				expect(unlucky.ok):toBe(false)
-				expect(unlucky.reason):toBe("invalid_sample")
+				Spec.is(unlucky.ok, false, unlucky.reason, "invalid_sample")
 				expect(unlucky.yields):toEqual({})
-				expect(unlucky.state == before):toBe(true)
-				expect(unlucky.skillUp):toBe(false)
-				expect(extraUsed()):toBe(2)
+				Spec.is(unlucky.state == before, true, unlucky.skillUp, false, extraUsed(), 2)
 				local skinner: Skills.State = { skills = { other = 2 }, recipes = {} }
 				local skin = hide(1)
 				skin.maxYield = 2

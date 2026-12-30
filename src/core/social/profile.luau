@@ -3,7 +3,10 @@
 
 local Allies = require("./allies")
 local Chronicle = require("./chronicle")
+local Fields = require("../internal/fields")
+local Read = require("../internal/read")
 local Shape = require("./shape")
+local Value = require("../../kernel/value")
 
 export type FellowshipIdentity = {
 	fellowshipId: string,
@@ -25,51 +28,31 @@ export type Config = {
 	emptyChronicle: (unknown) -> Chronicle.State?,
 	projectChronicle: (unknown, unknown) -> Chronicle.State?,
 }
-local identityFields = {
-	fellowshipId = true,
-	nameId = true,
-	realmId = true,
-	memberUserId = true,
-	lastKnownStewardUserId = true,
-	observedRevision = true,
-}
-local fields = { fellowship = true, recentAllies = true, vowChronicle = true }
+local IDENTITY_FIELDS =
+	Fields.set("fellowshipId", "nameId", "realmId", "memberUserId", "lastKnownStewardUserId", "observedRevision")
+local PROFILE_FIELDS = Fields.set("fellowship", "recentAllies", "vowChronicle")
+
+local need = Read.need
 
 local Profiles = {}
 
 function Profiles.profile(config: Config)
 	local function identity(value: unknown, userId: unknown): FellowshipIdentity?
-		local raw = Shape.raw(value)
-		if raw == nil or not Shape.exact(value, identityFields) then
-			return nil
-		end
-		local fellowshipId, nameId, realmId = raw.fellowshipId, raw.nameId, raw.realmId
-		local memberUserId, steward, revision = raw.memberUserId, raw.lastKnownStewardUserId, raw.observedRevision
-		if
-			type(fellowshipId) ~= "string"
-			or not Shape.opaque(fellowshipId, config.maxId)
-			or type(nameId) ~= "string"
-			or not config.nameIds[nameId]
-			or type(realmId) ~= "string"
-			or not config.realms[realmId]
-			or type(memberUserId) ~= "number"
-			or memberUserId ~= userId
-			or type(steward) ~= "number"
-			or steward < 1
-			or type(revision) ~= "number"
-			or revision < 0
-			or revision ~= math.floor(revision)
-		then
-			return nil
-		end
-		return {
-			fellowshipId = fellowshipId,
-			nameId = nameId,
-			realmId = realmId,
-			memberUserId = memberUserId,
-			lastKnownStewardUserId = steward,
-			observedRevision = revision,
-		}
+		return Read.from(Value.record(value, IDENTITY_FIELDS, true), function(raw): FellowshipIdentity
+			local steward = need(Shape.number(raw.lastKnownStewardUserId))
+			local revision = need(Shape.number(raw.observedRevision))
+			Read.check(
+				raw.memberUserId == userId and not (steward < 1) and revision >= 0 and revision == math.floor(revision)
+			)
+			return {
+				fellowshipId = need(Value.opaque(raw.fellowshipId, config.maxId)),
+				nameId = need(Read.known(config.nameIds, raw.nameId)),
+				realmId = need(Read.known(config.realms, raw.realmId)),
+				memberUserId = need(Shape.number(raw.memberUserId)),
+				lastKnownStewardUserId = steward,
+				observedRevision = revision,
+			}
+		end)
 	end
 	local function frozen(value: State): State
 		return Shape.freezeDeep(value)
@@ -83,8 +66,8 @@ function Profiles.profile(config: Config)
 			return frozen({ fellowship = false, recentAllies = recent, vowChronicle = chronicle })
 		end,
 		project = function(value: unknown, userId: unknown, characterId: unknown): State?
-			local raw = Shape.raw(value)
-			if raw == nil or not Shape.exact(value, fields) then
+			local raw = Value.record(value, PROFILE_FIELDS, true)
+			if raw == nil then
 				return nil
 			end
 			local fellowship: (FellowshipIdentity | false)? = if raw.fellowship == false

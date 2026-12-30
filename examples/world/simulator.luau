@@ -4,12 +4,12 @@ local ComposeMount = require("@facet/compose_mount")
 local Lute = require("@verify/src/lute")
 local Native = require("@compose/src/roblox")
 local Network = require("./network")
-local Packages = require("../../tools/lib/packages")
 local Roblox = require("@verify/src/roblox")
 local Scene = require("./scene")
 local UI = require("./ui")
 local Value = require("../../src/kernel/value")
 local fs = require("@std/fs")
+local locked = require("../../pkg.lock").devDependencies
 
 local function preload(sources: { [string]: string }, directory: string)
 	for _, entry in fs.listDirectory(directory) do
@@ -30,8 +30,8 @@ local function new(saved: { [string]: unknown }?, startTime: number?)
 		end,
 	})
 	local scene = Scene.new(saved, startTime, network)
-	local facetRoot = Packages.directory("facet")
-	local composeRoot = Packages.directory("compose")
+	local facetRoot = ".lpm/" .. locked.facet
+	local composeRoot = ".lpm/" .. locked.compose
 	local sources: { [string]: string } = {}
 	preload(sources, facetRoot)
 	preload(sources, composeRoot)

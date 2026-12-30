@@ -1,7 +1,10 @@
 --!strict
 --!native
 
+local Fields = require("../internal/fields")
+local Read = require("../internal/read")
 local Shape = require("./shape")
+local Value = require("../../kernel/value")
 
 export type Row = {
 	objectiveId: string,
@@ -22,93 +25,73 @@ export type Config = {
 	realms: { [string]: boolean },
 	sharedRealm: string,
 }
-local fields = {
-	objectiveId = true,
-	objectiveKind = true,
-	titleId = true,
-	landmarkId = true,
-	zoneId = true,
-	realmId = true,
-	active = true,
-	expiresAtSec = true,
-	serverAuthored = true,
-}
+local FIELDS = Fields.set(
+	"objectiveId",
+	"objectiveKind",
+	"titleId",
+	"landmarkId",
+	"zoneId",
+	"realmId",
+	"active",
+	"expiresAtSec",
+	"serverAuthored"
+)
+
+local need, known = Read.need, Read.known
+
+local function sooner(left: Row, right: Row): boolean
+	return if left.expiresAtSec == right.expiresAtSec
+		then left.objectiveId < right.objectiveId
+		else left.expiresAtSec < right.expiresAtSec
+end
 
 local Boards = {}
 
 function Boards.rally(config: Config)
 	return table.freeze({
 		project = function(source: unknown, zone: unknown, realm: unknown, now: unknown): { Row }?
+			local nowSec = Value.whole(now, 0, config.maxTime)
 			if
-				type(zone) ~= "string"
-				or not Shape.opaque(zone, config.maxId)
-				or type(realm) ~= "string"
-				or not config.realms[realm]
-				or type(now) ~= "number"
-				or not Shape.whole(now, 0, config.maxTime)
-				or Shape.dense(source, math.huge) == nil
+				nowSec == nil
+				or Value.opaque(zone, config.maxId) == nil
+				or known(config.realms, realm) == nil
+				or Value.dense(source, math.huge) == nil
 			then
 				return nil
 			end
-			local rows: { Row } = {}
-			local seen: { [string]: boolean } = {}
-			for _, candidate in assert(Shape.raw(source)) do
-				local value = Shape.raw(candidate)
-				if value == nil or not Shape.exact(candidate, fields) then
-					return nil
-				end
-				local id, kind, title, landmark, zoneId, realmId =
-					value.objectiveId, value.objectiveKind, value.titleId, value.landmarkId, value.zoneId, value.realmId
-				local expiresAtSec = value.expiresAtSec
-				if
-					type(id) ~= "string"
-					or not Shape.opaque(id, config.maxId)
-					or type(kind) ~= "string"
-					or config.kinds[kind] ~= true
-					or type(title) ~= "string"
-					or config.titles[title] ~= true
-					or type(landmark) ~= "string"
-					or config.landmarks[landmark] ~= true
-					or type(zoneId) ~= "string"
-					or not Shape.opaque(zoneId, config.maxId)
-					or type(realmId) ~= "string"
-					or config.realms[realmId] ~= true
-					or type(value.active) ~= "boolean"
-					or type(value.serverAuthored) ~= "boolean"
-					or type(expiresAtSec) ~= "number"
-					or not Shape.whole(expiresAtSec, 0, config.maxTime)
-					or seen[id]
-				then
-					return nil
-				end
-				seen[id] = true
-				if
-					value.serverAuthored
-					and value.active
-					and zoneId == zone
-					and (realmId == realm or realmId == config.sharedRealm)
-					and expiresAtSec > now
-				then
-					table.insert(rows, {
-						objectiveId = id,
-						objectiveKind = kind,
-						titleId = title,
-						landmarkId = landmark,
-						zoneId = zoneId,
-						realmId = realmId,
-						expiresAtSec = expiresAtSec,
-					})
-					if #rows == config.maxRows then
-						break
+			return Shape.freezeDeep(Read.from(Value.raw(source), function(candidates): { Row }
+				local rows: { Row } = {}
+				local seen: { [string]: boolean } = {}
+				for _, candidate in candidates do
+					local raw = need(Value.record(candidate, FIELDS, true))
+					local active, authored = need(Shape.boolean(raw.active)), need(Shape.boolean(raw.serverAuthored))
+					local row: Row = {
+						objectiveId = need(Value.opaque(raw.objectiveId, config.maxId)),
+						objectiveKind = need(known(config.kinds, raw.objectiveKind)),
+						titleId = need(known(config.titles, raw.titleId)),
+						landmarkId = need(known(config.landmarks, raw.landmarkId)),
+						zoneId = need(Value.opaque(raw.zoneId, config.maxId)),
+						realmId = need(known(config.realms, raw.realmId)),
+						expiresAtSec = need(Value.whole(raw.expiresAtSec, 0, config.maxTime)),
+					}
+					Read.check(not seen[row.objectiveId])
+					seen[row.objectiveId] = true
+					if
+						authored
+						and active
+						and row.zoneId == zone
+						and (row.realmId == realm or row.realmId == config.sharedRealm)
+						and row.expiresAtSec > nowSec
+					then
+						table.insert(rows, row)
+						if #rows == config.maxRows then
+							break
+						end
 					end
 				end
-			end
-			table.sort(rows, function(left: Row, right: Row): boolean
-				return if left.expiresAtSec == right.expiresAtSec
-					then left.objectiveId < right.objectiveId
-					else left.expiresAtSec < right.expiresAtSec
-			end)
-			return Shape.freezeDeep(rows)
+				table.sort(rows, sooner)
+				return rows
+			end))
 		end,
 	})
 end

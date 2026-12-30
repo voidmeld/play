@@ -1,16 +1,15 @@
 --!strict
 
 local BankTypes = require("../core/social/guildbank")
-local LedgerTypes = require("../core/social/guildledger")
+local Claims = require("./internal/bank-guild-claims")
+local Economy = require("./internal/economy-host")
 local Records = require("./social-records")
 local Transfer = require("./profile-transfer")
 local Value = require("../kernel/value")
 
 export type Bank = Records.Ledger<string, BankTypes.State, BankTypes.Receipt>
 export type BankResult = Records.Settled<BankTypes.State, BankTypes.Receipt>
-type BankState = BankTypes.State
-type Receipt = BankTypes.Receipt
-export type Material = { read id: string, read label: string }
+export type Material = Claims.Material
 export type MaterialRow = { read materialId: string, read label: string, read held: number, read stock: number }
 export type LogRow = { read kind: string, read actorId: number, read materialId: string, read count: number }
 export type Projection = {
@@ -20,16 +19,9 @@ export type Projection = {
 	read materials: { MaterialRow },
 	read log: { LogRow },
 }
-export type ProfileAccess<P> = { read read: () -> P?, read update: ((P) -> P) -> (), read save: () -> boolean }
-export type Membership = { fellowshipId: string, role: "member" | "steward", memberIds: { number } }
-export type Dependencies<P> = {
-	bank: Bank,
-	materials: { Material },
-	profileFor: (number) -> ProfileAccess<P>?,
-	membershipFor: (number, boolean) -> (Membership?, string?),
-	clock: () -> number,
-	newOpId: () -> string,
-}
+export type ProfileAccess<P> = Claims.ProfileAccess<P>
+export type Membership = Claims.Membership
+export type Dependencies<P> = Claims.Dependencies<P>
 export type Outcome = { ok: boolean, reason: string?, pending: boolean }
 export type Handle = {
 	read join: (number) -> Outcome,
@@ -39,31 +31,8 @@ export type Handle = {
 	read refresh: (number) -> Outcome,
 	read forget: (number) -> (),
 }
-export type ProfileLedger<P> = {
-	read projectLedger: (unknown) -> LedgerTypes.Ledger?,
-	read beginDeposit: (P, string, string, string, number, number, LedgerTypes.Limits) -> (P?, string?),
-	read settle: (P, string) -> (P?, string?),
-	read refund: (P, string, LedgerTypes.Limits) -> (P?, string?),
-	read claim: (P, unknown, number, string, LedgerTypes.Limits) -> (P?, string?),
-	read acked: (P, { string }) -> (P?, string?),
-	read claimed: (P, string) -> boolean,
-	read canWithdraw: (P) -> boolean,
-}
-export type Config<P> = {
-	read ledger: ProfileLedger<P>,
-	read copy: (P) -> P,
-	read profileLedger: (P) -> unknown,
-	read inventory: (P) -> { [string]: number },
-	read capacity: (P?) -> number,
-	read receiptsFor: (unknown, unknown) -> { BankTypes.Receipt }?,
-	read maxItemCount: number,
-	read maxMove: number,
-	read joinRetrySec: number,
-	read healRetentionSec: number,
-	read receiptTtlSec: number,
-	read memberDailyWithdrawal: number,
-	read logRows: number,
-}
+export type ProfileLedger<P> = Claims.ProfileLedger<P>
+export type Config<P> = Claims.Config<P>
 export type API<P> = { read mount: (Dependencies<P>) -> (Handle?, string?) }
 export type BankCore = {
 	read emptyState: (unknown) -> BankTypes.State?,
@@ -77,9 +46,7 @@ export type LedgerDependencies = {
 }
 local function configure<P>(config: Config<P>): API<P>
 	config = table.freeze(table.clone(config))
-	for _, value in { config.maxItemCount, config.maxMove, config.logRows } do
-		assert(Value.whole(value, 1, 9007199254740991) ~= nil, "invalid guild-bank bound")
-	end
+	Economy.bounds("invalid guild-bank bound", config.maxItemCount, config.maxMove, config.logRows)
 	for _, value in { config.healRetentionSec, config.receiptTtlSec } do
 		assert(Value.finite(value) and value > 0, "invalid guild-bank retention")
 	end
@@ -88,24 +55,14 @@ local function configure<P>(config: Config<P>): API<P>
 	type Profile = P
 	local Ledger = config.ledger
 
-	local JOIN_RETRY_SEC = config.joinRetrySec
-	local MAX_MOVE = config.maxMove
-
-	local function limits(profile: Profile?): LedgerTypes.Limits
-		return {
-			maxItemCount = config.maxItemCount,
-			maxInventoryEntries = config.capacity(profile),
-		}
-	end
-
 	local GuildBankService = {}
 
 	local function outcome(ok: boolean, reason: string?, pending: boolean): Outcome
 		return { ok = ok, reason = reason, pending = pending }
 	end
 
-	local function whole(value: unknown, minimum: number, maximum: number): boolean
-		return type(value) == "number" and value == math.floor(value) and value >= minimum and value <= maximum
+	local function settled(problem: string?): Outcome
+		return outcome(problem == nil, problem, problem ~= nil)
 	end
 
 	function GuildBankService.mount(deps: Dependencies<P>): (Handle?, string?)
@@ -113,10 +70,7 @@ local function configure<P>(config: Config<P>): API<P>
 			type(deps) ~= "table"
 			or type(deps.bank) ~= "table"
 			or type(deps.materials) ~= "table"
-			or type(deps.profileFor) ~= "function"
-			or type(deps.membershipFor) ~= "function"
-			or type(deps.clock) ~= "function"
-			or type(deps.newOpId) ~= "function"
+			or not Economy.callable(deps.profileFor, deps.membershipFor, deps.clock, deps.newOpId)
 		then
 			return nil, "dependencies_invalid"
 		end
@@ -124,173 +78,13 @@ local function configure<P>(config: Config<P>): API<P>
 		for _, material in deps.materials do
 			materialById[material.id] = material
 		end
+		local claims = Claims.create(config, deps)
 		local busy: { [number]: boolean } = {}
 		local joined: { [number]: boolean } = {}
 		local joinTriedAt: { [number]: number } = {}
-		local bankCache: { [string]: BankState } = {}
 
 		local function serially(userId: number, body: () -> Outcome): Outcome
 			return Transfer.exclusive(busy, userId, outcome(false, "guild_bank_busy", false), body)
-		end
-
-		local function step(access: ProfileAccess<P>, change: (Profile) -> (Profile?, string?)): string?
-			local refusal: string? = nil
-			local accepted = false
-			access.update(function(profile): Profile
-				refusal = nil
-				accepted = false
-				local nextProfile, reason = change(config.copy(profile))
-				if nextProfile == nil then
-					refusal = reason
-					return profile
-				end
-				accepted = true
-				return nextProfile
-			end)
-			if not accepted then
-				return refusal or "guild_bank_unavailable"
-			end
-			return if access.save() then nil else "guild_bank_not_durable"
-		end
-
-		local function remember(fellowshipId: string, result: BankResult)
-			if result.ok and result.state ~= nil then
-				bankCache[fellowshipId] = result.state
-			end
-		end
-
-		local function claimFrom(
-			userId: number,
-			access: ProfileAccess<P>,
-			fellowshipId: string,
-			receipts: { Receipt }
-		): string?
-			local acknowledged: { string } = {}
-			for _, receipt in receipts do
-				if receipt.ownerId == userId then
-					local problem = step(access, function(profile): (Profile?, string?)
-						return Ledger.claim(profile, receipt, userId, fellowshipId, limits(profile))
-					end)
-					if problem == nil then
-						acknowledged[#acknowledged + 1] = receipt.receiptId
-					elseif problem == "guild_bank_not_durable" then
-						return problem
-					end
-				end
-			end
-			if #acknowledged == 0 then
-				return nil
-			end
-			local acked = deps.bank.apply(fellowshipId, {
-				kind = "ack",
-				opId = deps.newOpId(),
-				actorId = userId,
-				receiptIds = acknowledged,
-			})
-			remember(fellowshipId, acked)
-			if not acked.ok then
-				return acked.reason
-			end
-			return step(access, function(profile): (Profile?, string?)
-				return Ledger.acked(profile, acknowledged)
-			end)
-		end
-
-		local function settleBank(
-			userId: number,
-			access: ProfileAccess<P>,
-			fellowshipId: string,
-			current: boolean
-		): string?
-			local read = deps.bank.read(fellowshipId)
-			if not read.ok or read.state == nil then
-				return read.reason or "guild_bank_unavailable"
-			end
-			remember(fellowshipId, read)
-			local receipts: { BankTypes.Receipt } = config.receiptsFor(read.state, userId) or {}
-			local present: { [string]: boolean } = {}
-			for _, receipt in receipts do
-				present[receipt.receiptId] = true
-			end
-			local profile = access.read()
-			if profile == nil then
-				return "guild_bank_unavailable"
-			end
-			local ledger = Ledger.projectLedger(config.profileLedger(profile))
-			local gone: { string } = {}
-			for receiptId, bankId in (if ledger ~= nil then ledger.unacked else {}) do
-				if bankId == fellowshipId and not present[receiptId] then
-					gone[#gone + 1] = receiptId
-				end
-			end
-			if #gone > 0 then
-				local problem = step(access, function(profile): (Profile?, string?)
-					return Ledger.acked(profile, gone)
-				end)
-				if problem ~= nil then
-					return problem
-				end
-			end
-			local owed: { Receipt } = {}
-			for _, receipt in receipts do
-				local latest = access.read()
-				if current or (latest ~= nil and Ledger.claimed(latest, receipt.receiptId)) then
-					owed[#owed + 1] = receipt
-				end
-			end
-			return claimFrom(userId, access, fellowshipId, owed)
-		end
-
-		local function expireStale(membership: Membership)
-			local bank = bankCache[membership.fellowshipId]
-			if bank == nil then
-				return
-			end
-			local members: { [number]: boolean } = {}
-			for _, memberId in membership.memberIds do
-				members[memberId] = true
-			end
-			for _, receipt in bank.receipts do
-				if not members[receipt.ownerId] and deps.clock() - receipt.issuedAtSec >= config.receiptTtlSec then
-					remember(
-						membership.fellowshipId,
-						deps.bank.apply(
-							membership.fellowshipId,
-							{ kind = "expire", opId = deps.newOpId(), memberIds = membership.memberIds }
-						)
-					)
-					return
-				end
-			end
-		end
-
-		local function heal(userId: number, access: ProfileAccess<P>): string?
-			local profile = access.read()
-			local ledger = if profile ~= nil then Ledger.projectLedger(config.profileLedger(profile)) else nil
-			if ledger == nil then
-				return "ledger_invalid"
-			end
-			local problem: string? = nil
-			for opId, pending in ledger.pending do
-				if deps.clock() - pending.startedAtSec >= config.healRetentionSec then
-					continue
-				end
-				local fenced = deps.bank.apply(pending.fellowshipId, { kind = "void", opId = opId })
-				if not fenced.ok or (fenced.fence ~= "known" and fenced.fence ~= "voided") then
-					problem = fenced.reason or "fence_unconfirmed"
-					continue
-				end
-				local healProblem = step(access, function(current): (Profile?, string?)
-					if fenced.fence == "known" then
-						return Ledger.settle(current, opId)
-					end
-					return Ledger.refund(current, opId, limits(current))
-				end)
-				if healProblem ~= nil then
-					problem = healProblem
-				end
-			end
-			return problem
 		end
 
 		local function join(userId: number): Outcome
@@ -298,7 +92,7 @@ local function configure<P>(config: Config<P>): API<P>
 				return outcome(true, nil, false)
 			end
 			local triedAt = joinTriedAt[userId]
-			if triedAt ~= nil and deps.clock() - triedAt < JOIN_RETRY_SEC then
+			if triedAt ~= nil and deps.clock() - triedAt < config.joinRetrySec then
 				return outcome(false, "guild_bank_settling", true)
 			end
 			local access = deps.profileFor(userId)
@@ -307,7 +101,7 @@ local function configure<P>(config: Config<P>): API<P>
 			end
 			joinTriedAt[userId] = deps.clock()
 			return serially(userId, function(): Outcome
-				local problem = heal(userId, access)
+				local problem = claims.heal(access)
 				local membership = deps.membershipFor(userId, false)
 				local banks: { [string]: boolean } = {}
 				local profile = access.read()
@@ -323,13 +117,13 @@ local function configure<P>(config: Config<P>): API<P>
 				end
 				for fellowshipId in banks do
 					local current = membership ~= nil and membership.fellowshipId == fellowshipId
-					local bankProblem = settleBank(userId, access, fellowshipId, current)
+					local bankProblem = claims.settle(userId, access, fellowshipId, current)
 					if bankProblem ~= nil then
 						problem = bankProblem
 					end
 				end
 				if membership ~= nil then
-					expireStale(membership)
+					claims.expireStale(membership)
 				end
 				if type(problem) == "string" then
 					return outcome(false, problem, true)
@@ -340,43 +134,35 @@ local function configure<P>(config: Config<P>): API<P>
 			end)
 		end
 
-		local function context(
-			userId: number,
-			materialId: unknown,
-			count: unknown,
-			fresh: boolean
-		): (ProfileAccess<P>?, Membership?, string?)
+		type Move = (ProfileAccess<P>, Membership, string, number) -> Outcome
+		local function moving(userId: number, materialId: unknown, amount: unknown, move: Move): Outcome
 			if type(materialId) ~= "string" or materialById[materialId] == nil then
-				return nil, nil, "material_unknown"
+				return outcome(false, "material_unknown", false)
 			end
-			if not whole(count, 1, MAX_MOVE) then
-				return nil, nil, "guild_bank_request_invalid"
+			local count = Value.whole(amount, 1, config.maxMove)
+			if count == nil then
+				return outcome(false, "guild_bank_request_invalid", false)
 			end
-			local membership, membershipProblem = deps.membershipFor(userId, fresh)
+			local membership, problem = deps.membershipFor(userId, true)
 			if membership == nil then
-				return nil, nil, if membershipProblem ~= nil then membershipProblem else "fellowship_unknown"
+				return outcome(false, problem or "fellowship_unknown", false)
 			end
 			local access = deps.profileFor(userId)
 			if access == nil then
-				return nil, nil, "guild_bank_unavailable"
+				return outcome(false, "guild_bank_unavailable", false)
 			end
 			if not joined[userId] and not join(userId).ok then
-				return nil, nil, "guild_bank_settling"
-			end
-			return access, membership, nil
-		end
-
-		local function deposit(userId: number, materialId: unknown, count: unknown): Outcome
-			local access, membership, refusal = context(userId, materialId, count, true)
-			if access == nil or membership == nil then
-				return outcome(false, refusal, false)
-			end
-			if type(materialId) ~= "string" or type(count) ~= "number" then
-				return outcome(false, "guild_bank_request_invalid", false)
+				return outcome(false, "guild_bank_settling", false)
 			end
 			return serially(userId, function(): Outcome
+				return move(access, membership, materialId, count)
+			end)
+		end
+
+		local function deposit(userId: number, material: unknown, amount: unknown): Outcome
+			return moving(userId, material, amount, function(access, membership, materialId, count): Outcome
 				local opId = deps.newOpId()
-				local begun = step(access, function(profile): (Profile?, string?)
+				local begun = claims.step(access, function(profile): (Profile?, string?)
 					return Ledger.beginDeposit(
 						profile,
 						opId,
@@ -384,13 +170,13 @@ local function configure<P>(config: Config<P>): API<P>
 						materialId,
 						count,
 						deps.clock(),
-						limits(profile)
+						claims.limits(profile)
 					)
 				end)
 				if begun ~= nil then
 					return outcome(false, begun, begun == "guild_bank_not_durable")
 				end
-				local applied = deps.bank.apply(membership.fellowshipId, {
+				local applied = claims.apply(membership.fellowshipId, {
 					kind = "deposit",
 					opId = opId,
 					actorId = userId,
@@ -398,29 +184,23 @@ local function configure<P>(config: Config<P>): API<P>
 					materialId = materialId,
 					count = count,
 				})
-				remember(membership.fellowshipId, applied)
 				if applied.ok then
-					local settled = step(access, function(profile): (Profile?, string?)
+					return settled(claims.step(access, function(profile): (Profile?, string?)
 						return Ledger.settle(profile, opId)
-					end)
-					return outcome(settled == nil, settled, settled ~= nil)
+					end))
 				end
 				if applied.ambiguous then
 					return outcome(false, applied.reason, true)
 				end
-				local refunded = step(access, function(profile): (Profile?, string?)
-					return Ledger.refund(profile, opId, limits(profile))
+				local refunded = claims.step(access, function(profile): (Profile?, string?)
+					return Ledger.refund(profile, opId, claims.limits(profile))
 				end)
 				return outcome(false, if refunded ~= nil then refunded else applied.reason, refunded ~= nil)
 			end)
 		end
 
-		local function withdraw(userId: number, materialId: unknown, count: unknown): Outcome
-			local access, membership, refusal = context(userId, materialId, count, true)
-			if access == nil or membership == nil then
-				return outcome(false, refusal, false)
-			end
-			return serially(userId, function(): Outcome
+		local function withdraw(userId: number, material: unknown, amount: unknown): Outcome
+			return moving(userId, material, amount, function(access, membership, materialId, count): Outcome
 				local profile = access.read()
 				if profile == nil then
 					return outcome(false, "guild_bank_unavailable", true)
@@ -433,12 +213,12 @@ local function configure<P>(config: Config<P>): API<P>
 					{ receiptId = "room-check", ownerId = userId, materialId = materialId, count = count },
 					userId,
 					membership.fellowshipId,
-					limits(profile)
+					claims.limits(profile)
 				)
 				if roomy == nil then
 					return outcome(false, "inventory_full", false)
 				end
-				local applied = deps.bank.apply(membership.fellowshipId, {
+				local applied = claims.apply(membership.fellowshipId, {
 					kind = "withdraw",
 					opId = deps.newOpId(),
 					actorId = userId,
@@ -446,23 +226,21 @@ local function configure<P>(config: Config<P>): API<P>
 					materialId = materialId,
 					count = count,
 				})
-				remember(membership.fellowshipId, applied)
 				if not applied.ok then
 					return outcome(false, applied.reason, applied.ambiguous == true)
 				end
-				local problem = claimFrom(userId, access, membership.fellowshipId, applied.receipts or {})
-				return outcome(problem == nil, problem, problem ~= nil)
+				return settled(claims.claim(userId, access, membership.fellowshipId, applied.receipts or {}))
 			end)
 		end
 
 		local function projection(userId: number): Projection | false
 			local membership = deps.membershipFor(userId, false)
 			local access = deps.profileFor(userId)
-			local profile = if access ~= nil then access.read() else nil
+			local profile: Profile? = if access ~= nil then access.read() else nil
 			if membership == nil or profile == nil then
 				return false
 			end
-			local bank = bankCache[membership.fellowshipId]
+			local bank = claims.cache[membership.fellowshipId]
 			local rows: { MaterialRow } = {}
 			for _, material in deps.materials do
 				local held = config.inventory(profile)[material.id]
@@ -494,15 +272,13 @@ local function configure<P>(config: Config<P>): API<P>
 			})
 		end
 
-		local function refresh(userId: number): Outcome
-			joined[userId] = nil
-			joinTriedAt[userId] = nil
-			return join(userId)
+		local function forget(userId: number)
+			joined[userId], joinTriedAt[userId] = nil, nil
 		end
 
-		local function forget(userId: number)
-			joined[userId] = nil
-			joinTriedAt[userId] = nil
+		local function refresh(userId: number): Outcome
+			forget(userId)
+			return join(userId)
 		end
 
 		return table.freeze({

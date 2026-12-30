@@ -34,8 +34,16 @@ local function create<E, P>(config: Config<E, P>)
 		local ok, record = pcall(config.projectRecord, raw)
 		return if ok then record else nil
 	end
-	local function decode(raw: unknown): (E?, string?)
-		return config.decode(normalize(raw))
+	local function decode(raw: unknown): (E?, string, string)
+		local event, problem = config.decode(normalize(raw))
+		if event == nil then
+			return nil, "", problem or "event_invalid"
+		end
+		local id = config.identity(event)
+		if Value.opaque(id, config.maxId) == nil then
+			return nil, "", "event_id_invalid"
+		end
+		return event, id, ""
 	end
 	local function replay(raw: unknown): Result.Result<Projection<E, P>>
 		local source = Value.dense(normalize(raw), config.maxEvents or math.huge)
@@ -46,20 +54,15 @@ local function create<E, P>(config: Config<E, P>)
 		local ids: { [string]: E } = {}
 		local value = config.seed()
 		for _, item in source do
-			local event, problem = decode(item)
+			local event, id, problem = decode(item)
 			if event == nil then
-				return Result.fail(problem or "event_invalid")
-			end
-			local id = config.identity(event)
-			if Value.opaque(id, config.maxId) == nil then
-				return Result.fail("event_id_invalid")
+				return Result.fail(problem)
 			end
 			local prior = ids[id]
 			if prior ~= nil then
 				if config.duplicateIds == "refuse" then
 					return Result.fail("state_invalid")
-				end
-				if not config.equal(prior, event) then
+				elseif not config.equal(prior, event) then
 					return Result.fail("event_id_conflict")
 				end
 			else
@@ -83,13 +86,9 @@ local function create<E, P>(config: Config<E, P>)
 		if not current.ok then
 			return Result.fail(current.reason)
 		end
-		local event, problem = decode(raw)
+		local event, id, problem = decode(raw)
 		if event == nil then
-			return Result.fail(problem or "event_invalid")
-		end
-		local id = config.identity(event)
-		if Value.opaque(id, config.maxId) == nil then
-			return Result.fail("event_id_invalid")
+			return Result.fail(problem)
 		end
 		local owned = current.value
 		for _, prior in owned.state.events do

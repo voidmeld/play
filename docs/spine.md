@@ -12,14 +12,14 @@ real-time combat and roaming actors.
 
 | Need | Families |
 | --- | --- |
-| Saved players and safe writes | [`identity`](api.md#identity), [`persistence`](api.md#persistence), [`character`](api.md#character) |
-| Turn-based matches | [`match`](api.md#match) |
-| Growth over time | [`progression`](api.md#progression), [`stats`](api.md#stats), [`quest`](api.md#quest), [`professions`](api.md#professions) |
-| Items and value | [`inventory`](api.md#inventory), [`loot`](api.md#loot), [`craft`](api.md#craft), [`trade`](api.md#trade), [`mail`](api.md#mail), [`market`](api.md#market), [`vendors`](api.md#vendors), [`bank`](api.md#bank), [`orders`](api.md#orders) |
-| People | [`social`](api.md#social), [`chat`](api.md#chat), [`events`](api.md#events), [`dialogue`](api.md#dialogue) |
-| World and movement | [`map`](api.md#map), [`motion`](api.md#motion) |
-| Server boundary | [`net`](api.md#net) and the [Roblox adapters](api.md#host-operations) |
-| Real-time combat and actors | [`threat`](api.md#threat), [`cast`](api.md#cast), [`combat`](api.md#combat), [`effects`](api.md#effects), [`control`](api.md#control), [`actors`](api.md#actors), [`death`](api.md#death) |
+| Saved players and safe writes | [`identity`](api/identity.md#identity), [`persistence`](api/persistence.md#persistence), [`character`](api/characters.md#character) |
+| Turn-based matches | [`match`](api/match.md#match) |
+| Growth over time | [`progression`](api/progression.md#progression), [`stats`](api/abilities.md#stats), [`quest`](api/quests.md#quest), [`professions`](api/professions.md#professions) |
+| Items and value | [`inventory`](api/items.md#inventory), [`loot`](api/items.md#loot), [`craft`](api/items.md#craft), [`trade`](api/economy.md#trade), [`mail`](api/economy.md#mail), [`market`](api/economy.md#market), [`vendors`](api/economy.md#vendors), [`bank`](api/items.md#bank), [`orders`](api/professions.md#orders) |
+| People | [`social`](api/social.md#social), [`chat`](api/social.md#chat), [`events`](api/quests.md#events), [`dialogue`](api/social.md#dialogue) |
+| World and movement | [`map`](api/world.md#map), [`motion`](api/world.md#motion) |
+| Server boundary | [`net`](api/persistence.md#net) and the [Roblox adapters](api.md#host-operations) |
+| Real-time combat and actors | [`threat`](api/actors.md#threat), [`cast`](api/abilities.md#cast), [`combat`](api/combat.md#combat), [`effects`](api/abilities.md#effects), [`control`](api/abilities.md#control), [`actors`](api/actors.md#actors), [`death`](api/actors.md#death) |
 
 The [API task table](api.md#task-table) links each task to its contract, and
 [architecture](architecture.md#domains-and-systems) maps every domain to its systems.

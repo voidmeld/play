@@ -6,6 +6,8 @@ local Names = require("./name-record")
 local Policy = require("../../../tools/fixtures/identity")
 local Records = require("./creation-record")
 local Roster = require("./roster")
+local Sagas = require("./internal/specs/sagas")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local names = Names.create(Policy)
@@ -22,15 +24,11 @@ return function(suite: Verify.Harness)
 				{ schemaVersion = 1, displayName = "Example", userId = 7, characterId = "id", claimedAtUnix = 10 }
 			local claimed, status = names.claim(nil, requested)
 			assert(claimed)
-			expect(status):toBe("claimed")
-			expect(claimed.registryKey):toBe("claim/example")
-			expect(table.isfrozen(claimed)):toBe(true)
+			Spec.is(status, "claimed", claimed.registryKey, "claim/example", table.isfrozen(claimed), true)
 			expect(select(2, names.release(claimed, "Example", 8, "id"))):toBe("mismatch")
 			local released, releaseStatus = names.release(claimed, "Example", 7, "id")
 			assert(released)
-			expect(releaseStatus):toBe("released")
-			expect(released.claim):toBe(false)
-			expect(released.revision):toBe(claimed.revision + 1)
+			Spec.is(releaseStatus, "released", released.claim, false, released.revision, claimed.revision + 1)
 			expect(names.availability(released, "Example", 8, "other")):toBe("available")
 			local successor = table.clone(requested)
 			successor.userId = 8
@@ -61,37 +59,19 @@ return function(suite: Verify.Harness)
 			}).state)
 			expect(records.fromTransaction(prepared)):toBeNil()
 			local claim = assert(creation.plan(prepared)).claim
-			local owned = assert(creation.observeName(prepared, {
-				expectedRevision = prepared.revision,
-				expectedFence = prepared.fence,
-				readback = claim,
-			}).state)
-			local profile = assert(creation.observeProfile(owned, {
-				expectedRevision = owned.revision,
-				expectedFence = owned.fence,
-				readback = {
-					operationId = owned.operationId,
-					fingerprint = owned.fingerprint,
-					characterId = owned.characterId,
-					revision = owned.revision,
-					fence = owned.fence,
-					prepared = true,
-				},
-			}).state)
+			local owned = assert(creation.observeName(prepared, Sagas.event(prepared, { readback = claim })).state)
+			local observed = Sagas.event(owned, { readback = Sagas.receipt(owned, "prepared") })
+			local profile = assert(creation.observeProfile(owned, observed).state)
 			local seed = assert(records.fromTransaction(profile))
 			expect(records.receiptFromTransaction(profile)):toBeNil()
 			local base = { schemaVersion = 1, userId = 7, characters = {} }
-			local committed = assert(creation.observeRoster(profile, {
-				expectedRevision = profile.revision,
-				expectedFence = profile.fence,
-				base = base,
-				readback = roster.add(base, assert(creation.plan(profile)).character),
-			}).state)
+			local readback = roster.add(base, assert(creation.plan(profile)).character)
+			local visible = Sagas.event(profile, { base = base, readback = readback })
+			local committed = assert(creation.observeRoster(profile, visible).state)
 			local receipt = assert(records.receiptFromTransaction(committed))
 			expect(records.receiptMatchesSeed(receipt, seed)):toBe(true)
 			expect(records.seedMatchesReceipt(seed, receipt)):toBe(true)
-			expect(records.matchesTransaction(seed, profile)):toBe(true)
-			expect(table.isfrozen(seed)):toBe(true)
+			Spec.is(records.matchesTransaction(seed, profile), true, table.isfrozen(seed), true)
 			local foreign = table.clone(receipt)
 			foreign.fence += 1
 			expect(records.receiptMatchesSeed(foreign, seed)):toBe(false)

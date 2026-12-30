@@ -3,6 +3,7 @@
 local Bdd = require("@verify/src/bdd")
 local Lease = require("./lease")
 local Result = require("./result")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local rules = Lease.configure({
@@ -27,15 +28,12 @@ return function(suite: Verify.Harness)
 				expect(Result.unwrap(rules.acquire(acquired.state, request)).kind):toBe("owned")
 				local expected = { sessionId = "owner", acquisitionId = "first", revision = 1, now = 2, ttl = 10 }
 				local renewed = Result.unwrap(rules.renew(acquired.state, expected)).state
-				expect(renewed.revision):toBe(2)
-				expect(renewed.expiresAt):toBe(12)
+				Spec.is(renewed.revision, 2, renewed.expiresAt, 12)
 				expect(rules.release(renewed, expected).ok):toBe(false)
 				local released = Result.unwrap(
 					rules.release(renewed, { sessionId = "owner", acquisitionId = "first", revision = 2 })
 				)
-				expect(released.state.revision):toBe(3)
-				expect(released.state.sessionId):toBeNil()
-				expect(initial.revision):toBe(0)
+				Spec.is(released.state.revision, 3, released.state.sessionId, nil, initial.revision, 0)
 				expect(acquired.state.expiresAt):toBe(11.5)
 			end
 		)
@@ -52,21 +50,17 @@ return function(suite: Verify.Harness)
 			local initial: Lease.State = { revision = 0, expiresAt = 0 }
 			local first = { sessionId = "owner", acquisitionId = "first", now = 1, ttl = 10 }
 			local acquired = Result.unwrap(rules.acquire(initial, first)).state
-			expect(acquired.fence):toBe(1)
-			expect(Result.unwrap(rules.acquire(acquired, first)).state.fence):toBe(1)
+			Spec.is(acquired.fence, 1, Result.unwrap(rules.acquire(acquired, first)).state.fence, 1)
 			local renewal = { sessionId = "owner", acquisitionId = "first", revision = 1, now = 2, ttl = 10 }
 			local renewed = Result.unwrap(rules.renew(acquired, renewal)).state
-			expect(renewed.revision):toBe(2)
-			expect(renewed.fence):toBe(1)
+			Spec.is(renewed.revision, 2, renewed.fence, 1)
 			local released = Result.unwrap(
 				rules.release(renewed, { sessionId = "owner", acquisitionId = "first", revision = 2 })
 			).state
-			expect(released.sessionId):toBeNil()
-			expect(released.fence):toBe(1)
+			Spec.is(released.sessionId, nil, released.fence, 1)
 			local next = { sessionId = "other", acquisitionId = "second", now = 3, ttl = 10 }
 			local takeover = Result.unwrap(rules.acquire(released, next)).state
-			expect(takeover.fence):toBe(2)
-			expect(takeover.revision):toBe(4)
+			Spec.is(takeover.fence, 2, takeover.revision, 4)
 			local expired =
 				Result.unwrap(rules.acquire(takeover, { sessionId = "third", acquisitionId = "x", now = 20, ttl = 1 }))
 			expect(expired.state.fence):toBe(3)

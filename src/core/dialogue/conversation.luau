@@ -1,6 +1,8 @@
 --!strict
 --!native
 
+local Read = require("../internal/read")
+local Shape = require("../internal/shape")
 local Value = require("../../kernel/value")
 
 export type PageKind = "story" | "tasks"
@@ -50,6 +52,9 @@ export type Rules = {
 	read request: (npcId: unknown, index: unknown) -> Request,
 }
 
+local KINDS: { [string]: PageKind } = { story = "story", tasks = "tasks" }
+local need, check = Read.need, Read.check
+
 local Conversation = {}
 
 local function limit(value: number?, default: number, name: string): number
@@ -59,44 +64,45 @@ local function limit(value: number?, default: number, name: string): number
 end
 
 local function count(value: unknown): number?
-	return if type(value) == "number" and value == value and value >= 0 and value < math.huge then value else nil
+	local amount = Read.finite(value)
+	return if amount ~= nil and amount >= 0 then math.floor(amount) else nil
 end
 
-local function integer(value: unknown): boolean
-	return type(value) == "number" and value == math.floor(value)
+local function earned(value: unknown): number?
+	local amount = Read.finite(value)
+	return if amount ~= nil and amount > 0 then math.floor(amount) else nil
 end
 
-local function admitPages(raw: unknown, maxPages: number): { Page }?
-	local rows = Value.raw(raw)
-	if rows == nil then
-		return nil
-	end
-	local pages: { Page } = {}
-	for i = 1, math.min(#rows, maxPages) do
-		local page = Value.raw(rows[i])
-		if page == nil then
-			continue
-		end
-		local body, kind = page.body, page.kind
-		if type(body) == "string" and (kind == "story" or kind == "tasks") then
-			local objectives: { string }? = nil
-			local lines = Value.raw(page.objectives)
-			if lines ~= nil then
-				local clean: { string } = {}
-				for j = 1, #lines do
-					local line = lines[j]
-					if type(line) == "string" then
-						table.insert(clean, line)
-					end
-				end
-				if #clean > 0 then
-					objectives = clean
-				end
-			end
-			table.insert(pages, { body = body, kind = kind, objectives = objectives })
+local function collect<T>(raw: unknown, maximum: number, decode: Read.Decode<T>): { T }
+	local rows = Value.raw(raw) or {}
+	local out: { T } = {}
+	for index = 1, math.min(#rows, maximum) do
+		local row = decode(rows[index])
+		if row ~= nil then
+			table.insert(out, row)
 		end
 	end
-	return if #pages > 0 then pages else nil
+	return out
+end
+
+local function readPage(raw: unknown): Page?
+	return Read.from(Value.raw(raw), function(page): Page
+		local body, kind = need(Shape.string(page.body)), need(Read.lookup(KINDS, page.kind))
+		local objectives = collect(page.objectives, math.huge, Shape.string)
+		return { body = body, kind = kind, objectives = if #objectives > 0 then objectives else nil }
+	end)
+end
+
+local function readItem(raw: unknown): RewardItem?
+	return Read.from(Value.raw(raw), function(item): RewardItem
+		local icon = Shape.number(item.iconAssetId)
+		return {
+			id = need(Shape.string(item.id)),
+			name = need(Shape.string(item.name)),
+			count = need(count(item.count)),
+			iconAssetId = if icon ~= nil and icon > 0 then icon else nil,
+		}
+	end)
 end
 
 local function admitRewards(raw: unknown, maxItems: number): Rewards?
@@ -104,34 +110,9 @@ local function admitRewards(raw: unknown, maxItems: number): Rewards?
 	if row == nil then
 		return nil
 	end
-	local items: { RewardItem } = {}
-	local rows = Value.raw(row.items)
-	if rows ~= nil then
-		for i = 1, math.min(#rows, maxItems) do
-			local item = Value.raw(rows[i])
-			if item == nil then
-				continue
-			end
-			local id, name, quantity = item.id, item.name, count(item.count)
-			if type(id) ~= "string" or type(name) ~= "string" or quantity == nil then
-				continue
-			end
-			local icon = item.iconAssetId
-			table.insert(items, {
-				id = id,
-				name = name,
-				count = math.floor(quantity),
-				iconAssetId = if type(icon) == "number" and icon > 0 then icon else nil,
-			})
-		end
-	end
-	local xp, gold = count(row.xp), count(row.gold)
-	xp = if xp ~= nil and xp > 0 then math.floor(xp) else nil
-	gold = if gold ~= nil and gold > 0 then math.floor(gold) else nil
-	if xp == nil and gold == nil and #items == 0 then
-		return nil
-	end
-	return { xp = xp, gold = gold, items = items }
+	local rewards: Rewards =
+		{ xp = earned(row.xp), gold = earned(row.gold), items = collect(row.items, maxItems, readItem) }
+	return if rewards.xp ~= nil or rewards.gold ~= nil or #rewards.items > 0 then rewards else nil
 end
 
 function Conversation.rules(config: Config?): Rules
@@ -146,78 +127,45 @@ function Conversation.rules(config: Config?): Rules
 		services[service] = true
 	end
 
+	local function knownService(value: unknown): string?
+		return if type(value) == "string" and services[value] == true then value else nil
+	end
+
 	local function admit(raw: unknown): Conversation?
-		local row = Value.raw(raw)
-		if row == nil then
-			return nil
-		end
-		local title, body, npcId = row.title, row.body, row.npcId
-		local audioAssetId, rewardText, trainer = row.audioAssetId, row.rewardText, row.trainer
-		local service, turnIn, rewardsGranted = row.service, row.turnInChoiceIndex, row.rewardsGranted
-		if
-			service ~= nil and (type(service) ~= "string" or services[service] ~= true)
-			or rewardsGranted ~= nil and type(rewardsGranted) ~= "boolean"
-			or type(title) ~= "string"
-			or type(body) ~= "string"
-			or type(npcId) ~= "string"
-			or npcId == ""
-		then
-			return nil
-		end
-		local fields = Value.raw(row.choices)
-		if
-			fields == nil
-			or audioAssetId ~= nil and (type(audioAssetId) ~= "number" or audioAssetId <= 0)
-			or rewardText ~= nil and type(rewardText) ~= "string"
-			or trainer ~= nil and type(trainer) ~= "boolean"
-			or turnIn ~= nil and not integer(turnIn)
-		then
-			return nil
-		end
-		local choices: { string } = {}
-		for i, choice in fields do
-			if type(i) ~= "number" or type(choice) ~= "string" then
-				return nil
+		return Read.from(Value.raw(raw), function(row): Conversation
+			local npcId, audioAssetId = need(Shape.string(row.npcId)), Read.optional(row.audioAssetId, Shape.number)
+			check(npcId ~= "" and not (audioAssetId ~= nil and audioAssetId <= 0))
+			local choices: { string } = {}
+			for index, choice in need(Value.raw(row.choices)) do
+				choices[need(Shape.number(index))] = need(Shape.string(choice))
 			end
-			choices[i] = choice
-		end
-		local turnInIndex: number? = if type(turnIn) == "number" then turnIn else nil
-		if turnInIndex ~= nil and (turnInIndex < 1 or turnInIndex > #choices) then
-			return nil
-		end
-		return {
-			title = title,
-			body = body,
-			choices = choices,
-			npcId = npcId,
-			audioAssetId = if type(audioAssetId) == "number" then audioAssetId else nil,
-			rewardText = if type(rewardText) == "string" then rewardText else nil,
-			trainer = if type(trainer) == "boolean" then trainer else nil,
-			service = if type(service) == "string" then service else nil,
-			turnInChoiceIndex = turnInIndex,
-			pages = admitPages(row.pages, maxPages),
-			rewards = admitRewards(row.rewards, maxRewardItems),
-			rewardsGranted = if type(rewardsGranted) == "boolean" then rewardsGranted else nil,
-		}
+			local pages = collect(row.pages, maxPages, readPage)
+			return {
+				title = need(Shape.string(row.title)),
+				body = need(Shape.string(row.body)),
+				choices = choices,
+				npcId = npcId,
+				audioAssetId = audioAssetId,
+				rewardText = Read.optional(row.rewardText, Shape.string),
+				trainer = Read.optional(row.trainer, Shape.boolean),
+				service = Read.optional(row.service, knownService),
+				turnInChoiceIndex = Read.optWhole(row.turnInChoiceIndex, 1, #choices),
+				pages = if #pages > 0 then pages else nil,
+				rewards = admitRewards(row.rewards, maxRewardItems),
+				rewardsGranted = Read.optional(row.rewardsGranted, Shape.boolean),
+			}
+		end)
 	end
 
 	local function choosable(conversation: Conversation, index: unknown): boolean
-		return type(index) == "number" and integer(index) and index >= 1 and index <= #conversation.choices
+		return type(index) == "number" and index == math.floor(index) and index >= 1 and index <= #conversation.choices
 	end
 
 	local function request(npcId: unknown, index: unknown): Request
-		if
-			type(npcId) == "string"
-			and #npcId > 0
-			and #npcId <= maxNpcIdLength
-			and type(index) == "number"
-			and integer(index)
-			and index >= 1
-			and index <= maxChoiceIndex
-		then
-			return { kind = "choice", npcId = npcId, index = index }
-		end
-		return { kind = "refused", npcId = npcId, index = index }
+		local speaker, choice = Value.opaque(npcId, maxNpcIdLength), Value.whole(index, 1, maxChoiceIndex)
+		return if speaker == nil or choice == nil
+			then { kind = "refused", npcId = npcId, index = index }
+			else { kind = "choice", npcId = speaker, index = choice }
 	end
 
 	return table.freeze({ admit = admit, choosable = choosable, request = request })

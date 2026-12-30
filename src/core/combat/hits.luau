@@ -76,7 +76,8 @@ end
 function System.exactHash(key: string): number
 	local hash = 2166136261
 	for index = 1, #key do
-		hash = multiply(bit32.bxor(hash, string.byte(key, index)), 16777619)
+		hash = bit32.bxor(hash, string.byte(key, index))
+		hash = (hash % 256 * 16777216 + hash * 403) % WORD
 	end
 	hash = multiply(bit32.bxor(hash, bit32.rshift(hash, 16)), 2246822507)
 	hash = multiply(bit32.bxor(hash, bit32.rshift(hash, 13)), 3266489909)
@@ -146,18 +147,12 @@ function System.rules(config: Config): Rules
 	end
 
 	local function skillUpChance(current: number, cap: number): number
-		if current >= cap then
-			return 0
-		end
-		return math.max(skillConfig.upFloor, (cap - current) / cap)
+		return if current >= cap then 0 else math.max(skillConfig.upFloor, (cap - current) / cap)
 	end
 
 	local function train(current: number, cap: number, key: string): number?
 		local gain = roll("skill", key)
-		if current < cap and gain < skillUpChance(current, cap) then
-			return current + 1
-		end
-		return nil
+		return if current < cap and gain < skillUpChance(current, cap) then current + 1 else nil
 	end
 
 	local function critMultiplier(kind: string): number
@@ -172,10 +167,12 @@ function System.rules(config: Config): Rules
 			return { outcome = "miss", damage = 0 }
 		end
 		local critKey = input.keys.crit
-		if input.crit ~= false and critKey ~= nil then
-			if roll("crit", critKey) < critConfig.chance + amount(input.critBonus) then
-				return { outcome = "crit", damage = math.floor(input.damage * critMultiplier(input.kind) + 0.5) }
-			end
+		if
+			input.crit ~= false
+			and critKey ~= nil
+			and roll("crit", critKey) < critConfig.chance + amount(input.critBonus)
+		then
+			return { outcome = "crit", damage = math.floor(input.damage * critMultiplier(input.kind) + 0.5) }
 		end
 		return { outcome = "hit", damage = input.damage }
 	end

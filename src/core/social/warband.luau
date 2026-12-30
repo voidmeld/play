@@ -2,6 +2,7 @@
 --!native
 
 local Fields = require("../internal/fields")
+local Read = require("../internal/read")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
 
@@ -60,167 +61,93 @@ export type Config = {
 	maxAssistants: number,
 }
 
+local need, check = Read.need, Read.check
+
+local UNIT_FIELDS = Fields.set("partyId", "joinedAtSec", "membershipRevision")
+local INVITE_FIELDS = Fields.set("byPartyId", "expiresAtSec")
+local TRANSFER_FIELDS = Fields.set("partyId", "expiresAtSec")
+local ORDER_FIELDS = Fields.set("kind", "objectiveId", "byPartyId", "byActorId", "atSec")
+local STATE_FIELDS = Fields.set(
+	"schemaVersion",
+	"warbandId",
+	"realmId",
+	"revision",
+	"lastClockSec",
+	"units",
+	"commanderPartyId",
+	"commanderAbsentSinceSec",
+	"assistants",
+	"invites",
+	"transfer",
+	"order",
+	"rallyObjectiveId",
+	"targetObjectiveId",
+	"rallyByActorId",
+	"targetByActorId"
+)
+
+local function unitIndex(state: State, partyId: string): number?
+	return Read.indexOf(state.units, function(unit: Unit): boolean
+		return unit.partyId == partyId
+	end)
+end
+
+local function unitOf(state: State, partyId: string): Unit?
+	local index = unitIndex(state, partyId)
+	return if index ~= nil then state.units[index] else nil
+end
+
+local function copy(state: State): State
+	local copied = table.clone(state)
+	copied.units = Read.cloneArray(state.units, table.clone)
+	copied.assistants = table.clone(state.assistants)
+	copied.invites = table.clone(state.invites)
+	return copied
+end
+
+local function successor(state: State, parties: Parties): string?
+	local best: Unit? = nil
+	for _, unit in state.units do
+		local party = parties[unit.partyId]
+		if party ~= nil and party.connected then
+			local prior = if best ~= nil then parties[best.partyId] else nil
+			if
+				best == nil
+				or unit.joinedAtSec < best.joinedAtSec
+				or (unit.joinedAtSec == best.joinedAtSec and prior ~= nil and party.characterId < prior.characterId)
+			then
+				best = unit
+			end
+		end
+	end
+	return if best ~= nil then best.partyId else nil
+end
+
+local function command(state: State, partyId: string): boolean
+	return state.commanderPartyId == partyId or table.find(state.assistants, partyId) ~= nil
+end
+
+local function dismiss(state: State, partyId: string)
+	local index = table.find(state.assistants, partyId)
+	if index ~= nil then
+		table.remove(state.assistants, index)
+	end
+end
+
+local function install(state: State, partyId: string)
+	state.commanderPartyId = partyId
+	state.commanderAbsentSinceSec = nil
+	state.transfer = nil
+	dismiss(state, partyId)
+end
+
+local function refused(reason: string): Result
+	return { ok = false, reason = reason }
+end
+
 local System = {}
 
 function System.warband(config: Config)
-	local UNIT_KEYS: { [string]: boolean } = Fields.set("partyId", "joinedAtSec", "membershipRevision")
-	local function readUnit(value: unknown): Unit?
-		local raw = Value.record(value, UNIT_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local partyId = SocialShape.string(raw.partyId)
-		local joinedAtSec = SocialShape.number(raw.joinedAtSec)
-		local membershipRevision = SocialShape.number(raw.membershipRevision)
-		if partyId == nil or joinedAtSec == nil or membershipRevision == nil then
-			return nil
-		end
-		return { partyId = partyId, joinedAtSec = joinedAtSec, membershipRevision = membershipRevision }
-	end
-
-	local INVITE_KEYS: { [string]: boolean } = { byPartyId = true, expiresAtSec = true }
-	local function readInvite(value: unknown): Invite?
-		local raw = Value.record(value, INVITE_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local byPartyId = SocialShape.string(raw.byPartyId)
-		local expiresAtSec = SocialShape.number(raw.expiresAtSec)
-		if byPartyId == nil or expiresAtSec == nil then
-			return nil
-		end
-		return { byPartyId = byPartyId, expiresAtSec = expiresAtSec }
-	end
-
-	local TRANSFER_KEYS: { [string]: boolean } = { partyId = true, expiresAtSec = true }
-	local function readTransfer(value: unknown): Transfer?
-		local raw = Value.record(value, TRANSFER_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local partyId = SocialShape.string(raw.partyId)
-		local expiresAtSec = SocialShape.number(raw.expiresAtSec)
-		if partyId == nil or expiresAtSec == nil then
-			return nil
-		end
-		return { partyId = partyId, expiresAtSec = expiresAtSec }
-	end
-
-	local ORDER_KEYS: { [string]: boolean } =
-		{ kind = true, objectiveId = true, byPartyId = true, byActorId = true, atSec = true }
-	local function readOrder(value: unknown): Order?
-		local raw = Value.record(value, ORDER_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local kind = SocialShape.string(raw.kind)
-		local objectiveId = SocialShape.string(raw.objectiveId)
-		local byPartyId = SocialShape.string(raw.byPartyId)
-		local byActorId = SocialShape.string(raw.byActorId)
-		if kind == nil or objectiveId == nil or byPartyId == nil or raw.byActorId ~= nil and byActorId == nil then
-			return nil
-		end
-		local atSec = SocialShape.number(raw.atSec)
-		if atSec == nil then
-			return nil
-		end
-		return { kind = kind, objectiveId = objectiveId, byPartyId = byPartyId, byActorId = byActorId, atSec = atSec }
-	end
-
-	local STATE_KEYS: { [string]: boolean } = Fields.set(
-		"schemaVersion",
-		"warbandId",
-		"realmId",
-		"revision",
-		"lastClockSec",
-		"units",
-		"commanderPartyId",
-		"commanderAbsentSinceSec",
-		"assistants",
-		"invites",
-		"transfer",
-		"order",
-		"rallyObjectiveId",
-		"targetObjectiveId",
-		"rallyByActorId",
-		"targetByActorId"
-	)
-	local function readState(value: unknown): State?
-		local raw = Value.record(value, STATE_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		local warbandId = SocialShape.string(raw.warbandId)
-		local realmId = SocialShape.string(raw.realmId)
-		local revision = SocialShape.number(raw.revision)
-		local lastClockSec = SocialShape.number(raw.lastClockSec)
-		local units = SocialShape.array(raw.units, readUnit)
-		local commanderPartyId = SocialShape.string(raw.commanderPartyId)
-		if
-			schemaVersion == nil
-			or warbandId == nil
-			or realmId == nil
-			or revision == nil
-			or lastClockSec == nil
-			or units == nil
-			or raw.commanderPartyId ~= nil and commanderPartyId == nil
-		then
-			return nil
-		end
-		local commanderAbsentSinceSec = SocialShape.number(raw.commanderAbsentSinceSec)
-		if raw.commanderAbsentSinceSec ~= nil and commanderAbsentSinceSec == nil then
-			return nil
-		end
-		local assistants = SocialShape.array(raw.assistants, SocialShape.string)
-		local invites = SocialShape.map(raw.invites, SocialShape.string, readInvite)
-		if assistants == nil or invites == nil then
-			return nil
-		end
-		local transfer = readTransfer(raw.transfer)
-		if raw.transfer ~= nil and transfer == nil then
-			return nil
-		end
-		local order = readOrder(raw.order)
-		if raw.order ~= nil and order == nil then
-			return nil
-		end
-		local rallyObjectiveId = SocialShape.string(raw.rallyObjectiveId)
-		if raw.rallyObjectiveId ~= nil and rallyObjectiveId == nil then
-			return nil
-		end
-		local targetObjectiveId = SocialShape.string(raw.targetObjectiveId)
-		if raw.targetObjectiveId ~= nil and targetObjectiveId == nil then
-			return nil
-		end
-		local rallyByActorId = SocialShape.string(raw.rallyByActorId)
-		if raw.rallyByActorId ~= nil and rallyByActorId == nil then
-			return nil
-		end
-		local targetByActorId = SocialShape.string(raw.targetByActorId)
-		if raw.targetByActorId ~= nil and targetByActorId == nil then
-			return nil
-		end
-		return {
-			schemaVersion = schemaVersion,
-			warbandId = warbandId,
-			realmId = realmId,
-			revision = revision,
-			lastClockSec = lastClockSec,
-			units = units,
-			commanderPartyId = commanderPartyId,
-			commanderAbsentSinceSec = commanderAbsentSinceSec,
-			assistants = assistants,
-			invites = invites,
-			transfer = transfer,
-			order = order,
-			rallyObjectiveId = rallyObjectiveId,
-			targetObjectiveId = targetObjectiveId,
-			rallyByActorId = rallyByActorId,
-			targetByActorId = targetByActorId,
-		}
-	end
-
 	local Core = {}
 	Core.MAX_PARTIES = config.maxParties
 	Core.INVITE_SECONDS = config.inviteSeconds
@@ -229,131 +156,85 @@ function System.warband(config: Config)
 	Core.ORDERS = table.freeze(table.clone(config.orders))
 	local REALMS = table.freeze(table.clone(config.realms))
 
-	local function text(value: unknown): boolean
-		return type(value) == "string" and #value > 0 and #value <= config.maxId
+	local function text(value: unknown): string?
+		return Value.opaque(value, config.maxId)
 	end
 
-	local function integer(value: unknown): boolean
-		return type(value) == "number" and value >= 0 and value < config.maxInteger and value % 1 == 0
+	local function integer(value: unknown): number?
+		return if type(value) == "number"
+				and value >= 0
+				and value < config.maxInteger
+				and value % 1 == 0
+			then value
+			else nil
 	end
 
-	local function unitOf(state: State, partyId: string): Unit?
-		for _, unit in state.units do
-			if unit.partyId == partyId then
-				return unit
+	local function readInvite(value: unknown): Invite?
+		local raw = need(Value.record(value, INVITE_FIELDS, false, false))
+		return { byPartyId = need(text(raw.byPartyId)), expiresAtSec = need(integer(raw.expiresAtSec)) }
+	end
+
+	local function readTransfer(value: unknown): Transfer?
+		local raw = need(Value.record(value, TRANSFER_FIELDS, false, false))
+		return { partyId = need(text(raw.partyId)), expiresAtSec = need(integer(raw.expiresAtSec)) }
+	end
+
+	local function readOrder(value: unknown): Order?
+		local raw = need(Value.record(value, ORDER_FIELDS, false, false))
+		return {
+			kind = need(Read.known(Core.ORDERS, raw.kind)),
+			objectiveId = need(text(raw.objectiveId)),
+			byPartyId = need(text(raw.byPartyId)),
+			byActorId = Read.optional(raw.byActorId, text),
+			atSec = need(integer(raw.atSec)),
+		}
+	end
+
+	local function readState(value: unknown): State?
+		return Read.from(Value.record(value, STATE_FIELDS, false, false), function(raw): State
+			check(raw.schemaVersion == 1)
+			local seen: { [string]: boolean } = {}
+			local units = Read.records(raw.units, Core.MAX_PARTIES, UNIT_FIELDS, function(row): Unit
+				local partyId = need(text(row.partyId))
+				check(not seen[partyId])
+				seen[partyId] = true
+				return {
+					partyId = partyId,
+					joinedAtSec = need(integer(row.joinedAtSec)),
+					membershipRevision = need(integer(row.membershipRevision)),
+				}
+			end, false)
+			local function member(partyId: unknown): string?
+				return Read.known(seen, partyId)
 			end
-		end
-		return nil
+			local commanderPartyId = Read.optional(raw.commanderPartyId, member)
+			local assistants = need(Read.arrayOf(raw.assistants, config.maxAssistants, member, false))
+			for index, id in assistants do
+				check(id ~= commanderPartyId and table.find(assistants, id) == index)
+			end
+			return {
+				schemaVersion = 1,
+				warbandId = need(text(raw.warbandId)),
+				realmId = need(Read.known(REALMS, raw.realmId)),
+				revision = need(integer(raw.revision)),
+				lastClockSec = need(integer(raw.lastClockSec)),
+				units = units,
+				commanderPartyId = commanderPartyId,
+				commanderAbsentSinceSec = Read.optional(raw.commanderAbsentSinceSec, integer),
+				assistants = assistants,
+				invites = need(Read.mapOf(Value.raw(raw.invites), math.huge, text, readInvite)),
+				transfer = Read.optional(raw.transfer, readTransfer),
+				order = Read.optional(raw.order, readOrder),
+				rallyObjectiveId = Read.optional(raw.rallyObjectiveId, text),
+				targetObjectiveId = Read.optional(raw.targetObjectiveId, text),
+				rallyByActorId = Read.optional(raw.rallyByActorId, text),
+				targetByActorId = Read.optional(raw.targetByActorId, text),
+			}
+		end)
 	end
 
 	function Core.project<T>(value: T): T?
-		local probe: unknown = value
-		if type(probe) ~= "table" then
-			return nil
-		end
-		local state = readState(probe)
-		if
-			state == nil
-			or state.schemaVersion ~= 1
-			or not text(state.warbandId)
-			or not integer(state.revision)
-			or not integer(state.lastClockSec)
-			or REALMS[state.realmId] ~= true
-			or type(state.units) ~= "table"
-			or #state.units > Core.MAX_PARTIES
-			or type(state.assistants) ~= "table"
-			or #state.assistants > config.maxAssistants
-			or type(state.invites) ~= "table"
-		then
-			return nil
-		end
-		local seen: { [string]: boolean } = {}
-		for _, unit in state.units do
-			if
-				type(unit) ~= "table"
-				or not text(unit.partyId)
-				or not integer(unit.joinedAtSec)
-				or not integer(unit.membershipRevision)
-				or seen[unit.partyId]
-			then
-				return nil
-			end
-			seen[unit.partyId] = true
-		end
-		if
-			state.commanderPartyId ~= nil and not seen[state.commanderPartyId]
-			or state.commanderAbsentSinceSec ~= nil and not integer(state.commanderAbsentSinceSec)
-		then
-			return nil
-		end
-		local assistants: { [string]: boolean } = {}
-		for _, id in state.assistants do
-			if not seen[id] or assistants[id] or id == state.commanderPartyId then
-				return nil
-			end
-			assistants[id] = true
-		end
-		for id, invite in state.invites do
-			if
-				not text(id)
-				or type(invite) ~= "table"
-				or not text(invite.byPartyId)
-				or not integer(invite.expiresAtSec)
-			then
-				return nil
-			end
-		end
-		if
-			state.transfer ~= nil
-				and (type(state.transfer) ~= "table" or not text(state.transfer.partyId) or not integer(
-					state.transfer.expiresAtSec
-				))
-			or state.order ~= nil and (type(state.order) ~= "table" or not Core.ORDERS[state.order.kind] or not text(
-				state.order.objectiveId
-			) or not text(state.order.byPartyId) or (state.order.byActorId ~= nil and not text(state.order.byActorId)) or not integer(
-				state.order.atSec
-			))
-			or state.rallyObjectiveId ~= nil and not text(state.rallyObjectiveId)
-			or state.targetObjectiveId ~= nil and not text(state.targetObjectiveId)
-			or (state.rallyByActorId ~= nil and not text(state.rallyByActorId))
-			or (state.targetByActorId ~= nil and not text(state.targetByActorId))
-		then
-			return nil
-		end
-		return value
-	end
-
-	local function copy(state: State): State
-		local next = table.clone(state)
-		next.units = {}
-		for _, unit in state.units do
-			table.insert(next.units, table.clone(unit))
-		end
-		next.assistants = table.clone(state.assistants)
-		next.invites = table.clone(state.invites)
-		return next
-	end
-
-	local function successor(state: State, parties: Parties): string?
-		local best: Unit? = nil
-		for _, unit in state.units do
-			local party = parties[unit.partyId]
-			if party ~= nil and party.connected then
-				local prior = if best ~= nil then parties[best.partyId] else nil
-				if
-					best == nil
-					or unit.joinedAtSec < best.joinedAtSec
-					or (unit.joinedAtSec == best.joinedAtSec and prior ~= nil and party.characterId < prior.characterId)
-				then
-					best = unit
-				end
-			end
-		end
-		return if best ~= nil then best.partyId else nil
-	end
-
-	local function command(state: State, partyId: string): boolean
-		return state.commanderPartyId == partyId or table.find(state.assistants, partyId) ~= nil
+		return if readState(value) == nil then nil else value
 	end
 
 	function Core.found(
@@ -363,17 +244,6 @@ function System.warband(config: Config)
 		membershipRevision: number,
 		now: number
 	): Result
-		if
-			not text(warbandId)
-			or not text(partyId)
-			or not text(party.leaderId)
-			or not text(party.characterId)
-			or not party.connected
-			or not integer(membershipRevision)
-			or not integer(now)
-		then
-			return { ok = false, reason = "warband_invalid" }
-		end
 		local state: State = {
 			schemaVersion = 1,
 			warbandId = warbandId,
@@ -385,31 +255,25 @@ function System.warband(config: Config)
 			assistants = {},
 			invites = {},
 		}
-		if Core.project(state) == nil then
-			return { ok = false, reason = "warband_invalid" }
+		if
+			text(party.leaderId) == nil
+			or text(party.characterId) == nil
+			or not party.connected
+			or readState(state) == nil
+		then
+			return refused("warband_invalid")
 		end
 		return { ok = true, state = state }
 	end
 
-	function Core.transition(previous: State, event: Event, parties: Parties, now: number): Result
-		if Core.project(previous) == nil or not integer(now) or now < previous.lastClockSec then
-			return { ok = false, reason = "warband_invalid" }
-		end
-		if event.kind ~= "observe" and event.expectedRevision ~= previous.revision then
-			return { ok = false, reason = "warband_stale" }
-		end
-		local state = copy(previous)
-		local pruned = false
-		local removedCommander = false
+	local function observe(state: State, parties: Parties, now: number): boolean
+		local pruned, removedCommander = false, false
 		for index = #state.units, 1, -1 do
 			local id = state.units[index].partyId
 			local party = parties[id]
 			if party ~= nil and party.closed then
 				table.remove(state.units, index)
-				local assistant = table.find(state.assistants, id)
-				if assistant ~= nil then
-					table.remove(state.assistants, assistant)
-				end
+				dismiss(state, id)
 				if state.commanderPartyId == id then
 					state.commanderPartyId = nil
 					state.commanderAbsentSinceSec = now
@@ -424,160 +288,148 @@ function System.warband(config: Config)
 		local commander = if state.commanderPartyId ~= nil then parties[state.commanderPartyId] else nil
 		if commander ~= nil and commander.connected then
 			state.commanderAbsentSinceSec = nil
-		else
-			state.commanderAbsentSinceSec = state.commanderAbsentSinceSec
-				or (if commander ~= nil then commander.absentSinceSec else nil)
-				or now
-			if removedCommander or now - assert(state.commanderAbsentSinceSec) >= Core.SUCCESSION_SECONDS then
-				local id = successor(state, parties)
-				if id ~= nil then
-					state.commanderPartyId = id
-					state.commanderAbsentSinceSec = nil
-					state.transfer = nil
-					local index = table.find(state.assistants, id)
-					if index ~= nil then
-						table.remove(state.assistants, index)
-					end
-				end
+			return pruned
+		end
+		local absentSince = state.commanderAbsentSinceSec
+			or (if commander ~= nil then commander.absentSinceSec else nil)
+			or now
+		state.commanderAbsentSinceSec = absentSince
+		if removedCommander or now - absentSince >= Core.SUCCESSION_SECONDS then
+			local id = successor(state, parties)
+			if id ~= nil then
+				install(state, id)
 			end
 		end
-		if event.kind ~= "observe" then
-			local actor = parties[event.actorPartyId]
-			if actor == nil or not actor.connected or actor.leaderId ~= event.actorId then
-				return { ok = false, reason = "warband_not_leader" }
+		return pruned
+	end
+
+	local function apply(state: State, event: Event, parties: Parties, now: number): string?
+		local kind, actorPartyId, target = event.kind, event.actorPartyId, event.targetPartyId
+		local actor = parties[actorPartyId]
+		if actor == nil or not actor.connected or actor.leaderId ~= event.actorId then
+			return "warband_not_leader"
+		elseif actor.realmId ~= state.realmId then
+			return "warband_wrong_realm"
+		end
+		local enlisted = unitOf(state, actorPartyId) ~= nil
+		if kind == "accept" then
+			local invite, membershipRevision = state.invites[actorPartyId], integer(event.membershipRevision)
+			if
+				invite == nil
+				or invite.expiresAtSec <= now
+				or not command(state, invite.byPartyId)
+				or enlisted
+				or #state.units >= Core.MAX_PARTIES
+				or membershipRevision == nil
+			then
+				return "warband_invite_invalid"
 			end
-			if actor.realmId ~= state.realmId then
-				return { ok = false, reason = "warband_wrong_realm" }
+			table.insert(
+				state.units,
+				{ partyId = actorPartyId, joinedAtSec = now, membershipRevision = membershipRevision }
+			)
+			state.invites[actorPartyId] = nil
+		elseif not enlisted then
+			return "warband_not_member"
+		elseif kind == "invite" then
+			local recipient = if target ~= nil then parties[target] else nil
+			if not command(state, actorPartyId) then
+				return "warband_not_command"
+			elseif
+				target == nil
+				or recipient == nil
+				or not recipient.connected
+				or recipient.realmId ~= state.realmId
+				or unitOf(state, target) ~= nil
+			then
+				return "warband_invite_invalid"
 			end
-			local target = event.targetPartyId
-			if event.kind == "accept" then
-				local invite = state.invites[event.actorPartyId]
-				if
-					invite == nil
-					or invite.expiresAtSec <= now
-					or not command(state, invite.byPartyId)
-					or unitOf(state, event.actorPartyId) ~= nil
-					or #state.units >= Core.MAX_PARTIES
-					or not integer(event.membershipRevision)
-				then
-					return { ok = false, reason = "warband_invite_invalid" }
-				end
-				table.insert(state.units, {
-					partyId = event.actorPartyId,
-					joinedAtSec = now,
-					membershipRevision = assert(SocialShape.number(event.membershipRevision)),
-				})
-				state.invites[event.actorPartyId] = nil
-			elseif unitOf(state, event.actorPartyId) == nil then
-				return { ok = false, reason = "warband_not_member" }
-			elseif event.kind == "invite" then
-				local recipient = if target ~= nil then parties[target] else nil
-				if not command(state, event.actorPartyId) then
-					return { ok = false, reason = "warband_not_command" }
-				end
-				if
-					target == nil
-					or recipient == nil
-					or not recipient.connected
-					or recipient.realmId ~= state.realmId
-					or unitOf(state, target) ~= nil
-				then
-					return { ok = false, reason = "warband_invite_invalid" }
-				end
-				state.invites[target] = { byPartyId = event.actorPartyId, expiresAtSec = now + Core.INVITE_SECONDS }
-			elseif event.kind == "leave" or event.kind == "remove" then
-				if event.kind == "remove" and state.commanderPartyId ~= event.actorPartyId then
-					return { ok = false, reason = "warband_not_commander" }
-				end
-				local removed = if event.kind == "leave" then event.actorPartyId else target
-				if removed == nil or unitOf(state, removed) == nil then
-					return { ok = false, reason = "warband_not_member" }
-				end
-				for index = #state.units, 1, -1 do
-					if state.units[index].partyId == removed then
-						table.remove(state.units, index)
-					end
-				end
-				local assistant = table.find(state.assistants, removed)
-				if assistant ~= nil then
-					table.remove(state.assistants, assistant)
-				end
-				if state.commanderPartyId == removed then
-					state.commanderPartyId = successor(state, parties)
-					state.commanderAbsentSinceSec = if state.commanderPartyId == nil then now else nil
-					state.transfer = nil
-					local index = if state.commanderPartyId ~= nil
-						then table.find(state.assistants, state.commanderPartyId)
-						else nil
-					if index ~= nil then
-						table.remove(state.assistants, index)
-					end
-				end
-			elseif event.kind == "assistant" or event.kind == "transfer" then
-				if state.commanderPartyId ~= event.actorPartyId then
-					return { ok = false, reason = "warband_not_commander" }
-				end
-				if target == nil or target == state.commanderPartyId or unitOf(state, target) == nil then
-					return { ok = false, reason = "warband_not_member" }
-				end
-				if event.kind == "transfer" then
-					state.transfer = { partyId = target, expiresAtSec = now + Core.TRANSFER_SECONDS }
-				else
-					local index = table.find(state.assistants, target)
-					if index ~= nil then
-						table.remove(state.assistants, index)
-					elseif #state.assistants < config.maxAssistants then
-						table.insert(state.assistants, target)
-					else
-						return { ok = false, reason = "warband_assistants_full" }
-					end
-				end
-			elseif event.kind == "accept_transfer" then
-				if
-					state.transfer == nil
-					or state.transfer.partyId ~= event.actorPartyId
-					or state.transfer.expiresAtSec <= now
-				then
-					return { ok = false, reason = "warband_transfer_invalid" }
-				end
-				state.commanderPartyId = event.actorPartyId
-				state.commanderAbsentSinceSec = nil
+			state.invites[target] = { byPartyId = actorPartyId, expiresAtSec = now + Core.INVITE_SECONDS }
+		elseif kind == "leave" or kind == "remove" then
+			if kind == "remove" and state.commanderPartyId ~= actorPartyId then
+				return "warband_not_commander"
+			end
+			local removed = if kind == "leave" then actorPartyId else target
+			local index = if removed == nil then nil else unitIndex(state, removed)
+			if removed == nil or index == nil then
+				return "warband_not_member"
+			end
+			table.remove(state.units, index)
+			dismiss(state, removed)
+			if state.commanderPartyId == removed then
+				state.commanderPartyId = successor(state, parties)
+				state.commanderAbsentSinceSec = if state.commanderPartyId == nil then now else nil
 				state.transfer = nil
-				local index = table.find(state.assistants, event.actorPartyId)
-				if index ~= nil then
-					table.remove(state.assistants, index)
+				if state.commanderPartyId ~= nil then
+					dismiss(state, state.commanderPartyId)
 				end
-			elseif event.kind == "order" or event.kind == "rally" or event.kind == "marker" then
-				if not command(state, event.actorPartyId) then
-					return { ok = false, reason = "warband_not_command" }
-				end
-				if not text(event.objectiveId) then
-					return { ok = false, reason = "warband_objective_invalid" }
-				end
-				if event.kind == "order" then
-					if event.orderKind == nil or not Core.ORDERS[event.orderKind] then
-						return { ok = false, reason = "warband_order_invalid" }
-					end
-					state.order = {
-						kind = event.orderKind,
-						objectiveId = assert(SocialShape.string(event.objectiveId)),
-						byPartyId = event.actorPartyId,
-						byActorId = event.actorId,
-						atSec = now,
-					}
-				elseif event.kind == "rally" then
-					state.rallyObjectiveId = event.objectiveId
-					state.rallyByActorId = event.actorId
-				else
-					state.targetObjectiveId = event.objectiveId
-					state.targetByActorId = event.actorId
-				end
-			else
-				return { ok = false, reason = "warband_command_invalid" }
 			end
+		elseif kind == "assistant" or kind == "transfer" then
+			if state.commanderPartyId ~= actorPartyId then
+				return "warband_not_commander"
+			elseif target == nil or target == state.commanderPartyId or unitOf(state, target) == nil then
+				return "warband_not_member"
+			end
+			if kind == "transfer" then
+				state.transfer = { partyId = target, expiresAtSec = now + Core.TRANSFER_SECONDS }
+			elseif table.find(state.assistants, target) ~= nil then
+				dismiss(state, target)
+			elseif #state.assistants < config.maxAssistants then
+				table.insert(state.assistants, target)
+			else
+				return "warband_assistants_full"
+			end
+		elseif kind == "accept_transfer" then
+			local transfer = state.transfer
+			if transfer == nil or transfer.partyId ~= actorPartyId or transfer.expiresAtSec <= now then
+				return "warband_transfer_invalid"
+			end
+			install(state, actorPartyId)
+		elseif kind == "order" or kind == "rally" or kind == "marker" then
+			local objectiveId = text(event.objectiveId)
+			if not command(state, actorPartyId) then
+				return "warband_not_command"
+			elseif objectiveId == nil then
+				return "warband_objective_invalid"
+			end
+			if kind == "order" then
+				if event.orderKind == nil or not Core.ORDERS[event.orderKind] then
+					return "warband_order_invalid"
+				end
+				state.order = {
+					kind = event.orderKind,
+					objectiveId = objectiveId,
+					byPartyId = actorPartyId,
+					byActorId = event.actorId,
+					atSec = now,
+				}
+			elseif kind == "rally" then
+				state.rallyObjectiveId, state.rallyByActorId = objectiveId, event.actorId
+			else
+				state.targetObjectiveId, state.targetByActorId = objectiveId, event.actorId
+			end
+		else
+			return "warband_command_invalid"
+		end
+		return nil
+	end
+
+	function Core.transition(previous: State, event: Event, parties: Parties, now: number): Result
+		if readState(previous) == nil or integer(now) == nil or now < previous.lastClockSec then
+			return refused("warband_invalid")
+		end
+		local observing = event.kind == "observe"
+		if not observing and event.expectedRevision ~= previous.revision then
+			return refused("warband_stale")
+		end
+		local state = copy(previous)
+		local pruned = observe(state, parties, now)
+		local refusal: string? = if observing then nil else apply(state, event, parties, now)
+		if refusal ~= nil then
+			return refused(refusal)
 		end
 		if
-			event.kind == "observe"
+			observing
 			and not pruned
 			and state.commanderPartyId == previous.commanderPartyId
 			and state.commanderAbsentSinceSec == previous.commanderAbsentSinceSec
@@ -590,11 +442,7 @@ function System.warband(config: Config)
 	end
 
 	function Core.read(value: unknown): State?
-		local state = readState(value)
-		if state == nil or Core.project(state) == nil then
-			return nil
-		end
-		return state
+		return readState(value)
 	end
 
 	Core.unitOf = unitOf

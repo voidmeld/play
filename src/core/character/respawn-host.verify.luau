@@ -1,48 +1,48 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
+local Engine = require("../../../tools/fixtures/engine")
+local Ports = require("../../../tools/fixtures/ports")
 local Respawn = require("./respawn-host")
+local Sessions = require("../../roblox/profile-sessions")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
-type Owner = { disposed: boolean, closes: { () -> () } }
-type Job = { at: number, run: () -> (), cancelled: boolean }
+
+local yes, no, noop = Ports.always(true), Ports.always(false), function() end
+local equal = Spec.equal
+local function rd<T>(m: { [string]: T }, k: string): () -> T
+	return function(): T
+		return m[k]
+	end
+end
+local function okSpawn(): (unknown, string?, string?)
+	return true, nil, "destination"
+end
+local function complete(sp: () -> (unknown, string?, string?), ok: (() -> boolean)?, result: ((string?) -> ())?)
+	return Respawn.completeSpawn(sp, ok or yes, yes, noop, result or noop)
+end
+local function child(o: Sessions.Owner)
+	return o.createChild()
+end
+local function disp(o: Sessions.Owner)
+	o.dispose()
+end
+local function own(o: Sessions.Owner, fn: () -> ())
+	o.own(fn)
+end
+local function fail(_: number, r: unknown): ()
+	error(r)
+end
+local function nextP(_: boolean?, alive: boolean, prior: number?, now: number)
+	return if alive then nil else prior or now
+end
 local function fixture()
-	local root: Owner = { disposed = false, closes = {} }
-	local state: {
-		now: number,
-		saved: boolean,
-		automatic: boolean,
-		ready: boolean,
-		enginePending: boolean,
-		respawns: number,
-		deaths: number,
-		damageOnEngineDeath: boolean,
-		context: string,
-		character: string,
-		humanoid: boolean,
-		prepared: { string },
-		jobs: { Job },
-		changed: ((Respawn.Observation<string>) -> ())?,
-		characterChanged: ((string?) -> ())?,
-		onWait: (() -> ())?,
-	} =
-		{
-			now = 0,
-			saved = true,
-			automatic = true,
-			ready = false,
-			enginePending = false,
-			respawns = 0,
-			deaths = 0,
-			damageOnEngineDeath = false,
-			context = "one",
-			character = "old",
-			humanoid = true,
-			prepared = {},
-			jobs = {},
-			changed = nil,
-			characterChanged = nil,
-			onWait = nil,
-		}
-	local observation: Respawn.Observation<string> = {
+	local clock, root = Engine.clock(), Engine.owner()
+	local f: { [string]: boolean } =
+		{ saved = true, auto = true, ready = false, pending = false, kill = false, hum = true }
+	local s: { [string]: string }, v, prepared: { string } =
+		{ ctx = "one", char = "old" }, { respawns = 0, deaths = 0 }, {}
+	local cb: { o: ((Respawn.Observation<string>) -> ())?, c: ((string?) -> ())?, w: (() -> ())? } = {}
+	local observed: Respawn.Observation<string> = {
 		characterPresent = true,
 		engineCharacter = "old",
 		liveBody = true,
@@ -51,319 +51,229 @@ local function fixture()
 		hp = 100,
 		zoneId = "zone-a",
 	}
-	local function own(owner: Owner, close: () -> ())
-		table.insert(owner.closes, close)
-	end
-	local function dispose(owner: Owner)
-		if owner.disposed then
-			return
-		end
-		owner.disposed = true
-		for _, close in owner.closes do
-			close()
-		end
-	end
-	local function schedule(delay: number, callback: () -> ()): () -> ()
-		local job = { at = state.now + delay, run = callback, cancelled = false }
-		table.insert(state.jobs, job)
-		return function()
-			job.cancelled = true
-		end
-	end
-	local deps: Respawn.Dependencies<number, string, string, Owner, string> = {
+	local life = Respawn.create({
 		owner = root,
-		child = function(parent)
-			local child = { disposed = false, closes = {} }
-			own(parent, function()
-				dispose(child)
-			end)
-			return child
-		end,
-		dispose = dispose,
+		child = child,
+		dispose = disp,
 		own = own,
-		clock = function()
-			return state.now
-		end,
-		schedule = schedule,
-		spawn = function(callback)
-			return schedule(0, callback)
+		clock = clock.clock,
+		schedule = clock.schedule,
+		spawn = function(fn: () -> ())
+			return clock.schedule(0, fn)
 		end,
 		pollSec = 1,
-		observe = function(owner, _player, callback)
-			state.changed = callback
-			own(owner, function()
-				state.changed = nil
+		observe = function(o: Sessions.Owner, _: number, fn: (Respawn.Observation<string>) -> ())
+			cb.o = fn
+			o.own(function()
+				cb.o = nil
 			end)
-			callback(observation)
+			fn(observed)
 		end,
-		sample = function()
-			return observation
-		end,
-		stamp = function()
-			return true
-		end,
-		record = function() end,
-		error = function(_player, reason)
-			error(reason)
-		end,
-		characterChanged = function() end,
-		rememberBody = function() end,
-		nextPending = function(_previous, alive, prior, now)
-			return if alive then nil else prior or now
-		end,
-		recordDeath = function() end,
-		onCancel = function() end,
-		onUntrack = function() end,
+		sample = Ports.always(observed),
+		stamp = yes,
+		record = noop,
+		error = fail,
+		characterChanged = noop,
+		rememberBody = noop,
+		nextPending = nextP,
+		recordDeath = noop,
+		onCancel = noop,
+		onUntrack = noop,
 		canSchedule = function()
-			return state.saved and not state.ready
+			return f.saved and not f.ready
 		end,
-		delaySec = function()
-			return 5
-		end,
-		automatic = function()
-			return state.automatic
-		end,
+		delaySec = Ports.always(5),
+		automatic = rd(f, "auto"),
 		respawn = function()
-			state.respawns += 1
+			v.respawns += 1
 			return true
 		end,
 		ready = function()
-			state.ready = true
+			f.ready = true
 		end,
-		isNative = function()
-			return true
-		end,
-		currentCharacter = function()
-			return state.character
-		end,
-		observeCharacter = function(owner, _player, callback)
-			state.characterChanged = callback
-			own(owner, function()
-				state.characterChanged = nil
+		isNative = yes,
+		currentCharacter = rd(s, "char"),
+		observeCharacter = function(o: Sessions.Owner, _: number, fn: (string?) -> ())
+			cb.c = fn
+			o.own(function()
+				cb.c = nil
 			end)
 		end,
-		findHumanoid = function(character)
-			return if state.humanoid then character .. "-body" else nil
+		findHumanoid = function(c: string): string?
+			return if f.hum then c .. "-body" else nil
 		end,
-		waitHumanoid = function(character)
-			if state.onWait then
-				state.onWait()
+		waitHumanoid = function(c: string): string?
+			if cb.w then
+				cb.w()
 			end
-			return character .. "-body"
+			return c .. "-body"
 		end,
-		prepareHumanoid = function(humanoid)
-			table.insert(state.prepared, humanoid)
+		prepareHumanoid = function(h: string)
+			table.insert(prepared, h)
 		end,
-		observeDeath = function() end,
-		isDead = function()
-			return false
-		end,
+		observeDeath = noop,
+		isDead = no,
 		engineDeath = function()
-			state.deaths += 1
-			if state.damageOnEngineDeath then
-				observation.alive, observation.hp = false, 0
+			v.deaths += 1
+			if f.kill then
+				observed.alive, observed.hp = false, 0
 			end
 		end,
-		context = function()
-			return state.context
+		context = rd(s, "ctx"),
+		present = yes,
+		refreshPending = function(_: number, p: boolean)
+			f.pending = p
 		end,
-		present = function()
-			return true
-		end,
-		refreshPending = function(_player, pending)
-			state.enginePending = pending
-		end,
-	}
-	local lifecycle = Respawn.create(deps)
-	local function advance(at: number)
-		state.now = at
-		for _, job in table.clone(state.jobs) do
-			if not job.cancelled and job.at <= at then
-				job.cancelled = true
-				job.run()
-			end
-		end
-	end
-	return state, lifecycle, observation, advance
+	})
+	return f, s, v, prepared, life, observed, clock.advance, cb
 end
+
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
-	local describe, it, expect = test.describe, test.it, test.expect
+	local describe, it = test.describe, test.it
 	describe("Cancellable character lifecycle", function()
 		it("uses authoritative death state after a previously live body disappears", function()
-			local state, lifecycle, observation = fixture()
-			state.damageOnEngineDeath = true
-			lifecycle.track(1)
-			observation.liveBody = false
-			assert(state.changed)(table.clone(observation))
-			expect(state.deaths):toBe(1)
-			expect(lifecycle.pendingAt[1]):toBe(0)
-			lifecycle.dispose()
+			local f, _, v, _, life, observed, _, cb = fixture()
+			f.kill = true
+			life.track(1)
+			observed.liveBody = false
+			assert(cb.o)(table.clone(observed))
+			equal(v.deaths, 1, life.pendingAt[1], 0)
+			life.dispose()
 		end)
 		it("does not restore a missing body or one lost during the final validity check", function()
-			for _, disappears in { false, true } do
+			for _, drop in { false, true } do
 				local checks, restores = 0, 0
-				local ok = Respawn.completeSpawn(function(): (unknown, string?)
-					return true, nil
-				end, function()
+				local function valid()
 					checks += 1
-					return disappears and checks == 1
-				end, function()
-					return true
-				end, function() end, function()
+					return drop and checks == 1
+				end
+				local function result()
 					restores += 1
-				end)
-				expect(ok):toBe(false)
-				expect(restores):toBe(0)
+				end
+				equal((complete(okSpawn, valid, result)), false, restores, 0)
 			end
 		end)
 		it("retains the acknowledged destination and does not respawn after restoration refuses", function()
 			local attempts, restores = 0, 0
-			local ok, reason = Respawn.completeSpawn(function(): (unknown, string?, string?)
+			local function sp(): (unknown, string?, string?)
 				attempts += 1
 				return true, nil, "destination"
-			end, function()
-				return true
-			end, function()
-				return true
-			end, function() end, function(destination)
+			end
+			local function result(d: string?): ()
 				restores += 1
-				expect(destination):toBe("destination")
+				equal(d, "destination")
 				error("placement_refused", 0)
-			end)
-			expect(ok):toBe(false)
-			expect(string.find(reason or "", "placement_refused", 1, true) ~= nil):toBe(true)
-			expect(attempts):toBe(1)
-			expect(restores):toBe(1)
+			end
+			local ok, why = complete(sp, nil, result)
+			equal(ok, false, string.find(why or "", "placement_refused", 1, true) ~= nil, true, attempts, 1)
+			equal(restores, 1)
 		end)
 		it("keeps recovery state without an engine body and cancels it when character state leaves", function()
-			local state, lifecycle, observation, advance = fixture()
-			observation.engineCharacter = nil
-			observation.liveBody, observation.alive, observation.hp = false, false, 0
-			lifecycle.track(1)
-			expect(lifecycle.pendingAt[1]):toBe(0)
-			lifecycle.schedulePending(1)
-			observation.characterPresent = false
-			assert(state.changed)(observation)
-			expect(lifecycle.pendingAt[1]):toBeNil()
+			local _, _, v, _, life, observed, advance, cb = fixture()
+			observed.engineCharacter, observed.liveBody, observed.alive, observed.hp = nil, false, false, 0
+			life.track(1)
+			equal(life.pendingAt[1], 0)
+			life.schedulePending(1)
+			observed.characterPresent = false
+			assert(cb.o)(observed)
 			advance(20)
-			expect(state.respawns):toBe(0)
-			lifecycle.dispose()
+			equal(life.pendingAt[1], nil, v.respawns, 0)
+			life.dispose()
 		end)
 		it("waits for recovery persistence and cancels delayed return on departure", function()
-			local state, lifecycle, observation, advance = fixture()
-			lifecycle.track(1)
-			state.saved = false
-			observation.alive, observation.hp = false, 0
-			assert(state.changed)(observation)
-			lifecycle.schedulePending(1)
+			local f, _, v, _, life, observed, advance, cb = fixture()
+			life.track(1)
+			f.saved, observed.alive, observed.hp = false, false, 0
+			assert(cb.o)(observed)
+			life.schedulePending(1)
 			advance(6)
-			expect(state.respawns):toBe(0)
-			state.saved = true
-			lifecycle.schedulePending(1)
-			lifecycle.untrack(1)
+			equal(v.respawns, 0)
+			f.saved = true
+			life.schedulePending(1)
+			life.untrack(1)
 			advance(20)
-			expect(state.respawns):toBe(0)
-			expect(lifecycle.pendingAt[1]):toBeNil()
-			expect(state.changed):toBeNil()
+			equal(v.respawns, 0, life.pendingAt[1], nil, cb.o, nil)
 		end)
 		it("honors explicit recovery and invalidates a pending timer when the actor becomes alive", function()
-			local state, lifecycle, observation, advance = fixture()
-			state.automatic = false
-			lifecycle.track(1)
-			observation.alive, observation.hp = false, 0
-			assert(state.changed)(observation)
-			lifecycle.schedulePending(1)
+			local f, _, v, _, life, observed, advance, cb = fixture()
+			f.auto = false
+			life.track(1)
+			observed.alive, observed.hp = false, 0
+			assert(cb.o)(observed)
+			life.schedulePending(1)
 			advance(5)
-			expect(state.ready):toBe(true)
-			expect(state.respawns):toBe(0)
-			observation.alive, observation.hp = true, 100
-			assert(state.changed)(observation)
-			expect(lifecycle.pendingAt[1]):toBeNil()
+			equal(f.ready, true, v.respawns, 0)
+			observed.alive, observed.hp = true, 100
+			assert(cb.o)(observed)
 			advance(20)
-			expect(state.respawns):toBe(0)
-			lifecycle.dispose()
+			equal(life.pendingAt[1], nil, v.respawns, 0)
+			life.dispose()
 		end)
 		it("does not bind a humanoid returned after a character replacement", function()
-			local state, lifecycle, _observation, advance = fixture()
-			state.humanoid = false
-			lifecycle.track(1)
-			state.onWait = function()
-				state.humanoid, state.character = true, "new"
-				assert(state.characterChanged)("new")
+			local f, s, _, prepared, life, _, advance, cb = fixture()
+			f.hum = false
+			life.track(1)
+			cb.w = function()
+				f.hum, s.char = true, "new"
+				assert(cb.c)("new")
 			end
 			advance(0)
-			expect(state.prepared):toEqual({ "new-body" })
-			lifecycle.dispose()
+			equal(prepared, { "new-body" })
+			life.dispose()
 		end)
 		it("refuses actor restoration after profile context changes during spawn", function()
-			local state, lifecycle = fixture()
-			lifecycle.track(1)
+			local _, s, _, _, life = fixture()
 			local restores = 0
-			local ok = lifecycle.refresh(1, function(current): (unknown, string?, string?)
-				expect(current()):toBe(true)
-				state.context = "two"
+			life.track(1)
+			local function sp(cur: () -> boolean): (unknown, string?, string?)
+				equal(cur(), true)
+				s.ctx = "two"
 				return true, nil, "destination"
-			end, function()
-				return true
-			end, function() end, function()
+			end
+			local function result()
 				restores += 1
-			end)
-			expect(ok):toBe(false)
-			expect(restores):toBe(0)
-			expect(lifecycle.refreshes[1]):toBeNil()
-			lifecycle.dispose()
+			end
+			equal(life.refresh(1, sp, yes, noop, result), false, restores, 0, life.refreshes[1], nil)
+			life.dispose()
 		end)
 		it("retries failed spawns and restores only one valid acknowledged destination", function()
 			local attempts, restores = 0, 0
-			local ok = Respawn.completeSpawn(function(): (unknown, string?, string?)
+			local function sp(): (unknown, string?, string?)
 				attempts += 1
 				return attempts == 3, nil, if attempts == 3 then "destination" else nil
-			end, function()
-				return true
-			end, function()
-				return true
-			end, function() end, function(destination)
-				expect(destination):toBe("destination")
+			end
+			local function result(d: string?): ()
+				equal(d, "destination")
 				restores += 1
-			end)
-			expect(ok):toBe(true)
-			expect(attempts):toBe(3)
-			expect(restores):toBe(1)
+			end
+			equal((complete(sp, nil, result)), true, attempts, 3, restores, 1)
 		end)
 		it("keeps the replacement request active when an older spawn returns late", function()
-			local state, lifecycle = fixture()
-			lifecycle.track(1)
+			local f, _, _, _, life = fixture()
 			local restored = 0
-			local function operation()
-				return lifecycle.refresh(1, function(): (unknown, string?, string?)
-					coroutine.yield()
-					return true, nil, "destination"
-				end, function()
-					return true
-				end, function() end, function()
-					restored += 1
-				end)
+			life.track(1)
+			local function sp(): (unknown, string?, string?)
+				coroutine.yield()
+				return true, nil, "destination"
 			end
-			local first, second = coroutine.create(operation), coroutine.create(operation)
-			expect((coroutine.resume(first))):toBe(true)
-			expect((coroutine.resume(second))):toBe(true)
-			local ran, accepted = coroutine.resume(first)
-			expect(ran):toBe(true)
-			expect(accepted):toBe(false)
-			expect(state.enginePending):toBe(true)
-			expect(lifecycle.refreshes[1]).never:toBeNil()
-			local completed, success = coroutine.resume(second)
-			expect(completed):toBe(true)
-			expect(success):toBe(true)
-			expect(restored):toBe(1)
-			expect(state.enginePending):toBe(false)
-			lifecycle.dispose()
+			local function result()
+				restored += 1
+			end
+			local function op()
+				return life.refresh(1, sp, yes, noop, result)
+			end
+			local a, b = coroutine.create(op), coroutine.create(op)
+			equal((coroutine.resume(a)), true, (coroutine.resume(b)), true)
+			local ran, acc = coroutine.resume(a)
+			equal(ran, true, acc, false, f.pending, true, life.refreshes[1] ~= nil, true)
+			local done, ok = coroutine.resume(b)
+			equal(done, true, ok, true, restored, 1, f.pending, false)
+			life.dispose()
 		end)
 	end)
-
 	it("returns a frozen respawn host", function()
-		local _, lifecycle = fixture()
-		expect(table.isfrozen(lifecycle)):toBe(true)
+		local _, _, _, _, life = fixture()
+		equal(table.isfrozen(life), true)
 	end)
 end

@@ -52,15 +52,13 @@ function System.create(config: { moveTolerance: number, blocked: (Kind, Sample) 
 		local endsAt = sample.now + durationSec
 		if not Value.finite(endsAt) then
 			return nil, "invalid_sample"
-		end
-		if not sample.alive then
+		elseif not sample.alive then
 			return nil, "dead"
 		end
 		local blocked = config.blocked(kind, sample)
 		if blocked ~= nil then
 			return nil, blocked
-		end
-		if sample.inCombat then
+		elseif sample.inCombat then
 			return nil, "in_combat"
 		end
 		return {
@@ -78,29 +76,23 @@ function System.create(config: { moveTolerance: number, blocked: (Kind, Sample) 
 	function Session.check(session: Session, sample: Sample): (string, string?)
 		if not timed(session) then
 			return "interrupt", "invalid_session"
-		end
-		if not measured(sample) then
+		elseif not measured(sample) then
 			return "interrupt", "invalid_sample"
-		end
-		if not sample.alive then
+		elseif not sample.alive then
 			return "interrupt", "dead"
 		end
 		local blocked = config.blocked(session.kind, sample)
 		if blocked ~= nil then
 			return "interrupt", blocked
-		end
-		if sample.inCombat then
+		elseif sample.inCombat then
 			return "interrupt", "in_combat"
-		end
-		if sample.health < session.startHealth then
+		elseif sample.health < session.startHealth then
 			return "interrupt", "damaged"
 		end
-		local dx = sample.x - session.startX
-		local dz = sample.z - session.startZ
+		local dx, dz = sample.x - session.startX, sample.z - session.startZ
 		if dx * dx + dz * dz > MOVE_TOLERANCE * MOVE_TOLERANCE then
 			return "interrupt", "moved"
-		end
-		if sample.now >= session.endsAt then
+		elseif sample.now >= session.endsAt then
 			return "complete", nil
 		end
 		return "continue", nil

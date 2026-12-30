@@ -4,13 +4,13 @@
 local Atomic = require("../../kernel/store")
 local CharacterLease = require("./character-lease")
 local Kernel = require("../../kernel/lease")
+local Releases = require("./internal/releases")
 local Result = require("../../kernel/result")
 local Value = require("../../kernel/value")
 
 type Lease = CharacterLease.Record
 
 type CharacterIdentity = { characterId: string }
-type Released = { store: Store, sessionId: string, acquisitionId: string, revision: number }
 export type StoreOutcome = Result.Result<Atomic.Readback>
 export type Store = Atomic.Port
 export type Accepted = { ok: true, value: Lease, reason: string?, takeoverPrior: Lease? }
@@ -59,8 +59,6 @@ export type API = {
 	read arrive: (store: Store, keyForCharacter: (string) -> string, rawClaim: unknown) -> Outcome,
 }
 
-local REMEMBERED_RELEASES = 1024
-
 local function create(config: Config): API
 	config = table.freeze(table.clone(config))
 	assert(Value.whole(config.identityLimit, 1, 9007199254740991) ~= nil, "invalid lease identity limit")
@@ -73,51 +71,51 @@ local function create(config: Config): API
 		acquisitionIdLimit = config.identityLimit,
 		integerTime = false,
 	})
-	local Repository = {}
-	local function finiteTime(value: unknown): boolean
-		return type(value) == "number"
-			and value == value
-			and value ~= math.huge
-			and value ~= -math.huge
-			and value >= 0
-			and value <= Record.MAX_TIME
+	local function windowed(now: number, ttl: number): boolean
+		return Value.finite(now) and Value.finite(ttl) and now >= 0 and ttl > 0 and now + ttl <= Record.MAX_TIME
 	end
 
-	local function text(value: unknown): boolean
-		return type(value) == "string" and #value > 0 and #value <= config.identityLimit
+	local function identified(...: unknown): boolean
+		for index = 1, select("#", ...) do
+			if Value.opaque(select(index, ...), config.identityLimit) == nil then
+				return false
+			end
+		end
+		return true
+	end
+
+	local function refusalOf(result: Result.Failure, cancelled: string?): string
+		local reason = if result.reason == "callback_cancelled" then cancelled else result.reason
+		return reason or "store_failure"
 	end
 
 	local function failed(reason: string): Refused
 		return { ok = false, value = nil, reason = reason }
 	end
-	local recent: { [string]: Released } = {}
-	local earlier: { [string]: Released } = {}
-	local remembered = 0
-	local function remember(store: Store, key: string, sessionId: string, acquisitionId: string, revision: number)
-		if recent[key] == nil then
-			if remembered >= REMEMBERED_RELEASES then
-				earlier = recent
-				recent = {}
-				remembered = 0
-			end
-			remembered += 1
+
+	local remember, releasedHere = Releases()
+
+	local function opened(current: unknown, characterId: string): (Lease?, string?)
+		if current == nil then
+			return Record.create(characterId)
 		end
-		recent[key] = { store = store, sessionId = sessionId, acquisitionId = acquisitionId, revision = revision }
+		return Record.copy(current)
 	end
-	local function releasedHere(
-		store: Store,
-		key: string,
-		sessionId: string,
-		acquisitionId: string,
-		revision: number
-	): boolean
-		local released = recent[key] or earlier[key]
-		return released ~= nil
-			and released.store == store
-			and released.sessionId == sessionId
-			and released.acquisitionId == acquisitionId
-			and released.revision == revision
+
+	local function landed(raw: unknown, characterId: string, live: boolean): (Lease?, string)
+		local readback, reason = Record.copy(raw)
+		if readback == nil then
+			return nil, reason or "readback_mismatch"
+		end
+		if live and readback.retirement ~= false then
+			return nil, "character_retired"
+		end
+		if readback.characterId ~= characterId then
+			return nil, "identity_mismatch"
+		end
+		return readback, ""
 	end
+
 	local function confirm(store: Store, key: string, expected: Lease, absent: boolean?): Outcome
 		local read = store.read(key)
 		if not read.ok then
@@ -133,9 +131,9 @@ local function create(config: Config): API
 		return { ok = true, value = value }
 	end
 
-	function Repository.acquire(
+	local function acquire(
 		store: Store,
-		keyForCharacter: (string) -> string,
+		keyFor: (string) -> string,
 		characterId: string,
 		sessionId: string,
 		acquisitionId: string,
@@ -145,13 +143,13 @@ local function create(config: Config): API
 		lapsedLive: ((string) -> boolean)?,
 		zoneId: string?
 	): Outcome
-		if not text(characterId) or not text(sessionId) or not text(acquisitionId) then
+		if not identified(characterId, sessionId, acquisitionId) then
 			return failed("identity_invalid")
 		end
-		if zoneId ~= nil and (type(zoneId) ~= "string" or #zoneId == 0 or #zoneId > config.zoneIdLimit) then
+		if zoneId ~= nil and Value.opaque(zoneId, config.zoneIdLimit) == nil then
 			return failed("zone_invalid")
 		end
-		if not finiteTime(now) or not finiteTime(ttl) or ttl <= 0 or now + ttl > Record.MAX_TIME then
+		if not windowed(now, ttl) then
 			return failed("time_invalid")
 		end
 		local function heldByLiveSession(holderSessionId: string?, expiresAt: number): boolean
@@ -161,10 +159,7 @@ local function create(config: Config): API
 			if expiresAt <= now then
 				return lapsedLive ~= nil and lapsedLive(holderSessionId) == true
 			end
-			if sessionLive == nil then
-				return true
-			end
-			return sessionLive(holderSessionId) == true
+			return sessionLive == nil or sessionLive(holderSessionId) == true
 		end
 		local function refusal(lease: Lease): string?
 			if lease.retirement ~= false then
@@ -190,7 +185,7 @@ local function create(config: Config): API
 			end
 			return reason
 		end
-		local key = keyForCharacter(characterId)
+		local key = keyFor(characterId)
 		local probed, seen = pcall(store.read, key)
 		local standing = if probed and type(seen) == "table" and seen.ok == true then Record.copy(seen.value) else nil
 		if standing ~= nil then
@@ -199,23 +194,13 @@ local function create(config: Config): API
 				return failed(reason)
 			end
 		end
-		local satisfied: Lease? = nil
-		local invalid: string? = nil
-		local declined: string? = nil
-		local takeoverPrior: Lease? = nil
+		local satisfied: Lease?, takeoverPrior: Lease? = nil, nil
+		local invalid: string?, declined: string? = nil, nil
 		local result = store.update(key, function(current)
-			satisfied = nil
-			invalid = nil
-			declined = nil
-			takeoverPrior = nil
-			local prior: Lease?
-			if current == nil then
-				prior, invalid = Record.create(characterId)
-			else
-				prior, invalid = Record.copy(current)
-			end
+			satisfied, takeoverPrior, invalid, declined = nil, nil, nil, nil
+			local prior, unreadable = opened(current, characterId)
 			if prior == nil then
-				invalid = invalid or "record_invalid"
+				invalid = unreadable or "record_invalid"
 				return nil
 			end
 			declined = refusal(prior)
@@ -240,48 +225,65 @@ local function create(config: Config): API
 			if prior.sessionId ~= nil and (prior.sessionId ~= sessionId or prior.acquisitionId ~= acquisitionId) then
 				takeoverPrior = Record.copy(prior)
 			end
-			prior.characterId = characterId
-			prior.zoneId = zoneId or prior.zoneId
-			local granted, grantedReason = Record.copy(Kernel.withState(prior, acquired.value.state))
+			local desired: Lease = Kernel.withState(prior, acquired.value.state)
+			desired.characterId, desired.zoneId = characterId, zoneId or prior.zoneId
+			local granted, grantedReason = Record.copy(desired)
 			if granted == nil then
 				invalid = grantedReason or "record_invalid"
 			end
 			return granted
 		end)
 		if not result.ok then
-			if result.reason ~= "callback_cancelled" then
-				return failed(result.reason or "store_failure")
-			end
-			if satisfied ~= nil then
+			if result.reason == "callback_cancelled" and satisfied ~= nil then
 				return confirm(store, key, satisfied)
 			end
-			return failed(invalid or "store_failure")
+			return failed(refusalOf(result, invalid))
 		end
-		local readback, readbackReason = Record.copy(result.value)
+		local readback, refused = landed(result.value, characterId, true)
 		if readback == nil then
-			return failed(readbackReason or "readback_mismatch")
-		end
-		if readback.retirement ~= false then
-			return failed("character_retired")
-		end
-		if readback.characterId ~= characterId then
-			return failed("identity_mismatch")
+			return failed(refused)
 		end
 		if readback.sessionId == sessionId and readback.acquisitionId == acquisitionId and readback.expiresAt > now then
 			return { ok = true, value = readback, reason = nil, takeoverPrior = takeoverPrior }
 		end
-		if readback.revision >= Record.MAX_REVISION then
-			return failed("revision_max")
-		end
-		if heldByLiveSession(readback.sessionId, readback.expiresAt) then
-			return failed("lease_held")
-		end
-		return failed(declined or "readback_mismatch")
+		return failed(
+			if readback.revision >= Record.MAX_REVISION
+				then "revision_max"
+				elseif heldByLiveSession(readback.sessionId, readback.expiresAt) then "lease_held"
+				else declined or "readback_mismatch"
+		)
 	end
 
-	function Repository.renew(
+	local function amend(
 		store: Store,
-		keyForCharacter: (string) -> string,
+		key: string,
+		change: (Lease) -> Result.Result<Kernel.Grant>?
+	): (StoreOutcome, boolean)
+		local refusal: string?, applied = nil, false
+		local result = store.update(key, function(current)
+			refusal, applied = nil, false
+			if current == nil then
+				refusal = "lease_missing"
+				return nil
+			end
+			local prior, reason = Record.copy(current)
+			if prior == nil then
+				refusal = reason or "record_invalid"
+				return nil
+			end
+			local granted = change(prior)
+			if granted == nil or not granted.ok then
+				return (Record.copy(prior))
+			end
+			applied = true
+			return (Record.copy(Kernel.withState(prior, granted.value.state)))
+		end)
+		return if result.ok then result else Result.fail(refusalOf(result, refusal)), applied
+	end
+
+	local function renew(
+		store: Store,
+		keyFor: (string) -> string,
 		characterId: string,
 		sessionId: string,
 		acquisitionId: string,
@@ -289,85 +291,42 @@ local function create(config: Config): API
 		now: number,
 		ttl: number
 	): Outcome
-		if not text(characterId) or not text(sessionId) or not text(acquisitionId) then
+		if not identified(characterId, sessionId, acquisitionId) then
 			return failed("identity_invalid")
 		end
-		if
-			type(expectedRevision) ~= "number"
-			or expectedRevision % 1 ~= 0
-			or expectedRevision < 0
-			or expectedRevision > Record.MAX_REVISION
-		then
+		if Value.whole(expectedRevision, 0, Record.MAX_REVISION) == nil then
 			return failed("revision_invalid")
 		end
-		if not finiteTime(now) or not finiteTime(ttl) or ttl <= 0 or now + ttl > Record.MAX_TIME then
+		if not windowed(now, ttl) then
 			return failed("time_invalid")
 		end
 		if expectedRevision >= Record.MAX_REVISION - 1 then
 			return failed("revision_max")
 		end
-		local missing = false
-		local invalid: string? = nil
-		local applied = false
-		local result = store.update(keyForCharacter(characterId), function(current)
-			missing = false
-			invalid = nil
-			applied = false
-			if current == nil then
-				missing = true
-				return nil
-			end
-			local prior, priorReason = Record.copy(current)
-			if prior == nil then
-				invalid = priorReason or "record_invalid"
-				return nil
-			end
+		local result, applied = amend(store, keyFor(characterId), function(prior: Lease)
 			if prior.retirement ~= false or prior.characterId ~= characterId then
-				return (Record.copy(prior))
+				return nil
 			end
-			local renewed = kernel.renew(prior, {
+			return kernel.renew(prior, {
 				sessionId = sessionId,
 				acquisitionId = acquisitionId,
 				revision = expectedRevision,
 				now = now,
 				ttl = ttl,
 			})
-			if not renewed.ok then
-				return (Record.copy(prior))
-			end
-			applied = true
-			return (Record.copy(Kernel.withState(prior, renewed.value.state)))
 		end)
 		if not result.ok then
-			if result.reason ~= "callback_cancelled" then
-				return failed(result.reason or "store_failure")
-			end
-			if missing then
-				return failed("lease_missing")
-			end
-			return failed(invalid or "store_failure")
+			return failed(result.reason)
 		end
-		local readback, readbackReason = Record.copy(result.value)
+		local readback, refused = landed(result.value, characterId, true)
 		if readback == nil then
-			return failed(readbackReason or "readback_mismatch")
-		end
-		if readback.retirement ~= false then
-			return failed("character_retired")
-		end
-		if readback.characterId ~= characterId then
-			return failed("identity_mismatch")
+			return failed(refused)
 		end
 		if readback.sessionId ~= sessionId or readback.acquisitionId ~= acquisitionId then
 			return failed("lease_not_owned")
 		end
 		if readback.revision == expectedRevision then
-			if readback.revision >= Record.MAX_REVISION then
-				return failed("revision_max")
-			end
-			if readback.expiresAt <= now then
-				return failed("lease_expired")
-			end
-			return failed("readback_mismatch")
+			return failed(if readback.expiresAt <= now then "lease_expired" else "readback_mismatch")
 		end
 		if readback.revision ~= expectedRevision + 1 then
 			return failed("lease_stale")
@@ -378,64 +337,36 @@ local function create(config: Config): API
 		return { ok = true, value = readback, reason = nil }
 	end
 
-	function Repository.release(
+	local function release(
 		store: Store,
-		keyForCharacter: (string) -> string,
+		keyFor: (string) -> string,
 		characterId: string,
 		sessionId: string,
 		acquisitionId: string,
 		expectedRevision: number
 	): Outcome
-		if not text(characterId) or not text(sessionId) or not text(acquisitionId) then
+		if not identified(characterId, sessionId, acquisitionId) then
 			return failed("identity_invalid")
 		end
-		if
-			type(expectedRevision) ~= "number"
-			or expectedRevision % 1 ~= 0
-			or expectedRevision < 0
-			or expectedRevision > Record.MAX_REVISION
-		then
+		if Value.whole(expectedRevision, 0, Record.MAX_REVISION) == nil then
 			return failed("revision_invalid")
 		end
-		local missing = false
-		local invalid: string? = nil
-		local applied = false
-		local key = keyForCharacter(characterId)
-		local result = store.update(key, function(current)
-			missing = false
-			invalid = nil
-			applied = false
-			if current == nil then
-				missing = true
-				return nil
-			end
-			local prior, priorReason = Record.copy(current)
-			if prior == nil then
-				invalid = priorReason or "record_invalid"
-				return nil
-			end
+		local key = keyFor(characterId)
+		local result, applied = amend(store, key, function(prior: Lease)
 			if prior.characterId ~= characterId then
-				return (Record.copy(prior))
+				return nil
 			end
 			local released = kernel.release(
 				prior,
 				{ sessionId = sessionId, acquisitionId = acquisitionId, revision = expectedRevision }
 			)
-			if not released.ok then
-				return (Record.copy(prior))
+			if released.ok then
+				remember(store, key, sessionId, acquisitionId, expectedRevision)
 			end
-			applied = true
-			remember(store, key, sessionId, acquisitionId, expectedRevision)
-			return (Record.copy(Kernel.withState(prior, released.value.state)))
+			return released
 		end)
 		if not result.ok then
-			if result.reason ~= "callback_cancelled" then
-				return failed(result.reason or "store_failure")
-			end
-			if missing then
-				return failed("lease_missing")
-			end
-			return failed(invalid or "store_failure")
+			return failed(result.reason)
 		end
 		local readback = Record.copy(result.value)
 		if readback == nil then
@@ -450,78 +381,60 @@ local function create(config: Config): API
 			and readback.expiresAt == 0
 			and readback.revision == expectedRevision + 1
 		then
-			if applied or releasedHere(store, key, sessionId, acquisitionId, expectedRevision) then
-				return { ok = true, value = readback, reason = nil }
-			end
-			return failed("lease_not_owned")
+			local settled = applied or releasedHere(store, key, sessionId, acquisitionId, expectedRevision)
+			return if settled then { ok = true, value = readback, reason = nil } else failed("lease_not_owned")
 		end
 		if readback.sessionId ~= sessionId or readback.acquisitionId ~= acquisitionId then
 			return failed("lease_not_owned")
 		end
-		if readback.revision ~= expectedRevision then
-			return failed("lease_stale")
-		end
-		if readback.revision >= Record.MAX_REVISION then
-			return failed("revision_max")
-		end
-		return failed("readback_mismatch")
+		return failed(
+			if readback.revision ~= expectedRevision
+				then "lease_stale"
+				elseif readback.revision >= Record.MAX_REVISION then "revision_max"
+				else "readback_mismatch"
+		)
 	end
 
 	local function transition<W>(
 		store: Store,
-		keyForCharacter: (string) -> string,
+		keyFor: (string) -> string,
 		rawWitness: unknown,
 		validate: (unknown) -> ((W & CharacterIdentity)?, string?),
 		apply: (unknown, W & CharacterIdentity) -> (Lease?, string),
 		settled: (Lease, W & CharacterIdentity) -> boolean,
-		conflict: string,
-		allowAbsent: boolean?
+		conflict: string
 	): Outcome
 		local witness, witnessReason = validate(rawWitness)
 		if witness == nil then
 			return failed(witnessReason or "witness_invalid")
 		end
-		local satisfied: Lease? = nil
-		local satisfiedAbsent = false
-		local rejected: string? = nil
-		local key = keyForCharacter(witness.characterId)
+		local satisfied: Lease?, satisfiedAbsent, rejected: string? = nil, false, nil
+		local key = keyFor(witness.characterId)
 		local result = store.update(key, function(current)
-			satisfied = nil
-			satisfiedAbsent = false
-			rejected = nil
+			satisfied, satisfiedAbsent, rejected = nil, false, nil
 			local nextRecord, status = apply(current, witness)
 			if nextRecord == nil then
 				rejected = status
 				return nil
 			end
 			if status == "replayed" then
-				satisfied = nextRecord
-				satisfiedAbsent = allowAbsent == true and current == nil
+				satisfied, satisfiedAbsent = nextRecord, current == nil
 				return nil
 			end
 			return nextRecord
 		end)
 		if not result.ok then
-			if result.reason ~= "callback_cancelled" then
-				return failed(result.reason or "store_failure")
-			end
-			if rejected ~= nil then
-				return failed(rejected)
-			end
-			if satisfied ~= nil then
+			if result.reason == "callback_cancelled" and satisfied ~= nil then
 				return confirm(store, key, satisfied, satisfiedAbsent)
 			end
-			return failed("store_failure")
+			return failed(refusalOf(result, rejected))
 		end
 		if rejected ~= nil then
 			return failed(rejected)
 		end
-		local readback, readbackReason = Record.copy(result.value)
+		local readback, refused = landed(result.value, witness.characterId, false)
 		if readback == nil then
-			return failed(readbackReason or "readback_mismatch")
-		end
-		if readback.characterId ~= witness.characterId then
-			return failed("identity_mismatch")
+			return failed(refused)
 		end
 		if not settled(readback, witness) then
 			return failed(conflict)
@@ -529,10 +442,10 @@ local function create(config: Config): API
 		return { ok = true, value = readback, reason = nil }
 	end
 
-	function Repository.retire(store: Store, keyForCharacter: (string) -> string, rawWitness: unknown): Outcome
+	local function retire(store: Store, keyFor: (string) -> string, rawWitness: unknown): Outcome
 		return transition(
 			store,
-			keyForCharacter,
+			keyFor,
 			rawWitness,
 			Record.witness,
 			Record.retire,
@@ -547,16 +460,16 @@ local function create(config: Config): API
 		)
 	end
 
-	function Repository.restore(store: Store, keyForCharacter: (string) -> string, rawWitness: unknown): Outcome
-		return transition(store, keyForCharacter, rawWitness, Record.witness, Record.restore, function(readback)
+	local function restore(store: Store, keyFor: (string) -> string, rawWitness: unknown): Outcome
+		return transition(store, keyFor, rawWitness, Record.witness, Record.restore, function(readback)
 			return readback.retirement == false
-		end, "retirement_conflict", true)
+		end, "retirement_conflict")
 	end
 
-	function Repository.arrive(store: Store, keyForCharacter: (string) -> string, rawClaim: unknown): Outcome
+	local function arrive(store: Store, keyFor: (string) -> string, rawClaim: unknown): Outcome
 		return transition(
 			store,
-			keyForCharacter,
+			keyFor,
 			rawClaim,
 			Record.claim,
 			Record.arrive,
@@ -571,7 +484,14 @@ local function create(config: Config): API
 		)
 	end
 
-	return table.freeze(Repository)
+	return table.freeze({
+		acquire = acquire,
+		renew = renew,
+		release = release,
+		retire = retire,
+		restore = restore,
+		arrive = arrive,
+	})
 end
 
 return table.freeze({ create = create })

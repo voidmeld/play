@@ -2,6 +2,7 @@
 
 local Bdd = require("@verify/src/bdd")
 local Module = require("./guildhome")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -11,50 +12,22 @@ return function(suite: Verify.Harness)
 		{ maxIdLength = 128, maxLabelLength = 64, maxSlots = 16, realms = { north = true, south = true, east = true } }
 	local GuildHomeCore = Module.guildhome(settings)
 
-	local ZONES = {
-		{
+	local function zone(land: string, realmId: string)
+		local courtyard = land .. ".village_courtyard"
+		return {
 			banners = {
-				slots = {
-					{ id = "woodland.banner", hubId = "woodland.village_courtyard", realmId = "north", label = "Gate" },
-				},
+				slots = { { id = land .. ".banner", hubId = courtyard, realmId = realmId, label = "Gate" } },
 			},
 			hubs = {
 				hubs = {
-					{ id = "woodland.village_courtyard", tier = "primary" },
-					{ id = "woodland.ruin_road_approach", tier = "secondary" },
+					{ id = courtyard, tier = "primary" },
+					{ id = land .. ".ruin_road_approach", tier = "secondary" },
 				},
 			},
-			realmId = "north",
-		},
-		{
-			banners = {
-				slots = {
-					{ id = "marsh.banner", hubId = "marsh.village_courtyard", realmId = "south", label = "Gate" },
-				},
-			},
-			hubs = {
-				hubs = {
-					{ id = "marsh.village_courtyard", tier = "primary" },
-					{ id = "marsh.ruin_road_approach", tier = "secondary" },
-				},
-			},
-			realmId = "south",
-		},
-		{
-			banners = {
-				slots = {
-					{ id = "highland.banner", hubId = "highland.village_courtyard", realmId = "east", label = "Gate" },
-				},
-			},
-			hubs = {
-				hubs = {
-					{ id = "highland.village_courtyard", tier = "primary" },
-					{ id = "highland.ruin_road_approach", tier = "secondary" },
-				},
-			},
-			realmId = "east",
-		},
-	}
+			realmId = realmId,
+		}
+	end
+	local ZONES = { zone("woodland", "north"), zone("marsh", "south"), zone("highland", "east") }
 
 	local function primaryHubSlotRefusal(catalog: unknown, hubCatalog: typeof(ZONES[1].hubs)): string?
 		local slots = GuildHomeCore.slots(catalog)
@@ -133,24 +106,10 @@ return function(suite: Verify.Harness)
 	end)
 
 	it("uses configured realm, slot, identifier and label bounds", function()
-		local changes: { (Module.Config) -> () } = {
-			function(cfg)
-				cfg.maxSlots = 0
-			end,
-			function(cfg)
-				cfg.maxIdLength = 1
-			end,
-			function(cfg)
-				cfg.maxLabelLength = 1
-			end,
-			function(cfg)
-				cfg.realms = { other = true }
-			end,
-		}
-		for _, change in changes do
-			local cfg: Module.Config = table.clone(settings)
-			change(cfg)
-			expect(Module.guildhome(cfg).slots(ZONES[1].banners)):toBeNil()
+		local patches: { { [string]: unknown } } =
+			{ { maxSlots = 0 }, { maxIdLength = 1 }, { maxLabelLength = 1 }, { realms = { other = true } } }
+		for _, patch in patches do
+			expect(Module.guildhome(Tuned(settings, patch)).slots(ZONES[1].banners)):toBeNil()
 		end
 	end)
 

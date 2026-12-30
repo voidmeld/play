@@ -3,6 +3,7 @@
 local Bdd = require("@verify/src/bdd")
 local Payload = require("./payload")
 local Result = require("../../kernel/result")
+local Spec = require("../../../tools/fixtures/spec")
 local Value = require("../../kernel/value")
 local Verify = require("@verify/src/core")
 
@@ -21,12 +22,9 @@ return function(suite: Verify.Harness)
 			local shared = { a = 1 }
 			local source = { a = shared, b = shared }
 			local decoded = Result.unwrap(decoder.decode(nil, source, vector.create(1, 2, 3)))
-			expect(decoded.n):toBe(3)
-			expect(decoded[1]):toBeNil()
+			Spec.is(decoded.n, 3, decoded[1], nil)
 			local owned = assert(Value.raw(decoded[2]))
-			expect(owned.a == owned.b):toBe(true)
-			expect(owned.a == shared):toBe(false)
-			expect(decoded[3]):toBe(vector.create(1, 2, 3))
+			Spec.is(owned.a == owned.b, true, owned.a == shared, false, decoded[3], (vector.create(1, 2, 3)))
 		end)
 		it(
 			"refuses each graph bound, cycles, metatables and executable values, then accepts a corrected request",
@@ -48,8 +46,7 @@ return function(suite: Verify.Harness)
 				for _, raw in invalid do
 					expect(decoder.decode(raw).ok):toBe(false)
 				end
-				expect(decoder.decode(1, 2, 3, 4).ok):toBe(false)
-				expect(decoder.decode({ a = 1 }, nil, true).ok):toBe(true)
+				Spec.is(decoder.decode(1, 2, 3, 4).ok, false, decoder.decode({ a = 1 }, nil, true).ok, true)
 			end
 		)
 	end)

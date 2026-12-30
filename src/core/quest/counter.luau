@@ -35,8 +35,7 @@ function System.counter(config: Config)
 		if bands == nil or #bands == 0 then
 			return nil
 		end
-		local eligible = 0
-		local completed = 0
+		local eligible, completed = 0, 0
 		for _, band in bands do
 			if band.minLevel <= level then
 				eligible += 1

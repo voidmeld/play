@@ -128,15 +128,11 @@ local function profile(raw: unknown): Profile?
 	then
 		return nil
 	end
-	for id in journal.quests do
-		if id ~= Content.quest.id then
-			return nil
-		end
-	end
-	for id in journal.semanticEventIds do
-		if id ~= "reward:Harbor Supplies" then
-			return nil
-		end
+	if
+		Value.record(journal.quests, { [Content.quest.id] = true }) == nil
+		or Value.record(journal.semanticEventIds, { ["reward:Harbor Supplies"] = true }) == nil
+	then
+		return nil
 	end
 	if slots.hand ~= nil then
 		if slots.hand ~= "training_sword" then

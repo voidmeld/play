@@ -3,6 +3,7 @@
 local Bdd = require("@verify/src/bdd")
 local DataStore = require("./data-store")
 local Engine = require("../../tools/fixtures/engine")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -24,12 +25,9 @@ return function(suite: Verify.Harness)
 					end,
 				}
 			end)
-			expect(calls):toBe(0)
-			expect(open("rooms")):toBe("map-rooms")
+			Spec.is(calls, 0, open("rooms"), "map-rooms")
 			local ok, failure = pcall(open, "missing")
-			expect(ok):toBe(false)
-			expect(failure):toBe("offline")
-			expect(calls):toBe(2)
+			Spec.is(ok, false, failure, "offline", calls, 2)
 		end)
 
 		it("finds the first live key without reading beyond the page budget", function()
@@ -43,11 +41,9 @@ return function(suite: Verify.Harness)
 				advanced += 1
 				return true
 			end
-			expect(DataStore.firstKey(2, first, advance)):toBeNil()
-			expect(advanced):toBe(1)
+			Spec.is(DataStore.firstKey(2, first, advance), nil, advanced, 1)
 			read = 0
-			expect(DataStore.firstKey(3, first, advance)):toBe("receipt")
-			expect(advanced):toBe(3)
+			Spec.is(DataStore.firstKey(3, first, advance), "receipt", advanced, 3)
 			read = 0
 			expect(DataStore.firstKey(5, first, function()
 				return false
@@ -68,11 +64,8 @@ return function(suite: Verify.Harness)
 					return 1
 				end
 			)
-			expect(ok):toBe(true)
-			expect(result):toBe("committed")
-			expect(calls):toBe(3)
-			expect(clock.clock()):toBe(1.5)
-			expect(retry.delay(10, 0.5)):toBe(4)
+			Spec.is(ok, true, result, "committed", calls, 3)
+			Spec.is(clock.clock(), 1.5, retry.delay(10, 0.5), 4)
 		end)
 		it("exhausted attempts preserve failure instead of claiming a save", function()
 			local clock = Engine.clock()
@@ -88,9 +81,7 @@ return function(suite: Verify.Harness)
 					return 1
 				end
 			)
-			expect(ok):toBe(false)
-			expect(result):toBe("offline")
-			expect(calls):toBe(4)
+			Spec.is(ok, false, result, "offline", calls, 4)
 			expect(clock.clock()):toBe(3.5)
 		end)
 	end)

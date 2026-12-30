@@ -27,8 +27,7 @@ function Tokens.create(config: Config)
 		for name, value in record do
 			if type(name) ~= "string" or type(value) ~= "string" or #value > limit then
 				return nil
-			end
-			if value == "" then
+			elseif value == "" then
 				if allowEmpty ~= true then
 					return nil
 				end

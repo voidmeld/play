@@ -77,20 +77,27 @@ local function create<S, C, R, P>(config: Config<S, C, R, P>): Service<S, R, P>
 		end)
 		return accepted
 	end
+	local function grantable(id: string, count: number): boolean
+		return config.exists(id) and not config.permanent(id) and config.validCount(count)
+	end
+	local function stocked(profile: P, items: { RewardItem }): Inventory?
+		local before = config.inventory(profile)
+		local after = before
+		for _, item in items do
+			if (after[item.id] or 0) + item.count > config.maxStack then
+				return nil
+			end
+			after = config.addToBag(after, item.id, item.count)
+		end
+		return if config.fits(before, after, config.capacity(profile)) then after else nil
+	end
 	local function addItem(subject: S, id: string, count: number): boolean
-		if not config.exists(id) or config.permanent(id) or not config.validCount(count) then
+		if not grantable(id, count) then
 			return false
 		end
 		return mutate(subject, function(profile)
-			local before = config.inventory(profile)
-			if (before[id] or 0) + count > config.maxStack then
-				return nil
-			end
-			local after = config.addToBag(before, id, count)
-			if not config.fits(before, after, config.capacity(profile)) then
-				return nil
-			end
-			return config.withInventory(profile, after)
+			local after = stocked(profile, { { id = id, count = count } })
+			return if after ~= nil then config.withInventory(profile, after) else nil
 		end)
 	end
 	local function removeItem(subject: S, id: string, count: number): boolean
@@ -123,12 +130,7 @@ local function create<S, C, R, P>(config: Config<S, C, R, P>): Service<S, R, P>
 		local seen: { [string]: boolean } = {}
 		local admitted: { RewardItem } = {}
 		for _, item in items do
-			if
-				seen[item.id]
-				or not config.exists(item.id)
-				or config.permanent(item.id)
-				or not config.validCount(item.count)
-			then
+			if seen[item.id] or not grantable(item.id, item.count) then
 				return false
 			end
 			seen[item.id] = true
@@ -138,15 +140,8 @@ local function create<S, C, R, P>(config: Config<S, C, R, P>): Service<S, R, P>
 			if config.recorded(profile, id) then
 				return nil
 			end
-			local before = config.inventory(profile)
-			local after = before
-			for _, item in admitted do
-				if (after[item.id] or 0) + item.count > config.maxStack then
-					return nil
-				end
-				after = config.addToBag(after, item.id, item.count)
-			end
-			if not config.fits(before, after, config.capacity(profile)) then
+			local after = stocked(profile, admitted)
+			if after == nil then
 				return nil
 			end
 			return config.reward(profile, id, after, experience, coin, season)

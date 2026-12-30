@@ -1,6 +1,7 @@
 --!strict
 local Bdd = require("@verify/src/bdd")
 local Session = require("./session")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local function sample(now: number): Session.Sample
@@ -22,8 +23,7 @@ return function(suite: Verify.Harness)
 	describe("profession session", function()
 		it("refuses to begin when the end time would not be finite", function()
 			local started, reason = session.begin("gather", "node-a", 1e308, sample(1e308))
-			expect(started):toBeNil()
-			expect(reason):toBe("invalid_sample")
+			Spec.is(started, nil, reason, "invalid_sample")
 			local dead = sample(1e308)
 			dead.alive = false
 			expect(select(2, session.begin("gather", "node-a", 1e308, dead))):toBe("invalid_sample")
@@ -71,8 +71,7 @@ return function(suite: Verify.Harness)
 						current.health = value
 					end
 					local status, reason = session.check(started, current)
-					expect(status):toBe("interrupt")
-					expect(reason):toBe("invalid_sample")
+					Spec.is(status, "interrupt", reason, "invalid_sample")
 				end
 			end
 		end)
@@ -83,9 +82,7 @@ return function(suite: Verify.Harness)
 			local current = sample(math.nan)
 			current.alive, current.arrivalProtected, current.inCombat = false, true, true
 			local status, reason = session.check(started, current)
-			expect(status):toBe("interrupt")
-			expect(reason):toBe("invalid_sample")
-			expect(#seen):toBe(0)
+			Spec.is(status, "interrupt", reason, "invalid_sample", #seen, 0)
 		end)
 
 		it("interrupts a session whose own end, origin or starting health is not finite", function()
@@ -103,8 +100,7 @@ return function(suite: Verify.Harness)
 						broken.startHealth = value
 					end
 					local status, reason = session.check(broken, sample(1000))
-					expect(status):toBe("interrupt")
-					expect(reason):toBe("invalid_session")
+					Spec.is(status, "interrupt", reason, "invalid_session")
 				end
 			end
 			local broken = table.clone(started)
@@ -113,8 +109,7 @@ return function(suite: Verify.Harness)
 			table.clear(seen)
 			local dead = sample(11)
 			dead.alive = false
-			expect(select(2, session.check(broken, dead))):toBe("invalid_session")
-			expect(#seen):toBe(0)
+			Spec.is(select(2, session.check(broken, dead)), "invalid_session", #seen, 0)
 		end)
 	end)
 end

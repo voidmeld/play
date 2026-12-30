@@ -3,6 +3,8 @@
 local Bdd = require("@verify/src/bdd")
 local Module = require("./guildledger")
 local Shape = require("./shape")
+local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
@@ -62,13 +64,10 @@ return function(suite: Verify.Harness)
 			})
 			expect(begun.gold):toBe(1)
 			local settled = assert(Ledger.settle(begun, "d1"))
-			expect(settled.inventory[REEDS]):toBe(2)
-			expect(settled.guildBank.pending.d1):toBeNil()
+			Spec.is(settled.inventory[REEDS], 2, settled.guildBank.pending.d1, nil)
 			local refunded = assert(Ledger.refund(begun, "d1", LIMITS))
-			expect(refunded.inventory[REEDS]):toBe(5)
-			expect(refunded.guildBank.pending.d1):toBeNil()
-			expect((Ledger.refund(refunded, "d1", LIMITS))):toBe(refunded)
-			expect((Ledger.settle(refunded, "d1"))):toBe(refunded)
+			Spec.is(refunded.inventory[REEDS], 5, refunded.guildBank.pending.d1, nil)
+			Spec.is(Ledger.refund(refunded, "d1", LIMITS), refunded, Ledger.settle(refunded, "d1"), refunded)
 		end)
 
 		it("refuses a deposit it cannot cover, a reused op id and a seventeenth pending entry", function()
@@ -92,8 +91,7 @@ return function(suite: Verify.Harness)
 	describe("GuildBankLedgerCore claims", function()
 		it("credits a receipt once by id and refuses another owner's receipt", function()
 			local claimed = assert(Ledger.claim(profile(1), receipt("w1", 4), 7, "guild-1", LIMITS))
-			expect(claimed.inventory[REEDS]):toBe(5)
-			expect((Ledger.claimed(claimed, "w1"))):toBe(true)
+			Spec.is(claimed.inventory[REEDS], 5, Ledger.claimed(claimed, "w1"), true)
 			expect((select(2, Ledger.claim(claimed, receipt("w2", 1, 8), 7, "guild-1", LIMITS)))):toBe(
 				"receipt_invalid"
 			)
@@ -118,16 +116,14 @@ return function(suite: Verify.Harness)
 					Ledger.claim(state, receipt("w" .. tostring(index), 1), 7, "guild-" .. tostring(index % 3), big)
 				)
 			end
-			expect((Ledger.canWithdraw(state))):toBe(false)
-			expect(state.guildBank.unacked.w1):toBe("guild-1")
+			Spec.is(Ledger.canWithdraw(state), false, state.guildBank.unacked.w1, "guild-1")
 			for index = Ledger.WITHDRAW_ROOM + 1, Ledger.MAX_UNACKED do
 				state = assert(Ledger.claim(state, receipt("w" .. tostring(index), 1), 7, "guild-1", big))
 			end
 			expect((select(2, Ledger.claim(state, receipt("w999", 1), 7, "guild-1", big)))):toBe("receipts_unacked")
 			expect((Ledger.claim(state, receipt("w1", 1), 7, "guild-1", big))):toBe(state)
 			local acked = assert(Ledger.acked(state, { "w1", "w2" }))
-			expect((Ledger.claimed(acked, "w1"))):toBe(false)
-			expect((Ledger.claimed(acked, "w3"))):toBe(true)
+			Spec.is(Ledger.claimed(acked, "w1"), false, Ledger.claimed(acked, "w3"), true)
 			expect((Ledger.acked(acked, { "w1" }))):toBe(acked)
 			local broken = table.clone(acked.guildBank)
 			local malformed: Shape.Raw = assert(Shape.raw(broken))
@@ -141,30 +137,22 @@ return function(suite: Verify.Harness)
 
 	it("uses configured pending, unacknowledged, identity, count and time bounds", function()
 		local source = profile(3)
-		local cfg: Module.Config<Profile> = table.clone(settings)
-		cfg.maxPending = 0
-		local _, reason = Module.guildledger(cfg).beginDeposit(source, "d", "g", REEDS, 1, 1, LIMITS)
-		expect(reason):toBe("pending_full")
-		cfg = table.clone(settings)
-		cfg.maxCount = 2
-		_, reason = Module.guildledger(cfg).beginDeposit(source, "d", "g", REEDS, 3, 1, LIMITS)
-		expect(reason):toBe("request_invalid")
-		cfg = table.clone(settings)
-		cfg.maxTime = 0
-		_, reason = Module.guildledger(cfg).beginDeposit(source, "d", "g", REEDS, 1, 1, LIMITS)
-		expect(reason):toBe("request_invalid")
-		cfg = table.clone(settings)
-		cfg.maxId = 1
-		_, reason = Module.guildledger(cfg).beginDeposit(source, "d", "g", REEDS, 1, 1, LIMITS)
-		expect(reason):toBe("request_invalid")
-		cfg = table.clone(settings)
-		cfg.maxUnacked = 0
-		_, reason = Module.guildledger(cfg).claim(source, receipt("r", 1), 7, "g", LIMITS)
+		local function tuned(patch: { [string]: unknown })
+			return Module.guildledger(Tuned(settings, patch))
+		end
+		local refusals: { { patch: { [string]: unknown }, count: number, reason: string } } = {
+			{ patch = { maxPending = 0 }, count = 1, reason = "pending_full" },
+			{ patch = { maxCount = 2 }, count = 3, reason = "request_invalid" },
+			{ patch = { maxTime = 0 }, count = 1, reason = "request_invalid" },
+			{ patch = { maxId = 1 }, count = 1, reason = "request_invalid" },
+		}
+		for _, row in refusals do
+			local _, reason = tuned(row.patch).beginDeposit(source, "d", "g", REEDS, row.count, 1, LIMITS)
+			expect(reason):toBe(row.reason)
+		end
+		local _, reason = tuned({ maxUnacked = 0 }).claim(source, receipt("r", 1), 7, "g", LIMITS)
 		expect(reason):toBe("receipts_unacked")
-		cfg = table.clone(settings)
-		cfg.withdrawRoom = 0
-		expect(Module.guildledger(cfg).canWithdraw(source)):toBe(false)
-		cfg.healRetentionSec = 1
-		expect(Module.guildledger(cfg).HEAL_RETENTION_SEC):toBe(1)
+		expect(tuned({ withdrawRoom = 0 }).canWithdraw(source)):toBe(false)
+		expect(tuned({ healRetentionSec = 1 }).HEAL_RETENTION_SEC):toBe(1)
 	end)
 end

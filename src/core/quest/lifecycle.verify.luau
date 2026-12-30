@@ -2,6 +2,7 @@
 local Bdd = require("@verify/src/bdd")
 local Lifecycle = require("./lifecycle")
 local Objectives = require("./objectives")
+local Spec = require("../../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
@@ -39,9 +40,7 @@ return function(suite: Verify.Harness)
 			}
 			local projected = assert(law.projectObjective(objective))
 			local bindings = catalog.bindings({ id = "journey", objectives = { projected } })
-			expect(#bindings):toBe(1)
-			expect(bindings[1].targets.poiId):toBe("hall")
-			expect(bindings[1].targets.waypointPoiId):toBeNil()
+			Spec.is(#bindings, 1, bindings[1].targets.poiId, "hall", bindings[1].targets.waypointPoiId, nil)
 			expect(objective.waypointPoiId):toBe("approach")
 		end)
 		for _, row in
@@ -58,8 +57,7 @@ return function(suite: Verify.Harness)
 			it("binds " .. row[1] .. " objectives to supplied events", function(own)
 				local objective = { id = "objective", kind = row[1], target = 1, targetId = row[2] }
 				local binding = assert(law.bindingForObjective("quest", objective))
-				expect(binding.event):toBe(row[3])
-				expect(binding.targets.targetId):toBe(row[2])
+				Spec.is(binding.event, row[3], binding.targets.targetId, row[2])
 				expect(catalog.matches({ kind = row[3], targets = { targetId = row[2] } }, binding)):toBe(true)
 			end)
 		end
@@ -157,8 +155,7 @@ return function(suite: Verify.Harness)
 				targetId = "site",
 				stillness = { durationSec = 1, radiusStuds = 1, maxDriftStuds = 1, position = { x = 0, y = 0, z = 0 } },
 			})):toBe(0)
-			expect(custom.projectObjective(false)):toBeNil()
-			expect(custom.bindingForObjective("q", {})):toBeNil()
+			Spec.is(custom.projectObjective(false), nil, custom.bindingForObjective("q", {}), nil)
 		end)
 	end)
 end

@@ -4,20 +4,11 @@ local Bdd = require("@verify/src/bdd")
 local Host = require("./social-warband")
 local Membership = require("../core/social/membership")
 local Scene = require("../../tools/fixtures/social")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 local Warband = require("../core/social/warband")
 
-local core = Warband.warband({
-	maxParties = 20,
-	inviteSeconds = 60,
-	transferSeconds = 30,
-	successionSeconds = 60,
-	orders = { Attack = true, Defend = true, Regroup = true, NeedAid = true },
-	realms = { realm_a = true },
-	maxId = 128,
-	maxInteger = 9007199254740991,
-	maxAssistants = 2,
-})
+local core = Warband.warband(Scene.warband)
 local membership = Membership.membership({
 	maxMembers = 4,
 	minimumPartyMembers = 2,
@@ -133,9 +124,7 @@ return function(suite: Verify.Harness)
 			expect(#r.social.project(6, true).units):toBe(3)
 			expect(r.act(2, "order:Defend").reason):toBe("warband_not_leader")
 			local ordered = r.act(1, "order:Defend")
-			expect(ordered.ok):toBe(true)
-			expect(#ordered.audience):toBe(6)
-			expect(r.parties.p1.lootMode):toBe("round_robin")
+			Spec.is(ordered.ok, true, #ordered.audience, 6, r.parties.p1.lootMode, "round_robin")
 			expect(r.reconnect().project(3, true).warbandId):toBe(r.social.project(1).warbandId)
 		end)
 		it("uses configured rally location and request lifetime without extending spam", function()
@@ -172,15 +161,11 @@ return function(suite: Verify.Harness)
 				r.control.blocked = true
 				local writes = r.counters.writes
 				local refused = r.act(3, "accept")
-				expect(refused.ok):toBe(false)
-				expect(refused.reason):toBe("warband_invite_invalid")
-				expect(r.counters.writes):toBe(writes)
-				expect(r.records.readWarbandMembership("p3").membership):toBe(nil)
-				expect(r.social.project(3, true).canAccept):toBe(true)
-				expect(#r.social.project(1, true).units):toBe(1)
+				Spec.is(refused.ok, false, refused.reason, "warband_invite_invalid")
+				Spec.is(r.counters.writes, writes, r.records.readWarbandMembership("p3").membership, nil)
+				Spec.is(r.social.project(3, true).canAccept, true, #r.social.project(1, true).units, 1)
 				r.control.blocked = false
-				expect(r.act(3, "accept").ok):toBe(true)
-				expect(#r.social.project(1, true).units):toBe(2)
+				Spec.is(r.act(3, "accept").ok, true, #r.social.project(1, true).units, 2)
 			end
 		)
 		it("asks the invite policy at accept for the inviting party's leader and the accepting leader", function()
@@ -200,8 +185,7 @@ return function(suite: Verify.Harness)
 			r.control.unreadable = "p1"
 			table.clear(r.asked)
 			local refused = r.act(3, "accept")
-			expect(refused.ok):toBe(false)
-			expect(refused.reason):toBe("party_unavailable")
+			Spec.is(refused.ok, false, refused.reason, "party_unavailable")
 			expect(r.asked):toEqual({})
 			expect(r.records.readWarbandMembership("p3").membership):toBe(nil)
 			r.control.unreadable = ""
@@ -216,8 +200,7 @@ return function(suite: Verify.Harness)
 			r.parties.p1 = nil
 			table.clear(r.asked)
 			local refused = r.social.act(3, "accept", 0, revision, "objective_a", "zone_a")
-			expect(refused.ok):toBe(false)
-			expect(refused.reason):toBe("warband_invite_invalid")
+			Spec.is(refused.ok, false, refused.reason, "warband_invite_invalid")
 			expect(r.asked):toEqual({})
 			expect(r.records.readWarbandMembership("p3").membership):toBe(nil)
 			r.parties.p1 = inviting

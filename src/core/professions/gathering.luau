@@ -1,10 +1,8 @@
 --!strict
 --!native
 local Fields = require("../internal/fields")
-local Shape = require("../internal/shape")
+local Read = require("../internal/read")
 local Value = require("../../kernel/value")
-
-type Raw = { [unknown]: unknown }
 
 export type RealmId = string
 
@@ -51,6 +49,79 @@ export type Result = {
 	eventId: string?,
 }
 
+local NODE_FIELDS: { [string]: boolean } =
+	Fields.set("id", "materialId", "spaceKind", "gatherDurationSec", "respawnPeriodSec", "baseYield")
+local STATE_FIELDS: { [string]: boolean } =
+	Fields.set("lastClockSec", "phase", "startedAtSec", "completesAtSec", "harvestedSlot", "claims")
+local COMMAND_FIELDS: { [string]: boolean } = Fields.set("kind", "eventId", "gatheringRealmId", "populationMultiplier")
+local SPACES: { [string]: SpaceKind } = { pve = "pve", contested = "contested" }
+local PHASES: { [string]: Phase } = { ready = "ready", gathering = "gathering" }
+local COMMANDS: { [string]: CommandKind } = { start = "start", interrupt = "interrupt", complete = "complete" }
+local need, check = Read.need, Read.check
+
+local function text(value: unknown): string?
+	return Value.opaque(value, math.huge)
+end
+
+local function amountOf(value: unknown): number?
+	return Value.whole(value, 1, math.huge)
+end
+
+local function seconds(value: unknown): number?
+	local duration = Read.finite(value)
+	return if duration ~= nil and duration > 0 then duration else nil
+end
+
+local function instant(value: unknown): number?
+	local at = Read.finite(value)
+	return if at ~= nil and at >= 0 then at else nil
+end
+
+local function copyState(value: unknown): State?
+	return Read.from(Value.record(value, STATE_FIELDS, false, false), function(source): State
+		local phase, lastClockSec = need(Read.lookup(PHASES, source.phase)), need(instant(source.lastClockSec))
+		local startedAtSec = Read.optional(source.startedAtSec, instant)
+		local completesAtSec = Read.optional(source.completesAtSec, instant)
+		if phase == "gathering" then
+			check(need(startedAtSec) <= lastClockSec and need(completesAtSec) > need(startedAtSec))
+		else
+			check(startedAtSec == nil and completesAtSec == nil)
+		end
+		return {
+			lastClockSec = lastClockSec,
+			phase = phase,
+			startedAtSec = startedAtSec,
+			completesAtSec = completesAtSec,
+			harvestedSlot = Read.optWhole(source.harvestedSlot, 0, math.huge),
+			claims = need(Read.mapOf(Value.raw(source.claims), math.huge, text, amountOf)),
+		}
+	end)
+end
+
+local function report(
+	state: State,
+	available: boolean,
+	materialId: string?,
+	eventId: string?,
+	yieldAmount: number?
+): Result
+	return {
+		state = state,
+		phase = state.phase,
+		available = available,
+		completed = false,
+		interrupted = false,
+		replayed = false,
+		yieldAmount = yieldAmount or 0,
+		materialId = materialId,
+		eventId = eventId,
+	}
+end
+
+local function settle(state: State)
+	state.phase, state.startedAtSec, state.completesAtSec = "ready", nil, nil
+end
+
 local System = {}
 
 function System.create(config: {
@@ -64,180 +135,33 @@ function System.create(config: {
 	local REALMS = table.clone(config.realms)
 	local resolveYield = config.resolveYield
 
-	local NODE_FIELDS: { [string]: boolean } =
-		Fields.set("id", "materialId", "spaceKind", "gatherDurationSec", "respawnPeriodSec", "baseYield")
-
-	local STATE_FIELDS: { [string]: boolean } =
-		Fields.set("lastClockSec", "phase", "startedAtSec", "completesAtSec", "harvestedSlot", "claims")
-
-	local COMMAND_FIELDS: { [string]: boolean } =
-		Fields.set("kind", "eventId", "gatheringRealmId", "populationMultiplier")
-
-	local finite = Value.finite
-
-	local function integral(value: unknown): boolean
-		return (type(value) == "number" and finite(value)) and value == math.floor(value)
+	local function knownRealm(value: unknown): string?
+		return if type(value) == "string" and REALMS[value] == true then value else nil
 	end
 
-	local nonempty = Value.nonempty
-
-	local function knownRealm(value: unknown): boolean
-		return type(value) == "string" and REALMS[value] == true
-	end
-
-	local hasOnlyFields = Shape.onlyFields
-
-	local function slotOf(nowSec: number, respawnPeriodSec: number): number
-		return math.floor(nowSec / respawnPeriodSec)
-	end
-
-	local function projectNode(value: unknown): Node?
-		if not hasOnlyFields(value, NODE_FIELDS) then
-			return nil
-		end
-		local source = assert(Value.raw(value))
-		if
-			not (type(source.id) == "string" and nonempty(source.id))
-			or not (type(source.materialId) == "string" and nonempty(source.materialId))
-			or (source.spaceKind ~= "pve" and source.spaceKind ~= "contested")
-			or not (type(source.gatherDurationSec) == "number" and finite(source.gatherDurationSec))
-			or source.gatherDurationSec <= 0
-			or not (type(source.respawnPeriodSec) == "number" and finite(source.respawnPeriodSec))
-			or source.respawnPeriodSec <= 0
-			or not (type(source.baseYield) == "number" and integral(source.baseYield))
-			or source.baseYield < 1
-		then
-			return nil
-		end
-		return Value.freezeDeep({
-			id = source.id,
-			materialId = source.materialId,
-			spaceKind = source.spaceKind,
-			gatherDurationSec = source.gatherDurationSec,
-			respawnPeriodSec = source.respawnPeriodSec,
-			baseYield = source.baseYield,
-		})
-	end
-
-	local function admissibleMultiplier(value: unknown): boolean
-		return (type(value) == "number" and finite(value))
-			and value >= MIN_YIELD_MULTIPLIER
-			and value <= MAX_YIELD_MULTIPLIER
-	end
-
-	local function copyState(value: unknown): State?
-		if not hasOnlyFields(value, STATE_FIELDS) then
-			return nil
-		end
-		local source = assert(Value.raw(value))
-		if
-			not (type(source.lastClockSec) == "number" and finite(source.lastClockSec))
-			or source.lastClockSec < 0
-			or (source.phase ~= "ready" and source.phase ~= "gathering")
-			or type(source.claims) ~= "table"
-			or source.harvestedSlot ~= nil
-				and (not (type(source.harvestedSlot) == "number" and integral(source.harvestedSlot)) or source.harvestedSlot < 0)
-		then
-			return nil
-		end
-		if source.phase == "gathering" then
-			if
-				not (type(source.startedAtSec) == "number" and finite(source.startedAtSec))
-				or source.startedAtSec < 0
-				or source.startedAtSec > source.lastClockSec
-				or not (type(source.completesAtSec) == "number" and finite(source.completesAtSec))
-				or source.completesAtSec <= source.startedAtSec
-			then
-				return nil
-			end
-		elseif source.startedAtSec ~= nil or source.completesAtSec ~= nil then
-			return nil
-		end
-
-		local claims: { [string]: number } = {}
-		for eventId, amount in source.claims do
-			if
-				not (type(eventId) == "string" and nonempty(eventId))
-				or not (type(amount) == "number" and integral(amount))
-				or amount < 1
-			then
-				return nil
-			end
-			claims[eventId] = amount
-		end
-
-		if
-			source.startedAtSec ~= nil and type(source.startedAtSec) ~= "number"
-			or source.completesAtSec ~= nil and type(source.completesAtSec) ~= "number"
-		then
-			return nil
-		end
-		return {
-			lastClockSec = source.lastClockSec,
-			phase = source.phase,
-			startedAtSec = source.startedAtSec,
-			completesAtSec = source.completesAtSec,
-			harvestedSlot = source.harvestedSlot,
-			claims = claims,
-		}
+	local function admissibleMultiplier(value: unknown): number?
+		local multiplier = Read.finite(value)
+		return if multiplier ~= nil
+				and multiplier >= MIN_YIELD_MULTIPLIER
+				and multiplier <= MAX_YIELD_MULTIPLIER
+			then multiplier
+			else nil
 	end
 
 	local function validCommand(value: unknown): Command?
-		if not hasOnlyFields(value, COMMAND_FIELDS) then
-			return nil
-		end
-		local source = assert(Value.raw(value))
-		if source.kind ~= "start" and source.kind ~= "interrupt" and source.kind ~= "complete" then
-			return nil
-		end
-		if source.kind == "complete" then
-			if
-				not (type(source.eventId) == "string" and nonempty(source.eventId))
-				or source.gatheringRealmId ~= nil and not (type(source.gatheringRealmId) == "string" and knownRealm(
-					source.gatheringRealmId
-				))
-				or source.populationMultiplier ~= nil
-					and not (type(source.populationMultiplier) == "number" and admissibleMultiplier(
-						source.populationMultiplier
-					))
-			then
-				return nil
+		return Read.from(Value.record(value, COMMAND_FIELDS, false, false), function(source): Command
+			local kind = need(Read.lookup(COMMANDS, source.kind))
+			if kind ~= "complete" then
+				check(source.eventId == nil and source.gatheringRealmId == nil and source.populationMultiplier == nil)
+				return { kind = kind }
 			end
-		elseif source.eventId ~= nil or source.gatheringRealmId ~= nil or source.populationMultiplier ~= nil then
-			return nil
-		end
-		if
-			(source.eventId ~= nil and type(source.eventId) ~= "string")
-			or (source.gatheringRealmId ~= nil and type(source.gatheringRealmId) ~= "string")
-			or (source.populationMultiplier ~= nil and type(source.populationMultiplier) ~= "number")
-		then
-			return nil
-		end
-		return {
-			kind = source.kind,
-			eventId = source.eventId,
-			gatheringRealmId = source.gatheringRealmId,
-			populationMultiplier = source.populationMultiplier,
-		}
-	end
-
-	local function admittedYield(node: Node, realmId: unknown, multiplier: unknown): number?
-		local amount = resolveYield(node, realmId, multiplier)
-		return if (type(amount) == "number" and integral(amount)) and amount >= 1 then amount else nil
-	end
-
-	local function baseResult(state: State): Result
-		return {
-			state = state,
-			phase = state.phase,
-			available = false,
-			completed = false,
-			interrupted = false,
-			replayed = false,
-			yieldAmount = 0,
-			materialId = nil,
-			eventId = nil,
-		}
+			return {
+				kind = kind,
+				eventId = need(text(source.eventId)),
+				gatheringRealmId = Read.optional(source.gatheringRealmId, knownRealm),
+				populationMultiplier = Read.optional(source.populationMultiplier, admissibleMultiplier),
+			}
+		end)
 	end
 
 	local GatheringCore = {}
@@ -254,7 +178,16 @@ function System.create(config: {
 	end
 
 	function GatheringCore.projectNode(value: unknown): Node?
-		return projectNode(value)
+		return Read.from(Value.record(value, NODE_FIELDS, false, false), function(source): Node
+			return Value.freezeDeep({
+				id = need(text(source.id)),
+				materialId = need(text(source.materialId)),
+				spaceKind = need(Read.lookup(SPACES, source.spaceKind)),
+				gatherDurationSec = need(seconds(source.gatherDurationSec)),
+				respawnPeriodSec = need(seconds(source.respawnPeriodSec)),
+				baseYield = need(amountOf(source.baseYield)),
+			})
+		end)
 	end
 
 	function GatheringCore.computeYield(
@@ -262,11 +195,10 @@ function System.create(config: {
 		gatheringRealmIdValue: unknown,
 		populationMultiplierValue: unknown
 	): number?
-		local node = projectNode(nodeValue)
-		if node == nil then
-			return nil
-		end
-		return admittedYield(node, gatheringRealmIdValue, populationMultiplierValue)
+		local node = GatheringCore.projectNode(nodeValue)
+		return if node == nil
+			then nil
+			else amountOf(resolveYield(node, gatheringRealmIdValue, populationMultiplierValue))
 	end
 
 	function GatheringCore.step(
@@ -275,102 +207,57 @@ function System.create(config: {
 		commandValue: unknown,
 		nowSecValue: unknown
 	): Result?
-		local state = copyState(previousStateValue)
-		local node = projectNode(nodeValue)
-		local command = validCommand(commandValue)
-		if
-			state == nil
-			or node == nil
-			or command == nil
-			or not (type(nowSecValue) == "number" and finite(nowSecValue))
-		then
-			return nil
-		end
-		local nowSec = nowSecValue
-		if nowSec < 0 or nowSec < state.lastClockSec then
+		local state, node = copyState(previousStateValue), GatheringCore.projectNode(nodeValue)
+		local command, nowSec = validCommand(commandValue), instant(nowSecValue)
+		if state == nil or node == nil or command == nil or nowSec == nil or nowSec < state.lastClockSec then
 			return nil
 		end
 		state.lastClockSec = nowSec
-
-		if command.kind == "start" then
-			if state.phase ~= "ready" then
-				return nil
-			end
-			local startSlot = slotOf(nowSec, node.respawnPeriodSec)
-			local available = state.harvestedSlot == nil or startSlot > state.harvestedSlot
-			local result = baseResult(state)
-			result.materialId = node.materialId
-			if available then
-				local completesAtSec = nowSec + node.gatherDurationSec
-				if not (type(completesAtSec) == "number" and finite(completesAtSec)) then
-					return nil
-				end
-				state.phase = "gathering"
-				state.startedAtSec = nowSec
-				state.completesAtSec = completesAtSec
-				result.phase = state.phase
-				result.available = true
-			end
+		if command.kind == "interrupt" then
+			local wasGathering = state.phase == "gathering"
+			settle(state)
+			local result = report(state, false)
+			result.interrupted = wasGathering
 			return result
 		end
 
-		if command.kind == "interrupt" then
-			local wasGathering = state.phase == "gathering"
-			state.phase = "ready"
-			state.startedAtSec = nil
-			state.completesAtSec = nil
-			local result = baseResult(state)
-			result.interrupted = wasGathering
-			return result
+		local slot = math.floor(nowSec / node.respawnPeriodSec)
+		local available = state.harvestedSlot == nil or slot > state.harvestedSlot
+		if command.kind == "start" then
+			if state.phase ~= "ready" then
+				return nil
+			elseif available then
+				local completesAtSec = Read.finite(nowSec + node.gatherDurationSec)
+				if completesAtSec == nil then
+					return nil
+				end
+				state.phase, state.startedAtSec, state.completesAtSec = "gathering", nowSec, completesAtSec
+			end
+			return report(state, available, node.materialId)
 		end
 
 		local eventId = assert(command.eventId)
 		local prior = state.claims[eventId]
 		if prior ~= nil then
-			local result = baseResult(state)
+			local result = report(state, true, node.materialId, eventId, prior)
 			result.replayed = true
-			result.available = true
-			result.yieldAmount = prior
-			result.materialId = node.materialId
-			result.eventId = eventId
 			return result
-		end
-
-		if state.phase ~= "gathering" then
+		elseif state.phase ~= "gathering" then
 			return nil
+		elseif nowSec < assert(state.completesAtSec) then
+			return report(state, true)
+		elseif not available then
+			settle(state)
+			return report(state, false, node.materialId)
 		end
-		if nowSec < assert(state.completesAtSec) then
-			local result = baseResult(state)
-			result.available = true
-			return result
-		end
-
-		local completeSlot = slotOf(nowSec, node.respawnPeriodSec)
-		local nodeAvailable = state.harvestedSlot == nil or completeSlot > state.harvestedSlot
-		if not nodeAvailable then
-			state.phase = "ready"
-			state.startedAtSec = nil
-			state.completesAtSec = nil
-			local result = baseResult(state)
-			result.materialId = node.materialId
-			return result
-		end
-
-		local yield = admittedYield(node, command.gatheringRealmId, command.populationMultiplier)
+		local yield = amountOf(resolveYield(node, command.gatheringRealmId, command.populationMultiplier))
 		if yield == nil then
 			return nil
 		end
-		state.claims[eventId] = yield
-		state.harvestedSlot = completeSlot
-		state.phase = "ready"
-		state.startedAtSec = nil
-		state.completesAtSec = nil
-		local result = baseResult(state)
-		result.available = true
+		state.claims[eventId], state.harvestedSlot = yield, slot
+		settle(state)
+		local result = report(state, true, node.materialId, eventId, yield)
 		result.completed = true
-		result.yieldAmount = yield
-		result.materialId = node.materialId
-		result.eventId = eventId
 		return result
 	end
 

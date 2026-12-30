@@ -90,14 +90,11 @@ local function progress<C, A, Q, O>(config: Config<C, A, Q, O>): API<C, A, Q, O>
 		statuses[status] = true
 	end
 	local EMPTY_QUESTS: { Q } = {}
-
+	local NO_QUESTS: { [string]: QuestProgress } = {}
 	local Quest = {}
 
 	function Quest.questRows(content: C?): { Q }
-		if content == nil then
-			return EMPTY_QUESTS
-		end
-		return config.content(content).quests or EMPTY_QUESTS
+		return if content == nil then EMPTY_QUESTS else config.content(content).quests or EMPTY_QUESTS
 	end
 
 	function Quest.questById(content: C?, questId: string): Q?
@@ -143,8 +140,6 @@ local function progress<C, A, Q, O>(config: Config<C, A, Q, O>): API<C, A, Q, O>
 		local target = config.objective(objective).target
 		return if type(target) == "number" and target >= 1 then math.floor(target) else 1
 	end
-
-	local NO_QUESTS: { [string]: QuestProgress } = {}
 
 	function Quest.progressFor(actor: A, questId: string): QuestProgress?
 		local quests = config.actor(actor).quests
@@ -208,9 +203,8 @@ local function progress<C, A, Q, O>(config: Config<C, A, Q, O>): API<C, A, Q, O>
 	end
 
 	function Quest.allowedRealm(quest: Q, actor: A): boolean
-		return Quest.canonicalRealm(config.quest(quest).realm)
-			and Quest.canonicalRealm(config.actor(actor).realm)
-			and config.actor(actor).realm == config.quest(quest).realm
+		local authored, held = config.quest(quest).realm, config.actor(actor).realm
+		return config.canonicalRealm(authored) and config.canonicalRealm(held) and held == authored
 	end
 
 	function Quest.isOrdered(content: C?, questId: string): boolean
@@ -234,64 +228,54 @@ local function progress<C, A, Q, O>(config: Config<C, A, Q, O>): API<C, A, Q, O>
 		return done
 	end
 
+	local function turnedIn(actor: A, questId: string): boolean
+		local progress = Quest.progressFor(actor, questId)
+		return progress ~= nil
+			and (progress.status == vocabulary.turnedIn or progress.status == vocabulary.replayTurnedIn)
+	end
+
 	function Quest.prereqsMet(quest: Q, actor: A): boolean
-		local prereqIds: { string } = config.quest(quest).prereqQuestIds or {}
-		for _, prereqId in prereqIds do
-			local progress = Quest.progressFor(actor, prereqId)
-			if
-				progress == nil
-				or (progress.status ~= vocabulary.turnedIn and progress.status ~= vocabulary.replayTurnedIn)
-			then
-				return false
-			end
-		end
-		local alternatives = config.quest(quest).prereqAnyQuestIds
-		if alternatives ~= nil then
-			local anyMet = false
-			for _, prereqId in alternatives do
-				local progress = Quest.progressFor(actor, prereqId)
-				if
-					progress ~= nil
-					and (progress.status == vocabulary.turnedIn or progress.status == vocabulary.replayTurnedIn)
-				then
-					anyMet = true
-					break
+		local view = config.quest(quest)
+		if view.prereqQuestIds ~= nil then
+			for _, prereqId in view.prereqQuestIds do
+				if not turnedIn(actor, prereqId) then
+					return false
 				end
 			end
-			if not anyMet then
-				return false
+		end
+		local alternatives = view.prereqAnyQuestIds
+		if alternatives == nil then
+			return true
+		end
+		for _, prereqId in alternatives do
+			if turnedIn(actor, prereqId) then
+				return true
 			end
 		end
-		return true
+		return false
 	end
 
 	function Quest.allowedExclusiveBranch(content: C?, quest: Q, actor: A): boolean
-		local authoredGroupId = config.quest(quest).exclusiveQuestGroupId
-		local authoredArmId = config.quest(quest).exclusiveQuestArmId
-		if (authoredGroupId == nil) ~= (authoredArmId == nil) then
-			return false
-		end
-		if authoredGroupId == nil then
+		local view = config.quest(quest)
+		local authoredGroupId, authoredArmId = view.exclusiveQuestGroupId, view.exclusiveQuestArmId
+		if authoredGroupId == nil and authoredArmId == nil then
 			return true
 		end
 		if
-			type(authoredGroupId) ~= "string"
+			content == nil
+			or type(authoredGroupId) ~= "string"
 			or authoredGroupId == ""
 			or type(authoredArmId) ~= "string"
 			or authoredArmId == ""
 		then
 			return false
 		end
-		local branches: { [string]: Branch }? = if content == nil
-			then nil
-			else config.content(content).exclusiveQuestBranches
-		local groups: { [string]: { [string]: boolean } }? = if content == nil
-			then nil
-			else config.content(content).exclusiveQuestGroups
+		local authored = config.content(content)
+		local branches, groups = authored.exclusiveQuestBranches, authored.exclusiveQuestGroups
 		if branches == nil or groups == nil then
 			return false
 		end
-		local selected = branches[config.quest(quest).id]
+		local selected = branches[view.id]
 		local knownArms = groups[authoredGroupId]
 		if
 			selected == nil
@@ -334,16 +318,21 @@ local function progress<C, A, Q, O>(config: Config<C, A, Q, O>): API<C, A, Q, O>
 	end
 
 	function Quest.reconcileOrdered(content: C?, actor: A)
+		local quests = config.actor(actor).quests or NO_QUESTS
+		if next(quests) == nil then
+			return
+		end
 		for _, quest in Quest.questRows(content) do
-			local progress = Quest.progressFor(actor, config.quest(quest).id)
+			local view = config.quest(quest)
+			local progress = quests[view.id]
 			if
 				progress ~= nil
 				and progress.counts ~= nil
 				and Quest.questInProgress(progress.status)
-				and Quest.isOrdered(content, config.quest(quest).id)
+				and Quest.isOrdered(content, view.id)
 			then
 				progress.step = Quest.completedPrefix(quest, progress)
-				if progress.step == #config.quest(quest).objectives then
+				if progress.step == #view.objectives then
 					progress.status = Quest.completedQuestStatus(progress.status)
 				end
 			end
@@ -354,17 +343,16 @@ local function progress<C, A, Q, O>(config: Config<C, A, Q, O>): API<C, A, Q, O>
 		if not Quest.questInProgress(progress.status) then
 			return nil
 		end
-		if Quest.isOrdered(content, config.quest(quest).id) then
-			local objective = config.quest(quest).objectives[progress.step + 1]
-			if objective == nil or (objectiveId ~= nil and config.objective(objective).id ~= objectiveId) then
-				return nil
-			end
-			return objective
+		local view = config.quest(quest)
+		if Quest.isOrdered(content, view.id) then
+			local objective = view.objectives[progress.step + 1]
+			local claimable = objective ~= nil and (objectiveId == nil or config.objective(objective).id == objectiveId)
+			return if claimable then objective else nil
 		end
-		for _, objective in config.quest(quest).objectives do
+		for _, objective in view.objectives do
 			if
-				not Quest.objectiveComplete(progress, objective)
-				and (objectiveId == nil or config.objective(objective).id == objectiveId)
+				(objectiveId == nil or config.objective(objective).id == objectiveId)
+				and not Quest.objectiveComplete(progress, objective)
 			then
 				return objective
 			end

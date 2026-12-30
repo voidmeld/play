@@ -3,583 +3,291 @@
 local Bdd = require("@verify/src/bdd")
 local Module = require("./fellowship")
 local Shape = require("./shape")
+local Social = require("../../../tools/fixtures/social")
+local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
-	local describe, it, expect = test.describe, test.it, test.expect
-	local settings = {
-		inviteTtlSec = 300,
-		maxMembers = 300,
-		maxOfficers = 12,
-		maxAudit = 8,
-		stewardAbsenceSec = 30 * 24 * 60 * 60,
-		maxInvites = 16,
-		maxReceipts = 64,
-		maxTime = 1000000000000,
-		maxNameLength = 64,
-		realms = Shape.freezeDeep({ north = true, south = true, east = true }),
-		nameIds = Shape.freezeDeep({ sentry = true, beacon = true, wardens = true }),
-		pursuits = Shape.freezeDeep({
-			exploration = true,
-			questing = true,
-			dungeons = true,
-			crafting_trade = true,
-			realm_war = true,
-			fellowship_roleplay = true,
-		}),
-		paces = Shape.freezeDeep({ easygoing = true, steady = true, dedicated = true }),
-		welcomes = Shape.freezeDeep({ new_players = true, all_levels = true, experienced = true }),
-		maxId = 128,
-		maxRevision = 1000000000,
-		maxFingerprint = 1024,
-		maxPursuits = 3,
-		requiredFounders = 5,
-	}
+	local describe, it = test.describe, test.it
+	local settings, SLOT = Social.fellowship, "woodland.guild_banner.village_courtyard"
 	local Core = Module.fellowship(settings)
-
+	local is = Spec.is
+	local equal = Spec.equal
+	local function request(p: { [string]: unknown }?)
+		local b: Shape.Raw = { fellowshipId = "fellowship:group_a", nameId = "group_a", realmId = "realm_a" }
+		b.homeSlotId, b.stewardUserId, b.stewardName = SLOT, 11, "Alden"
+		return if p == nil then b else Spec.rawPatch(b, p)
+	end
 	local function created(): Module.State
-		local result = Core.create({
-			fellowshipId = "fellowship:sentry",
-			nameId = "sentry",
-			realmId = "north",
-			homeSlotId = "woodland.guild_banner.village_courtyard",
-			stewardUserId = 11,
-			stewardName = "Alden",
-		}, 100)
-		expect(result.ok):toBe(true)
-		return assert(result.state)
+		return Spec.ok(Core.create(request(), 100))
 	end
-
-	local function invite(state: Module.State, target: number, at: number): Module.Result
-		return Core.transition(state, {
-			kind = "invite",
-			eventId = "invite:" .. tostring(target),
-			expectedRevision = state.revision,
-			actorUserId = 11,
-			targetUserId = target,
-			targetRealmId = "north",
-		}, at)
+	local function invite(s: Module.State, t: number, at: number, a: number?, r: string?, id: string?, rev: number?)
+		local e: Shape.Raw = { kind = "invite", eventId = id or ("invite:" .. t), expectedRevision = rev or s.revision }
+		e.actorUserId, e.targetUserId, e.targetRealmId = a or 11, t, r or "realm_a"
+		return Core.transition(s, e, at)
 	end
-
-	local function accept(state: Module.State, actor: number, at: number): Module.Result
-		return Core.transition(state, {
-			kind = "accept",
-			eventId = "accept:" .. tostring(actor),
-			expectedRevision = state.revision,
-			actorUserId = actor,
-			actorRealmId = "north",
-			actorName = "Member" .. tostring(actor),
-		}, at)
+	local function accept(s: Module.State, a: number, at: number, name: string?)
+		local e: Shape.Raw = { kind = "accept", eventId = "accept:" .. a, expectedRevision = s.revision }
+		e.actorUserId, e.actorRealmId, e.actorName = a, "realm_a", name or ("Member" .. a)
+		return Core.transition(s, e, at)
+	end
+	local function event(
+		s: Module.State,
+		k: string,
+		a: number,
+		t: number?,
+		at: number,
+		rev: number?,
+		core: typeof(Core)?
+	)
+		local e: Shape.Raw =
+			{ kind = k, eventId = `{k}:{a}:{t}:{s.revision}:{at}`, expectedRevision = rev or s.revision }
+		e.actorUserId, e.targetUserId = a, t
+		return (core or Core).transition(s, e, at)
+	end
+	local function roster(): Module.State
+		local s, at = created(), 200
+		for _, u in { 12, 13, 14 } do
+			s, at = Spec.ok(accept(Spec.ok(invite(s, u, at)), u, at + 1)), at + 2
+		end
+		return s
+	end
+	local function creed(a: number, s: Module.State, p: { string } | string, pace: string, w: string)
+		local e: Shape.Raw = { kind = "creed", eventId = `creed:{a}:{s.revision}`, expectedRevision = s.revision }
+		e.actorUserId, e.pursuits, e.pace, e.welcome = a, p, pace, w
+		return Core.transition(s, e, 400)
 	end
 
 	describe("FellowshipCore fixed identity and invitation lifecycle", function()
 		it("rejects an invalid scalar before reading nested records", function()
-			local state = assert(Shape.raw(created()))
-			state.schemaVersion = false
-			state.members = setmetatable({}, {
+			local guard = setmetatable({}, {
 				__iter = function(): never
 					error("nested records must not be read after an invalid scalar")
 				end,
 			})
-			expect(Core.projectState(state)):toBe(nil)
+			is(Core.projectState(Spec.rawPatch(created(), { schemaVersion = false, members = guard })), nil)
 		end)
-
 		it("creates only a fixed-vocabulary same-realm identity", function()
-			expect(created().nameId):toBe("sentry")
-			expect(Core.create({
-				fellowshipId = "f",
-				nameId = "Player wrote this",
-				realmId = "north",
-				homeSlotId = "woodland.guild_banner.village_courtyard",
-				stewardUserId = 11,
-				stewardName = "Alden",
-			}, 1).reason):toBe("invalid_request")
+			is(created().nameId, "group_a")
+			is(Core.create(request({ fellowshipId = "f", nameId = "Player wrote this" }), 1).reason, "invalid_request")
 		end)
-
 		it("invites, accepts, declines, and expires without admitting a stale claim", function()
-			local first = invite(created(), 22, 101)
-			expect(first.ok):toBe(true)
-			local joined = accept(assert(first.state), 22, 102)
-			expect(joined.ok):toBe(true)
-			expect(#(assert(joined.state)).members):toBe(2)
-
-			local second = invite(assert(joined.state), 33, 103)
-			local declined = Core.transition(second.state, {
-				kind = "decline",
-				eventId = "decline:33",
-				expectedRevision = (assert(second.state)).revision,
-				actorUserId = 33,
-			}, 104)
-			expect(declined.ok):toBe(true)
-			expect(#(assert(declined.state)).invites):toBe(0)
-
-			local expiring = invite(assert(declined.state), 44, 105)
-			local stale = accept(assert(expiring.state), 44, 105 + Core.INVITE_TTL_SEC)
-			expect(stale.ok):toBe(false)
-			expect(stale.reason):toBe("invite_unknown")
+			local joined = Spec.ok(accept(Spec.ok(invite(created(), 22, 101)), 22, 102))
+			local declined = Spec.ok(event(Spec.ok(invite(joined, 33, 103)), "decline", 33, nil, 104))
+			is(#joined.members, 2, #declined.invites, 0)
+			is(Spec.reason(accept(Spec.ok(invite(declined, 44, 105)), 44, 105 + Core.INVITE_TTL_SEC)), "invite_unknown")
 		end)
-
 		it("fails closed on cross-realm and forged steward claims", function()
-			local state = created()
-			local cross = Core.transition(state, {
-				kind = "invite",
-				eventId = "cross",
-				expectedRevision = 0,
-				actorUserId = 11,
-				targetUserId = 22,
-				targetRealmId = "south",
-			}, 101)
-			expect(cross.reason):toBe("realm_mismatch")
-			local forged = Core.transition(state, {
-				kind = "invite",
-				eventId = "forged",
-				expectedRevision = 0,
-				actorUserId = 99,
-				targetUserId = 22,
-				targetRealmId = "north",
-			}, 101)
-			expect(forged.reason):toBe("forged_membership")
+			local s = created()
+			is(invite(s, 22, 101, 11, "realm_b", "cross", 0).reason, "realm_mismatch")
+			is(invite(s, 22, 101, 99, "realm_a", "forged", 0).reason, "forged_membership")
 		end)
 	end)
-
 	describe("FellowshipCore home memory and remembered names", function()
 		it("founds the charter at its home banner slot and remembers the founding second", function()
-			local state = created()
-			expect(state.homeSlotId):toBe("woodland.guild_banner.village_courtyard")
-			expect(state.foundedAtSec):toBe(100)
-			expect(state.members[1].name):toBe("Alden")
+			local s = created()
+			is(s.homeSlotId, SLOT, s.foundedAtSec, 100, s.members[1].name, "Alden")
 		end)
-
 		it("refuses a charter without a home slot or a founder name", function()
-			for _, field in { "homeSlotId", "stewardName" } do
-				local request = {
-					fellowshipId = "f",
-					nameId = "sentry",
-					realmId = "north",
-					homeSlotId = "woodland.guild_banner.village_courtyard",
-					stewardUserId = 11,
-					stewardName = "Alden",
-				}
-				request[field] = ""
-				expect(Core.create(request, 1).reason):toBe("invalid_request")
+			for _, f in { "homeSlotId", "stewardName" } do
+				is(Core.create(request({ fellowshipId = "f", [f] = "" }), 1).reason, "invalid_request")
 			end
 		end)
-
 		it("records the accepting member's own name and keeps home and founding through projection", function()
-			local joined = accept(assert(invite(created(), 22, 101).state), 22, 102)
-			local projected = assert(Core.projectState(joined.state))
-			expect(projected.members[2].name):toBe("Member22")
-			expect(projected.homeSlotId):toBe("woodland.guild_banner.village_courtyard")
-			expect(projected.foundedAtSec):toBe(100)
+			local p = assert(Core.projectState(Spec.ok(accept(Spec.ok(invite(created(), 22, 101)), 22, 102))))
+			is(p.members[2].name, "Member22", p.homeSlotId, SLOT, p.foundedAtSec, 100)
 		end)
-
 		it("refuses an accept that carries no member name", function()
-			local invited = assert(invite(created(), 22, 101).state)
-			local nameless = Core.transition(invited, {
-				kind = "accept",
-				eventId = "accept:22",
-				expectedRevision = invited.revision,
-				actorUserId = 22,
-				actorRealmId = "north",
-				actorName = "",
-			}, 102)
-			expect(nameless.ok):toBe(false)
-			expect(nameless.reason):toBe("invalid_event")
+			is(Spec.reason(accept(Spec.ok(invite(created(), 22, 101)), 22, 102, "")), "invalid_event")
 		end)
 	end)
-
 	describe("FellowshipCore durable membership recovery", function()
 		it("keeps membership through projection and recovers stewardship when the steward leaves", function()
-			local invited = invite(created(), 22, 101)
-			local joined = accept(assert(invited.state), 22, 102)
-			local projected = assert(Core.projectState(joined.state))
-			expect(projected.members[2].userId):toBe(22)
-			local left = Core.transition(projected, {
-				kind = "leave",
-				eventId = "leave:11",
-				expectedRevision = projected.revision,
-				actorUserId = 11,
-			}, 103)
-			expect(left.ok):toBe(true)
-			expect((assert(left.state)).stewardUserId):toBe(22)
+			local p = assert(Core.projectState(Spec.ok(accept(Spec.ok(invite(created(), 22, 101)), 22, 102))))
+			is(p.members[2].userId, 22, Spec.ok(event(p, "leave", 11, nil, 103)).stewardUserId, 22)
 		end)
-
 		it("replays an exact event idempotently and rejects a conflicting forgery", function()
-			local first = invite(created(), 22, 101)
-			local replay = Core.transition(first.state, {
-				kind = "invite",
-				eventId = "invite:22",
-				expectedRevision = 0,
-				actorUserId = 11,
-				targetUserId = 22,
-				targetRealmId = "north",
-			}, 102)
-			expect(replay.ok):toBe(true)
-			expect(replay.replayed):toBe(true)
-			local conflict = Core.transition(first.state, {
-				kind = "invite",
-				eventId = "invite:22",
-				expectedRevision = 0,
-				actorUserId = 11,
-				targetUserId = 23,
-				targetRealmId = "north",
-			}, 102)
-			expect(conflict.reason):toBe("receipt_conflict")
+			local first = Spec.ok(invite(created(), 22, 101))
+			local replay = invite(first, 22, 102, 11, "realm_a", "invite:22", 0)
+			is(replay.ok, true, replay.replayed, true)
+			is(invite(first, 23, 102, 11, "realm_a", "invite:22", 0).reason, "receipt_conflict")
 		end)
-
 		it("contains no gameplay, reward, quest, loot, or rally priority field", function()
-			local state = assert(Shape.raw(created()))
-			for _, forbidden in { "stats", "power", "loot", "questCredit", "rallyPriority", "bank", "perks" } do
-				expect(state[forbidden]):toBeNil()
+			local raw = assert(Shape.raw(created()))
+			for _, f in { "stats", "power", "loot", "questCredit", "rallyPriority", "bank", "perks" } do
+				is(raw[f], nil)
 			end
 		end)
 	end)
-
-	local function ev(state: Module.State, kind: string, actor: number, target: number?, at: number): Module.Result
-		return Core.transition(state, {
-			kind = kind,
-			eventId = kind .. ":" .. tostring(actor) .. ":" .. tostring(target) .. ":" .. tostring(state.revision),
-			expectedRevision = state.revision,
-			actorUserId = actor,
-			targetUserId = target,
-		}, at)
-	end
-
-	local function roster(): Module.State
-		local state = created()
-		local at = 200
-		for _, userId in { 12, 13, 14 } do
-			state = assert(invite(state, userId, at).state)
-			state = assert(accept(state, userId, at + 1).state)
-			at += 2
-		end
-		return state
-	end
-
 	describe("FellowshipCore ranks and stewardship", function()
 		it("lets the steward appoint officers who may invite and remove ordinary members only", function()
-			local state = roster()
-			expect(ev(state, "promote", 12, 13, 300).reason):toBe("forged_membership")
-			state = assert(ev(state, "promote", 11, 12, 300).state)
-			state = assert(ev(state, "promote", 11, 13, 300).state)
-			expect(ev(state, "promote", 11, 12, 300).reason):toBe("already_officer")
-			local invited = Core.transition(state, {
-				kind = "invite",
-				eventId = "officer-invite",
-				expectedRevision = state.revision,
-				actorUserId = 12,
-				targetUserId = 30,
-				targetRealmId = "north",
-			}, 310)
-			expect(invited.ok):toBe(true)
-			expect(ev(state, "remove", 12, 13, 310).reason):toBe("target_invalid")
-			expect(ev(state, "remove", 12, 11, 310).reason):toBe("target_invalid")
-			expect(ev(state, "transfer", 12, 14, 310).reason):toBe("forged_membership")
-			local removed = assert(ev(state, "remove", 12, 14, 310).state)
-			expect(#removed.members):toBe(3)
-			local demoted = assert(ev(state, "demote", 11, 13, 320).state)
-			expect(ev(demoted, "demote", 11, 13, 330).reason):toBe("not_officer")
-			expect(ev(demoted, "remove", 13, 14, 330).reason):toBe("forged_membership")
+			local s = roster()
+			is(event(s, "promote", 12, 13, 300).reason, "forged_membership")
+			s = Spec.ok(event(Spec.ok(event(s, "promote", 11, 12, 300)), "promote", 11, 13, 300))
+			is(event(s, "promote", 11, 12, 300).reason, "already_officer")
+			is(invite(s, 30, 310, 12, "realm_a", "officer-invite").ok, true)
+			is(event(s, "remove", 12, 13, 310).reason, "target_invalid")
+			is(event(s, "remove", 12, 11, 310).reason, "target_invalid")
+			is(event(s, "transfer", 12, 14, 310).reason, "forged_membership")
+			is(#Spec.ok(event(s, "remove", 12, 14, 310)).members, 3)
+			local d = Spec.ok(event(s, "demote", 11, 13, 320))
+			is(event(d, "demote", 11, 13, 330).reason, "not_officer")
+			is(event(d, "remove", 13, 14, 330).reason, "forged_membership")
 		end)
-
 		it("hands stewardship to an officer first when the steward leaves and drops the leaver's rank", function()
-			local state = roster()
-			state = assert(ev(state, "promote", 11, 13, 300).state)
-			local left = assert(ev(state, "leave", 11, nil, 400).state)
-			expect(left.stewardUserId):toBe(13)
-			expect(#left.officers):toBe(0)
-			local both = assert(ev(state, "promote", 11, 12, 310).state)
-			local officerLeaves = assert(ev(both, "leave", 12, nil, 320).state)
-			expect(#officerLeaves.officers):toBe(1)
-			expect(officerLeaves.officers[1]):toBe(13)
+			local s = Spec.ok(event(roster(), "promote", 11, 13, 300))
+			local left = Spec.ok(event(s, "leave", 11, nil, 400))
+			local offLeft = Spec.ok(event(Spec.ok(event(s, "promote", 11, 12, 310)), "leave", 12, nil, 320))
+			is(left.stewardUserId, 13, #left.officers, 0, #offLeft.officers, 1, offLeft.officers[1], 13)
 		end)
-
 		it("lets an officer claim stewardship only after thirty days of absence and records the audit", function()
-			local state = roster()
-			state = assert(ev(state, "promote", 11, 12, 300).state)
-			local day = 24 * 60 * 60
-			expect(ev(state, "claim", 12, nil, 300 + 29 * day).reason):toBe("steward_present")
-			expect(ev(state, "claim", 13, nil, 300 + 31 * day).reason):toBe("forged_membership")
-			local present = assert(ev(state, "seen", 11, nil, 300 + 20 * day).state)
-			expect(ev(present, "claim", 12, nil, 300 + 40 * day).reason):toBe("steward_present")
-			local claimed = assert(ev(present, "claim", 12, nil, 300 + 51 * day).state)
-			expect(claimed.stewardUserId):toBe(12)
-			expect(#claimed.officers):toBe(0)
-			expect(claimed.audit[1]):toEqual({ kind = "claim", userId = 12, fromUserId = 11, atSec = 300 + 51 * day })
-			local stale = Core.transition(present, {
-				kind = "claim",
-				eventId = "stale-claim",
-				expectedRevision = present.revision - 1,
-				actorUserId = 12,
-			}, 300 + 52 * day)
-			expect(stale.reason):toBe("revision_conflict")
+			local s, day = Spec.ok(event(roster(), "promote", 11, 12, 300)), 24 * 60 * 60
+			is(event(s, "claim", 12, nil, 300 + 29 * day).reason, "steward_present")
+			is(event(s, "claim", 13, nil, 300 + 31 * day).reason, "forged_membership")
+			local pres = Spec.ok(event(s, "seen", 11, nil, 300 + 20 * day))
+			is(event(pres, "claim", 12, nil, 300 + 40 * day).reason, "steward_present")
+			local cl = Spec.ok(event(pres, "claim", 12, nil, 300 + 51 * day))
+			is(cl.stewardUserId, 12, #cl.officers, 0)
+			is(event(pres, "claim", 12, nil, 300 + 52 * day, pres.revision - 1).reason, "revision_conflict")
+			equal(cl.audit[1], { kind = "claim", userId = 12, fromUserId = 11, atSec = 300 + 51 * day })
 		end)
-
 		it("holds three hundred members", function()
-			expect(Core.MAX_MEMBERS):toBe(300)
-			local state = created()
-			for userId = 100, 398 do
-				state = assert(Core.transition(state, {
-					kind = "invite",
-					eventId = "i" .. userId,
-					expectedRevision = state.revision,
-					actorUserId = 11,
-					targetUserId = userId,
-					targetRealmId = "north",
-				}, 1000).state)
-				state = assert(accept(state, userId, 1000).state)
+			is(Core.MAX_MEMBERS, 300)
+			local s = created()
+			for u = 100, 398 do
+				s = Spec.ok(accept(Spec.ok(invite(s, u, 1000, 11, "realm_a", "i" .. u)), u, 1000))
 			end
-			expect(#state.members):toBe(300)
+			is(#s.members, 300)
 		end)
 	end)
-
 	describe("FellowshipCore creed", function()
-		local function creedEvent(
-			actor: number,
-			state: Module.State,
-			pursuits: { string } | string,
-			pace: string,
-			welcome: string
-		): Module.Result
-			return Core.transition(state, {
-				kind = "creed",
-				eventId = "creed:" .. tostring(actor) .. ":" .. tostring(state.revision),
-				expectedRevision = state.revision,
-				actorUserId = actor,
-				pursuits = pursuits,
-				pace = pace,
-				welcome = welcome,
-			}, 400)
-		end
-
 		it("stores fixed ids set by the steward or an officer and nothing else", function()
-			local state = created()
-			for _, userId in { 12, 13 } do
-				state = assert(invite(state, userId, 200 + userId).state)
-				state = assert(accept(state, userId, 201 + userId).state)
+			local s = created()
+			for _, u in { 12, 13 } do
+				s = Spec.ok(accept(Spec.ok(invite(s, u, 200 + u)), u, 201 + u))
 			end
-			expect((next(assert(Shape.raw(state.creed))))):toBeNil()
-			state = assert(ev(state, "promote", 11, 12, 300).state)
-			expect(creedEvent(13, state, { "dungeons" }, "steady", "all_levels").reason):toBe("forged_membership")
-			local set = assert(creedEvent(12, state, { "realm_war", "dungeons" }, "dedicated", "experienced").state)
-			expect(set.creed.pursuits):toEqual({ "dungeons", "realm_war" })
-			expect(set.creed.pace):toBe("dedicated")
-			expect(set.creed.welcome):toBe("experienced")
-			local again = assert(creedEvent(11, set, { "crafting_trade" }, "easygoing", "new_players").state)
-			expect(again.creed.pace):toBe("easygoing")
-			expect((Core.projectState(again) ~= nil)):toBe(true)
+			is((next(assert(Shape.raw(s.creed)))), nil)
+			s = Spec.ok(event(s, "promote", 11, 12, 300))
+			is(creed(13, s, { "dungeons" }, "steady", "all_levels").reason, "forged_membership")
+			local set = Spec.ok(creed(12, s, { "realm_war", "dungeons" }, "dedicated", "experienced"))
+			equal(set.creed, { pursuits = { "dungeons", "realm_war" }, pace = "dedicated", welcome = "experienced" })
+			local again = Spec.ok(creed(11, set, { "crafting_trade" }, "easygoing", "new_players"))
+			is(again.creed.pace, "easygoing", Core.projectState(again) ~= nil, true)
 		end)
-
 		it("refuses unknown, duplicate, empty, oversized and free-text creeds without a write", function()
-			local state = created()
-			expect(creedEvent(11, state, { "dungeons" }, "steady", "Anyone is welcome").reason):toBe("creed_invalid")
-			expect(creedEvent(11, state, { "dungeons" }, "fast", "all_levels").reason):toBe("creed_invalid")
-			expect(creedEvent(11, state, { "Dungeons" }, "steady", "all_levels").reason):toBe("creed_invalid")
-			expect(creedEvent(11, state, { "dungeons", "dungeons" }, "steady", "all_levels").reason):toBe(
-				"creed_invalid"
-			)
-			expect(creedEvent(11, state, {}, "steady", "all_levels").reason):toBe("creed_invalid")
-			expect(
-				creedEvent(
-					11,
-					state,
-					{ "dungeons", "exploration", "realm_war", "crafting_trade" },
-					"steady",
-					"all_levels"
-				).reason
-			):toBe("creed_invalid")
-			expect(creedEvent(11, state, "dungeons", "steady", "all_levels").reason):toBe("creed_invalid")
-			local stored = assert(Shape.raw(table.clone(state)))
-			stored.creed = { pursuits = { "free text" }, pace = "steady", welcome = "all_levels" }
-			expect((Core.projectState(stored))):toBeNil()
-			stored.creed = { pursuits = { "dungeons" }, pace = "steady", welcome = "all_levels", motd = "hi" }
-			expect((Core.projectState(stored))):toBeNil()
+			local s = created()
+			local function bad(p: { string } | string, pace: string, w: string)
+				is(creed(11, s, p, pace, w).reason, "creed_invalid")
+			end
+			bad({ "dungeons" }, "steady", "Anyone is welcome")
+			bad({ "dungeons" }, "fast", "all_levels")
+			bad({ "Dungeons" }, "steady", "all_levels")
+			bad({ "dungeons", "dungeons" }, "steady", "all_levels")
+			bad({}, "steady", "all_levels")
+			bad({ "dungeons", "exploration", "realm_war", "crafting_trade" }, "steady", "all_levels")
+			bad("dungeons", "steady", "all_levels")
+			local c1 = { pursuits = { "free text" }, pace = "steady", welcome = "all_levels" }
+			local c2 = { pursuits = { "dungeons" }, pace = "steady", welcome = "all_levels", motd = "hi" }
+			is((Core.projectState(Spec.rawPatch(s, { creed = c1 }))), nil)
+			is((Core.projectState(Spec.rawPatch(s, { creed = c2 }))), nil)
 		end)
-
 		it("refuses both prior fellowship shapes without upgrading them", function()
-			for _, version in { 2, 3 } do
-				local input: { [string]: unknown } = {}
-				for key, value in assert(Shape.raw(created())) do
-					assert(type(key) == "string")
-					input[key] = value
+			for _, v in { 2, 3 } do
+				local p: { [string]: unknown } = { schemaVersion = v, creed = Spec.NIL }
+				if v == 2 then
+					p.officers, p.stewardSeenAtSec, p.audit = Spec.NIL, Spec.NIL, Spec.NIL
 				end
-				input.schemaVersion = version
-				input.creed = nil
-				if version == 2 then
-					input.officers, input.stewardSeenAtSec, input.audit = nil, nil, nil
-				end
-				table.freeze(input)
-				expect((Core.projectState(input))):toBeNil()
+				is((Core.projectState(table.freeze(Spec.rawPatch(created(), p)))), nil)
 			end
 		end)
-
 		it("refuses missing and non-table creeds without throwing", function()
-			local input: { [string]: unknown } = {}
-			for key, value in assert(Shape.raw(created())) do
-				assert(type(key) == "string")
-				input[key] = value
+			local bad: { unknown } = { false, 7, "creed", function() end, Spec.NIL }
+			for _, c in bad do
+				is((Core.projectState(Spec.rawPatch(created(), { creed = c }))), nil)
 			end
-			local malformed: { unknown } = { false, 7, "creed", function() end }
-			for _, creed in malformed do
-				input.creed = creed
-				expect((Core.projectState(input))):toBeNil()
-			end
-			input.creed = nil
-			expect((Core.projectState(input))):toBeNil()
 		end)
 	end)
-
 	it("uses configured membership, invitation, identity, receipt and creed limits", function()
-		local source = assert(invite(created(), 22, 101).state)
-		local changes: { (Module.Config) -> () } = {
-			function(cfg)
-				cfg.maxMembers = 0
-			end,
-			function(cfg)
-				cfg.maxInvites = 0
-			end,
-			function(cfg)
-				cfg.maxReceipts = 0
-			end,
-			function(cfg)
-				cfg.maxTime = 0
-			end,
-			function(cfg)
-				cfg.maxNameLength = 1
-			end,
-			function(cfg)
-				cfg.maxId = 1
-			end,
-			function(cfg)
-				cfg.maxRevision = 0
-			end,
-			function(cfg)
-				cfg.maxFingerprint = 1
-			end,
+		local source = Spec.ok(invite(created(), 22, 101))
+		local limits: { [string]: number } = {
+			maxMembers = 0,
+			maxInvites = 0,
+			maxReceipts = 0,
+			maxTime = 0,
+			maxNameLength = 1,
+			maxId = 1,
+			maxRevision = 0,
+			maxFingerprint = 1,
 		}
-		for _, change in changes do
-			local cfg: Module.Config = table.clone(settings)
-			change(cfg)
-			expect(Module.fellowship(cfg).projectState(source)):toBeNil()
+		for k, v in limits do
+			is(Module.fellowship(Tuned(settings, { [k] = v })).projectState(source), nil)
 		end
-		local cfg: Module.Config = table.clone(settings)
-		cfg.inviteTtlSec = 2
-		local event = {
-			kind = "invite",
-			eventId = "short",
-			expectedRevision = 0,
-			actorUserId = 11,
-			targetUserId = 22,
-			targetRealmId = "north",
-		}
-		expect(assert(Module.fellowship(cfg).transition(created(), event, 101).state).invites[1].expiresAtSec):toBe(103)
-		cfg.maxPursuits = 1
-		expect(Module.fellowship(cfg).validCreed({ "dungeons", "realm_war" }, "steady", "all_levels")):toBeNil()
-		cfg.pursuits, cfg.paces, cfg.welcomes = { travel = true }, { relaxed = true }, { everyone = true }
-		expect(Module.fellowship(cfg).validCreed({ "travel" }, "relaxed", "everyone") ~= nil):toBe(true)
-		cfg = table.clone(settings)
-		cfg.requiredFounders = 2
-		expect(Module.fellowship(cfg).createFromFormation({
+		local c = table.clone(settings)
+		c.inviteTtlSec = 2
+		local short: Shape.Raw = { kind = "invite", eventId = "short", expectedRevision = 0 }
+		short.actorUserId, short.targetUserId, short.targetRealmId = 11, 22, "realm_a"
+		is(Spec.ok(Module.fellowship(c).transition(created(), short, 101)).invites[1].expiresAtSec, 103)
+		c.maxPursuits = 1
+		is(Module.fellowship(c).validCreed({ "dungeons", "realm_war" }, "steady", "all_levels"), nil)
+		c.pursuits, c.paces, c.welcomes = { travel = true }, { relaxed = true }, { everyone = true }
+		is(Module.fellowship(c).validCreed({ "travel" }, "relaxed", "everyone") ~= nil, true)
+		c = table.clone(settings)
+		c.requiredFounders = 2
+		local form = {
 			fellowshipId = "ab",
-			nameId = "sentry",
-			realmId = "north",
+			nameId = "group_a",
+			realmId = "realm_a",
 			homeSlotId = "h",
 			founders = { { userId = 1, name = "One" }, { userId = 2, name = "Two" } },
-		}, 0).ok):toBe(true)
+		}
+		is(Module.fellowship(c).createFromFormation(form, 0).ok, true)
 	end)
-
 	it("uses configured officer, succession and audit bounds", function()
-		local state = assert(ev(roster(), "promote", 11, 12, 300).state)
-		local cfg: Module.Config = table.clone(settings)
-		cfg.maxOfficers, cfg.stewardAbsenceSec, cfg.maxAudit = 1, 1, 1
-		local core = Module.fellowship(cfg)
-		local function event(
-			previous: Module.State,
-			kind: string,
-			actor: number,
-			target: number?,
-			at: number
-		): Module.Result
-			return core.transition(previous, {
-				kind = kind,
-				eventId = kind .. tostring(at),
-				expectedRevision = previous.revision,
-				actorUserId = actor,
-				targetUserId = target,
-			}, at)
-		end
-		expect(event(state, "promote", 11, 13, 300).reason):toBe("officers_full")
-		state = assert(event(state, "claim", 12, nil, 301).state)
-		expect(state.stewardUserId):toBe(12)
-		state = assert(event(state, "promote", 12, 13, 302).state)
-		state = assert(event(state, "claim", 13, nil, 303).state)
-		expect(#state.audit):toBe(1)
-		expect(state.audit[1].userId):toBe(13)
+		local s, c = Spec.ok(event(roster(), "promote", 11, 12, 300)), table.clone(settings)
+		c.maxOfficers, c.stewardAbsenceSec, c.maxAudit = 1, 1, 1
+		local core = Module.fellowship(c)
+		is(event(s, "promote", 11, 13, 300, nil, core).reason, "officers_full")
+		s = Spec.ok(event(s, "claim", 12, nil, 301, nil, core))
+		local nextS =
+			Spec.ok(event(Spec.ok(event(s, "promote", 12, 13, 302, nil, core)), "claim", 13, nil, 303, nil, core))
+		is(s.stewardUserId, 12, #nextS.audit, 1, nextS.audit[1].userId, 13)
 	end)
-
 	it(
 		"copies the configured realms, names and creed choices, so a later edit of the supplied tables changes nothing",
 		function()
-			local config: Module.Config = {
-				inviteTtlSec = 300,
-				maxMembers = 5,
-				maxOfficers = 2,
-				maxAudit = 8,
-				stewardAbsenceSec = 60,
-				maxInvites = 4,
-				maxReceipts = 8,
-				maxTime = 1000000,
-				maxNameLength = 64,
-				realms = { north = true },
-				nameIds = { sentry = true },
-				pursuits = { dungeons = true },
-				paces = { steady = true },
-				welcomes = { all_levels = true },
-				maxId = 128,
-				maxRevision = 1000,
-				maxFingerprint = 1024,
-				maxPursuits = 3,
-				requiredFounders = 5,
+			local c = table.clone(settings)
+			c.realms, c.nameIds = { realm_a = true }, { group_a = true }
+			c.pursuits, c.paces, c.welcomes = { dungeons = true }, { steady = true }, { all_levels = true }
+			local copied = Module.fellowship(c)
+			local sets: { { src: { [string]: boolean }, dst: { [string]: boolean }, keep: string, add: string } } = {
+				{ src = c.realms, dst = copied.REALMS, keep = "realm_a", add = "realm_b" },
+				{ src = c.nameIds, dst = copied.NAME_IDS, keep = "group_a", add = "group_b" },
+				{ src = c.pursuits, dst = copied.PURSUITS, keep = "dungeons", add = "questing" },
+				{ src = c.paces, dst = copied.PACES, keep = "steady", add = "dedicated" },
+				{ src = c.welcomes, dst = copied.WELCOMES, keep = "all_levels", add = "experienced" },
 			}
-			local copied = Module.fellowship(config)
-			for _, supplied in { config.realms, config.nameIds, config.pursuits, config.paces, config.welcomes } do
-				expect(table.isfrozen(supplied)):toBe(false)
+			for _, x in sets do
+				is(table.isfrozen(x.src), false, table.isfrozen(x.dst), true)
+				x.src[x.add], x.src[x.keep] = true, nil
+				equal(x.dst, { [x.keep] = true })
 			end
-			config.realms.south, config.realms.north = true, nil
-			config.nameIds.beacon, config.nameIds.sentry = true, nil
-			config.pursuits.questing, config.pursuits.dungeons = true, nil
-			config.paces.dedicated, config.paces.steady = true, nil
-			config.welcomes.experienced, config.welcomes.all_levels = true, nil
-			expect(copied.REALMS):toEqual({ north = true })
-			expect(copied.NAME_IDS):toEqual({ sentry = true })
-			expect(copied.PURSUITS):toEqual({ dungeons = true })
-			expect(copied.PACES):toEqual({ steady = true })
-			expect(copied.WELCOMES):toEqual({ all_levels = true })
-			for _, kept in { copied.REALMS, copied.NAME_IDS, copied.PURSUITS, copied.PACES, copied.WELCOMES } do
-				expect(table.isfrozen(kept)):toBe(true)
+			local function found(n: string, r: string)
+				return copied.create(
+					request({ fellowshipId = "fellowship:" .. n, nameId = n, realmId = r, homeSlotId = "slot" }),
+					100
+				)
 			end
-			local function found(nameId: string, realmId: string): Module.Result
-				return copied.create({
-					fellowshipId = "fellowship:" .. nameId,
-					nameId = nameId,
-					realmId = realmId,
-					homeSlotId = "slot",
-					stewardUserId = 11,
-					stewardName = "Alden",
-				}, 100)
-			end
-			expect(found("sentry", "north").ok):toBe(true)
-			expect(found("beacon", "north").reason):toBe("invalid_request")
-			expect(found("sentry", "south").reason):toBe("invalid_request")
-			expect(copied.validCreed({ "dungeons" }, "steady", "all_levels")):toEqual({
-				pursuits = { "dungeons" },
-				pace = "steady",
-				welcome = "all_levels",
-			})
-			expect(copied.validCreed({ "questing" }, "steady", "all_levels")):toBeNil()
-			expect(copied.validCreed({ "dungeons" }, "dedicated", "all_levels")):toBeNil()
-			expect(copied.validCreed({ "dungeons" }, "steady", "experienced")):toBeNil()
+			is(found("group_a", "realm_a").ok, true, found("group_b", "realm_a").reason, "invalid_request")
+			is(found("group_a", "realm_b").reason, "invalid_request")
+			equal(
+				copied.validCreed({ "dungeons" }, "steady", "all_levels"),
+				{ pursuits = { "dungeons" }, pace = "steady", welcome = "all_levels" }
+			)
+			is(copied.validCreed({ "questing" }, "steady", "all_levels"), nil)
+			is(copied.validCreed({ "dungeons" }, "dedicated", "all_levels"), nil)
+			is(copied.validCreed({ "dungeons" }, "steady", "experienced"), nil)
 		end
 	)
 end

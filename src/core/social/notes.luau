@@ -2,6 +2,9 @@
 --!native
 
 local Fields = require("../internal/fields")
+local Ledger = require("./internal/ledger")
+local Read = require("../internal/read")
+local Receipts = require("../internal/receipts")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
 
@@ -37,322 +40,147 @@ export type Config = {
 	presetLabel: string,
 }
 
+local need, check = Read.need, Read.check
+local freezeDeep = SocialShape.freezeDeep
+
+local STATE_FIELDS = Fields.set("schemaVersion", "ownerUserId", "notes", "receiptOrder")
+local NOTE_FIELDS = Fields.set("id", "fromUserId", "fromName", "phraseId", "sentAtSec", "read")
+local DELIVERY_FIELDS = Fields.set("noteId", "fromUserId", "fromName", "phraseId")
+local PHRASE_FIELDS = Fields.set("id", "text")
+local CATALOG_FIELDS = Fields.set("label", "phrases")
+
+local function result(state: State?, changed: boolean, reason: string?): Result
+	return freezeDeep({ ok = reason == nil, state = state, changed = changed, reason = reason })
+end
+
 local System = {}
 
 function System.notes(config: Config)
-	local NOTE_KEYS: { [string]: boolean } =
-		{ id = true, fromUserId = true, fromName = true, phraseId = true, sentAtSec = true, read = true }
-	local function readNote(value: unknown): Note?
-		local raw = Value.record(value, NOTE_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local id = SocialShape.string(raw.id)
-		local fromUserId = SocialShape.number(raw.fromUserId)
-		local fromName = SocialShape.string(raw.fromName)
-		local phraseId = SocialShape.string(raw.phraseId)
-		local sentAtSec = SocialShape.number(raw.sentAtSec)
-		local read = SocialShape.boolean(raw.read)
-		if id == nil or fromUserId == nil or fromName == nil or phraseId == nil or sentAtSec == nil or read == nil then
-			return nil
-		end
-		return {
-			id = id,
-			fromUserId = fromUserId,
-			fromName = fromName,
-			phraseId = phraseId,
-			sentAtSec = sentAtSec,
-			read = read,
-		}
-	end
-
-	local STATE_KEYS: { [string]: boolean } =
-		{ schemaVersion = true, ownerUserId = true, notes = true, receiptOrder = true }
-	local function readState(value: unknown): State?
-		local raw = Value.record(value, STATE_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		local ownerUserId = SocialShape.number(raw.ownerUserId)
-		local notes = SocialShape.array(raw.notes, readNote)
-		local receiptOrder = SocialShape.array(raw.receiptOrder, SocialShape.string)
-		if schemaVersion == nil or ownerUserId == nil or notes == nil or receiptOrder == nil then
-			return nil
-		end
-		return { schemaVersion = schemaVersion, ownerUserId = ownerUserId, notes = notes, receiptOrder = receiptOrder }
-	end
-
-	local PHRASE_KEYS: { [string]: boolean } = { id = true, text = true }
-	local function readPhrase(value: unknown): Phrase?
-		local raw = Value.record(value, PHRASE_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local id = SocialShape.string(raw.id)
-		local text = SocialShape.string(raw.text)
-		if id == nil or text == nil then
-			return nil
-		end
-		return { id = id, text = text }
-	end
-
-	local CATALOG_KEYS: { [string]: boolean } = { label = true, phrases = true }
-	local function readCatalog(value: unknown): Catalog?
-		local raw = Value.record(value, CATALOG_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local label = SocialShape.string(raw.label)
-		local phrases = SocialShape.array(raw.phrases, readPhrase)
-		if label == nil or phrases == nil then
-			return nil
-		end
-		return { label = label, phrases = phrases }
-	end
-
-	local DELIVERY_KEYS: { [string]: boolean } = Fields.set("noteId", "fromUserId", "fromName", "phraseId")
-	local function readDelivery(value: unknown): Delivery?
-		local raw = Value.record(value, DELIVERY_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local noteId = SocialShape.string(raw.noteId)
-		local fromUserId = SocialShape.number(raw.fromUserId)
-		local fromName = SocialShape.string(raw.fromName)
-		local phraseId = SocialShape.string(raw.phraseId)
-		if noteId == nil or fromUserId == nil or fromName == nil or phraseId == nil then
-			return nil
-		end
-		return { noteId = noteId, fromUserId = fromUserId, fromName = fromName, phraseId = phraseId }
-	end
-
 	local SCHEMA_VERSION = 1
-	local MAX_NOTES = config.maxNotes
-	local MAX_NAME_LENGTH = config.maxNameLength
-	local MAX_ID_LENGTH = config.maxIdLength
-	local MAX_PHRASE_ID_LENGTH = config.maxPhraseIdLength
-	local MAX_PHRASE_TEXT_LENGTH = config.maxPhraseTextLength
-	local MAX_RECEIPTS = config.maxReceipts
-	local MAX_PHRASES = config.maxPhrases
-	local NOTE_TTL_SEC = config.noteTtlSec
-	local PRESET_LABEL = config.presetLabel
+	config = table.clone(config)
 	local MAX_TIME = config.maxTime
 
-	local STATE_FIELDS =
-		SocialShape.freezeDeep({ schemaVersion = true, ownerUserId = true, notes = true, receiptOrder = true })
-	local NOTE_FIELDS = SocialShape.freezeDeep({
-		id = true,
-		fromUserId = true,
-		fromName = true,
-		phraseId = true,
-		sentAtSec = true,
-		read = true,
-	})
-	local DELIVERY_FIELDS =
-		SocialShape.freezeDeep({ noteId = true, fromUserId = true, fromName = true, phraseId = true })
-	local PHRASE_FIELDS = SocialShape.freezeDeep({ id = true, text = true })
-	local CATALOG_FIELDS = SocialShape.freezeDeep({ label = true, phrases = true })
-
-	local whole = SocialShape.whole
-	local opaque = SocialShape.opaque
-	local exact = SocialShape.exact
-	local dense = SocialShape.dense
-	local freezeDeep = SocialShape.freezeDeep
-
-	local function phraseIdValid(value: unknown): boolean
-		return opaque(value, MAX_PHRASE_ID_LENGTH)
-			and string.match(assert(SocialShape.string(value)), "^[%l_]+$") ~= nil
+	local function readPhraseId(value: unknown): string
+		local id = need(Value.opaque(value, config.maxPhraseIdLength))
+		check(string.match(id, "^[%l_]+$") ~= nil)
+		return id
 	end
 
-	local function copyNote(value: unknown): Note?
-		local raw = readNote(value)
-		if
-			raw == nil
-			or not exact(value, NOTE_FIELDS)
-			or not opaque(raw.id, MAX_ID_LENGTH)
-			or not whole(raw.fromUserId, 1, MAX_TIME)
-			or not opaque(raw.fromName, MAX_NAME_LENGTH)
-			or not phraseIdValid(raw.phraseId)
-			or not whole(raw.sentAtSec, 0, MAX_TIME)
-			or type(raw.read) ~= "boolean"
-		then
-			return nil
-		end
+	local function readNote(raw: Value.Raw, id: unknown, sentAtSec: unknown, read: unknown): Note
 		return {
-			id = raw.id,
-			fromUserId = raw.fromUserId,
-			fromName = raw.fromName,
-			phraseId = raw.phraseId,
-			sentAtSec = raw.sentAtSec,
-			read = raw.read,
+			id = need(Value.opaque(id, config.maxIdLength)),
+			fromUserId = need(Value.whole(raw.fromUserId, 1, MAX_TIME)),
+			fromName = need(Value.opaque(raw.fromName, config.maxNameLength)),
+			phraseId = readPhraseId(raw.phraseId),
+			sentAtSec = need(Value.whole(sentAtSec, 0, MAX_TIME)),
+			read = need(SocialShape.boolean(read)),
 		}
 	end
 
 	local function copyState(value: unknown): State?
-		if not exact(value, STATE_FIELDS) then
-			return nil
-		end
-		local raw = readState(value)
-		if
-			raw == nil
-			or raw.schemaVersion ~= SCHEMA_VERSION
-			or not whole(raw.ownerUserId, 1, MAX_TIME)
-			or dense(raw.notes, MAX_NOTES) == nil
-			or dense(raw.receiptOrder, MAX_RECEIPTS) == nil
-		then
-			return nil
-		end
-		local notes: { Note } = {}
-		local seen: { [string]: boolean } = {}
-		for _, entry in raw.notes do
-			local note = copyNote(entry)
-			if note == nil or seen[note.id] then
-				return nil
-			end
-			seen[note.id] = true
-			notes[#notes + 1] = note
-		end
-		local receiptOrder: { string } = {}
-		local receipts: { [string]: boolean } = {}
-		for _, id in raw.receiptOrder do
-			if not opaque(id, MAX_ID_LENGTH) or receipts[id] then
-				return nil
-			end
-			receipts[id] = true
-			receiptOrder[#receiptOrder + 1] = id
-		end
-		return {
-			schemaVersion = SCHEMA_VERSION,
-			ownerUserId = raw.ownerUserId,
-			notes = notes,
-			receiptOrder = receiptOrder,
-		}
+		return Read.from(Value.record(value, STATE_FIELDS, true), function(raw): State
+			check(raw.schemaVersion == SCHEMA_VERSION)
+			local seen: { [string]: boolean } = {}
+			return {
+				schemaVersion = SCHEMA_VERSION,
+				ownerUserId = need(Value.whole(raw.ownerUserId, 1, MAX_TIME)),
+				notes = Read.records(raw.notes, config.maxNotes, NOTE_FIELDS, function(row): Note
+					local note = readNote(row, row.id, row.sentAtSec, row.read)
+					check(not seen[note.id])
+					seen[note.id] = true
+					return note
+				end, false),
+				receiptOrder = need(
+					Read.uniqueStrings(raw.receiptOrder, config.maxReceipts, config.maxIdLength, false)
+				),
+			}
+		end)
 	end
 
-	local function result(state: State?, changed: boolean, reason: string?): Result
-		return freezeDeep({ ok = reason == nil, state = state, changed = changed, reason = reason })
-	end
+	local project, admit = Ledger.trust(config, copyState)
 
-	local PhraseNoteCore = {}
+	local PhraseNoteCore = {
+		MAX_NOTES = config.maxNotes,
+		MAX_PHRASES = config.maxPhrases,
+		NOTE_TTL_SEC = config.noteTtlSec,
+		PRESET_LABEL = config.presetLabel,
+		MAX_NAME_LENGTH = config.maxNameLength,
+	}
 
 	function PhraseNoteCore.emptyState(ownerUserId: unknown): State?
-		if not whole(ownerUserId, 1, MAX_TIME) then
+		local ownerId = Value.whole(ownerUserId, 1, MAX_TIME)
+		if ownerId == nil then
 			return nil
 		end
-		return freezeDeep({
-			schemaVersion = SCHEMA_VERSION,
-			ownerUserId = assert(SocialShape.number(ownerUserId)),
-			notes = {},
-			receiptOrder = {},
-		})
+		return freezeDeep({ schemaVersion = SCHEMA_VERSION, ownerUserId = ownerId, notes = {}, receiptOrder = {} })
 	end
 
 	function PhraseNoteCore.projectState(value: unknown): State?
 		local state = copyState(value)
-		return if state == nil then nil else freezeDeep(state)
-	end
-
-	local function presetTextValid(value: unknown): boolean
-		return opaque(value, MAX_PHRASE_TEXT_LENGTH)
-			and string.match(assert(SocialShape.string(value)), "^%u[%a ]*%a$") ~= nil
-			and string.find(assert(SocialShape.string(value)), "  ", 1, true) == nil
+		return if state == nil then nil else admit(state)
 	end
 
 	function PhraseNoteCore.phrases(catalog: unknown): { Phrase }?
-		local parsed = readCatalog(catalog)
-		if
-			parsed == nil
-			or not exact(catalog, CATALOG_FIELDS)
-			or parsed.label ~= PRESET_LABEL
-			or dense(parsed.phrases, MAX_PHRASES) == nil
-		then
-			return nil
-		end
-		local phrases: { Phrase } = {}
-		local seen: { [string]: boolean } = {}
-		for _, entry in parsed.phrases do
-			if
-				not exact(entry, PHRASE_FIELDS)
-				or not phraseIdValid(entry.id)
-				or not presetTextValid(entry.text)
-				or seen[entry.id]
-			then
-				return nil
-			end
-			seen[entry.id] = true
-			phrases[#phrases + 1] = SocialShape.freezeDeep({ id = entry.id, text = entry.text })
-		end
-		return SocialShape.freezeDeep(phrases)
+		return freezeDeep(Read.from(Value.record(catalog, CATALOG_FIELDS, true), function(raw): { Phrase }
+			check(raw.label == config.presetLabel)
+			local seen: { [string]: boolean } = {}
+			return Read.records(raw.phrases, config.maxPhrases, PHRASE_FIELDS, function(row): Phrase
+				local id, text = readPhraseId(row.id), need(Value.opaque(row.text, config.maxPhraseTextLength))
+				check(
+					string.match(text, "^%u[%a ]*%a$") ~= nil
+						and string.find(text, "  ", 1, true) == nil
+						and not seen[id]
+				)
+				seen[id] = true
+				return { id = id, text = text }
+			end, false)
+		end))
 	end
 
 	function PhraseNoteCore.deliver(previous: unknown, request: unknown, nowSecValue: unknown): Result
-		local state = copyState(previous)
+		local state = project(previous)
 		if state == nil then
 			return result(nil, false, "invalid_state")
 		end
-		if not exact(request, DELIVERY_FIELDS) or not whole(nowSecValue, 0, MAX_TIME) then
+		local note = Read.from(Value.record(request, DELIVERY_FIELDS, true), function(raw): Note
+			return readNote(raw, raw.noteId, nowSecValue, false)
+		end)
+		if note == nil then
 			return result(state, false, "invalid_request")
 		end
-		local raw = readDelivery(request)
-		if
-			raw == nil
-			or not opaque(raw.noteId, MAX_ID_LENGTH)
-			or not whole(raw.fromUserId, 1, MAX_TIME)
-			or not opaque(raw.fromName, MAX_NAME_LENGTH)
-			or not phraseIdValid(raw.phraseId)
-		then
-			return result(state, false, "invalid_request")
-		end
-		if raw.fromUserId == state.ownerUserId then
+		if note.fromUserId == state.ownerUserId then
 			return result(state, false, "self_target")
 		end
-		if table.find(state.receiptOrder, raw.noteId) ~= nil then
-			return result(freezeDeep(state), false, nil)
+		if table.find(state.receiptOrder, note.id) ~= nil then
+			return result(state, false)
 		end
-		local nowSec = assert(SocialShape.number(nowSecValue))
-		local live: { Note } = {}
-		for _, note in state.notes do
-			if note.sentAtSec + NOTE_TTL_SEC > nowSec then
-				live[#live + 1] = note
-			end
-		end
-		state.notes = live
-		state.notes[#state.notes + 1] = {
-			id = raw.noteId,
-			fromUserId = raw.fromUserId,
-			fromName = raw.fromName,
-			phraseId = raw.phraseId,
-			sentAtSec = nowSec,
-			read = false,
-		}
-		if #state.notes > MAX_NOTES then
-			table.remove(state.notes, 1)
-		end
-		state.receiptOrder[#state.receiptOrder + 1] = raw.noteId
-		if #state.receiptOrder > MAX_RECEIPTS then
-			table.remove(state.receiptOrder, 1)
-		end
-		return result(freezeDeep(state), true, nil)
+		local delivered = table.clone(state)
+		delivered.notes = PhraseNoteCore.live(state.notes, note.sentAtSec)
+		local repeated = Read.indexOf(delivered.notes, function(held: Note): boolean
+			return held.id == note.id
+		end)
+		delivered.receiptOrder = table.clone(state.receiptOrder)
+		Receipts.push(delivered.notes, note, config.maxNotes)
+		Receipts.push(delivered.receiptOrder, note.id, config.maxReceipts)
+		return result(if repeated == nil then admit(delivered) else delivered, true)
 	end
 
 	function PhraseNoteCore.markRead(previous: unknown, noteId: unknown): Result
-		local state = copyState(previous)
+		local state = project(previous)
 		if state == nil then
 			return result(nil, false, "invalid_state")
 		end
-		if not opaque(noteId, MAX_ID_LENGTH) then
+		if Value.opaque(noteId, config.maxIdLength) == nil then
 			return result(state, false, "invalid_request")
 		end
 		for index, note in state.notes do
-			if note.id == noteId then
-				if note.read then
-					return result(freezeDeep(state), false, nil)
-				end
-				local marked = table.clone(note)
-				marked.read = true
-				state.notes[index] = marked
-				return result(freezeDeep(state), true, nil)
+			if note.id == noteId and note.read then
+				return result(state, false)
+			elseif note.id == noteId then
+				local opened, marked = table.clone(state), table.clone(note)
+				opened.notes, marked.read = table.clone(state.notes), true
+				opened.notes[index] = marked
+				return result(admit(opened), true)
 			end
 		end
 		return result(state, false, "note_unknown")
@@ -361,20 +189,14 @@ function System.notes(config: Config)
 	function PhraseNoteCore.live(notes: { Note }, nowSec: number): { Note }
 		local kept: { Note } = {}
 		for _, note in notes do
-			if note.sentAtSec + NOTE_TTL_SEC > nowSec then
-				kept[#kept + 1] = note
+			if note.sentAtSec + config.noteTtlSec > nowSec then
+				table.insert(kept, note)
 			end
 		end
 		return kept
 	end
 
-	PhraseNoteCore.MAX_NOTES = MAX_NOTES
-	PhraseNoteCore.MAX_PHRASES = MAX_PHRASES
-	PhraseNoteCore.NOTE_TTL_SEC = NOTE_TTL_SEC
-	PhraseNoteCore.PRESET_LABEL = PRESET_LABEL
-	PhraseNoteCore.MAX_NAME_LENGTH = MAX_NAME_LENGTH
-
-	return SocialShape.freezeDeep(PhraseNoteCore)
+	return freezeDeep(PhraseNoteCore)
 end
 
 return table.freeze(System)

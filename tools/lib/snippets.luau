@@ -7,7 +7,6 @@ local parser = require("@std/syntax/parser")
 local process = require("@std/process")
 
 export type Run = { read ok: boolean, read output: string }
-export type Workspace = { read run: (entry: string) -> Run, read close: () -> () }
 export type Host = {
 	read read: (path: string) -> string?,
 	read list: (directory: string) -> { string },
@@ -105,14 +104,14 @@ local function check(config: Config, host: Host): Report
 		table.insert(fragments, { where = where, path = path, points = points, tokens = tokens })
 	end
 
-	local function shell(document: string, fence: Markers.Fence)
-		for index, line in fence.body do
+	local function shell(document: string, first: number, lines: { string })
+		for index, line in lines do
 			local asked = Markers.command(line, config.gate)
 			if asked == nil or (#asked.files == 0 and asked.name == nil) then
 				continue
 			end
 			commands += 1
-			local where, name = `{document}:{fence.line + index}`, asked.name
+			local where, name = `{document}:{first + index}`, asked.name
 			if #asked.files == 0 then
 				report(where, "this command selects cases with --name and no --file; name the specification file too")
 				continue
@@ -162,9 +161,14 @@ local function check(config: Config, host: Host): Report
 		end
 		local fences, problems = Markers.outline(document, text, config.languages, RERUN)
 		table.move(problems, 1, #problems, #findings + 1, findings)
+		for index, line in string.split(text, "\n") do
+			for inline in string.gmatch(line, "`(lute run [^`]+)`") do
+				shell(document, index - 1, { inline })
+			end
+		end
 		for _, fence in fences do
 			if SHELL[fence.language] then
-				shell(document, fence)
+				shell(document, fence.line, fence.body)
 			end
 			if fence.language ~= "luau" then
 				continue

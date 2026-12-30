@@ -1748,8 +1748,19 @@ function Reputation.create(config: Config)
 	standings = function Ledger.standings(stateValue: unknown, ladderValue: unknown): ({ Standing }?, string?)
 ```
 ## `core.progression.season`
-[Source](../src/core/progression/season.luau) · Aliases: `core.progression.season.Event` = `core.internal.season-read.Event`, `core.progression.season.State` = `core.internal.season-read.State`, `core.progression.season.Result` = `core.internal.season-read.Result`, `core.progression.season.PlaySource` = `core.internal.season-read.PlaySource`, `core.progression.season.Objective` = `core.internal.season-read.Objective`, `core.progression.season.Reward` = `core.internal.season-read.Reward`, `core.progression.season.AuthoredDefinition` = `core.internal.season-read.AuthoredDefinition`, `core.progression.season.Definition` = `core.internal.season-read.Definition`, `core.progression.season.ProjectionObjective` = `core.internal.season-read.ProjectionObjective`, `core.progression.season.Projection` = `core.internal.season-read.Projection`, `core.progression.season.Config` = `core.internal.season-read.Config`
+[Source](../src/core/progression/season.luau)
 ```luau
+export type Event = { eventId: string, kind: string, units: number, atSec: number, scope: string?, contested: boolean? }
+export type State = { schemaVersion: number, seasonId: string, xp: number, objectiveProgress: { [string]: number }, completedObjectives: { [string]: boolean }, claimedTiers: { [string]: boolean }, receiptOrder: { { eventId: string, atSec: number } }, endsAtSec: number, earnedTier: number, contributionUnitsByWeek: { [string]: number }, doorCycle: string, doorUnits: number }
+export type Result = { ok: boolean, state: State?, replayed: boolean, reason: string?, awarded: number? }
+export type PlaySource = { kind: string, xpPerUnit: number, maxUnitsPerEvent: number }
+export type Objective = { objectiveId: string, week: number, kind: string, target: number, bonusXp: number, label: string }
+export type Reward = { tier: number, threshold: number, kind: string, rewardId: string, label: string }
+export type AuthoredDefinition = { seasonId: string, startsAtUnix: number, weeks: number, permanent: boolean, playSources: { PlaySource }, objectives: { Objective }, rewards: { Reward } }
+export type Definition = { permanent: boolean, seasonId: string, startsAtSec: number, endsAtSec: number, weeks: number, sources: { [string]: PlaySource }, objectives: { Objective }, rewards: { Reward }, topThreshold: number }
+export type ProjectionObjective = { objectiveId: string, week: number, active: boolean, label: string, target: number, progress: number, complete: boolean }
+export type Projection = { seasonId: string, xp: number, tier: number, nextThreshold: number | false, nextRewardLabel: string | false, week: number, open: boolean, permanent: boolean, craftGatherRemaining: number | false, unopposedWorkRemaining: number | false, objectives: { ProjectionObjective }, claimable: { number }, rewards: { Reward & { earned: boolean, claimed: boolean } } }
+export type Config = { weekSec: number, contributionBucketUnits: number, doorCycleUnits: number, receiptWindow: number, maxSeasons: number, maxRewards: number, minWeeks: number, maxWeeks: number, maxObjectiveShare: number, maxId: number, maxTime: number, maxXp: number, rewardKinds: { [string]: boolean }, contributionKinds: { [string]: boolean }, scopedKind: string, allowanceGroups: { [string]: string }, milestoneKinds: { [string]: string }, craftGroup: string, workGroup: string, allowanceUnits: number, allowanceSec: number, accountingPrefix: string, protectedSeasons: { [string]: boolean }, maxSources: number, maxObjectives: number, maxSourceXp: number, maxSourceUnits: number, maxTarget: number, maxBonusXp: number, maxLabel: number, maxEventUnits: number }
 function System.season(config: Config)
 	definition = function SeasonTrackCore.definition(value: unknown): (Definition?, string?)
 	emptyState = function SeasonTrackCore.emptyState(track: { seasonId: string, endsAtSec: number }): State?
@@ -2059,8 +2070,21 @@ function System.allies(config: Config)
 	transition = function RecentAlliesCore.transition(previousStateValue: unknown, eventValue: unknown, nowSecValue: unknown, policyValue: unknown, qualificationAuthority: Authority?): Result
 ```
 ## `core.social.chronicle`
-[Source](../src/core/social/chronicle.luau) · Aliases: `core.social.chronicle.ActiveStatus` = `core.internal.chronicle-read.ActiveStatus`, `core.social.chronicle.TerminalStatus` = `core.internal.chronicle-read.TerminalStatus`, `core.social.chronicle.Definition` = `core.internal.chronicle-read.Definition`, `core.social.chronicle.ActiveVow` = `core.internal.chronicle-read.ActiveVow`, `core.social.chronicle.Deed` = `core.internal.chronicle-read.Deed`, `core.social.chronicle.State` = `core.internal.chronicle-read.State`, `core.social.chronicle.Applied` = `core.internal.chronicle-read.Applied`, `core.social.chronicle.Rejected` = `core.internal.chronicle-read.Rejected`, `core.social.chronicle.Result` = `core.internal.chronicle-read.Result`, `core.social.chronicle.AccessPolicy` = `core.internal.chronicle-read.AccessPolicy`, `core.social.chronicle.ContributionAuthority` = `core.internal.chronicle-read.ContributionAuthority`, `core.social.chronicle.Event` = `core.internal.chronicle-read.Event`, `core.social.chronicle.Config` = `core.internal.chronicle-read.Config`
+[Source](../src/core/social/chronicle.luau)
 ```luau
+export type ActiveStatus = "Offered" | "Sworn" | "Witnessed" | "Contested"
+export type TerminalStatus = "Fulfilled" | "Expired" | "Abandoned"
+export type Definition = { id: string, witnessedOutcomeId: string, contestedOutcomeId: string, fulfilledOutcomeId: string, expiredOutcomeId: string, abandonedOutcomeId: string }
+export type ActiveVow = { vowInstanceId: string, definitionId: string, holderCharacterId: string, counterpartCharacterId: string, status: ActiveStatus, offeredAtSec: number, swornAtSec: number?, expiresAtSec: number, witnessCharacterId: string?, outcomeId: string? }
+export type Deed = { vowInstanceId: string, terminalEventId: string, definitionId: string, holderCharacterId: string, counterpartCharacterId: string, witnessCharacterId: string?, terminalStatus: TerminalStatus, outcomeId: string, terminalAtSec: number, terminalRevision: number, contributionReceiptId: string? }
+export type State = { schemaVersion: number, characterId: string, revision: number, lastClockSec: number, active: ActiveVow?, chronicle: { Deed }, receipts: { [string]: string } }
+export type Applied = { ok: true, state: State, replayed: boolean, fulfillment: Fulfillment? }
+export type Rejected = { ok: false, state: State?, reason: string }
+export type Result = Applied | Rejected
+export type AccessPolicy = { allows: (string, string?, string, string, string?) -> unknown }
+export type ContributionAuthority = { validate: (string, string, string, string, string?, string) -> unknown }
+export type Event = OfferEvent | WitnessEvent | FulfillEvent | OtherEvent
+export type Config = { offerTtlSec: number, swornTtlSec: number, chronicleLimit: number, maxRevision: number, maxTime: number, maxId: number, maxCharacterId: number, maxFingerprint: number }
 function System.chronicle(config: Config)
 	emptyState = function VowChronicleCore.emptyState(characterId: unknown): State?
 	projectState = function VowChronicleCore.projectState(value: unknown, definitionsValue: unknown): State?
@@ -2068,8 +2092,20 @@ function System.chronicle(config: Config)
 	transition = function VowChronicleCore.transition(previousStateValue: unknown, definitionsValue: unknown, eventValue: unknown, nowSecValue: unknown, accessPolicy: AccessPolicy?, contributionAuthority: ContributionAuthority?): Result
 ```
 ## `core.social.fellowship`
-[Source](../src/core/social/fellowship.luau) · Aliases: `core.social.fellowship.Member` = `core.internal.fellowship-read.Member`, `core.social.fellowship.Invite` = `core.internal.fellowship-read.Invite`, `core.social.fellowship.Creed` = `core.internal.fellowship-read.Creed`, `core.social.fellowship.CreedDraft` = `core.internal.fellowship-read.CreedDraft`, `core.social.fellowship.FormationRequest` = `core.internal.fellowship-read.FormationRequest`, `core.social.fellowship.Event` = `core.internal.fellowship-read.Event`, `core.social.fellowship.EventDraft` = `core.internal.fellowship-read.EventDraft`, `core.social.fellowship.Audit` = `core.internal.fellowship-read.Audit`, `core.social.fellowship.State` = `core.internal.fellowship-read.State`, `core.social.fellowship.FoundRequest` = `core.internal.fellowship-read.FoundRequest`, `core.social.fellowship.Result` = `core.internal.fellowship-read.Result`, `core.social.fellowship.Config` = `core.internal.fellowship-read.Config`
+[Source](../src/core/social/fellowship.luau)
 ```luau
+export type Member = { userId: number, joinedAtSec: number, name: string }
+export type Invite = { userId: number, invitedByUserId: number, expiresAtSec: number }
+export type Creed = { pursuits: { string }, pace: string, welcome: string }
+export type CreedDraft = { pursuits: { string }?, pace: string?, welcome: string? }
+export type FormationRequest = { fellowshipId: string, nameId: string, realmId: string, homeSlotId: string, founders: { { userId: number, name: string } } }
+export type Event = { kind: string, eventId: string, expectedRevision: number, actorUserId: number, targetUserId: number, targetRealmId: string, actorRealmId: string, actorName: string, pursuits: { string }?, pace: string, welcome: string }
+export type EventDraft = { kind: string, eventId: string, expectedRevision: number, actorUserId: number, targetUserId: number?, pursuits: unknown, pace: unknown, welcome: unknown }
+export type Audit = { kind: string, userId: number, fromUserId: number, atSec: number }
+export type State = { schemaVersion: number, fellowshipId: string, nameId: string, realmId: string, homeSlotId: string, foundedAtSec: number, stewardUserId: number, members: { Member }, invites: { Invite }, officers: { number }, stewardSeenAtSec: number, audit: { Audit }, creed: CreedDraft, revision: number, lastClockSec: number, receipts: { [string]: string }, receiptOrder: { string } }
+export type FoundRequest = { fellowshipId: string, nameId: string, realmId: string, homeSlotId: string, stewardUserId: number, stewardName: string }
+export type Result = { ok: boolean, state: State?, replayed: boolean, reason: string? }
+export type Config = { inviteTtlSec: number, maxMembers: number, maxOfficers: number, maxAudit: number, stewardAbsenceSec: number, maxInvites: number, maxReceipts: number, maxTime: number, maxNameLength: number, realms: { [string]: boolean }, nameIds: { [string]: boolean }, pursuits: { [string]: boolean }, paces: { [string]: boolean }, welcomes: { [string]: boolean }, maxId: number, maxRevision: number, maxFingerprint: number, maxPursuits: number, requiredFounders: number }
 function System.fellowship(config: Config)
 	validCreed = function FellowshipCore.validCreed(pursuits: unknown, pace: unknown, welcome: unknown): Creed?
 	create = function FellowshipCore.create(request: unknown, nowSec: unknown): Result
@@ -2269,8 +2305,9 @@ function System.roster<S, A>(config: Config<S, A>)
 function System.sharing<K>(config: SharingConfig<K>): Sharing<K>
 ```
 ## `core.social.shape`
-[Source](../src/core/social/shape.luau) · Aliases: `core.social.shape.Raw` = `core.internal.shape.Raw`
+[Source](../src/core/social/shape.luau)
 ```luau
+export type Raw = Value.Raw
 function Shape.array<T>(value: unknown, project: (unknown) -> T?): { T }?
 function Shape.boolean(value: unknown): boolean?
 function Shape.dense(value: unknown, maximum: number): number?
@@ -3351,9 +3388,13 @@ function Labels.rect(left: number, top: number, width: number, height: number): 
 function rectsOverlap(left: ScreenRect, right: ScreenRect): boolean
 ```
 ## `roblox.social-fellowship`
-[Source](../src/roblox/social-fellowship.luau) · Aliases: `roblox.social-fellowship.FellowshipMemberView` = `roblox.internal.social-views.FellowshipMemberView`, `roblox.social-fellowship.StewardAuditView` = `roblox.internal.social-views.StewardAuditView`, `roblox.social-fellowship.PendingFellowshipInviteView` = `roblox.internal.social-views.PendingFellowshipInviteView`, `roblox.social-fellowship.FellowshipView` = `roblox.internal.social-views.FellowshipView`
+[Source](../src/roblox/social-fellowship.luau)
 ```luau
 export type BankMembership = { fellowshipId: string, role: "member" | "steward", memberIds: { number } }
+export type FellowshipMemberView = { read userId: number, read displayName: string, read steward: boolean, read officer: boolean, read present: boolean, read canRemove: boolean, read canPromote: boolean, read canAppoint: boolean, read canDemote: boolean }
+export type StewardAuditView = { read userId: number, read fromUserId: number, read atSec: number }
+export type PendingFellowshipInviteView = { read fellowshipId: string, read nameId: string | false, read creed: FellowshipTypes.CreedDraft | false, read inviterDisplayName: string }
+export type FellowshipView = { read fellowshipId: string, read nameId: string, read realmId: string, read home: { read slotId: string, read label: string | false }, read foundedAtSec: number, read stewardUserId: number, read viewerUserId: number, read isSteward: boolean, read isOfficer: boolean, read creed: FellowshipTypes.CreedDraft | false, read canSetCreed: boolean, read canClaim: boolean, read audit: { StewardAuditView }, read revision: number, read members: { FellowshipMemberView } }
 export type FellowshipResponse = { read ok: boolean, read state: FellowshipState?, read replayed: boolean, read reason: string? }
 export type Dependencies = { read fellowshipRecords: RecordService?, read realmFor: (number) -> string?, read clock: () -> number, read guildHomeCatalog: (() -> unknown)?, read relationsFor: ((number, { number }, number) -> GroupCoreTypes.Relations?)? }
 export type Service = { read createFellowship: (number, string) -> FellowshipResponse, read fellowshipInvite: (number, number) -> FellowshipResponse, read pendingFellowshipInvite: (number) -> PendingFellowshipInviteView | false, read answerFellowshipInvite: (number, boolean) -> FellowshipResponse, read fellowshipMemberIntent: (number, string, number?, unknown?) -> FellowshipResponse, read bankMembership: (number, boolean) -> (BankMembership?, string?), read fellowshipProjection: (number) -> FellowshipView | false, read fellowshipAudience: (number) -> { number }, read fellowshipNoticed: (string) -> { number }, read fellowshipSeen: (number) -> FellowshipResponse, read fellowshipSettle: (number) -> string?, read fellowshipEnsureSettled: (number) -> (), read forgetPlayer: (number) -> () }
@@ -3362,9 +3403,13 @@ export type API = { read create: (Dependencies, SocialHost.Host, (number) -> str
 function configure(config: Config): API
 ```
 ## `roblox.social-formation`
-[Source](../src/roblox/social-formation.luau) · Aliases: `roblox.social-formation.FormationInviteView` = `roblox.internal.social-views.FormationInviteView`, `roblox.social-formation.FounderView` = `roblox.internal.social-views.FounderView`, `roblox.social-formation.ActiveFormationView` = `roblox.internal.social-views.ActiveFormationView`, `roblox.social-formation.FormationView` = `roblox.internal.social-views.FormationView`
+[Source](../src/roblox/social-formation.luau)
 ```luau
 export type FeePort = { read hold: (number, string) -> Transfer.Result, read commit: (number, string) -> Transfer.Result, read refund: (number, string) -> Transfer.Result }
+export type FormationInviteView = { read formationId: string, read nameId: string, read proposerName: string }
+export type FounderView = { read userId: number, read displayName: string }
+export type ActiveFormationView = { read active: boolean, read incoming: FormationInviteView | false, read feeCopper: number, read phase: string, read formationId: string?, read nameId: string, read founders: { FounderView }, read invitedCount: number, read needed: number, read expiresAtSec: number, read feeState: string, read isProposer: boolean, read canComplete: boolean }
+export type FormationView = { read active: false, read phase: string?, read incoming: FormationInviteView | false, read feeCopper: number } | ActiveFormationView
 export type FormationResponse = { read ok: boolean, read state: FormationState?, read replayed: boolean, read reason: string?, read fellowshipId: string?, read founderUserId: number? }
 export type Dependencies = { read fellowshipRecords: RecordService?, read realmFor: (number) -> string?, read clock: () -> number, read guildHomeCatalog: (() -> unknown)?, read relationsFor: ((number, { number }, number) -> GroupCoreTypes.Relations?)?, read guildFee: FeePort? }
 export type Service = { read start: (number, string) -> FormationResponse, read invite: (number, number) -> FormationResponse, read answer: (number, string) -> FormationResponse, read complete: (number) -> FormationResponse, read projection: (number) -> FormationView | false, read settle: (number) -> FormationResponse }

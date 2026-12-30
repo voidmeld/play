@@ -3,9 +3,12 @@
 local FellowshipTypes = require("../core/social/fellowship")
 local GroupCoreTypes = require("../core/social/group")
 local Homes = require("../core/social/guildhome")
+local Ops = require("./internal/social-ops")
+local Read = require("../core/internal/read")
 local RecordsTypes = require("./social-records")
 local SocialHost = require("./social-host")
 local Value = require("../kernel/value")
+local View = require("./internal/fellowship-view")
 local Views = require("./internal/social-views")
 
 export type BankMembership = { fellowshipId: string, role: "member" | "steward", memberIds: { number } }
@@ -66,11 +69,6 @@ local function configure(config: Config): API
 	for _, value in { config.inviteTtlSec, config.stewardAbsenceSec, config.seenRefreshSec } do
 		assert(Value.finite(value) and value > 0, "invalid fellowship lifetime")
 	end
-	local GuildHomeCore = { slots = config.slots, slotFor = config.slotFor }
-	local GroupCore = { admit = config.admit, visibleRoster = config.visibleRoster }
-	local FellowshipCore = { INVITE_TTL_SEC = config.inviteTtlSec, STEWARD_ABSENCE_SEC = config.stewardAbsenceSec }
-	local FELLOWSHIP_SEEN_REFRESH_SEC = config.seenRefreshSec
-	local HasMetatable = { fields = Value.raw }
 
 	local function create(
 		deps: Dependencies,
@@ -82,42 +80,32 @@ local function configure(config: Config): API
 		local pendingGuildInviteByUser: { [number]: { fellowshipId: string, invitedByUserId: number, expiresAtSec: number } } =
 			{}
 		local reconciledUsers: { [number]: boolean } = {}
-		local function unavailable(): RecordsTypes.Refusal
-			return { ok = false, state = nil, replayed = false, reason = "fellowship_unavailable" }
+		local function refuse(reason: string?, state: FellowshipState?): FellowshipResponse
+			return { ok = false, state = state, replayed = false, reason = reason }
 		end
-		local serially = host.serially
-		local loadRecord = host.loadRecord
-		local isMember = host.isMember
-		local membershipOf = host.membershipOf
-		local settle = host.settle
-		local settleUnlessBusy = host.settleUnlessBusy
-		local commitRecord = host.commitRecord
-		local claimThenCommit = host.claimThenCommit
-		local function homeLabel(slotId: string): string?
-			local slots = if deps.guildHomeCatalog ~= nil then GuildHomeCore.slots(deps.guildHomeCatalog()) else nil
-			for _, slot in (slots or {}) do
-				if slot.id == slotId then
-					return slot.label
-				end
-			end
-			return nil
+		local isMember, membershipOf = host.isMember, host.membershipOf
+		local loadRecord, commitRecord, claimThenCommit = host.loadRecord, host.commitRecord, host.claimThenCommit
+		local settle, settleUnlessBusy = host.settle, host.settleUnlessBusy
+		local function whenRecorded(actorUserId: number, body: () -> FellowshipResponse): FellowshipResponse
+			return if deps.fellowshipRecords == nil
+				then refuse("fellowship_unavailable")
+				else host.serially(actorUserId, body)
 		end
-
+		local function resident(state: FellowshipState, userId: number): boolean
+			return isMember(state, userId) and deps.realmFor(userId) == state.realmId
+		end
 		local function createFellowship(actorUserId: number, nameId: string): FellowshipResponse
-			if deps.fellowshipRecords == nil then
-				return unavailable()
-			end
-			return serially(actorUserId, function(): FellowshipResponse
+			return whenRecorded(actorUserId, function(): FellowshipResponse
 				local realmId = deps.realmFor(actorUserId)
 				local name = memberNameFor(actorUserId)
 				if realmId == nil or name == nil or settle(actorUserId) ~= nil then
-					return { ok = false, state = nil, replayed = false, reason = "creation_denied" }
+					return refuse("creation_denied")
 				end
 				local slot = if deps.guildHomeCatalog ~= nil
-					then GuildHomeCore.slotFor(deps.guildHomeCatalog(), realmId)
+					then config.slotFor(deps.guildHomeCatalog(), realmId)
 					else nil
 				if slot == nil then
-					return { ok = false, state = nil, replayed = false, reason = "charter_requires_home_hub" }
+					return refuse("charter_requires_home_hub")
 				end
 				local fellowshipId = config.fellowshipId(newEventId())
 				return claimThenCommit(actorUserId, fellowshipId, function()
@@ -137,13 +125,6 @@ local function configure(config: Config): API
 			end)
 		end
 
-		local function relationsFor(userId: number, others: { number }, nowSec: number): GroupCoreTypes.Relations?
-			if deps.relationsFor == nil then
-				return nil
-			end
-			return deps.relationsFor(userId, others, nowSec)
-		end
-
 		local function admission(
 			state: FellowshipState,
 			inviterUserId: number,
@@ -151,96 +132,45 @@ local function configure(config: Config): API
 			nowSec: number,
 			accepting: boolean
 		): GroupCoreTypes.Decision
-			local memberRelations: { GroupCoreTypes.Relations } = {}
-			local memberIds: { number } = {}
-			local named: number? = nil
-			for _, member in state.members do
-				memberIds[#memberIds + 1] = member.userId
-				local relations = relationsFor(member.userId, { candidateUserId }, nowSec)
-				if relations ~= nil then
-					memberRelations[#memberRelations + 1] = relations
-					if member.userId == inviterUserId or named == nil then
-						named = member.userId
-					end
-				end
+			return Ops.admission(config.admit, {
+				groupId = state.fellowshipId,
+				realmId = state.realmId,
+				members = state.members,
+				prefer = inviterUserId,
+				inviterUserId = inviterUserId,
+				candidateUserId = candidateUserId,
+				accepting = accepting,
+				nowSec = nowSec,
+				realmFor = deps.realmFor,
+				relationsFor = deps.relationsFor,
+				mayInvite = function(inviter: number): boolean
+					return inviter == state.stewardUserId or table.find(state.officers, inviter) ~= nil
+				end,
+			})
+		end
+
+		local function heldRecord(actorUserId: number): (string?, RecordsTypes.Result)
+			local fellowshipId = settle(actorUserId)
+			if fellowshipId == nil then
+				return nil, Ops.refused("fellowship_unknown")
 			end
-			local own = relationsFor(candidateUserId, memberIds, nowSec)
-			if accepting and named == nil then
-				if deps.relationsFor == nil then
-					return { ok = true, reason = nil }
-				end
-				if own == nil then
-					return { ok = false, reason = "relations_missing" }
-				end
-				return GroupCoreTypes.subjectAllows(own, candidateUserId, memberIds)
-			end
-			local decision = GroupCore.admit(
-				{
-					members = memberRelations,
-					subject = own,
-				},
-				{
-					groupId = state.fellowshipId,
-					inviterUserId = if accepting and named ~= nil then named else inviterUserId,
-					candidateUserId = candidateUserId,
-				},
-				nowSec,
-				{
-					validate = function(
-						groupId: string,
-						operation: string,
-						inviter: number,
-						candidate: number,
-						_at: number
-					): boolean
-						if
-							groupId ~= state.fellowshipId
-							or operation ~= "admit"
-							or deps.realmFor(candidate) ~= state.realmId
-						then
-							return false
-						end
-						if accepting then
-							return true
-						end
-						return (inviter == state.stewardUserId or table.find(state.officers, inviter) ~= nil)
-							and deps.realmFor(inviter) == state.realmId
-					end,
-				}
-			)
-			if decision.ok and own ~= nil then
-				return GroupCoreTypes.subjectAllows(own, candidateUserId, memberIds)
-			end
-			return decision
+			return fellowshipId, loadRecord(fellowshipId, true)
 		end
 
 		local function fellowshipInvite(actorUserId: number, targetUserId: number): FellowshipResponse
-			if deps.fellowshipRecords == nil then
-				return unavailable()
-			end
-			return serially(actorUserId, function(): FellowshipResponse
-				local fellowshipId = settle(actorUserId)
-				if fellowshipId == nil then
-					return { ok = false, state = nil, replayed = false, reason = "fellowship_unknown" }
-				end
-				local outcome = loadRecord(fellowshipId, true)
-				if not outcome.ok then
+			return whenRecorded(actorUserId, function(): FellowshipResponse
+				local fellowshipId, outcome = heldRecord(actorUserId)
+				if fellowshipId == nil or not outcome.ok then
 					return outcome
 				end
 				local state = outcome.state
 				if deps.realmFor(targetUserId) ~= state.realmId then
-					return { ok = false, state = state, replayed = false, reason = "realm_mismatch" }
+					return refuse("realm_mismatch", state)
 				end
 				local nowSec = deps.clock()
 				local decision = admission(state, actorUserId, targetUserId, nowSec, false)
 				if not decision.ok then
-					local refused: FellowshipResponse = {
-						ok = false,
-						state = state,
-						replayed = false,
-						reason = decision.reason,
-					}
-					return refused
+					return refuse(decision.reason, state)
 				end
 				local result = commitRecord(state.fellowshipId, {
 					kind = "invite",
@@ -254,7 +184,7 @@ local function configure(config: Config): API
 					pendingGuildInviteByUser[targetUserId] = {
 						fellowshipId = state.fellowshipId,
 						invitedByUserId = actorUserId,
-						expiresAtSec = nowSec + FellowshipCore.INVITE_TTL_SEC,
+						expiresAtSec = nowSec + config.inviteTtlSec,
 					}
 				end
 				return result
@@ -274,31 +204,17 @@ local function configure(config: Config): API
 			local view: PendingFellowshipInviteView = {
 				fellowshipId = pending.fellowshipId,
 				nameId = if state ~= nil then state.nameId else false,
-				creed = if state ~= nil and next(assert(HasMetatable.fields(state.creed))) ~= nil
-					then state.creed
-					else false,
+				creed = if state ~= nil and state.creed.pace ~= nil then state.creed else false,
 				inviterDisplayName = memberNameFor(pending.invitedByUserId)
 					or config.memberFallback(pending.invitedByUserId),
 			}
 			return table.freeze(view)
 		end
 
-		local function inviterOf(state: FellowshipState, userId: number): number?
-			for _, invite in state.invites do
-				if invite.userId == userId then
-					return invite.invitedByUserId
-				end
-			end
-			return nil
-		end
-
 		local function answerFellowshipInvite(actorUserId: number, accept: boolean): FellowshipResponse
-			if deps.fellowshipRecords == nil then
-				return unavailable()
-			end
-			return serially(actorUserId, function(): FellowshipResponse
+			return whenRecorded(actorUserId, function(): FellowshipResponse
 				if pendingFellowshipInvite(actorUserId) == false then
-					return { ok = false, state = nil, replayed = false, reason = "invite_unknown" }
+					return refuse("invite_unknown")
 				end
 				local pending = pendingGuildInviteByUser[actorUserId]
 				local outcome = loadRecord(pending.fellowshipId, true)
@@ -309,19 +225,22 @@ local function configure(config: Config): API
 				if accept then
 					local name = memberNameFor(actorUserId)
 					if name == nil then
-						return { ok = false, state = outcome.state, replayed = false, reason = "name_unavailable" }
+						return refuse("name_unavailable", outcome.state)
 					end
 					if settle(actorUserId) ~= nil then
-						return { ok = false, state = outcome.state, replayed = false, reason = "already_member" }
+						return refuse("already_member", outcome.state)
 					end
 					local realmId = deps.realmFor(actorUserId)
-					local invitedBy = if realmId == outcome.state.realmId
-						then inviterOf(outcome.state, actorUserId)
+					local index = if realmId == outcome.state.realmId
+						then Read.indexOf(outcome.state.invites, function(invite: FellowshipTypes.Invite): boolean
+							return invite.userId == actorUserId
+						end)
 						else nil
-					if invitedBy ~= nil then
+					if index ~= nil then
+						local invitedBy = outcome.state.invites[index].invitedByUserId
 						local decision = admission(outcome.state, invitedBy, actorUserId, deps.clock(), true)
 						if not decision.ok then
-							return { ok = false, state = outcome.state, replayed = false, reason = decision.reason }
+							return refuse(decision.reason, outcome.state)
 						end
 					end
 					result = claimThenCommit(actorUserId, pending.fellowshipId, function()
@@ -361,16 +280,9 @@ local function configure(config: Config): API
 			targetUserId: number?,
 			extra: unknown
 		): FellowshipResponse
-			if deps.fellowshipRecords == nil then
-				return unavailable()
-			end
-			return serially(actorUserId, function(): FellowshipResponse
-				local fellowshipId = settle(actorUserId)
-				if fellowshipId == nil then
-					return { ok = false, state = nil, replayed = false, reason = "fellowship_unknown" }
-				end
-				local outcome = loadRecord(fellowshipId, true)
-				if not outcome.ok then
+			return whenRecorded(actorUserId, function(): FellowshipResponse
+				local fellowshipId, outcome = heldRecord(actorUserId)
+				if fellowshipId == nil or not outcome.ok then
 					return outcome
 				end
 				local event: FellowshipTypes.EventDraft = {
@@ -383,7 +295,7 @@ local function configure(config: Config): API
 					event.targetUserId = targetUserId
 				end
 				if kind == "creed" and type(extra) == "table" then
-					local creed = assert(HasMetatable.fields(extra))
+					local creed = assert(Value.raw(extra))
 					event.pursuits, event.pace, event.welcome = creed.pursuits, creed.pace, creed.welcome
 				end
 				local result = commitRecord(fellowshipId, event)
@@ -423,22 +335,13 @@ local function configure(config: Config): API
 				return nil, "guild_bank_unavailable"
 			end
 			local state = record.state
-			if
-				not record.ok
-				or state == nil
-				or not isMember(state, userId)
-				or deps.realmFor(userId) ~= state.realmId
-			then
+			if not record.ok or state == nil or not resident(state, userId) then
 				return nil, "fellowship_unknown"
-			end
-			local memberIds: { number } = {}
-			for _, member in state.members do
-				memberIds[#memberIds + 1] = member.userId
 			end
 			return {
 				fellowshipId = state.fellowshipId,
 				role = if state.stewardUserId == userId then "steward" else "member",
-				memberIds = memberIds,
+				memberIds = Ops.userIds(state.members),
 			},
 				nil
 		end
@@ -449,101 +352,45 @@ local function configure(config: Config): API
 				return false
 			end
 			local outcome = loadRecord(membership.fellowshipId, false)
-			if
-				not outcome.ok
-				or outcome.state == nil
-				or not isMember(outcome.state, viewerUserId)
-				or deps.realmFor(viewerUserId) ~= outcome.state.realmId
-			then
+			if not outcome.ok or not resident(outcome.state, viewerUserId) then
 				return false
 			end
 			local state: FellowshipState = outcome.state
-			local rosterIds: { number } = {}
-			for _, member in state.members do
-				rosterIds[#rosterIds + 1] = member.userId
-			end
+			local rosterIds = Ops.userIds(state.members)
 			local nowSec = deps.clock()
-			local visible = GroupCore.visibleRoster(relationsFor(viewerUserId, rosterIds, nowSec), rosterIds, nowSec)
-			local shown: { [number]: boolean } = { [viewerUserId] = true }
-			for _, userId in (visible or {}) do
-				shown[userId] = true
-			end
-			local isSteward = viewerUserId == state.stewardUserId
-			local viewerOfficer = table.find(state.officers, viewerUserId) ~= nil
-			local members: { FellowshipMemberView } = {}
-			for _, member in state.members do
-				if shown[member.userId] then
-					local officer = table.find(state.officers, member.userId) ~= nil
-					local other = member.userId ~= viewerUserId and member.userId ~= state.stewardUserId
-					members[#members + 1] = table.freeze({
-						userId = member.userId,
-						displayName = member.name,
-						steward = member.userId == state.stewardUserId,
-						officer = officer,
-						present = deps.realmFor(member.userId) ~= nil,
-						canRemove = (isSteward and member.userId ~= viewerUserId)
-							or (viewerOfficer and other and not officer),
-						canPromote = isSteward and member.userId ~= viewerUserId,
-						canAppoint = isSteward and other and not officer,
-						canDemote = isSteward and other and officer,
-					})
-				end
-			end
-			local audit: { StewardAuditView } = {}
-			for _, entry in state.audit do
-				audit[#audit + 1] =
-					table.freeze({ userId = entry.userId, fromUserId = entry.fromUserId, atSec = entry.atSec })
-			end
-			local label: string | false = homeLabel(state.homeSlotId) or false
-			local view: FellowshipView = {
-				fellowshipId = state.fellowshipId,
-				nameId = state.nameId,
-				realmId = state.realmId,
-				home = table.freeze({ slotId = state.homeSlotId, label = label }),
-				foundedAtSec = state.foundedAtSec,
-				stewardUserId = state.stewardUserId,
+			local visible = config.visibleRoster(
+				Ops.relations(deps.relationsFor, viewerUserId, rosterIds, nowSec),
+				rosterIds,
+				nowSec
+			)
+			return View({
+				state = state,
 				viewerUserId = viewerUserId,
-				isSteward = isSteward,
-				isOfficer = viewerOfficer,
-				creed = if next(assert(HasMetatable.fields(state.creed))) ~= nil
-					then { pursuits = state.creed.pursuits, pace = state.creed.pace, welcome = state.creed.welcome }
-					else false,
-				canSetCreed = isSteward or viewerOfficer,
-				canClaim = viewerOfficer and nowSec - state.stewardSeenAtSec >= FellowshipCore.STEWARD_ABSENCE_SEC,
-				audit = table.freeze(audit),
-				revision = state.revision,
-				members = table.freeze(members),
-			}
-			return table.freeze(view)
+				visible = visible or {},
+				slots = function(): { Homes.Slot }?
+					return if deps.guildHomeCatalog ~= nil then config.slots(deps.guildHomeCatalog()) else nil
+				end,
+				nowSec = nowSec,
+				stewardAbsenceSec = config.stewardAbsenceSec,
+				realmFor = deps.realmFor,
+			})
 		end
 
 		local function fellowshipAudience(userId: number): { number }
-			local audience: { number } = { userId }
 			local projected: FellowshipView | false = fellowshipProjection(userId)
-			if projected ~= false then
-				for _, member in projected.members do
-					if member.userId ~= userId then
-						audience[#audience + 1] = member.userId
-					end
-				end
-			end
-			return audience
+			return Ops.audience(userId, if projected ~= false then projected.members else {})
 		end
 
 		local function fellowshipNoticed(fellowshipId: string): { number }
 			local affected: { [number]: boolean } = {}
-			local before = host.cachedRecord(fellowshipId)
-			if before ~= nil then
-				for _, member in before.members do
-					affected[member.userId] = true
+			local function mark(state: FellowshipState?)
+				for _, userId in Ops.userIds(if state ~= nil then state.members else {}) do
+					affected[userId] = true
 				end
 			end
+			mark(host.cachedRecord(fellowshipId))
 			local after = loadRecord(fellowshipId, true)
-			if after.ok and after.state ~= nil then
-				for _, member in after.state.members do
-					affected[member.userId] = true
-				end
-			end
+			mark(if after.ok then after.state else nil)
 			local rows: { number } = {}
 			for userId in affected do
 				if deps.realmFor(userId) ~= nil then
@@ -553,6 +400,14 @@ local function configure(config: Config): API
 			end
 			table.sort(rows)
 			return rows
+		end
+
+		local function fellowshipSettle(userId: number): string?
+			if deps.fellowshipRecords == nil or deps.realmFor(userId) == nil then
+				return nil
+			end
+			reconciledUsers[userId] = true
+			return settleUnlessBusy(userId)
 		end
 
 		return table.freeze({
@@ -575,25 +430,17 @@ local function configure(config: Config): API
 				if
 					cached == nil
 					or cached.stewardUserId ~= actorUserId
-					or deps.clock() - cached.stewardSeenAtSec < FELLOWSHIP_SEEN_REFRESH_SEC
+					or deps.clock() - cached.stewardSeenAtSec < config.seenRefreshSec
 				then
 					return { ok = true, state = nil, replayed = false, reason = nil }
 				end
 				return fellowshipMemberIntent(actorUserId, "seen", nil)
 			end,
-			fellowshipSettle = function(userId: number): string?
-				if deps.fellowshipRecords == nil or deps.realmFor(userId) == nil then
-					return nil
-				end
-				reconciledUsers[userId] = true
-				return settleUnlessBusy(userId)
-			end,
+			fellowshipSettle = fellowshipSettle,
 			fellowshipEnsureSettled = function(userId: number)
-				if deps.fellowshipRecords == nil or reconciledUsers[userId] or deps.realmFor(userId) == nil then
-					return
+				if not reconciledUsers[userId] then
+					fellowshipSettle(userId)
 				end
-				reconciledUsers[userId] = true
-				settleUnlessBusy(userId)
 			end,
 			forgetPlayer = function(userId: number)
 				reconciledUsers[userId] = nil

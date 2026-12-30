@@ -2,6 +2,9 @@
 --!native
 
 local Fields = require("../internal/fields")
+local Ledger = require("./internal/ledger")
+local Read = require("../internal/read")
+local Receipts = require("../internal/receipts")
 local SocialShape = require("./shape")
 local Value = require("../../kernel/value")
 
@@ -44,7 +47,6 @@ export type Result = {
 	reason: string?,
 }
 
-type Raw = { [unknown]: unknown }
 export type QualifyEvent = {
 	kind: "qualify",
 	eventId: string,
@@ -73,425 +75,189 @@ export type Config = {
 	qualificationKinds: { [string]: boolean },
 }
 
+type Standing = PolicyFlags & { denied: { [number]: boolean } }
+
+local need, check = Read.need, Read.check
+
+local STATE_FIELDS =
+	Fields.set("schemaVersion", "userId", "revision", "lastClockSec", "policyRevision", "entries", "receipts")
+local ENTRY_FIELDS =
+	Fields.set("allyUserId", "qualificationKind", "qualificationReceiptId", "lastQualifiedAtSec", "expiresAtSec")
+local POLICY_FIELDS = Fields.set(
+	"revision",
+	"ownerOptedOut",
+	"ownerModerationEligible",
+	"blockedUserIds",
+	"optedOutUserIds",
+	"moderationDeniedUserIds"
+)
+local EVENT_FIELDS: { [string]: { [string]: boolean } } = {
+	qualify = Fields.set(
+		"kind",
+		"eventId",
+		"expectedRevision",
+		"allyUserId",
+		"qualificationKind",
+		"qualificationReceiptId"
+	),
+	reconcile = Fields.set("kind", "eventId", "expectedRevision"),
+}
+local AUTHORITY_FIELDS = Fields.set("validate")
+
+local function entryBefore(left: Entry, right: Entry): boolean
+	if left.lastQualifiedAtSec ~= right.lastQualifiedAtSec then
+		return left.lastQualifiedAtSec > right.lastQualifiedAtSec
+	end
+	return left.allyUserId < right.allyUserId
+end
+
 local System = {}
 
 function System.allies(config: Config)
-	local ENTRY_KEYS: { [string]: boolean } =
-		Fields.set("allyUserId", "qualificationKind", "qualificationReceiptId", "lastQualifiedAtSec", "expiresAtSec")
-	local function readEntry(value: unknown): Entry?
-		local raw = Value.record(value, ENTRY_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local allyUserId = SocialShape.number(raw.allyUserId)
-		local qualificationKind = SocialShape.string(raw.qualificationKind)
-		local qualificationReceiptId = SocialShape.string(raw.qualificationReceiptId)
-		local lastQualifiedAtSec = SocialShape.number(raw.lastQualifiedAtSec)
-		local expiresAtSec = SocialShape.number(raw.expiresAtSec)
-		if
-			allyUserId == nil
-			or qualificationKind == nil
-			or qualificationReceiptId == nil
-			or lastQualifiedAtSec == nil
-			or expiresAtSec == nil
-		then
-			return nil
-		end
+	local SCHEMA_VERSION = 1
+	config = table.clone(config)
+	local RETENTION_SEC, MAX_REVISION, MAX_TIME = config.retentionSec, config.maxRevision, config.maxTime
+	local QUALIFICATION_KINDS = table.freeze(table.clone(config.qualificationKinds))
+
+	local freezeDeep = SocialShape.freezeDeep
+
+	local function userId(value: unknown): number?
+		return Value.whole(value, 1, MAX_TIME)
+	end
+
+	local function readEntry(value: unknown): Entry
+		local raw = need(Value.record(value, ENTRY_FIELDS, false, false))
+		local qualifiedAtSec = need(Value.whole(raw.lastQualifiedAtSec, 0, MAX_TIME))
+		local expiresAtSec = need(Value.whole(raw.expiresAtSec, 0, MAX_TIME))
+		check(expiresAtSec == qualifiedAtSec + RETENTION_SEC)
 		return {
-			allyUserId = allyUserId,
-			qualificationKind = qualificationKind,
-			qualificationReceiptId = qualificationReceiptId,
-			lastQualifiedAtSec = lastQualifiedAtSec,
+			allyUserId = need(userId(raw.allyUserId)),
+			qualificationKind = need(Read.known(QUALIFICATION_KINDS, raw.qualificationKind)),
+			qualificationReceiptId = need(Value.opaque(raw.qualificationReceiptId, config.maxId)),
+			lastQualifiedAtSec = qualifiedAtSec,
 			expiresAtSec = expiresAtSec,
 		}
 	end
 
-	local STATE_KEYS: { [string]: boolean } =
-		Fields.set("schemaVersion", "userId", "revision", "lastClockSec", "policyRevision", "entries", "receipts")
-	local function readState(value: unknown): State?
-		local raw = Value.record(value, STATE_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local schemaVersion = SocialShape.number(raw.schemaVersion)
-		local userId = SocialShape.number(raw.userId)
-		local revision = SocialShape.number(raw.revision)
-		local lastClockSec = SocialShape.number(raw.lastClockSec)
-		local policyRevision = SocialShape.number(raw.policyRevision)
-		local entries = SocialShape.array(raw.entries, readEntry)
-		local receipts = SocialShape.map(raw.receipts, SocialShape.string, SocialShape.string)
-		if
-			schemaVersion == nil
-			or userId == nil
-			or revision == nil
-			or lastClockSec == nil
-			or policyRevision == nil
-			or entries == nil
-			or receipts == nil
-		then
-			return nil
-		end
-		return {
-			schemaVersion = schemaVersion,
-			userId = userId,
-			revision = revision,
-			lastClockSec = lastClockSec,
-			policyRevision = policyRevision,
-			entries = entries,
-			receipts = receipts,
-		}
-	end
-
-	local POLICY_KEYS: { [string]: boolean } = Fields.set(
-		"revision",
-		"ownerOptedOut",
-		"ownerModerationEligible",
-		"blockedUserIds",
-		"optedOutUserIds",
-		"moderationDeniedUserIds"
-	)
-	local function readPolicy(value: unknown): Policy?
-		local raw = Value.record(value, POLICY_KEYS, false, false)
-		if raw == nil then
-			return nil
-		end
-		local revision = SocialShape.number(raw.revision)
-		local ownerOptedOut = SocialShape.boolean(raw.ownerOptedOut)
-		local ownerModerationEligible = SocialShape.boolean(raw.ownerModerationEligible)
-		local blockedUserIds = SocialShape.array(raw.blockedUserIds, SocialShape.number)
-		local optedOutUserIds = SocialShape.array(raw.optedOutUserIds, SocialShape.number)
-		local moderationDeniedUserIds = SocialShape.array(raw.moderationDeniedUserIds, SocialShape.number)
-		if
-			revision == nil
-			or ownerOptedOut == nil
-			or ownerModerationEligible == nil
-			or blockedUserIds == nil
-			or optedOutUserIds == nil
-			or moderationDeniedUserIds == nil
-		then
-			return nil
-		end
-		return {
-			revision = revision,
-			ownerOptedOut = ownerOptedOut,
-			ownerModerationEligible = ownerModerationEligible,
-			blockedUserIds = blockedUserIds,
-			optedOutUserIds = optedOutUserIds,
-			moderationDeniedUserIds = moderationDeniedUserIds,
-		}
-	end
-
-	local SCHEMA_VERSION = 1
-	local RETENTION_SEC = config.retentionSec
-	local MAX_ALLIES = config.maxAllies
-	local MAX_REVISION = config.maxRevision
-	local MAX_TIME = config.maxTime
-
-	local QUALIFICATION_KINDS = table.freeze(table.clone(config.qualificationKinds))
-
-	local STATE_FIELDS = {
-		schemaVersion = true,
-		userId = true,
-		revision = true,
-		lastClockSec = true,
-		policyRevision = true,
-		entries = true,
-		receipts = true,
-	}
-
-	local ENTRY_FIELDS = {
-		allyUserId = true,
-		qualificationKind = true,
-		qualificationReceiptId = true,
-		lastQualifiedAtSec = true,
-		expiresAtSec = true,
-	}
-
-	local POLICY_FIELDS = {
-		revision = true,
-		ownerOptedOut = true,
-		ownerModerationEligible = true,
-		blockedUserIds = true,
-		optedOutUserIds = true,
-		moderationDeniedUserIds = true,
-	}
-
-	local EVENT_FIELDS: { [string]: { [string]: boolean } } = {
-		qualify = {
-			kind = true,
-			eventId = true,
-			expectedRevision = true,
-			allyUserId = true,
-			qualificationKind = true,
-			qualificationReceiptId = true,
-		},
-		reconcile = { kind = true, eventId = true, expectedRevision = true },
-	}
-
-	local whole = SocialShape.whole
-
-	local function positiveUserId(value: unknown): boolean
-		return whole(value, 1, MAX_TIME)
-	end
-
-	local opaqueId = SocialShape.opaque
-
-	local onlyFields = SocialShape.onlyFields
-	local denseLength = SocialShape.denseLength
-
-	local freezeDeep = SocialShape.freezeDeepWithKeys
-
-	local function entryBefore(left: Entry, right: Entry): boolean
-		if left.lastQualifiedAtSec ~= right.lastQualifiedAtSec then
-			return left.lastQualifiedAtSec > right.lastQualifiedAtSec
-		end
-		return left.allyUserId < right.allyUserId
-	end
-
-	local function copyEntry(value: unknown): Entry?
-		local raw = readEntry(value)
-		if
-			raw == nil
-			or not onlyFields(raw, ENTRY_FIELDS)
-			or not positiveUserId(raw.allyUserId)
-			or QUALIFICATION_KINDS[raw.qualificationKind] ~= true
-			or not opaqueId(raw.qualificationReceiptId, config.maxId)
-			or not whole(raw.lastQualifiedAtSec, 0, MAX_TIME)
-			or not whole(raw.expiresAtSec, 0, MAX_TIME)
-			or raw.expiresAtSec ~= raw.lastQualifiedAtSec + RETENTION_SEC
-		then
-			return nil
-		end
-		return {
-			allyUserId = raw.allyUserId,
-			qualificationKind = raw.qualificationKind,
-			qualificationReceiptId = raw.qualificationReceiptId,
-			lastQualifiedAtSec = raw.lastQualifiedAtSec,
-			expiresAtSec = raw.expiresAtSec,
-		}
-	end
-
 	local function copyState(value: unknown): State?
-		if not onlyFields(value, STATE_FIELDS) then
-			return nil
-		end
-		local raw = readState(value)
-		if
-			raw == nil
-			or raw.schemaVersion ~= SCHEMA_VERSION
-			or not positiveUserId(raw.userId)
-			or not whole(raw.revision, 0, MAX_REVISION)
-			or not whole(raw.lastClockSec, 0, MAX_TIME)
-			or not whole(raw.policyRevision, 0, MAX_REVISION)
-			or type(raw.receipts) ~= "table"
-		then
-			return nil
-		end
-		local receipts: { [string]: string } = {}
-		for eventId, fingerprint in raw.receipts do
-			if not opaqueId(eventId, config.maxId) or not opaqueId(fingerprint, config.maxFingerprint) then
-				return nil
+		return Read.from(Value.record(value, STATE_FIELDS, false, false), function(raw): State
+			check(raw.schemaVersion == SCHEMA_VERSION)
+			local ownerId, clock = need(userId(raw.userId)), need(Value.whole(raw.lastClockSec, 0, MAX_TIME))
+			local entries: { Entry } = {}
+			local seen: { [number]: boolean } = {}
+			for index, row in need(Value.dense(raw.entries, config.maxAllies, false)) do
+				local entry, prior = readEntry(row), entries[index - 1]
+				check(
+					entry.allyUserId ~= ownerId
+						and entry.lastQualifiedAtSec <= clock
+						and not seen[entry.allyUserId]
+						and (prior == nil or entryBefore(prior, entry))
+				)
+				seen[entry.allyUserId], entries[index] = true, entry
 			end
-			receipts[eventId] = fingerprint
-		end
-		local count = denseLength(raw.entries)
-		if count == nil or count > MAX_ALLIES then
-			return nil
-		end
-		local entries: { Entry } = {}
-		local seen: { [number]: boolean } = {}
-		local prior: Entry? = nil
-		for _, candidate in raw.entries do
-			local entry = copyEntry(candidate)
-			if
-				entry == nil
-				or entry.allyUserId == raw.userId
-				or entry.lastQualifiedAtSec > raw.lastClockSec
-				or seen[entry.allyUserId]
-				or (prior ~= nil and not entryBefore(assert(prior), entry))
-			then
-				return nil
+			return {
+				schemaVersion = SCHEMA_VERSION,
+				userId = ownerId,
+				revision = need(Value.whole(raw.revision, 0, MAX_REVISION)),
+				lastClockSec = clock,
+				policyRevision = need(Value.whole(raw.policyRevision, 0, MAX_REVISION)),
+				entries = entries,
+				receipts = need(Receipts.marks(raw.receipts, config.maxId, config.maxFingerprint)),
+			}
+		end)
+	end
+
+	local function readPolicy(value: unknown): Standing?
+		return Read.from(Value.record(value, POLICY_FIELDS, false, false), function(raw): Standing
+			local denied: { [number]: boolean } = {}
+			local function deny(listed: unknown)
+				local previous = 0
+				for _, row in need(Value.dense(listed, math.huge, false)) do
+					local id = need(userId(row))
+					check(id > previous)
+					denied[id], previous = true, id
+				end
 			end
-			seen[entry.allyUserId] = true
-			entries[#entries + 1] = entry
-			prior = entry
-		end
-		return {
-			schemaVersion = SCHEMA_VERSION,
-			userId = raw.userId,
-			revision = raw.revision,
-			lastClockSec = raw.lastClockSec,
-			policyRevision = raw.policyRevision,
-			entries = entries,
-			receipts = receipts,
-		}
+			deny(raw.blockedUserIds)
+			deny(raw.optedOutUserIds)
+			deny(raw.moderationDeniedUserIds)
+			return {
+				revision = need(Value.whole(raw.revision, 0, MAX_REVISION)),
+				ownerOptedOut = need(SocialShape.boolean(raw.ownerOptedOut)),
+				ownerModerationEligible = need(SocialShape.boolean(raw.ownerModerationEligible)),
+				denied = denied,
+			}
+		end)
 	end
 
-	local function denySortedUserIds(value: unknown, denied: { [number]: boolean }): boolean
-		local count = denseLength(value)
-		if count == nil then
-			return false
-		end
-		local previous = 0
-		for _, userId in assert(SocialShape.array(value, SocialShape.number)) do
-			if not positiveUserId(userId) or userId <= previous then
-				return false
+	local function readEvent(value: unknown): Event?
+		return Read.from(Value.raw(value), function(raw): Event
+			check(SocialShape.onlyFields(raw, need(Read.lookup(EVENT_FIELDS, raw.kind))))
+			local eventId = need(Value.opaque(raw.eventId, config.maxId))
+			local expectedRevision = need(Value.whole(raw.expectedRevision, 0, MAX_REVISION))
+			if raw.kind == "reconcile" then
+				return { kind = "reconcile", eventId = eventId, expectedRevision = expectedRevision }
 			end
-			denied[userId] = true
-			previous = userId
-		end
-		return true
+			return {
+				kind = "qualify",
+				eventId = eventId,
+				expectedRevision = expectedRevision,
+				allyUserId = need(userId(raw.allyUserId)),
+				qualificationKind = need(Read.known(QUALIFICATION_KINDS, raw.qualificationKind)),
+				qualificationReceiptId = need(Value.opaque(raw.qualificationReceiptId, config.maxId)),
+			}
+		end)
 	end
 
-	local function copyPolicy(value: unknown): (PolicyFlags?, { [number]: boolean }?)
-		if not onlyFields(value, POLICY_FIELDS) then
-			return nil, nil
-		end
-		local raw = readPolicy(value)
-		if
-			raw == nil
-			or not whole(raw.revision, 0, MAX_REVISION)
-			or type(raw.ownerOptedOut) ~= "boolean"
-			or type(raw.ownerModerationEligible) ~= "boolean"
-		then
-			return nil, nil
-		end
-		local denied: { [number]: boolean } = {}
-		local blocked = denySortedUserIds(raw.blockedUserIds, denied)
-		local optedOut = denySortedUserIds(raw.optedOutUserIds, denied)
-		local moderationDenied = denySortedUserIds(raw.moderationDeniedUserIds, denied)
-		if not blocked or not optedOut or not moderationDenied then
-			return nil, nil
-		end
-		return {
-			revision = raw.revision,
-			ownerOptedOut = raw.ownerOptedOut,
-			ownerModerationEligible = raw.ownerModerationEligible,
-		},
-			denied
-	end
-
-	local function segment(value: unknown): string
-		if value == nil then
-			return "0:"
-		end
-		local text = tostring(value)
-		return tostring(#text) .. ":" .. text
-	end
-
-	local function fingerprint(event: Event): string
-		return table.concat({
-			segment(event.kind),
-			segment(event.expectedRevision),
-			segment(event.allyUserId),
-			segment(event.qualificationKind),
-			segment(event.qualificationReceiptId),
-		})
-	end
-
-	local function validEvent(value: unknown): Event?
-		local event = SocialShape.raw(value)
-		if event == nil then
-			return nil
-		end
-		local kind = event.kind
-		local eventId = SocialShape.string(event.eventId)
-		local expectedRevision = SocialShape.number(event.expectedRevision)
-		if
-			type(kind) ~= "string"
-			or EVENT_FIELDS[kind] == nil
-			or not onlyFields(value, EVENT_FIELDS[kind])
-			or eventId == nil
-			or not opaqueId(eventId, config.maxId)
-			or expectedRevision == nil
-			or not whole(expectedRevision, 0, MAX_REVISION)
-		then
-			return nil
-		end
-		if kind == "reconcile" then
-			return { kind = "reconcile", eventId = eventId, expectedRevision = expectedRevision }
-		end
-		if kind ~= "qualify" then
-			return nil
-		end
-		local allyUserId = SocialShape.number(event.allyUserId)
-		local qualificationKind = SocialShape.string(event.qualificationKind)
-		local qualificationReceiptId = SocialShape.string(event.qualificationReceiptId)
-		if
-			allyUserId == nil
-			or not positiveUserId(allyUserId)
-			or qualificationKind == nil
-			or QUALIFICATION_KINDS[qualificationKind] ~= true
-			or qualificationReceiptId == nil
-			or not opaqueId(qualificationReceiptId, config.maxId)
-		then
-			return nil
-		end
-		return {
-			kind = "qualify",
-			eventId = eventId,
-			expectedRevision = expectedRevision,
-			allyUserId = allyUserId,
-			qualificationKind = qualificationKind,
-			qualificationReceiptId = qualificationReceiptId,
-		}
-	end
-
-	local function prune(state: State, nowSec: number, policy: PolicyFlags, denied: { [number]: boolean })
+	local function pruned(state: State, nowSec: number, policy: Standing): { Entry }
 		local entries: { Entry } = {}
 		if not policy.ownerOptedOut and policy.ownerModerationEligible then
 			for _, entry in state.entries do
-				if nowSec < entry.expiresAtSec and not denied[entry.allyUserId] then
-					entries[#entries + 1] = entry
+				if nowSec < entry.expiresAtSec and not policy.denied[entry.allyUserId] then
+					table.insert(entries, entry)
 				end
 			end
 		end
-		state.entries = entries
-		state.policyRevision = policy.revision
+		return entries
 	end
 
-	local function authorityValid(
-		authority: Authority?,
-		event: QualifyEvent,
-		ownerUserId: number,
-		nowSec: number
-	): boolean
-		if type(authority) ~= "table" or type((assert(SocialShape.raw(authority))).validate) ~= "function" then
+	local function authorityValid(authority: Authority?, event: QualifyEvent, ownerId: number, nowSec: number): boolean
+		local raw = Value.record(authority, AUTHORITY_FIELDS, false, false)
+		if authority == nil or raw == nil or type(raw.validate) ~= "function" then
 			return false
 		end
-		for key in assert(SocialShape.raw(authority)) do
-			if key ~= "validate" then
-				return false
-			end
-		end
-		local validate = authority.validate
-		if type(validate) ~= "function" then
-			return false
-		end
-		return validate(event.qualificationReceiptId, event.qualificationKind, ownerUserId, event.allyUserId, nowSec)
-			== true
-	end
-
-	local function outcome(value: Result): Result
-		return SocialShape.freezeDeep(value)
+		return authority.validate(
+			event.qualificationReceiptId,
+			event.qualificationKind,
+			ownerId,
+			event.allyUserId,
+			nowSec
+		) == true
 	end
 
 	local function rejected(state: State?, reason: string): Result
-		if state ~= nil then
-			freezeDeep(state)
-		end
-		return outcome({ ok = false, state = state, replayed = false, reason = reason })
+		return Ledger.outcome(state, false, reason)
 	end
 
-	local RecentAlliesCore = {}
+	local project, admit = Ledger.trust(config, copyState)
+
+	local RecentAlliesCore = {
+		SCHEMA_VERSION = SCHEMA_VERSION,
+		RETENTION_SEC = RETENTION_SEC,
+		MAX_ALLIES = config.maxAllies,
+		MAX_REVISION = MAX_REVISION,
+		MAX_TIME = MAX_TIME,
+		QUALIFICATION_KINDS = QUALIFICATION_KINDS,
+	}
 
 	function RecentAlliesCore.emptyState(userId: unknown): State?
-		if not positiveUserId(userId) then
+		local ownerId = Value.whole(userId, 1, MAX_TIME)
+		if ownerId == nil then
 			return nil
 		end
 		return freezeDeep({
 			schemaVersion = SCHEMA_VERSION,
-			userId = assert(SocialShape.number(userId)),
+			userId = ownerId,
 			revision = 0,
 			lastClockSec = 0,
 			policyRevision = 0,
@@ -502,10 +268,7 @@ function System.allies(config: Config)
 
 	function RecentAlliesCore.projectState(value: unknown): State?
 		local state = copyState(value)
-		if state == nil then
-			return nil
-		end
-		return freezeDeep(state)
+		return if state == nil then nil else admit(state)
 	end
 
 	function RecentAlliesCore.projectPrivate(
@@ -514,21 +277,15 @@ function System.allies(config: Config)
 		requesterUserId: unknown,
 		nowSecValue: unknown
 	): { Entry }?
-		local state = copyState(value)
-		local policy, denied = copyPolicy(policyValue)
-		if
-			state == nil
-			or policy == nil
-			or denied == nil
-			or requesterUserId ~= state.userId
-			or policy.revision < state.policyRevision
-			or not whole(nowSecValue, 0, MAX_TIME)
-			or (assert(SocialShape.number(nowSecValue))) < state.lastClockSec
-		then
+		local state, policy = project(value), readPolicy(policyValue)
+		if state == nil or policy == nil then
 			return nil
 		end
-		prune(state, assert(SocialShape.number(nowSecValue)), policy, denied)
-		return freezeDeep(state.entries)
+		local nowSec = Value.whole(nowSecValue, state.lastClockSec, MAX_TIME)
+		if nowSec == nil or requesterUserId ~= state.userId or policy.revision < state.policyRevision then
+			return nil
+		end
+		return freezeDeep(pruned(state, nowSec, policy))
 	end
 
 	function RecentAlliesCore.transition(
@@ -538,92 +295,87 @@ function System.allies(config: Config)
 		policyValue: unknown,
 		qualificationAuthority: Authority?
 	): Result
-		local state = copyState(previousStateValue)
-		if state == nil then
+		local current = project(previousStateValue)
+		if current == nil then
 			return rejected(nil, "invalid_state")
 		end
-		local event = validEvent(eventValue)
+		local event = readEvent(eventValue)
 		if event == nil then
-			return rejected(state, "invalid_event")
+			return rejected(current, "invalid_event")
 		end
-		local policy, denied = copyPolicy(policyValue)
-		if policy == nil or denied == nil then
-			return rejected(state, "invalid_policy")
+		local policy = readPolicy(policyValue)
+		if policy == nil then
+			return rejected(current, "invalid_policy")
 		end
-		if policy.revision < state.policyRevision then
-			return rejected(state, "stale_policy")
+		if policy.revision < current.policyRevision then
+			return rejected(current, "stale_policy")
 		end
-		if not whole(nowSecValue, 0, MAX_TIME) or (assert(SocialShape.number(nowSecValue))) < state.lastClockSec then
-			return rejected(state, "invalid_clock")
+		local nowSec = Value.whole(nowSecValue, current.lastClockSec, MAX_TIME)
+		if nowSec == nil then
+			return rejected(current, "invalid_clock")
 		end
-		local nowSec = assert(SocialShape.number(nowSecValue))
-		local eventFingerprint = fingerprint(event)
-		local priorReceipt = state.receipts[event.eventId]
-		if priorReceipt ~= nil then
-			if priorReceipt ~= eventFingerprint then
-				return rejected(state, "receipt_conflict")
-			end
-			return outcome({ ok = true, state = state, replayed = true, reason = nil })
+		local mark = Receipts.fingerprint(
+			event.kind,
+			event.expectedRevision,
+			event.allyUserId,
+			event.qualificationKind,
+			event.qualificationReceiptId
+		)
+		local prior = current.receipts[event.eventId]
+		if prior ~= nil then
+			return if prior ~= mark then rejected(current, "receipt_conflict") else Ledger.outcome(current, true)
 		end
-		if event.expectedRevision ~= state.revision then
-			return rejected(state, "revision_conflict")
+		if event.expectedRevision ~= current.revision then
+			return rejected(current, "revision_conflict")
 		end
-		if state.revision >= MAX_REVISION then
-			return rejected(state, "revision_exhausted")
+		if current.revision >= MAX_REVISION then
+			return rejected(current, "revision_exhausted")
 		end
+		local state = table.clone(current)
+		state.policyRevision = policy.revision
 		if event.kind == "qualify" then
+			local qualified: QualifyEvent = event
+			local allyUserId = qualified.allyUserId
 			if
 				policy.ownerOptedOut
 				or not policy.ownerModerationEligible
-				or event.allyUserId == state.userId
-				or denied[event.allyUserId]
+				or allyUserId == state.userId
+				or policy.denied[allyUserId]
 			then
-				return rejected(state, "privacy_denied")
+				return rejected(current, "privacy_denied")
 			end
-			if not authorityValid(qualificationAuthority, event, state.userId, nowSec) then
-				return rejected(state, "qualification_denied")
+			if not authorityValid(qualificationAuthority, qualified, state.userId, nowSec) then
+				return rejected(current, "qualification_denied")
 			end
-			local expiresAtSec = nowSec + RETENTION_SEC
-			if expiresAtSec > MAX_TIME then
-				return rejected(state, "invalid_clock")
+			if nowSec + RETENTION_SEC > MAX_TIME then
+				return rejected(current, "invalid_clock")
 			end
-			prune(state, nowSec, policy, denied)
-			local target = #state.entries + 1
-			for index, entry in state.entries do
-				if entry.allyUserId == event.allyUserId then
-					target = index
-					break
-				end
-			end
-			state.entries[target] = {
-				allyUserId = event.allyUserId,
-				qualificationKind = event.qualificationKind,
-				qualificationReceiptId = event.qualificationReceiptId,
+			state.entries = pruned(state, nowSec, policy)
+			local index = Read.indexOf(state.entries, function(entry: Entry): boolean
+				return entry.allyUserId == allyUserId
+			end)
+			state.entries[index or #state.entries + 1] = {
+				allyUserId = allyUserId,
+				qualificationKind = qualified.qualificationKind,
+				qualificationReceiptId = qualified.qualificationReceiptId,
 				lastQualifiedAtSec = nowSec,
-				expiresAtSec = expiresAtSec,
+				expiresAtSec = nowSec + RETENTION_SEC,
 			}
 			table.sort(state.entries, entryBefore)
-			if #state.entries > MAX_ALLIES then
+			if #state.entries > config.maxAllies then
 				table.remove(state.entries)
 			end
 		else
-			prune(state, nowSec, policy, denied)
+			state.entries = pruned(state, nowSec, policy)
 		end
 		state.revision += 1
 		state.lastClockSec = nowSec
-		state.policyRevision = policy.revision
-		state.receipts[event.eventId] = eventFingerprint
-		return outcome({ ok = true, state = state, replayed = false, reason = nil })
+		state.receipts = table.clone(state.receipts)
+		state.receipts[event.eventId] = mark
+		return Ledger.outcome(if #mark <= config.maxFingerprint then admit(state) else state, false)
 	end
 
-	RecentAlliesCore.SCHEMA_VERSION = SCHEMA_VERSION
-	RecentAlliesCore.RETENTION_SEC = RETENTION_SEC
-	RecentAlliesCore.MAX_ALLIES = MAX_ALLIES
-	RecentAlliesCore.MAX_REVISION = MAX_REVISION
-	RecentAlliesCore.MAX_TIME = MAX_TIME
-	RecentAlliesCore.QUALIFICATION_KINDS = QUALIFICATION_KINDS
-
-	return SocialShape.freezeDeep(RecentAlliesCore)
+	return freezeDeep(RecentAlliesCore)
 end
 
 return table.freeze(System)

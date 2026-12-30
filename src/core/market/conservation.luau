@@ -17,58 +17,51 @@ export type Config = {
 
 local Conservation = {}
 
+local function projectAll<T>(values: Value.Raw, project: ((unknown) -> T?)?): { T }?
+	local rows: { T } = {}
+	for _, value in values do
+		local row = if project ~= nil then project(value) else nil
+		if row == nil then
+			return nil
+		end
+		table.insert(rows, row)
+	end
+	return rows
+end
+
+local function claimedBy(wallets: { Wallet.State }): { [string]: boolean }
+	local claimed: { [string]: boolean } = {}
+	for _, wallet in wallets do
+		for _, receiptId in wallet.claimedOrder do
+			claimed[wallet.userId .. "|" .. receiptId] = true
+		end
+	end
+	return claimed
+end
+
 function Conservation.conservation(config: Config)
 	local Audit = {}
 
-	local function claimedBy(wallets: { Wallet.State }): { [number]: { [string]: boolean } }
-		local claimed: { [number]: { [string]: boolean } } = {}
-		for _, wallet in wallets do
-			local set: { [string]: boolean } = claimed[wallet.userId] or {}
-			for _, receiptId in wallet.claimedOrder do
-				set[receiptId] = true
-			end
-			claimed[wallet.userId] = set
-		end
-		return claimed
-	end
-
 	function Audit.measure(walletValues: unknown, bookValues: unknown, lockerValues: unknown?): (Totals?, string?)
-		if
-			type(walletValues) ~= "table"
-			or type(bookValues) ~= "table"
-			or (lockerValues ~= nil and type(lockerValues) ~= "table")
-		then
+		local walletRows, bookRows = Value.raw(walletValues), Value.raw(bookValues)
+		local lockerRows = if lockerValues == nil then {} else Value.raw(lockerValues)
+		if walletRows == nil or bookRows == nil or lockerRows == nil then
 			return nil, "input_invalid"
 		end
-		local wallets: { Wallet.State } = {}
-		for _, value in assert(Value.raw(walletValues)) do
-			local wallet = config.projectWallet(value)
-			if wallet == nil then
-				return nil, "wallet_invalid"
-			end
-			wallets[#wallets + 1] = wallet
+		local wallets = projectAll(walletRows, config.projectWallet)
+		if wallets == nil then
+			return nil, "wallet_invalid"
 		end
-		local books: { Book.State } = {}
-		local bookByMaterial: { [string]: { Book.State } } = {}
-		for _, value in assert(Value.raw(bookValues)) do
-			local book = config.projectBook(value)
-			if book == nil then
-				return nil, "book_invalid"
-			end
-			books[#books + 1] = book
-			local list = bookByMaterial[book.materialId] or {}
-			bookByMaterial[book.materialId] = list
-			list[#list + 1] = book
+		local books = projectAll(bookRows, config.projectBook)
+		if books == nil then
+			return nil, "book_invalid"
 		end
-		local lockers: { Locker.State } = {}
+		local lockers = projectAll(lockerRows, config.projectLocker)
+		if lockers == nil then
+			return nil, "locker_invalid"
+		end
 		local delivered: { [string]: number } = {}
-		local projectLocker = config.projectLocker
-		for _, value in if lockerValues == nil then {} else assert(Value.raw(lockerValues)) do
-			local locker = if projectLocker ~= nil then projectLocker(value) else nil
-			if locker == nil then
-				return nil, "locker_invalid"
-			end
-			lockers[#lockers + 1] = locker
+		for _, locker in lockers do
 			for bookId, serial in locker.applied do
 				delivered[locker.realmId .. "|" .. bookId .. "|" .. tostring(locker.ownerId)] = serial
 			end
@@ -80,17 +73,15 @@ function Conservation.conservation(config: Config)
 			goods[materialId] = (goods[materialId] or 0) + count
 		end
 		local function bookKnows(realmId: string, materialId: string, opId: string): boolean
-			local candidates: { Book.State } = bookByMaterial[materialId] or {}
-			for _, book in candidates do
-				if book.realmId == realmId and book.operations[opId] ~= nil then
+			for _, book in books do
+				if book.materialId == materialId and book.realmId == realmId and book.operations[opId] ~= nil then
 					return true
 				end
 			end
 			return false
 		end
 		local function addReceipt(materialId: string, receipt: Book.Receipt)
-			local ownerClaims = claimed[receipt.ownerId]
-			if ownerClaims ~= nil and ownerClaims[receipt.receiptId] == true then
+			if claimed[receipt.ownerId .. "|" .. receipt.receiptId] then
 				return
 			end
 			coin += if receipt.kind == "purchase" then -receipt.coin else receipt.coin
@@ -139,28 +130,16 @@ function Conservation.conservation(config: Config)
 		if measured == nil then
 			return { ok = false, coin = 0, goods = {}, reason = reason }
 		end
-		local totals = measured
-		if totals.coin ~= expected.coin then
-			return { ok = false, coin = totals.coin, goods = totals.goods, reason = "coin_unbalanced" }
-		end
-		local materials: { [string]: boolean } = {}
-		for materialId in totals.goods do
-			materials[materialId] = true
-		end
-		for materialId in expected.goods do
-			materials[materialId] = true
-		end
-		for materialId in materials do
-			if (totals.goods[materialId] or 0) ~= (expected.goods[materialId] or 0) then
-				return {
-					ok = false,
-					coin = totals.coin,
-					goods = totals.goods,
-					reason = "goods_unbalanced:" .. materialId,
-				}
+		local coin, goods = measured.coin, measured.goods
+		local problem: string? = if coin ~= expected.coin then "coin_unbalanced" else nil
+		for _, side in { goods, expected.goods } do
+			for materialId in side do
+				if (goods[materialId] or 0) ~= (expected.goods[materialId] or 0) then
+					problem = problem or "goods_unbalanced:" .. materialId
+				end
 			end
 		end
-		return { ok = true, coin = totals.coin, goods = totals.goods, reason = nil }
+		return { ok = problem == nil, coin = coin, goods = goods, reason = problem }
 	end
 
 	Audit.BOUNDARY = table.concat({

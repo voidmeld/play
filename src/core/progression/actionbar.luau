@@ -1,9 +1,9 @@
 --!strict
 --!native
-local SocialShape = require("../social/shape")
-
-type Raw = { [unknown]: unknown }
-type RawState = { custom: unknown, slots: Raw, level: unknown }
+local Fields = require("../internal/fields")
+local Read = require("../internal/read")
+local Shape = require("../internal/shape")
+local Value = require("../../kernel/value")
 
 export type State = { custom: boolean, level: number, slots: { [string]: string } }
 export type Context = {
@@ -22,6 +22,28 @@ export type Intent = {
 }
 
 export type Config = { barSize: number, barCount: number, maxActionId: number, maxLevel: number, itemPrefix: string }
+
+local STATE_FIELDS = Fields.set("custom", "level", "slots")
+
+local need, check = Read.need, Read.check
+
+local function whole(value: unknown): number?
+	return if type(value) == "number" and value == value and value == math.floor(value) then value else nil
+end
+
+local function within(value: unknown, low: number, high: number): number?
+	local number = whole(value)
+	return if number ~= nil and number >= low and number <= high then number else nil
+end
+
+local function customized(value: unknown): (Value.Raw?, unknown)
+	local fields = Value.raw(value)
+	if fields == nil or fields.custom ~= true then
+		return nil, nil
+	end
+	return Value.raw(fields.slots), fields.level
+end
+
 local System = {}
 function System.actionbar(config: Config)
 	local BAR_SIZE = config.barSize
@@ -35,7 +57,7 @@ function System.actionbar(config: Config)
 		local id = if string.sub(actionId, 1, #config.itemPrefix) == config.itemPrefix
 			then string.match(string.sub(actionId, #config.itemPrefix + 1), "^([%w_%.%-]+)$")
 			else nil
-		return if id ~= nil and #actionId <= MAX_ACTION_ID then assert(SocialShape.string(id)) else nil
+		return if #actionId <= MAX_ACTION_ID then id else nil
 	end
 
 	local function itemAction(id: string): string
@@ -49,12 +71,8 @@ function System.actionbar(config: Config)
 			and (itemId(id) ~= nil or string.match(id, "^[%w_%.%-]+$") ~= nil)
 	end
 
-	local function whole(value: unknown): boolean
-		return type(value) == "number" and value == value and value == math.floor(value)
-	end
-
-	local function validSlot(slot: unknown): boolean
-		return type(slot) == "number" and whole(slot) and slot >= 1 and slot <= SLOT_COUNT
+	local function validSlot(slot: unknown): number?
+		return within(slot, 1, SLOT_COUNT)
 	end
 
 	local function default(): State
@@ -62,11 +80,7 @@ function System.actionbar(config: Config)
 	end
 
 	local function copy(state: State): State
-		local slots: { [string]: string } = {}
-		for key, id in state.slots do
-			slots[key] = id
-		end
-		return { custom = state.custom, level = state.level, slots = slots }
+		return { custom = state.custom, level = state.level, slots = table.clone(state.slots) }
 	end
 
 	local function contextFor(loadout: unknown, level: unknown, items: { [string]: boolean }?): Context
@@ -74,28 +88,17 @@ function System.actionbar(config: Config)
 		local owned: { [string]: boolean } = {}
 		local required: { [string]: number } = {}
 		local ctx: Context = { authored = authored, owned = owned, required = required, level = 0 }
-		if type(loadout) ~= "table" or type(level) ~= "number" or not whole(level) then
+		local fields, reached = Value.raw(loadout), whole(level)
+		local rows = if fields ~= nil then Value.raw(fields.slots) else nil
+		if reached == nil or rows == nil then
 			return ctx
 		end
-		local slots = assert(SocialShape.raw(loadout)).slots
-		if type(slots) ~= "table" then
-			return ctx
-		end
-		ctx.level = level
-		for _, row in assert(SocialShape.raw(slots)) do
-			if type(row) ~= "table" then
-				continue
-			end
-			local fields = assert(SocialShape.raw(row))
-			local slot, abilityId, requiredLevel = fields.slot, fields.abilityId, fields.requiredLevel
-			if
-				type(slot) == "number"
-				and validSlot(slot)
-				and type(abilityId) == "string"
-				and type(requiredLevel) == "number"
-				and whole(requiredLevel)
-				and level >= requiredLevel
-			then
+		ctx.level = reached
+		for _, row in rows do
+			local entry: Value.Raw = Value.raw(row) or {}
+			local slot, abilityId = validSlot(entry.slot), entry.abilityId
+			local requiredLevel = whole(entry.requiredLevel)
+			if slot ~= nil and type(abilityId) == "string" and requiredLevel ~= nil and reached >= requiredLevel then
 				authored[slot] = abilityId
 				owned[abilityId] = true
 				required[abilityId] = requiredLevel
@@ -123,36 +126,23 @@ function System.actionbar(config: Config)
 
 	local function effective(state: unknown, ctx: Context): Layout
 		local layout: Layout = {}
-		if
-			type(state) ~= "table"
-			or assert(SocialShape.raw(state)).custom ~= true
-			or type(assert(SocialShape.raw(state)).slots) ~= "table"
-		then
-			for slot = 1, SLOT_COUNT do
-				local id = ctx.authored[slot]
-				if id ~= nil and ctx.owned[id] == true then
-					layout[slot] = id
-				end
-			end
-			return layout
-		end
-		local stateFields = assert(SocialShape.raw(state))
-		local stateSlots = assert(SocialShape.raw(stateFields.slots))
+		local stateSlots, level = customized(state)
 		for slot = 1, SLOT_COUNT do
-			local id = stateSlots[tostring(slot)]
+			local id = if stateSlots ~= nil then stateSlots[tostring(slot)] else nil
 			if type(id) == "string" and ctx.owned[id] == true and placed(layout, id) == nil then
 				layout[slot] = id
 			end
 		end
-		local seen = if whole(stateFields.level) then assert(SocialShape.number(stateFields.level)) else 0
+		local seen = whole(level) or 0
 		for slot = 1, SLOT_COUNT do
 			local id = ctx.authored[slot]
 			if
 				id ~= nil
 				and ctx.owned[id] == true
-				and ctx.required[id] > seen
-				and layout[slot] == nil
-				and placed(layout, id) == nil
+				and (
+					stateSlots == nil
+					or (ctx.required[id] > seen and layout[slot] == nil and placed(layout, id) == nil)
+				)
 			then
 				layout[slot] = id
 			end
@@ -171,83 +161,48 @@ function System.actionbar(config: Config)
 	end
 
 	local function normalize(raw: unknown, ctx: Context): State
-		if
-			type(raw) ~= "table"
-			or assert(SocialShape.raw(raw)).custom ~= true
-			or type(assert(SocialShape.raw(raw)).slots) ~= "table"
-		then
+		local fieldSlots, rawLevel = customized(raw)
+		if fieldSlots == nil then
 			return default()
 		end
-		local fields = assert(SocialShape.raw(raw))
-		local fieldSlots = SocialShape.raw(fields.slots)
 		local layout: Layout = {}
 		for slot = 1, SLOT_COUNT do
-			local id = assert(fieldSlots)[tostring(slot)]
+			local id = fieldSlots[tostring(slot)]
 			if type(id) == "string" and validAction(id) and ctx.owned[id] == true and placed(layout, id) == nil then
 				layout[slot] = id
 			end
 		end
 		local state = stateOf(layout, ctx)
-		state.level = if whole(fields.level)
-				and (assert(SocialShape.number(fields.level))) >= 0
-				and (assert(SocialShape.number(fields.level))) <= ctx.level
-			then assert(SocialShape.number(fields.level))
-			else ctx.level
+		state.level = within(rawLevel, 0, ctx.level) or ctx.level
 		return state
 	end
 
 	local function project(raw: unknown): State?
-		local fields = SocialShape.raw(raw)
-		if type(raw) ~= "table" or fields == nil or getmetatable(raw) ~= nil then
-			return nil
-		end
-		local fieldSlots = SocialShape.raw(fields.slots)
-		if
-			type(fields.custom) ~= "boolean"
-			or type(fields.level) ~= "number"
-			or not whole(fields.level)
-			or fields.level < 0
-			or fields.level > config.maxLevel
-			or type(fields.slots) ~= "table"
-			or getmetatable(fields.slots) ~= nil
-			or fieldSlots == nil
-		then
-			return nil
-		end
-		for key in fields do
-			if key ~= "custom" and key ~= "level" and key ~= "slots" then
-				return nil
+		return Read.from(Value.record(raw, STATE_FIELDS), function(fields): State
+			check(not Value.hasMetatable(fields.slots))
+			local slots: { [string]: string } = {}
+			for key, id in need(Value.raw(fields.slots)) do
+				local name, action = need(Shape.string(key)), need(Shape.string(id))
+				check(tostring(need(validSlot(tonumber(name)))) == name and validAction(action))
+				slots[name] = action
 			end
-		end
-		local slots: { [string]: string } = {}
-		for key, id in fieldSlots do
-			local slot = if type(key) == "string" then tonumber(key) else nil
-			if
-				type(key) ~= "string"
-				or slot == nil
-				or not validSlot(slot)
-				or tostring(slot) ~= key
-				or type(id) ~= "string"
-				or not validAction(id)
-			then
-				return nil
-			end
-			slots[key] = id
-		end
-		return { custom = fields.custom, level = fields.level, slots = slots }
+			return {
+				custom = need(Shape.boolean(fields.custom)),
+				level = need(within(fields.level, 0, config.maxLevel)),
+				slots = slots,
+			}
+		end)
 	end
 
 	local function assign(state: unknown, ctx: Context, slot: unknown, abilityId: unknown): (State?, string?)
-		if not validSlot(slot) then
+		local validIndex = validSlot(slot)
+		if validIndex == nil then
 			return nil, "slot_invalid"
-		end
-		if type(abilityId) ~= "string" or ctx.owned[abilityId] ~= true then
+		elseif type(abilityId) ~= "string" or ctx.owned[abilityId] ~= true then
 			return nil, "ability_not_owned"
-		end
-		if itemId(abilityId) ~= nil and (ctx.carried == nil or ctx.carried[abilityId] ~= true) then
+		elseif itemId(abilityId) ~= nil and (ctx.carried == nil or ctx.carried[abilityId] ~= true) then
 			return nil, "item_not_carried"
 		end
-		local validIndex = assert(SocialShape.number(slot))
 		local layout = effective(state, ctx)
 		local displaced = layout[validIndex]
 		local origin = placed(layout, abilityId)
@@ -259,30 +214,30 @@ function System.actionbar(config: Config)
 	end
 
 	local function swap(state: unknown, ctx: Context, first: unknown, second: unknown): (State?, string?)
-		if not validSlot(first) or not validSlot(second) then
+		local fromSlot, toSlot = validSlot(first), validSlot(second)
+		if fromSlot == nil or toSlot == nil then
 			return nil, "slot_invalid"
 		end
-		local fromSlot, toSlot = assert(SocialShape.number(first)), assert(SocialShape.number(second))
 		local layout = effective(state, ctx)
 		layout[fromSlot], layout[toSlot] = layout[toSlot], layout[fromSlot]
 		return stateOf(layout, ctx), nil
 	end
 
 	local function clear(state: unknown, ctx: Context, slot: unknown): (State?, string?)
-		if not validSlot(slot) then
+		local validIndex = validSlot(slot)
+		if validIndex == nil then
 			return nil, "slot_invalid"
 		end
-		local validIndex = assert(SocialShape.number(slot))
 		local layout = effective(state, ctx)
 		layout[validIndex] = nil
 		return stateOf(layout, ctx), nil
 	end
 
 	local function apply(state: unknown, ctx: Context, intent: unknown): (State?, string?)
-		if type(intent) ~= "table" then
+		local fields = Value.raw(intent)
+		if fields == nil then
 			return nil, "intent_invalid"
 		end
-		local fields = assert(SocialShape.raw(intent))
 		local op = fields.op
 		if op == "assign" then
 			return assign(state, ctx, fields.slot, fields.actionId)
@@ -328,19 +283,8 @@ function System.actionbar(config: Config)
 	end
 
 	local function slotFor(position: unknown, layer: unknown): number?
-		if
-			type(position) ~= "number"
-			or not whole(position)
-			or position < 1
-			or position > BAR_SIZE
-			or type(layer) ~= "number"
-			or not whole(layer)
-			or layer < 1
-			or layer > BAR_COUNT
-		then
-			return nil
-		end
-		return (layer - 1) * BAR_SIZE + position
+		local place, bar = within(position, 1, BAR_SIZE), within(layer, 1, BAR_COUNT)
+		return if place ~= nil and bar ~= nil then (bar - 1) * BAR_SIZE + place else nil
 	end
 
 	local function layerEntries(

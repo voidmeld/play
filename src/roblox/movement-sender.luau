@@ -1,4 +1,5 @@
 --!strict
+--!native
 
 export type Planar = { read x: number, read z: number }
 
@@ -31,6 +32,9 @@ type Entry = {
 }
 
 local MovementSender = {}
+local Fields = require("../core/internal/fields")
+local Links = require("./internal/movement-links")
+local Pair = require("../core/internal/pair")
 local Value = require("../kernel/value")
 export type Connection = { read Disconnect: ((Connection) -> ())? }
 export type Subscription = Connection | (() -> ())
@@ -43,11 +47,6 @@ export type Dependencies = {
 	camera: { read: () -> unknown },
 	mark: (string) -> (),
 }
-local function numberValue(value: unknown): number
-	assert(type(value) == "number")
-	return value
-end
-
 local MAX_SEQUENCE = 2147483647
 local MAX_SAFE_INTEGER = 9007199254740991
 local MAX_PENDING = 64
@@ -61,105 +60,69 @@ local function wireComponent(value: number): number
 	return buffer.readf32(WIRE_COMPONENT, 0)
 end
 
-local DEPENDENCY_FIELDS = {
-	clock = true,
-	remote = true,
-	heartbeat = true,
-	action = true,
-	motion = true,
-	camera = true,
-	mark = true,
+local DEPENDENCY_FIELDS = Fields.set("clock", "remote", "heartbeat", "action", "motion", "camera", "mark")
+local PORT_FIELDS: { [string]: { [string]: boolean } } = {
+	remote = { send = true, connect = true },
+	heartbeat = { connect = true },
+	action = { connect = true, setEnabled = true },
+	motion = { resendDecision = true },
+	camera = { read = true },
 }
-local REMOTE_FIELDS = { send = true, connect = true }
-local HEARTBEAT_FIELDS = { connect = true }
-local ACTION_FIELDS = { connect = true, setEnabled = true }
-local MOTION_FIELDS = { resendDecision = true }
-local CAMERA_PORT_FIELDS = { read = true }
-local SAMPLE_FIELDS = { x = true, y = true }
-local PLANAR_FIELDS = { x = true, z = true }
-local CAMERA_FIELDS = { look = true, up = true }
+local ZERO: Planar = table.freeze({ x = 0, z = 0 })
 local ACK_FIELDS = { epoch = true, sequence = true, intent = true, acceptedCount = true }
-
-local function exact(raw: unknown, fields: { [string]: boolean }): boolean
-	return Value.record(raw, fields, true) ~= nil
-end
 
 local finite = Value.finite
 
-local function whole(value: unknown, maximum: number): boolean
-	return type(value) == "number" and finite(value) and value == math.floor(value) and value >= 0 and value <= maximum
-end
-
-local function positiveWhole(value: unknown, maximum: number): boolean
-	return type(value) == "number" and whole(value, maximum) and value > 0
-end
-
-local function planar(raw: unknown): boolean
-	local value = Value.raw(raw)
-	if value == nil then
-		return false
+local function readPlanar(raw: unknown): (number?, number?)
+	local x, z = Pair(raw, "x", "z")
+	if type(x) ~= "number" or type(z) ~= "number" or not (math.abs(x) <= 1 and math.abs(z) <= 1) then
+		return nil, nil
 	end
-	return exact(value, PLANAR_FIELDS)
-		and finite(value.x)
-		and finite(value.z)
-		and type(value.x) == "number"
-		and type(value.z) == "number"
-		and value.x >= -1
-		and value.x <= 1
-		and value.z >= -1
-		and value.z <= 1
-		and value.x * value.x + value.z * value.z <= 1 + 1e-6
+	if x * x + z * z > 1 + 1e-6 then
+		return nil, nil
+	end
+	return x, z
 end
 
-local function readPlanar(raw: unknown): Planar
-	local row = assert(Value.raw(raw))
-	return { x = numberValue(row.x), z = numberValue(row.z) }
+local function planar(x: number, z: number, prior: Planar?): Planar
+	if prior ~= nil and prior.x == x and prior.z == z then
+		return prior
+	end
+	return { x = x, z = z }
 end
 
-local function unsubscribe(value: Subscription?): (() -> ())?
-	if type(value) == "function" then
-		return value
-	end
-	if value == nil then
-		return nil
-	end
-	local ok, method = pcall(function()
-		return value.Disconnect
-	end)
-	if ok and type(method) == "function" then
-		return function()
-			method(value)
+local function subscription<T>(reason: string, connect: (T) -> Subscription, handler: T): Links.Link
+	return Links.link(reason, function(attached: T): Links.Release?
+		local value = connect(attached)
+		if value == nil or type(value) == "function" then
+			return value
 		end
-	end
-	return nil
-end
-
-local function disconnect(cleanup: (() -> ())?): boolean
-	return cleanup ~= nil and (pcall(cleanup))
+		local method = value.Disconnect
+		return if type(method) == "function"
+			then function()
+				method(value)
+			end
+			else nil
+	end, handler)
 end
 
 local function validDependencies(raw: unknown): boolean
-	local value = Value.raw(raw)
-	if
-		value == nil
-		or not exact(value, DEPENDENCY_FIELDS)
-		or not exact(value.remote, REMOTE_FIELDS)
-		or not exact(value.heartbeat, HEARTBEAT_FIELDS)
-		or not exact(value.action, ACTION_FIELDS)
-		or not exact(value.motion, MOTION_FIELDS)
-		or not exact(value.camera, CAMERA_PORT_FIELDS)
-	then
+	local value = Value.record(raw, DEPENDENCY_FIELDS, true, false)
+	if value == nil or type(value.clock) ~= "function" or type(value.mark) ~= "function" then
 		return false
 	end
-	return type(value.clock) == "function"
-		and type(assert(Value.raw(value.remote)).send) == "function"
-		and type(assert(Value.raw(value.remote)).connect) == "function"
-		and type(assert(Value.raw(value.heartbeat)).connect) == "function"
-		and type(assert(Value.raw(value.action)).connect) == "function"
-		and type(assert(Value.raw(value.action)).setEnabled) == "function"
-		and type(assert(Value.raw(value.motion)).resendDecision) == "function"
-		and type(assert(Value.raw(value.camera)).read) == "function"
-		and type(value.mark) == "function"
+	for name, fields in PORT_FIELDS do
+		local port = Value.record(value[name], fields, true)
+		if port == nil then
+			return false
+		end
+		for _, method in port do
+			if type(method) ~= "function" then
+				return false
+			end
+		end
+	end
+	return true
 end
 
 local function refusal(reason: string): Refused
@@ -167,19 +130,15 @@ local function refusal(reason: string): Refused
 	return table.freeze(refused)
 end
 
-local function zero(): Planar
-	return table.freeze({ x = 0, z = 0 })
-end
-
 local function normalizedSample(raw: unknown): Planar?
-	local value = Value.raw(raw)
-	if value == nil or not exact(value, SAMPLE_FIELDS) or not finite(value.x) or not finite(value.y) then
+	local x, y = Pair(raw, "x", "y")
+	if type(x) ~= "number" or type(y) ~= "number" or not finite(x) or not finite(y) then
 		return nil
 	end
-	local x, z = numberValue(value.x), -numberValue(value.y)
+	local z = -y
 	local magnitude = math.sqrt(x * x + z * z)
 	if magnitude < 1e-4 then
-		return zero()
+		return ZERO
 	end
 	return table.freeze({ x = x / magnitude, z = z / magnitude })
 end
@@ -188,49 +147,35 @@ function MovementSender.start(dependencies: Dependencies): StartResult
 	if not validDependencies(dependencies) then
 		return refusal("dependencies_invalid")
 	end
-	local ports = table.freeze({
-		clock = dependencies.clock,
-		remote = table.freeze({ send = dependencies.remote.send, connect = dependencies.remote.connect }),
-		heartbeat = table.freeze({ connect = dependencies.heartbeat.connect }),
-		action = table.freeze({ connect = dependencies.action.connect, setEnabled = dependencies.action.setEnabled }),
-		resendDecision = dependencies.motion.resendDecision,
-		camera = table.freeze({ read = dependencies.camera.read }),
-		mark = dependencies.mark,
-	})
+	local clock, remote, action = dependencies.clock, dependencies.remote, dependencies.action
+	local send, connectAcks, connectHeartbeat = remote.send, remote.connect, dependencies.heartbeat.connect
+	local connectAction, setEnabled = action.connect, action.setEnabled
+	local resendDecision, readCamera = dependencies.motion.resendDecision, dependencies.camera.read
+	local emit = dependencies.mark
+	local mark = Links.marker(function(phase: string)
+		emit(phase)
+	end)
 	local stopped = false
 	local stoppedResult: Stopped? = nil
-	local ackConnection: (() -> ())? = nil
-	local heartbeatConnection: (() -> ())? = nil
-	local actionConnection: (() -> ())? = nil
 	local active: Entry? = nil
 	local sequence = 0
 	local lastServerEpoch = 0
 	local lastServerBody: unknown = nil
 	local lastAcceptedCount = 0
 	local lastAcknowledgedSequence = -1
-	local marked: { [string]: boolean } = {}
-
-	local function mark(phase: string)
-		if marked[phase] == true then
-			return
-		end
-		local ok = pcall(ports.mark, phase)
-		if ok then
-			marked[phase] = true
-		end
-	end
+	local priorLook: Planar?, priorUp: Planar? = nil, nil
 
 	local function current(entry: Entry?): boolean
 		return entry ~= nil and not stopped and active == entry and entry.inert ~= true and entry.revoking ~= true
 	end
 
 	local function enabled(value: boolean): boolean
-		local ok, result = pcall(ports.action.setEnabled, value)
+		local ok, result = pcall(setEnabled, value)
 		return ok and result == true
 	end
 
 	local function now(): number?
-		local ok, value = pcall(ports.clock)
+		local ok, value = pcall(clock)
 		return if ok and type(value) == "number" and finite(value) then value else nil
 	end
 
@@ -249,7 +194,7 @@ function MovementSender.start(dependencies: Dependencies): StartResult
 		end
 	end
 
-	local function sent(entry: Entry, intent: Planar, terminal: boolean?): boolean
+	local function sent(entry: Entry, x: number, z: number, terminal: boolean?): boolean
 		if
 			(not terminal and not current(entry))
 			or (terminal and (stopped or active ~= entry or entry.inert == true))
@@ -277,12 +222,12 @@ function MovementSender.start(dependencies: Dependencies): StartResult
 		entry.lastFiniteTime = sentAt
 		sequence += 1
 		local payload = table.freeze({
-			intent = table.freeze({ x = intent.x, z = intent.z }),
+			intent = table.freeze({ x = x, z = z }),
 			sequence = sequence,
 			sentAt = sentAt,
 			epoch = entry.serverEpoch,
 		})
-		local ok, accepted = pcall(ports.remote.send, payload)
+		local ok, accepted = pcall(send, payload)
 		if not ok or accepted ~= true then
 			if not terminal then
 				revoke(entry, "send_refused")
@@ -291,12 +236,12 @@ function MovementSender.start(dependencies: Dependencies): StartResult
 		end
 		entry.ledger[sequence] = payload
 		entry.pending += 1
-		if entry.lastSent == nil or entry.lastSent.x ~= intent.x or entry.lastSent.z ~= intent.z then
+		if entry.lastSent == nil or entry.lastSent.x ~= x or entry.lastSent.z ~= z then
 			entry.pendingIntentSequence = sequence
 		end
 		entry.lastSent = payload.intent
 		entry.lastSendTime = sentAt
-		if intent.x ~= 0 or intent.z ~= 0 then
+		if x ~= 0 or z ~= 0 then
 			entry.nonzeroSent = true
 			mark("movement_intent_sent")
 		elseif entry.nonzeroSent then
@@ -314,89 +259,69 @@ function MovementSender.start(dependencies: Dependencies): StartResult
 			mark("movement_refused_" .. reason)
 		end
 		local disabled = keepContext == true or enabled(false)
-		local zeroed = sent(entry, zero(), true)
+		local zeroed = sent(entry, 0, 0, true)
 		entry.inert = true
 		active = nil
 		return disabled and zeroed
 	end
 
 	local function receive(value: unknown)
-		local raw = Value.raw(value)
+		local raw = Value.record(value, ACK_FIELDS, true, false)
 		local entry = active
-		if
-			stopped
-			or entry == nil
-			or raw == nil
-			or not exact(raw, ACK_FIELDS)
-			or not positiveWhole(raw.epoch, MAX_SAFE_INTEGER)
-			or not whole(raw.sequence, MAX_SEQUENCE)
-			or not positiveWhole(raw.acceptedCount, MAX_SAFE_INTEGER)
-			or not planar(raw.intent)
-		then
+		if stopped or entry == nil or raw == nil then
 			return
 		end
-		assert(type(raw.epoch) == "number" and type(raw.sequence) == "number" and type(raw.acceptedCount) == "number")
-		local intent = assert(Value.raw(raw.intent))
-		local payload = entry.ledger[raw.sequence]
-		if
-			payload ~= nil
-			and entry.serverEpoch ~= nil
-			and raw.epoch > entry.serverEpoch
-			and intent.x == 0
-			and intent.z == 0
-		then
-			entry.serverEpoch = raw.epoch
-			lastServerEpoch = raw.epoch
-			lastAcceptedCount, lastAcknowledgedSequence = raw.acceptedCount, raw.sequence
+		local epoch, acknowledged =
+			Value.whole(raw.epoch, 1, MAX_SAFE_INTEGER), Value.whole(raw.sequence, 0, MAX_SEQUENCE)
+		local acceptedCount = Value.whole(raw.acceptedCount, 1, MAX_SAFE_INTEGER)
+		local x, z = readPlanar(raw.intent)
+		if epoch == nil or acknowledged == nil or acceptedCount == nil or x == nil or z == nil then
+			return
+		end
+		local payload = entry.ledger[acknowledged]
+		if payload ~= nil and entry.serverEpoch ~= nil and epoch > entry.serverEpoch and x == 0 and z == 0 then
+			entry.serverEpoch = epoch
+			lastServerEpoch = epoch
+			lastAcceptedCount, lastAcknowledgedSequence = acceptedCount, acknowledged
 			table.clear(entry.ledger)
 			table.clear(entry.releaseSequences)
 			entry.pending, entry.pendingIntentSequence = 0, nil
-			entry.held, entry.lastSent = zero(), nil
+			entry.held, entry.lastSent = ZERO, nil
 			return
 		end
-		local release = entry.releaseSequences[raw.sequence] == true
-		if
-			payload == nil
-			or wireComponent(payload.intent.x) ~= intent.x
-			or wireComponent(payload.intent.z) ~= intent.z
-		then
+		local release = entry.releaseSequences[acknowledged] == true
+		if payload == nil or wireComponent(payload.intent.x) ~= x or wireComponent(payload.intent.z) ~= z then
 			return
 		end
 		if entry.serverEpoch == nil then
 			if
-				raw.epoch < lastServerEpoch
+				epoch < lastServerEpoch
 				or (
-					raw.epoch == lastServerEpoch
+					epoch == lastServerEpoch
 					and (
 						entry.body ~= lastServerBody
 						or payload.intent.x ~= 0
 						or payload.intent.z ~= 0
-						or raw.sequence <= lastAcknowledgedSequence
-						or raw.acceptedCount <= lastAcceptedCount
+						or acknowledged <= lastAcknowledgedSequence
+						or acceptedCount <= lastAcceptedCount
 					)
 				)
 			then
 				return
 			end
-			entry.serverEpoch = raw.epoch
-			lastServerEpoch = raw.epoch
-			lastServerBody = entry.body
-			lastAcceptedCount = raw.acceptedCount
-			lastAcknowledgedSequence = raw.sequence
+			lastServerEpoch, lastServerBody = epoch, entry.body
 		elseif
-			raw.epoch ~= entry.serverEpoch
-			or raw.acceptedCount <= lastAcceptedCount
-			or raw.sequence <= lastAcknowledgedSequence
+			epoch ~= entry.serverEpoch
+			or acceptedCount <= lastAcceptedCount
+			or acknowledged <= lastAcknowledgedSequence
 		then
 			return
-		else
-			entry.serverEpoch = raw.epoch
-			lastAcceptedCount = raw.acceptedCount
-			lastAcknowledgedSequence = raw.sequence
 		end
+		entry.serverEpoch = epoch
+		lastAcceptedCount, lastAcknowledgedSequence = acceptedCount, acknowledged
 		local coveredNonzero = false
 		for candidate, candidatePayload in entry.ledger do
-			if candidate <= raw.sequence then
+			if candidate <= acknowledged then
 				coveredNonzero = coveredNonzero or candidatePayload.intent.x ~= 0 or candidatePayload.intent.z ~= 0
 				entry.ledger[candidate] = nil
 				entry.pending -= 1
@@ -405,13 +330,13 @@ function MovementSender.start(dependencies: Dependencies): StartResult
 		if coveredNonzero then
 			mark("movement_acknowledged")
 		end
-		if entry.pendingIntentSequence ~= nil and raw.sequence >= entry.pendingIntentSequence then
+		if entry.pendingIntentSequence ~= nil and acknowledged >= entry.pendingIntentSequence then
 			entry.pendingIntentSequence = nil
 		end
 		if release then
 			mark("movement_release_acknowledged")
 		end
-		entry.releaseSequences[raw.sequence] = nil
+		entry.releaseSequences[acknowledged] = nil
 	end
 
 	local function update(entry: Entry): boolean
@@ -423,46 +348,44 @@ function MovementSender.start(dependencies: Dependencies): StartResult
 			revoke(entry, "clock_invalid")
 			return false
 		end
-		local readOk, cameraValue = pcall(ports.camera.read)
-		local camera = Value.raw(cameraValue)
-		if
-			not readOk
-			or camera == nil
-			or not exact(camera, CAMERA_FIELDS)
-			or not planar(camera.look)
-			or not planar(camera.up)
-		then
+		local readOk, camera = pcall(readCamera)
+		local rawLook, rawUp = Pair(if readOk then camera else nil, "look", "up")
+		local lookX, lookZ = readPlanar(rawLook)
+		local upX, upZ = readPlanar(rawUp)
+		if lookX == nil or lookZ == nil or upX == nil or upZ == nil then
 			revoke(entry, "camera_invalid")
 			return false
 		end
+		local look, up = planar(lookX, lookZ, priorLook), planar(upX, upZ, priorUp)
+		priorLook, priorUp = look, up
 		local decisionOk, rawMapped, resend = pcall(
-			ports.resendDecision,
+			resendDecision,
 			entry.held,
-			readPlanar(camera.look),
-			readPlanar(camera.up),
+			look,
+			up,
 			entry.lastSent,
 			COS_2DEG,
 			currentTime,
 			entry.lastSendTime,
 			RESEND_INTERVAL
 		)
-		local mapped = Value.raw(rawMapped)
-		if not decisionOk or type(resend) ~= "boolean" or mapped == nil or not planar(mapped) then
+		local x, z = readPlanar(if decisionOk then rawMapped else nil)
+		if type(resend) ~= "boolean" or x == nil or z == nil then
 			revoke(entry, "resend_invalid")
 			return false
 		end
-		if mapped.x == 0 and mapped.z == 0 then
+		if x == 0 and z == 0 then
 			if entry.lastSent ~= nil and entry.lastSent.x == 0 and entry.lastSent.z == 0 then
 				return true
 			end
-			return sent(entry, zero())
+			return sent(entry, 0, 0)
 		end
 		if entry.nonzeroSent and currentTime - entry.lastSendTime < RESEND_INTERVAL then
 			return true
 		end
 		local retryPending = entry.pendingIntentSequence ~= nil and currentTime - entry.lastSendTime >= RESEND_INTERVAL
 		if resend or retryPending or not entry.nonzeroSent then
-			return sent(entry, table.freeze({ x = numberValue(mapped.x), z = numberValue(mapped.z) }))
+			return sent(entry, x, z)
 		end
 		return true
 	end
@@ -488,21 +411,28 @@ function MovementSender.start(dependencies: Dependencies): StartResult
 		end
 	end
 
+	if not enabled(false) then
+		return refusal("action_disable_invalid")
+	end
+	local links = Links.open({
+		subscription("ack_connection_invalid", connectAcks, receive),
+		subscription("heartbeat_connection_invalid", connectHeartbeat, step),
+		subscription("action_connection_invalid", connectAction, sample),
+	})
+	if type(links) == "string" then
+		return refusal(links)
+	end
+
 	local function stop(): Stopped
 		if stoppedResult ~= nil then
 			return stoppedResult
 		end
 		local entry = active
-		local clean = true
-		if entry ~= nil then
-			clean = revoke(entry) and clean
-		else
-			clean = enabled(false) and clean
-		end
+		local clean = if entry ~= nil then revoke(entry) else enabled(false)
 		stopped = true
-		clean = disconnect(actionConnection) and clean
-		clean = disconnect(heartbeatConnection) and clean
-		clean = disconnect(ackConnection) and clean
+		for index = 3, 1, -1 do
+			clean = Links.release(links[index]) and clean
+		end
 		local receipt: Stopped = {
 			phase = if clean then "movement_sender_stopped" else "movement_sender_stop_failed",
 		}
@@ -510,60 +440,27 @@ function MovementSender.start(dependencies: Dependencies): StartResult
 		return receipt
 	end
 
-	if not enabled(false) then
-		return refusal("action_disable_invalid")
-	end
-	local ackOk, acquiredAck = pcall(ports.remote.connect, receive)
-	local cleanupAck = if ackOk then unsubscribe(acquiredAck) else nil
-	if cleanupAck == nil then
-		return refusal("ack_connection_invalid")
-	end
-	ackConnection = cleanupAck
-	local heartbeatOk, acquiredHeartbeat = pcall(ports.heartbeat.connect, step)
-	local cleanupHeartbeat = if heartbeatOk then unsubscribe(acquiredHeartbeat) else nil
-	if cleanupHeartbeat == nil then
-		disconnect(ackConnection)
-		return refusal("heartbeat_connection_invalid")
-	end
-	heartbeatConnection = cleanupHeartbeat
-	local actionOk, acquiredAction = pcall(ports.action.connect, sample)
-	local cleanupAction = if actionOk then unsubscribe(acquiredAction) else nil
-	if cleanupAction == nil then
-		disconnect(heartbeatConnection)
-		disconnect(ackConnection)
-		return refusal("action_connection_invalid")
-	end
-	actionConnection = cleanupAction
-
 	local function activate(body: unknown): boolean
 		if stopped or body == nil or sequence >= MAX_SEQUENCE - 1 then
 			return false
 		end
-		if active ~= nil then
-			if not revoke(active, nil, active.body == body) then
-				enabled(false)
-				return false
-			end
+		if active ~= nil and not revoke(active, nil, active.body == body) then
+			enabled(false)
+			return false
 		end
 		local entry: Entry = {
 			body = body,
 			ledger = {},
 			pending = 0,
-			pendingIntentSequence = nil,
-			held = zero(),
-			lastSent = nil,
+			held = ZERO,
 			lastSendTime = -math.huge,
-			lastFiniteTime = nil,
-			serverEpoch = nil,
 			nonzeroSent = false,
 			releaseSequences = {},
 			inert = false,
 			revoking = false,
 		}
 		active = entry
-		local handshake = sent(entry, zero())
-		local activated = if handshake then enabled(true) else false
-		if not activated then
+		if not (sent(entry, 0, 0) and enabled(true)) then
 			revoke(entry)
 			return false
 		end

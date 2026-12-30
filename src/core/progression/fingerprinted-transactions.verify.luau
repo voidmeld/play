@@ -1,6 +1,7 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
+local Spec = require("../../../tools/fixtures/spec")
 local Transactions = require("./fingerprinted-transactions")
 local Verify = require("@verify/src/core")
 
@@ -65,9 +66,7 @@ return function(suite: Verify.Harness)
 			local id = string.rep("x", 1000001)
 			local committed = configured.commit(source, id, "abc", effect)
 			expect(committed.state.receipts[id].canonicalPayload):toBe("3:abc")
-			expect(committed.state.receipts.saved):toBe(source.receipts.saved)
-			expect(source.receipts[id]):toBeNil()
-			expect(calls):toBe(1)
+			Spec.is(committed.state.receipts.saved, source.receipts.saved, source.receipts[id], nil, calls, 1)
 		end)
 		it("uses injected encodings with string receipts and refuses empty or throwing encoders", function()
 			local config: Transactions.Config<Profile> = {
@@ -110,8 +109,7 @@ return function(suite: Verify.Harness)
 			end
 			local source: Profile = { balance = 0, receipts = {} }
 			local result = rules.commit(source, "first", { count = 3, item = "a" }, effect)
-			expect(result.outcome):toBe("committed")
-			expect(source.balance):toBe(0)
+			Spec.is(result.outcome, "committed", source.balance, 0)
 			local restored: Profile = { balance = result.state.balance, receipts = table.clone(result.state.receipts) }
 			expect(rules.commit(restored, "first", { item = "a", count = 3 }, effect).outcome):toBe("replayed")
 			expect(rules.commit(restored, "first", { item = "a", count = 4 }, effect).reason):toBe(
@@ -129,9 +127,7 @@ return function(suite: Verify.Harness)
 				p.receipts.injected = "bad"
 				return nil, "capacity"
 			end)
-			expect(failed.reason):toBe("capacity")
-			expect(source.balance):toBe(0)
-			expect(next(source.receipts)):toBeNil()
+			Spec.is(failed.reason, "capacity", source.balance, 0, next(source.receipts), nil)
 			local function effect(p: Profile): (Profile?, string?)
 				return p, nil
 			end

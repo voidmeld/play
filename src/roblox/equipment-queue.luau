@@ -42,14 +42,13 @@ function EquipmentApplyQueue.create<P, C>(deps: Deps<P, C>): Queue<P, C>
 				break
 			end
 			pending[player] = nil
-			local character = request.character
-			local generation = request.generation
+			local character, generation = request.character, request.generation
 			local function fence(): boolean
 				return deps.active() and generations[player] == generation and deps.current(player, character)
 			end
-			local outcome = table.pack(pcall(deps.perform, player, character, fence))
-			if outcome[1] ~= true then
-				deps.warn("[EquipmentApplyQueue] apply drain failed: " .. tostring(outcome[2]))
+			local ok, problem = pcall(deps.perform, player, character, fence)
+			if not ok then
+				deps.warn("[EquipmentApplyQueue] apply drain failed: " .. tostring(problem))
 			end
 		end
 		running[player] = nil

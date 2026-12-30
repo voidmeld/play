@@ -3,778 +3,406 @@
 local Bdd = require("@verify/src/bdd")
 local Module = require("./group")
 local Shape = require("./shape")
+local Social = require("../../../tools/fixtures/social")
+local Spec = require("../../../tools/fixtures/spec")
+local Tuned = require("./internal/specs/tuned")
 local Verify = require("@verify/src/core")
+
+type Call = { groupId: string, operation: string, actorUserId: number, subjectUserId: number, nowSec: number }
+type Check = { a: unknown, r: unknown, why: string, at: number? }
 
 return function(suite: Verify.Harness)
 	local test = Bdd.create(suite)
-	local describe, it, expect = test.describe, test.it, test.expect
-	local settings = {
-		recoveryTtlSec = 900,
-		relationsMaxAgeSec = 15,
-		maxTickets = 12,
-		maxRoster = 64,
-		maxRevision = 1000000000,
-		maxTime = 1000000000000,
-		maxId = 128,
-		maxFingerprint = 1024,
-	}
-	local Core = Module.group(settings)
-
-	type Relations = Shape.Raw
-	type Request = Shape.Raw
-	type Authority = Module.Authority
-	type AuthorityCall = {
-		groupId: string,
-		operation: string,
-		actorUserId: number,
-		subjectUserId: number,
-		nowSec: number,
-	}
-	local GROUP = "group.woodland.1"
-	local NOW = 1000
-	local INVITER = 201
-	local MEMBER = 202
-	local CANDIDATE = 301
-
-	local function relations<T>(userId: number, readAtSec: number, overrides: T?)
-		local row: Shape.Raw = {
-			readAtSec = readAtSec,
-			memberUserId = userId,
-			moderationEligible = true,
-			blockedUserIds = {},
-			moderationDeniedUserIds = {},
-			optedOutUserIds = {},
-		}
-		if overrides ~= nil then
-			for key, value in assert(Shape.raw(overrides)) do
-				row[key] = value
-			end
-		end
-		return row
+	local describe, it = test.describe, test.it
+	local settings: Module.Config = table.clone(Social.group)
+	settings.recoveryTtlSec, settings.maxTickets, settings.maxRoster = 900, 12, 64
+	settings.maxRevision, settings.maxFingerprint = 1000000000, 1024
+	local Core, GROUP, NOW, INVITER, MEMBER, CANDIDATE = Module.group(settings), "group.woodland.1", 1000, 201, 202, 301
+	local is = Spec.is
+	local equal = Spec.equal
+	local function relations(u: number, at: number, p: { [string]: unknown }?): Shape.Raw
+		local b = Social.relations(u, at)
+		return if p == nil then assert(Shape.raw(b)) else Spec.rawPatch(b, p)
 	end
-
-	local function admission(memberRows: unknown, subject: unknown)
-		return { members = memberRows, subject = subject }
+	local function admission(m: unknown, s: unknown)
+		return { members = m, subject = s }
 	end
-
-	local function standard(readAtSec: number?)
-		local at = readAtSec or NOW
-		return admission({ relations(INVITER, at), relations(MEMBER, at) }, relations(CANDIDATE, at))
+	local function std(at: number?, mp: { [string]: unknown }?, sp: { [string]: unknown }?, sub: number?)
+		local t = at or NOW
+		return admission({ relations(INVITER, t), relations(MEMBER, t, mp) }, relations(sub or CANDIDATE, t, sp))
 	end
-
-	local function request<T>(overrides: T?)
-		local row: Shape.Raw = { groupId = GROUP, inviterUserId = INVITER, candidateUserId = CANDIDATE }
-		if overrides ~= nil then
-			for key, value in assert(Shape.raw(overrides)) do
-				row[key] = value
-			end
-		end
-		return row
+	local function request(p: { [string]: unknown }?): Shape.Raw
+		local b: Shape.Raw = { groupId = GROUP, inviterUserId = INVITER, candidateUserId = CANDIDATE }
+		return if p == nil then b else Spec.rawPatch(b, p)
 	end
-
-	local function authority(accept: boolean): (Authority, { AuthorityCall })
-		local calls: { AuthorityCall } = {}
-		local surface: Authority = {
-			validate = function(
-				groupId: string,
-				operation: string,
-				actorUserId: number,
-				subjectUserId: number,
-				nowSec: number
-			)
-				table.insert(calls, {
-					groupId = groupId,
-					operation = operation,
-					actorUserId = actorUserId,
-					subjectUserId = subjectUserId,
-					nowSec = nowSec,
-				})
-				return accept
+	local function auth(ok: boolean): (Module.Authority, { Call })
+		local calls: { Call } = {}
+		local s: Module.Authority = {
+			validate = function(g, op, a, sub, at)
+				table.insert(calls, { groupId = g, operation = op, actorUserId = a, subjectUserId = sub, nowSec = at })
+				return ok
 			end,
 		}
-		return surface, calls
+		return s, calls
 	end
-
-	local function accepting()
-		local surface = authority(true)
-		return surface
+	local function okAuth(): Module.Authority
+		return (auth(true))
 	end
-
-	local function stateCopy(value: Module.State): Module.State
-		local out = table.clone(value)
-		out.tickets = {}
-		for _, ticket in value.tickets do
-			table.insert(out.tickets, table.clone(ticket))
+	local function copyState(v: Module.State): Module.State
+		local out = table.clone(v)
+		out.tickets, out.receipts = {}, table.clone(v.receipts)
+		for _, t in v.tickets do
+			table.insert(out.tickets, table.clone(t))
 		end
-		out.receipts = table.clone(value.receipts)
 		return out
 	end
-
-	local function expectDeepFrozen(value: unknown)
-		if type(value) ~= "table" then
-			return
-		end
-		expect((table.isfrozen(value))):toBe(true)
-		for key, child in value do
-			expectDeepFrozen(key)
-			expectDeepFrozen(child)
-		end
+	local function refused(a: unknown, r: unknown, why: string, at: number?)
+		local s, calls = auth(true)
+		is(Spec.reason(Core.admit(a, r, at or NOW, s)), why, #calls, 0)
 	end
-
-	local function refusedUntouched(admissionValue: unknown, requestValue: unknown, reason: string, nowSec: number?)
-		local surface, calls = authority(true)
-		local decision = Core.admit(admissionValue, requestValue, nowSec or NOW, surface)
-		expect(decision.ok):toBe(false)
-		expect(decision.reason):toBe(reason)
-		expect(#calls):toBe(0)
+	local function refusalRow(a: unknown, r: unknown, why: string, at: number?): Check
+		return { a = a, r = r, why = why, at = at }
 	end
-
-	local function applied(result: Module.Result): Module.State
-		if not result.ok then
-			error("expected applied, got " .. tostring(result.reason), 2)
-		end
-		return assert(result.state)
+	local function refusalCase(name: string, ...: Check)
+		return { name = name, checks = { ... } }
 	end
-
-	local function rejected(result: Module.Result, reason: string)
-		expect(result.ok):toBe(false)
-		expect(result.reason):toBe(reason)
-	end
-
 	local function empty(): Module.State
 		return assert(Core.emptyState(GROUP))
 	end
-
-	local function depart(
-		state: Module.State,
-		userId: number,
-		nowSec: number,
-		memberRows: unknown?,
-		eventId: string?
+	local function depart(s: Module.State, u: number, at: number, rows: unknown?, id: string?): Module.Result
+		local event = { kind = "depart", eventId = id or ("depart." .. u), expectedRevision = s.revision, userId = u }
+		return Core.transition(
+			s,
+			event,
+			at,
+			admission(rows or { relations(INVITER, at), relations(MEMBER, at) }, relations(u, at)),
+			okAuth()
+		)
+	end
+	local function recover(
+		s: Module.State,
+		at: number,
+		id: string,
+		a: unknown?,
+		authority: Module.Authority?
 	): Module.Result
-		local surface = authority(true)
-		local rows = memberRows or { relations(INVITER, nowSec), relations(MEMBER, nowSec) }
-		return Core.transition(state, {
-			kind = "depart",
-			eventId = eventId or ("depart." .. userId),
-			expectedRevision = state.revision,
-			userId = userId,
-		}, nowSec, admission(rows, relations(userId, nowSec)), surface)
+		local event = { kind = "recover", eventId = id, expectedRevision = s.revision, userId = CANDIDATE }
+		return Core.transition(s, event, at, a or std(at), authority or okAuth())
 	end
 
 	describe("GroupCore", function()
-		it("refuses a candidate a non-inviting member has blocked before the authority is consulted", function()
-			refusedUntouched(
-				admission(
-					{ relations(INVITER, NOW), relations(MEMBER, NOW, { blockedUserIds = { CANDIDATE } }) },
-					relations(CANDIDATE, NOW)
-				),
-				request(),
-				"blocked"
-			)
-		end)
-
-		it("refuses a candidate who has blocked a non-inviting member before the authority is consulted", function()
-			refusedUntouched(
-				admission(
-					{ relations(INVITER, NOW), relations(MEMBER, NOW) },
-					relations(CANDIDATE, NOW, { blockedUserIds = { MEMBER } })
-				),
-				request(),
-				"blocked"
-			)
-		end)
-
-		it("refuses a moderation-denied candidate in either direction", function()
-			refusedUntouched(
-				admission(
-					{ relations(INVITER, NOW), relations(MEMBER, NOW) },
-					relations(CANDIDATE, NOW, { moderationEligible = false })
-				),
-				request(),
-				"moderation_denied"
-			)
-			refusedUntouched(
-				admission(
-					{ relations(INVITER, NOW), relations(MEMBER, NOW, { moderationDeniedUserIds = { CANDIDATE } }) },
-					relations(CANDIDATE, NOW)
-				),
-				request(),
-				"moderation_denied"
-			)
-			refusedUntouched(
-				admission(
-					{ relations(INVITER, NOW), relations(MEMBER, NOW) },
-					relations(CANDIDATE, NOW, { moderationDeniedUserIds = { MEMBER } })
-				),
-				request(),
-				"moderation_denied"
-			)
-		end)
-
-		it("refuses an opted-out candidate in either direction", function()
-			refusedUntouched(
-				admission(
-					{ relations(INVITER, NOW), relations(MEMBER, NOW, { optedOutUserIds = { CANDIDATE } }) },
-					relations(CANDIDATE, NOW)
-				),
-				request(),
-				"privacy_denied"
-			)
-			refusedUntouched(
-				admission(
-					{ relations(INVITER, NOW), relations(MEMBER, NOW) },
-					relations(CANDIDATE, NOW, { optedOutUserIds = { MEMBER } })
-				),
-				request(),
-				"privacy_denied"
-			)
-		end)
-
-		it("refuses a platform read older than the freshness window and admits at the exact boundary", function()
-			refusedUntouched(standard(NOW - Core.RELATIONS_MAX_AGE_SEC - 1), request(), "relations_stale")
-			local surface, calls = authority(true)
-			local boundary = Core.admit(standard(NOW - Core.RELATIONS_MAX_AGE_SEC), request(), NOW, surface)
-			expect(boundary.ok):toBe(true)
-			expect(#calls):toBe(1)
-		end)
-
-		it("refuses a platform read stamped after the decision clock", function()
-			refusedUntouched(standard(NOW + 1), request(), "relations_unread")
-		end)
-
-		it("refuses an admission carrying no member reads at all", function()
-			refusedUntouched(admission({}, relations(CANDIDATE, NOW)), request(), "relations_missing")
-			refusedUntouched(admission({ relations(INVITER, NOW) }, nil), request(), "relations_missing")
-		end)
-
-		it("refuses a subject read that is not the candidate's own", function()
-			refusedUntouched(
-				admission({ relations(INVITER, NOW), relations(MEMBER, NOW) }, relations(999, NOW)),
-				request(),
-				"relations_conflict"
-			)
-			refusedUntouched(
-				admission({ relations(INVITER, NOW), relations(INVITER, NOW) }, relations(CANDIDATE, NOW)),
-				request(),
-				"relations_conflict"
-			)
-		end)
-
-		it("refuses an unknown inviter, a self invite, and an existing member", function()
-			refusedUntouched(standard(), request({ inviterUserId = 999 }), "inviter_unknown")
-			refusedUntouched(
-				admission({ relations(INVITER, NOW), relations(MEMBER, NOW) }, relations(CANDIDATE, NOW)),
-				request({ inviterUserId = CANDIDATE }),
-				"self_target"
-			)
-			refusedUntouched(
-				admission({ relations(INVITER, NOW), relations(MEMBER, NOW) }, relations(MEMBER, NOW)),
-				request({ candidateUserId = MEMBER }),
-				"already_member"
-			)
-		end)
-
-		it("refuses malformed clocks, requests, and relation shapes before the authority is consulted", function()
-			refusedUntouched(standard(), request(), "invalid_clock", -1)
-			refusedUntouched(standard(), request({ extra = 1 }), "invalid_request")
-			refusedUntouched(standard(), request({ candidateUserId = 0 }), "invalid_request")
-			refusedUntouched(
-				admission({ relations(INVITER, NOW, { blockedUserIds = { 5, 4 } }) }, relations(CANDIDATE, NOW)),
-				request(),
-				"invalid_relations"
-			)
-			refusedUntouched(
-				admission({ relations(INVITER, NOW, { extra = true }) }, relations(CANDIDATE, NOW)),
-				request(),
-				"invalid_relations"
-			)
-		end)
-
-		it("admits only through the server-observed authority named last", function()
-			local surface, calls = authority(true)
-			local decision = Core.admit(standard(), request(), NOW, surface)
-			expect(decision.ok):toBe(true)
-			expect(decision.reason):toBeNil()
-			expect(#calls):toBe(1)
-			expect(calls[1]):toEqual({
-				groupId = GROUP,
-				operation = "admit",
-				actorUserId = INVITER,
-				subjectUserId = CANDIDATE,
-				nowSec = NOW,
-			})
-			expectDeepFrozen(decision)
-
-			local refusing = authority(false)
-			local refused = Core.admit(standard(), request(), NOW, refusing)
-			expect(refused.ok):toBe(false)
-			expect(refused.reason):toBe("admission_denied")
-
-			expect(Core.admit(standard(), request(), NOW, {
-				validate = function()
-					return true
-				end,
-				extra = 1,
-			}).reason):toBe("admission_denied")
-			expect(Core.admit(standard(), request(), NOW, nil).reason):toBe("admission_denied")
-		end)
-
-		it("hides blocked, moderation-denied, and opted-out rows from a projected roster", function()
-			local viewer = relations(INVITER, NOW, {
-				blockedUserIds = { 301 },
-				moderationDeniedUserIds = { 302 },
-				optedOutUserIds = { 303 },
-			})
-			local visible = assert(Core.visibleRoster(viewer, { INVITER, 301, 302, 303, 304 }, NOW))
-			expect(visible):toEqual({ INVITER, 304 })
-			expectDeepFrozen(visible)
-		end)
-
-		it("shows a viewer who is not moderation-eligible an empty roster", function()
-			local viewer = relations(INVITER, NOW, { moderationEligible = false })
-			expect((Core.visibleRoster(viewer, { INVITER, MEMBER, CANDIDATE }, NOW))):toEqual({})
-		end)
-
-		it("refuses to project a roster from a stale, unread, or malformed read", function()
-			expect((Core.visibleRoster(relations(INVITER, NOW - Core.RELATIONS_MAX_AGE_SEC - 1), { MEMBER }, NOW))):toBeNil()
-			expect((Core.visibleRoster(relations(INVITER, NOW + 1), { MEMBER }, NOW))):toBeNil()
-			expect((Core.visibleRoster(relations(INVITER, NOW), { MEMBER, MEMBER }, NOW))):toBeNil()
-			expect((Core.visibleRoster(relations(INVITER, NOW), { 0 }, NOW))):toBeNil()
-			expect((Core.visibleRoster(relations(INVITER, NOW), { MEMBER }, -1))):toBeNil()
-			local oversize: { number } = {}
-			for index = 1, Core.MAX_ROSTER + 1 do
-				oversize[index] = 400 + index
-			end
-			expect((Core.visibleRoster(relations(INVITER, NOW), oversize, NOW))):toBeNil()
-		end)
-
-		it("mints a recovery ticket expiring at the exact recovery window", function()
-			local state = applied(depart(empty(), CANDIDATE, NOW))
-			expect(state.tickets):toEqual({
-				{ userId = CANDIDATE, departedAtSec = NOW, expiresAtSec = NOW + Core.RECOVERY_TTL_SEC },
-			})
-			expect(state.revision):toBe(1)
-			expect(state.lastClockSec):toBe(NOW)
-			expect(state.relationsReadAtSec):toBe(NOW)
-			expectDeepFrozen(state)
-		end)
-
-		it("refreshes an existing recovery ticket without duplicating it or changing the prior state", function()
-			local first = applied(depart(empty(), CANDIDATE, NOW))
-			local prior = applied(depart(first, CANDIDATE + 1, NOW + 1))
-			local state = applied(depart(prior, CANDIDATE, NOW + 2, nil, "depart.refresh"))
-			expect(#state.tickets):toBe(2)
-			expect(state.tickets[1].userId):toBe(CANDIDATE + 1)
-			expect(state.tickets[2]):toEqual({
-				userId = CANDIDATE,
-				departedAtSec = NOW + 2,
-				expiresAtSec = NOW + 2 + Core.RECOVERY_TTL_SEC,
-			})
-			expect(prior.tickets[1].userId):toBe(CANDIDATE)
-			expect(prior.tickets[1].departedAtSec):toBe(NOW)
-		end)
-
-		it("refuses recovery for a member blocked while away before the authority is consulted", function()
-			local state = applied(depart(empty(), CANDIDATE, NOW))
-			local surface, calls = authority(true)
-			local result = Core.transition(
-				state,
-				{
-					kind = "recover",
-					eventId = "recover.1",
-					expectedRevision = state.revision,
-					userId = CANDIDATE,
-				},
-				NOW + 100,
-				admission({
-					relations(INVITER, NOW + 100),
-					relations(MEMBER, NOW + 100, { blockedUserIds = { CANDIDATE } }),
-				}, relations(CANDIDATE, NOW + 100)),
-				surface
-			)
-			rejected(result, "blocked")
-			expect(#calls):toBe(0)
-			expect((assert(result.state)).tickets[1].userId):toBe(CANDIDATE)
-		end)
-
-		it("recovers a departed member through the authority and consumes the ticket exactly once", function()
-			local state = applied(depart(empty(), CANDIDATE, NOW))
-			local surface, calls = authority(true)
-			local result = Core.transition(
-				state,
-				{
-					kind = "recover",
-					eventId = "recover.1",
-					expectedRevision = state.revision,
-					userId = CANDIDATE,
-				},
-				NOW + 100,
-				admission({
-					relations(INVITER, NOW + 100),
-					relations(MEMBER, NOW + 100),
-				}, relations(CANDIDATE, NOW + 100)),
-				surface
-			)
-			local recovered = applied(result)
-			expect(result.recoveredUserId):toBe(CANDIDATE)
-			expect(recovered.tickets):toEqual({})
-			expect(#calls):toBe(1)
-			expect(calls[1].operation):toBe("recover")
-
-			local second = Core.transition(
-				recovered,
-				{
-					kind = "recover",
-					eventId = "recover.2",
-					expectedRevision = recovered.revision,
-					userId = CANDIDATE,
-				},
-				NOW + 200,
-				admission({
-					relations(INVITER, NOW + 200),
-					relations(MEMBER, NOW + 200),
-				}, relations(CANDIDATE, NOW + 200)),
-				accepting()
-			)
-			rejected(second, "ticket_unknown")
-		end)
-
-		it("expires a recovery ticket at the exact recovery boundary", function()
-			local state = applied(depart(empty(), CANDIDATE, NOW))
-			local last = NOW + Core.RECOVERY_TTL_SEC - 1
-			local live = applied(
-				Core.transition(
-					state,
-					{
-						kind = "recover",
-						eventId = "recover.last",
-						expectedRevision = state.revision,
-						userId = CANDIDATE,
-					},
-					last,
-					admission({ relations(INVITER, last), relations(MEMBER, last) }, relations(CANDIDATE, last)),
-					accepting()
+		local matrix = {
+			refusalCase(
+				"refuses a candidate a non-inviting member has blocked before the authority is consulted",
+				refusalRow(std(NOW, { blockedUserIds = { CANDIDATE } }), request(), "blocked")
+			),
+			refusalCase(
+				"refuses a candidate who has blocked a non-inviting member before the authority is consulted",
+				refusalRow(std(NOW, nil, { blockedUserIds = { MEMBER } }), request(), "blocked")
+			),
+			refusalCase(
+				"refuses a moderation-denied candidate in either direction",
+				refusalRow(std(NOW, nil, { moderationEligible = false }), request(), "moderation_denied"),
+				refusalRow(std(NOW, { moderationDeniedUserIds = { CANDIDATE } }), request(), "moderation_denied"),
+				refusalRow(std(NOW, nil, { moderationDeniedUserIds = { MEMBER } }), request(), "moderation_denied")
+			),
+			refusalCase(
+				"refuses an opted-out candidate in either direction",
+				refusalRow(std(NOW, { optedOutUserIds = { CANDIDATE } }), request(), "privacy_denied"),
+				refusalRow(std(NOW, nil, { optedOutUserIds = { MEMBER } }), request(), "privacy_denied")
+			),
+			refusalCase(
+				"refuses a platform read stamped after the decision clock",
+				refusalRow(std(NOW + 1), request(), "relations_unread")
+			),
+			refusalCase(
+				"refuses an admission carrying no member reads at all",
+				refusalRow(admission({}, relations(CANDIDATE, NOW)), request(), "relations_missing"),
+				refusalRow(admission({ relations(INVITER, NOW) }, nil), request(), "relations_missing")
+			),
+			refusalCase(
+				"refuses a subject read that is not the candidate's own",
+				refusalRow(std(NOW, nil, nil, 999), request(), "relations_conflict"),
+				refusalRow(
+					admission({ relations(INVITER, NOW), relations(INVITER, NOW) }, relations(CANDIDATE, NOW)),
+					request(),
+					"relations_conflict"
 				)
+			),
+			refusalCase(
+				"refuses an unknown inviter, a self invite, and an existing member",
+				refusalRow(std(), request({ inviterUserId = 999 }), "inviter_unknown"),
+				refusalRow(std(), request({ inviterUserId = CANDIDATE }), "self_target"),
+				refusalRow(std(NOW, nil, nil, MEMBER), request({ candidateUserId = MEMBER }), "already_member")
+			),
+			refusalCase(
+				"refuses malformed clocks, requests, and relation shapes before the authority is consulted",
+				refusalRow(std(), request(), "invalid_clock", -1),
+				refusalRow(std(), request({ extra = 1 }), "invalid_request"),
+				refusalRow(std(), request({ candidateUserId = 0 }), "invalid_request"),
+				refusalRow(
+					admission({ relations(INVITER, NOW, { blockedUserIds = { 5, 4 } }) }, relations(CANDIDATE, NOW)),
+					request(),
+					"invalid_relations"
+				),
+				refusalRow(
+					admission({ relations(INVITER, NOW, { extra = true }) }, relations(CANDIDATE, NOW)),
+					request(),
+					"invalid_relations"
+				)
+			),
+		}
+		for _, c in matrix do
+			it(c.name, function()
+				for _, ch in c.checks do
+					refused(ch.a, ch.r, ch.why, ch.at)
+				end
+			end)
+		end
+		it("refuses a platform read older than the freshness window and admits at the exact boundary", function()
+			refused(std(NOW - Core.RELATIONS_MAX_AGE_SEC - 1), request(), "relations_stale")
+			local s, calls = auth(true)
+			is(Core.admit(std(NOW - Core.RELATIONS_MAX_AGE_SEC), request(), NOW, s).ok, true, #calls, 1)
+		end)
+		it("admits only through the server-observed authority named last", function()
+			local s, calls = auth(true)
+			local dec = Core.admit(std(), request(), NOW, s)
+			is(dec.ok, true, dec.reason, nil, Spec.deepFrozen(dec), true)
+			equal(calls, {
+				{
+					groupId = GROUP,
+					operation = "admit",
+					actorUserId = INVITER,
+					subjectUserId = CANDIDATE,
+					nowSec = NOW,
+				},
+			})
+			is(Spec.reason(Core.admit(std(), request(), NOW, (auth(false)))), "admission_denied")
+			is(
+				Core.admit(std(), request(), NOW, { validate = Spec.always(true), extra = 1 }).reason,
+				"admission_denied"
 			)
-			expect(live.tickets):toEqual({})
-
-			local at = NOW + Core.RECOVERY_TTL_SEC
-			local surface, calls = authority(true)
-			rejected(
-				Core.transition(state, {
-					kind = "recover",
-					eventId = "recover.expired",
-					expectedRevision = state.revision,
-					userId = CANDIDATE,
-				}, at, admission({ relations(INVITER, at), relations(MEMBER, at) }, relations(CANDIDATE, at)), surface),
+			is(Core.admit(std(), request(), NOW, nil).reason, "admission_denied")
+		end)
+		it("hides blocked, moderation-denied, and opted-out rows from a projected roster", function()
+			local p = { blockedUserIds = { 301 }, moderationDeniedUserIds = { 302 }, optedOutUserIds = { 303 } }
+			local visible = assert(Core.visibleRoster(relations(INVITER, NOW, p), { INVITER, 301, 302, 303, 304 }, NOW))
+			equal(visible, { INVITER, 304 })
+			is(Spec.deepFrozen(visible), true)
+		end)
+		it("shows a viewer who is not moderation-eligible an empty roster", function()
+			equal(
+				(
+					Core.visibleRoster(
+						relations(INVITER, NOW, { moderationEligible = false }),
+						{ INVITER, MEMBER, CANDIDATE },
+						NOW
+					)
+				),
+				{}
+			)
+		end)
+		it("refuses to project a roster from a stale, unread, or malformed read", function()
+			local big: { number } = {}
+			for i = 1, Core.MAX_ROSTER + 1 do
+				big[i] = 400 + i
+			end
+			is((Core.visibleRoster(relations(INVITER, NOW - Core.RELATIONS_MAX_AGE_SEC - 1), { MEMBER }, NOW)), nil)
+			is((Core.visibleRoster(relations(INVITER, NOW + 1), { MEMBER }, NOW)), nil)
+			is((Core.visibleRoster(relations(INVITER, NOW), { MEMBER, MEMBER }, NOW)), nil)
+			is((Core.visibleRoster(relations(INVITER, NOW), { 0 }, NOW)), nil)
+			is((Core.visibleRoster(relations(INVITER, NOW), { MEMBER }, -1)), nil)
+			is((Core.visibleRoster(relations(INVITER, NOW), big, NOW)), nil)
+		end)
+		it("mints a recovery ticket expiring at the exact recovery window", function()
+			local state = Spec.ok(depart(empty(), CANDIDATE, NOW))
+			equal(
+				state.tickets,
+				{ { userId = CANDIDATE, departedAtSec = NOW, expiresAtSec = NOW + Core.RECOVERY_TTL_SEC } }
+			)
+			is(state.revision, 1, state.lastClockSec, NOW, state.relationsReadAtSec, NOW, Spec.deepFrozen(state), true)
+		end)
+		it("refreshes an existing recovery ticket without duplicating it or changing the prior state", function()
+			local prior = Spec.ok(depart(Spec.ok(depart(empty(), CANDIDATE, NOW)), CANDIDATE + 1, NOW + 1))
+			local state = Spec.ok(depart(prior, CANDIDATE, NOW + 2, nil, "depart.refresh"))
+			is(#state.tickets, 2, state.tickets[1].userId, CANDIDATE + 1, prior.tickets[1].userId, CANDIDATE)
+			is(prior.tickets[1].departedAtSec, NOW)
+			equal(
+				state.tickets[2],
+				{ userId = CANDIDATE, departedAtSec = NOW + 2, expiresAtSec = NOW + 2 + Core.RECOVERY_TTL_SEC }
+			)
+		end)
+		it("refuses recovery for a member blocked while away before the authority is consulted", function()
+			local state, authority, calls = Spec.ok(depart(empty(), CANDIDATE, NOW)), auth(true)
+			local result =
+				recover(state, NOW + 100, "recover.1", std(NOW + 100, { blockedUserIds = { CANDIDATE } }), authority)
+			is(Spec.reason(result), "blocked", #calls, 0, assert(result.state).tickets[1].userId, CANDIDATE)
+		end)
+		it("recovers a departed member through the authority and consumes the ticket exactly once", function()
+			local state, authority, calls = Spec.ok(depart(empty(), CANDIDATE, NOW)), auth(true)
+			local result = recover(state, NOW + 100, "recover.1", nil, authority)
+			local record = Spec.ok(result)
+			is(result.recoveredUserId, CANDIDATE, #calls, 1, calls[1].operation, "recover", #record.tickets, 0)
+			is(Spec.reason(recover(record, NOW + 200, "recover.2")), "ticket_unknown")
+		end)
+		it("expires a recovery ticket at the exact recovery boundary", function()
+			local state = Spec.ok(depart(empty(), CANDIDATE, NOW))
+			equal(Spec.ok(recover(state, NOW + Core.RECOVERY_TTL_SEC - 1, "recover.last")).tickets, {})
+			local authority, calls = auth(true)
+			is(
+				Spec.reason(recover(state, NOW + Core.RECOVERY_TTL_SEC, "recover.expired", nil, authority)),
 				"ticket_unknown"
 			)
-			expect(#calls):toBe(0)
+			is(#calls, 0)
 		end)
-
 		it("refuses recovery for a user who is already a current member", function()
-			local state = applied(depart(empty(), CANDIDATE, NOW))
-			local at = NOW + 10
-			local surface, calls = authority(true)
-			rejected(
-				Core.transition(
-					state,
-					{
-						kind = "recover",
-						eventId = "recover.member",
-						expectedRevision = state.revision,
-						userId = CANDIDATE,
-					},
-					at,
-					admission({ relations(INVITER, at), relations(CANDIDATE, at) }, relations(CANDIDATE, at)),
-					surface
-				),
-				"already_member"
-			)
-			expect(#calls):toBe(0)
-		end)
-
-		it("drops tickets of users blocked or denied since departure on reconciliation", function()
-			local state = applied(depart(empty(), CANDIDATE, NOW))
-			state = applied(depart(state, 302, NOW + 1))
-			expect(#state.tickets):toBe(2)
-			local at = NOW + 10
-			local reconciled = applied(Core.transition(
+			local state, at, authority, calls = Spec.ok(depart(empty(), CANDIDATE, NOW)), NOW + 10, auth(true)
+			local result = recover(
 				state,
-				{
-					kind = "reconcile",
-					eventId = "reconcile.1",
-					expectedRevision = state.revision,
-				},
 				at,
-				admission({
-					relations(INVITER, at),
-					relations(MEMBER, at, { blockedUserIds = { CANDIDATE } }),
-				}, nil),
-				accepting()
-			))
-			expect(#reconciled.tickets):toBe(1)
-			expect(reconciled.tickets[1].userId):toBe(302)
-		end)
-
-		it("never leaves a persisting ticket for a departing member the group has denied", function()
-			local result = depart(empty(), CANDIDATE, NOW, {
-				relations(INVITER, NOW),
-				relations(MEMBER, NOW, { blockedUserIds = { CANDIDATE } }),
-			})
-			local state = applied(result)
-			expect(state.tickets):toEqual({})
-			expect(state.revision):toBe(1)
-		end)
-
-		it("evicts the earliest-expiring ticket rather than refusing a departure when full", function()
-			local state = empty()
-			for offset = 0, Core.MAX_TICKETS do
-				state = applied(depart(state, 301 + offset, NOW + offset))
-			end
-			expect(#state.tickets):toBe(Core.MAX_TICKETS)
-			expect(state.tickets[1].userId):toBe(302)
-			expect(state.tickets[Core.MAX_TICKETS].userId):toBe(301 + Core.MAX_TICKETS)
-			for _, ticket in state.tickets do
-				expect((ticket.userId == 301)):toBe(false)
-			end
-		end)
-
-		it("refuses a platform read older than the one the ledger has already observed", function()
-			local state = applied(depart(empty(), CANDIDATE, NOW))
-			local surface, calls = authority(true)
-			local at = NOW + 5
-			rejected(
-				Core.transition(state, {
-					kind = "reconcile",
-					eventId = "reconcile.regressed",
-					expectedRevision = state.revision,
-				}, at, admission({ relations(INVITER, NOW - 5), relations(MEMBER, at) }, nil), surface),
-				"relations_regressed"
+				"recover.member",
+				admission({ relations(INVITER, at), relations(CANDIDATE, at) }, relations(CANDIDATE, at)),
+				authority
 			)
-			expect(#calls):toBe(0)
+			is(Spec.reason(result), "already_member", #calls, 0)
 		end)
-
-		it("replays exact receipts without recovering anyone and rejects conflicts and stale revisions", function()
-			local source = empty()
-			local event = {
-				kind = "depart",
-				eventId = "depart.301",
-				expectedRevision = 0,
-				userId = CANDIDATE,
-			}
-			local first = applied(
-				Core.transition(
-					source,
-					event,
+		it("drops tickets of users blocked or denied since departure on reconciliation", function()
+			local state, at = Spec.ok(depart(Spec.ok(depart(empty(), CANDIDATE, NOW)), 302, NOW + 1)), NOW + 10
+			local event = { kind = "reconcile", eventId = "reconcile.1", expectedRevision = state.revision }
+			local rows = { relations(INVITER, at), relations(MEMBER, at, { blockedUserIds = { CANDIDATE } }) }
+			local record = Spec.ok(Core.transition(state, event, at, admission(rows, nil), okAuth()))
+			is(#state.tickets, 2, #record.tickets, 1, record.tickets[1].userId, 302)
+		end)
+		it("never leaves a persisting ticket for a departing member the group has denied", function()
+			local state = Spec.ok(
+				depart(
+					empty(),
+					CANDIDATE,
 					NOW,
-					admission({ relations(INVITER, NOW), relations(MEMBER, NOW) }, relations(CANDIDATE, NOW)),
-					accepting()
+					{ relations(INVITER, NOW), relations(MEMBER, NOW, { blockedUserIds = { CANDIDATE } }) }
 				)
 			)
-			local replayResult = Core.transition(
-				first,
-				event,
-				NOW,
-				admission({ relations(INVITER, NOW), relations(MEMBER, NOW) }, relations(CANDIDATE, NOW)),
-				accepting()
-			)
-			local replay = applied(replayResult)
-			expect(replayResult.replayed):toBe(true)
-			expect(replayResult.recoveredUserId):toBeNil()
-			expect(replay.revision):toBe(1)
-			expect(#replay.tickets):toBe(1)
-
-			local conflict = table.clone(event)
-			conflict.userId = 302
-			rejected(
-				Core.transition(
-					first,
-					conflict,
-					NOW,
-					admission({ relations(INVITER, NOW), relations(MEMBER, NOW) }, relations(302, NOW)),
-					accepting()
-				),
-				"receipt_conflict"
-			)
-
-			local stale = table.clone(event)
-			stale.eventId = "depart.stale"
-			rejected(
-				Core.transition(
-					first,
-					stale,
-					NOW,
-					admission({ relations(INVITER, NOW), relations(MEMBER, NOW) }, relations(CANDIDATE, NOW)),
-					accepting()
-				),
-				"revision_conflict"
-			)
-			expect(source.tickets):toEqual({})
+			is(#state.tickets, 0, state.revision, 1)
 		end)
-
+		it("evicts the earliest-expiring ticket rather than refusing a departure when full", function()
+			local state = empty()
+			for i = 0, Core.MAX_TICKETS do
+				state = Spec.ok(depart(state, 301 + i, NOW + i))
+			end
+			is(#state.tickets, Core.MAX_TICKETS, state.tickets[1].userId, 302)
+			is(state.tickets[Core.MAX_TICKETS].userId, 301 + Core.MAX_TICKETS)
+			for _, t in state.tickets do
+				is(t.userId == 301, false)
+			end
+		end)
+		it("refuses a platform read older than the one the ledger has already observed", function()
+			local state, authority, calls = Spec.ok(depart(empty(), CANDIDATE, NOW)), auth(true)
+			local event = { kind = "reconcile", eventId = "reconcile.regressed", expectedRevision = state.revision }
+			local result = Core.transition(
+				state,
+				event,
+				NOW + 5,
+				admission({ relations(INVITER, NOW - 5), relations(MEMBER, NOW + 5) }, nil),
+				authority
+			)
+			is(Spec.reason(result), "relations_regressed", #calls, 0)
+		end)
+		it("replays exact receipts without recovering anyone and rejects conflicts and stale revisions", function()
+			local source, event =
+				empty(), { kind = "depart", eventId = "depart.301", expectedRevision = 0, userId = CANDIDATE }
+			local first = Spec.ok(Core.transition(source, event, NOW, std(), okAuth()))
+			local replay = Core.transition(first, event, NOW, std(), okAuth())
+			local rs = Spec.ok(replay)
+			is(replay.replayed, true, replay.recoveredUserId, nil, rs.revision, 1, #rs.tickets, 1, #source.tickets, 0)
+			local cEv, sEv = Spec.rawPatch(event, { userId = 302 }), Spec.rawPatch(event, { eventId = "depart.stale" })
+			is(Spec.reason(Core.transition(first, cEv, NOW, std(NOW, nil, nil, 302), okAuth())), "receipt_conflict")
+			is(Spec.reason(Core.transition(first, sEv, NOW, std(), okAuth())), "revision_conflict")
+		end)
 		it("refuses malformed state, events, and backward clocks before the authority is consulted", function()
-			local surface, calls = authority(true)
-			rejected(
-				Core.transition({ schemaVersion = 2 }, {
-					kind = "reconcile",
-					eventId = "e",
-					expectedRevision = 0,
-				}, NOW, standard(), surface),
-				"invalid_state"
-			)
-			local state = applied(depart(empty(), CANDIDATE, NOW))
-			rejected(
-				Core.transition(state, {
-					kind = "browse",
-					eventId = "e",
-					expectedRevision = state.revision,
-				}, NOW, standard(), surface),
-				"invalid_event"
-			)
-			rejected(
-				Core.transition(state, {
-					kind = "reconcile",
-					eventId = "e",
-					expectedRevision = state.revision,
-				}, NOW - 1, standard(NOW - 1), surface),
-				"invalid_clock"
-			)
-			rejected(
-				Core.transition(state, {
-					kind = "depart",
-					eventId = "e",
-					expectedRevision = state.revision,
-					userId = CANDIDATE,
-				}, NOW, admission({ relations(INVITER, NOW) }, relations(302, NOW)), surface),
+			local state, authority, calls = Spec.ok(depart(empty(), CANDIDATE, NOW)), auth(true)
+			local r0 = { kind = "reconcile", eventId = "e", expectedRevision = 0 }
+			local rs = { kind = "reconcile", eventId = "e", expectedRevision = state.revision }
+			local br = { kind = "browse", eventId = "e", expectedRevision = state.revision }
+			local dep = { kind = "depart", eventId = "e", expectedRevision = state.revision, userId = CANDIDATE }
+			is(Spec.reason(Core.transition({ schemaVersion = 2 }, r0, NOW, std(), authority)), "invalid_state")
+			is(Spec.reason(Core.transition(state, br, NOW, std(), authority)), "invalid_event")
+			is(Spec.reason(Core.transition(state, rs, NOW - 1, std(NOW - 1), authority)), "invalid_clock")
+			is(
+				Spec.reason(
+					Core.transition(
+						state,
+						dep,
+						NOW,
+						admission({ relations(INVITER, NOW) }, relations(302, NOW)),
+						authority
+					)
+				),
 				"relations_conflict"
 			)
-			expect(#calls):toBe(0)
+			is(#calls, 0)
 		end)
-
 		it("rejects malformed tickets and returns deeply fresh frozen projections", function()
-			local state = applied(depart(empty(), CANDIDATE, NOW))
-			local malformed = stateCopy(state)
-			malformed.tickets[1].expiresAtSec += 1
-			expect((Core.projectState(malformed))):toBeNil()
-			malformed = stateCopy(state)
-			malformed.tickets[2] = table.clone(malformed.tickets[1])
-			expect((Core.projectState(malformed))):toBeNil()
-			malformed = stateCopy(state)
-			malformed.tickets[1].departedAtSec = state.lastClockSec + 1
-			malformed.tickets[1].expiresAtSec = state.lastClockSec + 1 + Core.RECOVERY_TTL_SEC
-			expect((Core.projectState(malformed))):toBeNil()
-
-			local first = assert(Core.projectState(state))
-			local second = assert(Core.projectState(state))
-			expect((first == second)):toBe(false)
-			expect((first.tickets == second.tickets)):toBe(false)
-			expect((first.tickets[1] == second.tickets[1])):toBe(false)
-			expectDeepFrozen(first)
-			expect((Core.projectRelations(relations(INVITER, NOW), NOW))):toEqual(relations(INVITER, NOW))
-			expect((Core.projectRelations(relations(INVITER, NOW - 100), NOW))):toBeNil()
+			local state = Spec.ok(depart(empty(), CANDIDATE, NOW))
+			local m1, m2, m3 = copyState(state), copyState(state), copyState(state)
+			m1.tickets[1].expiresAtSec += 1
+			m2.tickets[2] = table.clone(m2.tickets[1])
+			m3.tickets[1].departedAtSec = state.lastClockSec + 1
+			m3.tickets[1].expiresAtSec = state.lastClockSec + 1 + Core.RECOVERY_TTL_SEC
+			for _, bad in { m1, m2, m3 } do
+				is((Core.projectState(bad)), nil)
+			end
+			local a, b = assert(Core.projectState(state)), assert(Core.projectState(state))
+			is(a == b, false, a.tickets == b.tickets, false, a.tickets[1] == b.tickets[1], false)
+			is(Spec.deepFrozen(a), true)
+			equal((Core.projectRelations(relations(INVITER, NOW), NOW)), relations(INVITER, NOW))
+			is((Core.projectRelations(relations(INVITER, NOW - 100), NOW)), nil)
 		end)
 	end)
-
 	it("refuses nonnumeric roster entries without throwing", function()
-		expect(Core.visibleRoster(relations(INVITER, NOW), { "invalid" }, NOW)):toBeNil()
+		is(Core.visibleRoster(relations(INVITER, NOW), { "invalid" }, NOW), nil)
 	end)
-
 	it("uses configured recovery, projection, roster and relation freshness bounds", function()
-		local source = applied(depart(empty(), CANDIDATE, NOW))
-		local changes: { (Module.Config) -> () } = {
-			function(cfg)
-				cfg.maxTickets = 0
-			end,
-			function(cfg)
-				cfg.maxRevision = 0
-			end,
-			function(cfg)
-				cfg.maxTime = NOW - 1
-			end,
-			function(cfg)
-				cfg.maxId = 1
-			end,
-			function(cfg)
-				cfg.maxFingerprint = 1
-			end,
-			function(cfg)
-				cfg.recoveryTtlSec = 1
-			end,
+		local source = Spec.ok(depart(empty(), CANDIDATE, NOW))
+		local limits: { [string]: number } = {
+			maxTickets = 0,
+			maxRevision = 0,
+			maxTime = NOW - 1,
+			maxId = 1,
+			maxFingerprint = 1,
+			recoveryTtlSec = 1,
 		}
-		for _, change in changes do
-			local cfg: Module.Config = table.clone(settings)
-			change(cfg)
-			expect(Module.group(cfg).projectState(source)):toBeNil()
+		for k, v in limits do
+			is(Module.group(Tuned(settings, { [k] = v })).projectState(source), nil)
 		end
-		local cfg: Module.Config = table.clone(settings)
-		cfg.maxRoster = 1
-		expect(Module.group(cfg).admit(standard(), request(), NOW, accepting()).reason):toBe("invalid_relations")
-		cfg = table.clone(settings)
-		cfg.relationsMaxAgeSec = 0
-		expect(Module.group(cfg).admit(standard(NOW - 1), request(), NOW, accepting()).reason):toBe("relations_stale")
+		is(
+			Module.group(Tuned(settings, { maxRoster = 1 })).admit(std(), request(), NOW, okAuth()).reason,
+			"invalid_relations"
+		)
+		is(
+			Module.group(Tuned(settings, { relationsMaxAgeSec = 0 }))
+				.admit(std(NOW - 1), request(), NOW, okAuth()).reason,
+			"relations_stale"
+		)
 	end)
-
 	it("judges an invited user by their own relations alone, in the order of a full admission", function()
-		local function own(change: (relations: Module.Relations) -> ()): Module.Relations
-			local relations: Module.Relations = {
-				readAtSec = 10,
-				memberUserId = 2,
-				moderationEligible = true,
-				blockedUserIds = {},
-				moderationDeniedUserIds = {},
-				optedOutUserIds = {},
-			}
-			change(relations)
-			return relations
+		local function own(el: boolean?, b: { number }?, d: { number }?, o: { number }?): Module.Relations
+			local r = Social.relations(2, 10, b, el)
+			r.moderationDeniedUserIds, r.optedOutUserIds = d or {}, o or {}
+			return r
 		end
-		local allowed = Module.subjectAllows(own(function() end), 2, { 1, 4 })
-		expect(allowed):toEqual({ ok = true })
-		expect(table.isfrozen(allowed)):toBe(true)
-		expect(Module.subjectAllows(
-			own(function(relations)
-				relations.blockedUserIds = { 7 }
-				relations.moderationDeniedUserIds = { 8 }
-				relations.optedOutUserIds = { 9 }
-			end),
-			2,
-			{ 1, 4 }
-		)):toEqual({ ok = true })
-		expect(Module.subjectAllows(own(function() end), 3, { 1 })):toEqual({
-			ok = false,
-			reason = "relations_conflict",
-		})
-		expect(Module.subjectAllows(
-			own(function(relations)
-				relations.moderationEligible = false
-			end),
-			2,
-			{}
-		)):toEqual({ ok = false, reason = "moderation_denied" })
-		expect(Module.subjectAllows(
-			own(function(relations)
-				relations.moderationEligible = false
-				relations.blockedUserIds = { 4 }
-				relations.optedOutUserIds = { 1 }
-			end),
-			2,
-			{ 1, 4 }
-		)):toEqual({ ok = false, reason = "blocked" })
-		expect(Module.subjectAllows(
-			own(function(relations)
-				relations.moderationDeniedUserIds = { 4 }
-				relations.optedOutUserIds = { 1 }
-			end),
-			2,
-			{ 1, 4 }
-		)):toEqual({ ok = false, reason = "moderation_denied" })
-		expect(Module.subjectAllows(
-			own(function(relations)
-				relations.optedOutUserIds = { 1 }
-			end),
-			2,
-			{ 1, 4 }
-		)):toEqual({ ok = false, reason = "privacy_denied" })
+		local allowed = Module.subjectAllows(own(), 2, { 1, 4 })
+		equal(allowed, { ok = true })
+		is(table.isfrozen(allowed), true)
+		equal(Module.subjectAllows(own(true, { 7 }, { 8 }, { 9 }), 2, { 1, 4 }), { ok = true })
+		local cases: { { r: Module.Relations, t: number, m: { number }, why: string } } = {
+			{ r = own(), t = 3, m = { 1 }, why = "relations_conflict" },
+			{ r = own(false), t = 2, m = {}, why = "moderation_denied" },
+			{ r = own(false, { 4 }, nil, { 1 }), t = 2, m = { 1, 4 }, why = "blocked" },
+			{ r = own(true, nil, { 4 }, { 1 }), t = 2, m = { 1, 4 }, why = "moderation_denied" },
+			{ r = own(true, nil, nil, { 1 }), t = 2, m = { 1, 4 }, why = "privacy_denied" },
+		}
+		for _, c in cases do
+			equal(Module.subjectAllows(c.r, c.t, c.m), { ok = false, reason = c.why })
+		end
 	end)
 end

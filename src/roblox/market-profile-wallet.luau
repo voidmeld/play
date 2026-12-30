@@ -39,30 +39,25 @@ export type Host<P, I> = {
 }
 local function configure<P, I>(config: Config<P, I>): Host<P, I>
 	config = table.freeze(table.clone(config))
-	type Profile = P
 	type State = Wallets.State
 	local MarketWalletCore = config.wallet
 	local MarketProfileWallet = {}
 
 	function MarketProfileWallet.applyDelta(
-		profile: Profile,
+		profile: P,
 		base: State,
 		nextState: State,
 		maxItemCount: number,
 		maxInventoryEntries: number
-	): (Profile?, string?)
-		local coinDelta = nextState.coin - base.coin
-		local gold = config.coin(profile) + coinDelta
+	): (P?, string?)
+		local gold = config.coin(profile) + (nextState.coin - base.coin)
 		if gold < 0 then
 			return nil, "coin_negative"
 		end
 		local inventory = table.clone(config.inventory(profile))
-		local touched: { [string]: boolean } = {}
-		for materialId in nextState.goods do
-			touched[materialId] = true
-		end
-		for materialId in base.goods do
-			touched[materialId] = true
+		local touched = table.clone(nextState.goods)
+		for materialId, count in base.goods do
+			touched[materialId] = count
 		end
 		for materialId in touched do
 			local delta = (nextState.goods[materialId] or 0) - (base.goods[materialId] or 0)
@@ -74,20 +69,11 @@ local function configure<P, I>(config: Config<P, I>): Host<P, I>
 				if count > maxItemCount then
 					return nil, "inventory_full"
 				end
-				if count > 0 then
-					inventory[materialId] = count
-				else
-					inventory[materialId] = nil
-				end
+				inventory[materialId] = if count > 0 then count else nil
 			end
 		end
-		if
-			not config.fits(
-				config.inventory(profile),
-				inventory,
-				math.min(maxInventoryEntries, config.capacity(profile))
-			)
-		then
+		local held, capacity = config.inventory(profile), math.min(maxInventoryEntries, config.capacity(profile))
+		if not config.fits(held, inventory, capacity) then
 			return nil, "inventory_full"
 		end
 		local ledger = MarketWalletCore.ledgerOf(nextState)
@@ -100,13 +86,13 @@ local function configure<P, I>(config: Config<P, I>): Host<P, I>
 	function MarketProfileWallet.create(raw: Dependencies<P, I>): (Wallet?, string?)
 		if
 			type(raw) ~= "table"
-			or type((raw).userId) ~= "number"
-			or type((raw).materials) ~= "table"
-			or type((raw).readProfile) ~= "function"
-			or type((raw).updateProfile) ~= "function"
-			or type((raw).saveProfile) ~= "function"
-			or type((raw).maxItemCount) ~= "number"
-			or type((raw).maxInventoryEntries) ~= "number"
+			or type(raw.userId) ~= "number"
+			or type(raw.materials) ~= "table"
+			or type(raw.readProfile) ~= "function"
+			or type(raw.updateProfile) ~= "function"
+			or type(raw.saveProfile) ~= "function"
+			or type(raw.maxItemCount) ~= "number"
+			or type(raw.maxInventoryEntries) ~= "number"
 		then
 			return nil, "dependencies_invalid"
 		end
@@ -116,16 +102,14 @@ local function configure<P, I>(config: Config<P, I>): Host<P, I>
 
 		local function read(): State?
 			local profile = deps.readProfile()
-			if profile == nil then
-				base = nil
-				return nil
-			end
-			base = MarketWalletCore.compose(
-				deps.userId,
-				config.coin(profile),
-				config.goods(profile, deps.materials, items),
-				config.ledger(profile)
-			)
+			base = if profile == nil
+				then nil
+				else MarketWalletCore.compose(
+					deps.userId,
+					config.coin(profile),
+					config.goods(profile, deps.materials, items),
+					config.ledger(profile)
+				)
 			return base
 		end
 
@@ -140,7 +124,7 @@ local function configure<P, I>(config: Config<P, I>): Host<P, I>
 			local from = base
 			base = nil
 			local applied = false
-			deps.updateProfile(function(profile): Profile
+			deps.updateProfile(function(profile): P
 				local updated = MarketProfileWallet.applyDelta(
 					profile,
 					from,
@@ -154,10 +138,7 @@ local function configure<P, I>(config: Config<P, I>): Host<P, I>
 				end
 				return updated
 			end)
-			if not applied then
-				return false
-			end
-			return deps.saveProfile()
+			return applied and deps.saveProfile()
 		end
 
 		local function room(materialId: string): number

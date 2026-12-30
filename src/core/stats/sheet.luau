@@ -114,24 +114,15 @@ function System.rules(config: Config): Rules
 	assert(finite(armor.constant) and armor.constant > 0, "armor constant must be positive")
 	local values: { [string]: Formula } = config.values or {}
 	local chanceFormulas: { [string]: Formula } = config.chances or {}
-	for name, formula in values do
-		validateFormula(name, formula, known)
-	end
-	for name, formula in chanceFormulas do
-		validateFormula(name, formula, known)
+	for _, formulas in { values, chanceFormulas } do
+		for name, formula in formulas do
+			validateFormula(name, formula, known)
+		end
 	end
 
 	local keys = table.freeze(table.clone(config.keys))
 	local soft: Values = tier.soft or {}
 	local hard: Values = tier.hard or {}
-
-	local function zero(): Values
-		local out: Values = {}
-		for _, key in keys do
-			out[key] = 0
-		end
-		return out
-	end
 
 	local function admit(source: unknown): Values
 		local row = raw(source)
@@ -142,11 +133,12 @@ function System.rules(config: Config): Rules
 		return out
 	end
 
+	local function zero(): Values
+		return admit(nil)
+	end
+
 	local function level(value: unknown): number
-		if type(value) ~= "number" or not finite(value) then
-			return 1
-		end
-		return math.max(1, math.floor(value))
+		return if type(value) == "number" and finite(value) then math.max(1, math.floor(value)) else 1
 	end
 
 	local function tierOf(value: number): number
@@ -165,10 +157,7 @@ function System.rules(config: Config): Rules
 		if value == nil then
 			return 0
 		end
-		if type(value) ~= "number" or not finite(value) or value < 0 then
-			return nil
-		end
-		return value
+		return if type(value) == "number" and finite(value) and value >= 0 then value else nil
 	end
 
 	local function aggregate(equipment: Equipment?, resolve: (itemId: string) -> Contribution?): Values
@@ -188,18 +177,11 @@ function System.rules(config: Config): Rules
 			if entry == nil or type(entry.slot) ~= "string" or not config.slotAccepts(slot, entry.slot) then
 				continue
 			end
-			local stats = raw(entry.stats)
-			if stats == nil then
-				continue
-			end
+			local stats = raw(entry.stats) or {}
 			for _, key in keys do
 				local amount = contributed(stats[key])
-				if amount == nil then
-					continue
-				end
-				local nextTotal = totals[key] + amount
-				if finite(nextTotal) then
-					totals[key] = nextTotal
+				if amount ~= nil and finite(totals[key] + amount) then
+					totals[key] += amount
 				end
 			end
 		end
@@ -209,14 +191,10 @@ function System.rules(config: Config): Rules
 	local function fromDefinitions(equipment: Equipment?, resolve: Resolver): Values
 		return aggregate(equipment, function(itemId: string): Contribution?
 			local definition = raw(resolve(itemId))
-			if definition == nil then
+			if definition == nil or type(definition.slot) ~= "string" then
 				return nil
 			end
-			local slot = definition.slot
-			if type(slot) ~= "string" then
-				return nil
-			end
-			return { slot = slot, stats = raw(definition.stats) }
+			return { slot = definition.slot, stats = definition.stats }
 		end)
 	end
 
@@ -243,10 +221,7 @@ function System.rules(config: Config): Rules
 	end
 
 	local function mitigation(value: number): number
-		if not finite(value) or value <= 0 then
-			return 0
-		end
-		return value / (armor.constant + value)
+		return if finite(value) and value > 0 then value / (armor.constant + value) else 0
 	end
 
 	local function mitigate(damage: number, value: number): number
@@ -297,12 +272,8 @@ function System.rules(config: Config): Rules
 			else nil
 		local out: Values = {}
 		for name, formula in chanceFormulas do
-			if inputs == nil then
-				out[name] = evaluate(formula, stats, nil)
-				continue
-			end
-			local supplied = inputs[name]
-			out[name] = if supplied ~= nil then evaluate(formula, stats, supplied) else 0
+			local supplied = if inputs ~= nil then inputs[name] else nil
+			out[name] = if inputs == nil or supplied ~= nil then evaluate(formula, stats, supplied) else 0
 		end
 		return out
 	end
@@ -311,15 +282,11 @@ function System.rules(config: Config): Rules
 		local row = raw(subject)
 		local at = level(if row ~= nil then row.level else nil)
 		local worn = if row ~= nil then raw(row.equipment) else nil
-		local equipment: Equipment? = nil
-		if worn ~= nil then
-			local normalized: Equipment = {}
-			for slot, itemId in worn do
-				if type(slot) == "string" and type(itemId) == "string" then
-					normalized[slot] = itemId
-				end
+		local equipment: Equipment = {}
+		for slot, itemId in worn or {} do
+			if type(slot) == "string" and type(itemId) == "string" then
+				equipment[slot] = itemId
 			end
-			equipment = normalized
 		end
 		local base = if config.base ~= nil then admit(config.base(at, subject)) else zero()
 		local gear = fromDefinitions(equipment, resolve)

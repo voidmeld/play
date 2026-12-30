@@ -5,6 +5,7 @@ local Membership = require("../core/social/membership")
 local Party = require("./party")
 local Rally = require("../core/social/rally")
 local Social = require("./social-party")
+local Spec = require("../../tools/fixtures/spec")
 local Verify = require("@verify/src/core")
 
 local core = Membership.membership({
@@ -43,9 +44,7 @@ local function rig(withPolicy: boolean?)
 		return membership[id]
 	end
 	local mounted = atomic.mount({
-		keyForParty = function(id: string): string
-			return id
-		end,
+		keyForParty = tostring,
 		readMembership = membershipFor,
 		store = {
 			read = function(key: string): Party.StoreOutcome
@@ -91,40 +90,34 @@ local function rig(withPolicy: boolean?)
 			return nil
 		end,
 		partyMembership = membershipFor,
-		candidateRows = function(_id: number): unknown
-			return {
-				{ userId = 2, displayName = "Second", source = "nearby" },
-				{ userId = 3, displayName = "Third", source = "nearby" },
-			}
-		end,
+		candidateRows = Spec.always({
+			{ userId = 2, displayName = "Second", source = "nearby" },
+			{ userId = 3, displayName = "Third", source = "nearby" },
+		}),
 		realmFor = function(id: number): string?
 			return if id == 3 then "beta" else "alpha"
 		end,
 		characterFor = function(id: number): string?
 			return "character-" .. id
 		end,
-		displayNameFor = function(_id: number): string?
-			return nil
-		end,
+		displayNameFor = Spec.none,
 		clock = function(): number
 			return now
 		end,
 		projectRallyJoin = function(_id: number, _objective: string?) end,
-		objectiveRows = function(): unknown
-			return {
-				{
-					objectiveId = "objective",
-					objectiveKind = "rally",
-					titleId = "call",
-					landmarkId = "post",
-					zoneId = "zone",
-					realmId = "alpha",
-					expiresAtSec = 105,
-					active = true,
-					serverAuthored = true,
-				},
-			}
-		end,
+		objectiveRows = Spec.always({
+			{
+				objectiveId = "objective",
+				objectiveKind = "rally",
+				titleId = "call",
+				landmarkId = "post",
+				zoneId = "zone",
+				realmId = "alpha",
+				expiresAtSec = 105,
+				active = true,
+				serverAuthored = true,
+			},
+		}),
 		inviteAllowed = if withPolicy
 			then function(inviter: number, target: number): boolean
 				local pair = `{inviter} {target}`
@@ -183,30 +176,24 @@ return function(suite: Verify.Harness)
 		end)
 		it("refuses missing failed or throwing membership reads instead of assuming solo", function()
 			local scene = rig()
-			local function solo(id: number): string
-				return tostring(id)
-			end
-			expect(Social.admission(nil, scene.service.party, solo)(1).reason):toBe("membership_unavailable")
-			expect(Social.admission(function(_id: string): Social.MembershipOutcome
-				return { ok = false, partyId = nil }
-			end, scene.service.party, solo)(1).reason):toBe("membership_unavailable")
+			expect(Social.admission(nil, scene.service.party, tostring)(1).reason):toBe("membership_unavailable")
+			expect(
+				Social.admission(Spec.always({ ok = false, partyId = nil }), scene.service.party, tostring)(1).reason
+			):toBe("membership_unavailable")
 			expect(Social.admission(function(_id: string): Social.MembershipOutcome
 				error("unavailable")
-			end, scene.service.party, solo)(1).reason):toBe("membership_unavailable")
-			expect(Social.admission(function(_id: string): Social.MembershipOutcome
-				return { ok = true, partyId = "missing" }
-			end, scene.service.party, solo)(1).reason):toBe("party_unavailable")
+			end, scene.service.party, tostring)(1).reason):toBe("membership_unavailable")
+			expect(
+				Social.admission(Spec.always({ ok = true, partyId = "missing" }), scene.service.party, tostring)(1).reason
+			):toBe("party_unavailable")
 		end)
 		it("admits only visible same-domain candidates and projects durable membership", function()
 			local scene = rig()
-			expect(#scene.service.candidateProjection(1)):toBe(1)
-			expect(scene.service.partyInvite(1, 3).ok):toBe(false)
-			expect(scene.service.partyInvite(1, 2).ok):toBe(true)
-			expect(scene.service.pendingInviteCount()):toBe(1)
+			Spec.is(#scene.service.candidateProjection(1), 1, scene.service.partyInvite(1, 3).ok, false)
+			Spec.is(scene.service.partyInvite(1, 2).ok, true, scene.service.pendingInviteCount(), 1)
 			local incoming = scene.service.partyProjection(2).incoming
 			assert(incoming ~= false)
-			expect(incoming.inviterName):toBe("Ally")
-			expect(scene.service.partyAccept(2).ok):toBe(true)
+			Spec.is(incoming.inviterName, "Ally", scene.service.partyAccept(2).ok, true)
 			expect(scene.membership["1"]):toBe(scene.membership["2"])
 			expect(scene.service.partyAudience(1)):toEqual({ 1, 2 })
 			expect(scene.service.pendingInviteCount()):toBe(0)
@@ -216,8 +203,7 @@ return function(suite: Verify.Harness)
 			scene.denied["1 2"] = true
 			expect(scene.service.partyInvite(1, 2)):toEqual({ ok = false, reason = "invite_denied" })
 			expect(scene.asked):toEqual({ "1 2" })
-			expect(scene.membership["1"]):toBeNil()
-			expect(scene.service.pendingInviteCount()):toBe(0)
+			Spec.is(scene.membership["1"], nil, scene.service.pendingInviteCount(), 0)
 			expect(scene.service.partyInvite(1, 3).reason):toBe("candidate_unknown")
 			expect(scene.asked):toEqual({ "1 2" })
 			scene.denied["1 2"] = nil
@@ -229,12 +215,10 @@ return function(suite: Verify.Harness)
 			scene.denied["1 2"] = true
 			expect(scene.service.partyAccept(2)):toEqual({ ok = false, reason = "invite_denied" })
 			expect(scene.asked):toEqual({ "1 2", "1 2" })
-			expect(scene.membership["2"]):toBeNil()
-			expect(scene.service.pendingInviteCount()):toBe(1)
+			Spec.is(scene.membership["2"], nil, scene.service.pendingInviteCount(), 1)
 			expect(scene.service.partyProjection(2).incoming ~= false):toBe(true)
 			scene.denied["1 2"] = nil
-			expect(scene.service.partyAccept(2).ok):toBe(true)
-			expect(scene.membership["1"]):toBe(scene.membership["2"])
+			Spec.is(scene.service.partyAccept(2).ok, true, scene.membership["1"], scene.membership["2"])
 			expect(scene.service.pendingInviteCount()):toBe(0)
 		end)
 		it("answers an accept whose inviter is no longer known without asking the invite policy", function()
@@ -243,8 +227,7 @@ return function(suite: Verify.Harness)
 			scene.service.partyDisconnect(1)
 			expect(scene.service.partyAccept(2)):toEqual({ ok = false, reason = "invite_unknown" })
 			expect(scene.asked):toEqual({ "1 2" })
-			expect(scene.membership["2"]):toBeNil()
-			expect(scene.service.partyInvite(1, 2).ok):toBe(true)
+			Spec.is(scene.membership["2"], nil, scene.service.partyInvite(1, 2).ok, true)
 			expect(scene.service.partyAccept(2).ok):toBe(true)
 		end)
 		it("declines an invitation the invite policy now forbids without asking it", function()
@@ -266,8 +249,7 @@ return function(suite: Verify.Harness)
 			scene.advance(11)
 			local state = scene.service.partySweep(scene.membership["1"]).party
 			assert(state ~= nil)
-			expect(state.leaderId):toBe("1")
-			expect(scene.service.partyReconnect(2).ok):toBe(true)
+			Spec.is(state.leaderId, "1", scene.service.partyReconnect(2).ok, true)
 		end)
 		it("bounds projection refusal observations and refuses expired rally requests", function()
 			local scene = rig()
@@ -276,10 +258,8 @@ return function(suite: Verify.Harness)
 			scene.refuse()
 			scene.service.partyProjection(1)
 			scene.service.partyProjection(1)
-			expect(scene.reports() > 0):toBe(true)
-			expect(#scene.configured.projectionRefusals()):toBe(2)
-			expect(#scene.service.projectionRefusals()):toBe(2)
-			expect(#scene.second.projectionRefusals()):toBe(0)
+			Spec.is(scene.reports() > 0, true, #scene.configured.projectionRefusals(), 2)
+			Spec.is(#scene.service.projectionRefusals(), 2, #scene.second.projectionRefusals(), 0)
 			local copy = scene.configured.projectionRefusals()
 			table.clear(copy)
 			expect(#scene.configured.projectionRefusals()):toBe(2)

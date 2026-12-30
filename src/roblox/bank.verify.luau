@@ -1,7 +1,9 @@
 --!strict
 
 local Bdd = require("@verify/src/bdd")
+local Economy = require("../../tools/fixtures/economy")
 local Host = require("./bank")
+local Spec = require("../../tools/fixtures/spec")
 local Transfer = require("./profile-transfer")
 local Vault = require("../core/bank/vault")
 local Verify = require("@verify/src/core")
@@ -22,12 +24,8 @@ local vault = Vault.vault({
 	writeProfile = function(profile: Profile, inventory: Vault.Inventory, bank: Vault.State): Profile
 		return { inventory = inventory, bank = bank, recorded = profile.recorded }
 	end,
-	permanent = function(_id: string): boolean
-		return false
-	end,
-	fits = function(_profile: Profile, _before: Vault.Inventory, _after: Vault.Inventory): boolean
-		return true
-	end,
+	permanent = Spec.always(false),
+	fits = Spec.always(true),
 	transfer = function(profile: Profile, _request: Vault.Request): Profile
 		return profile
 	end,
@@ -35,8 +33,7 @@ local vault = Vault.vault({
 local function rig()
 	local surface: Surface = { value = { inventory = { ore = 3 }, bank = vault.default(), recorded = {} } }
 	local player: Host.Subject = { UserId = 1 }
-	local x, now = 0, 100
-	local durable, allowed = true, true
+	local s = { surface = surface, player = player, x = 0, now = 100, durable = true, allowed = true }
 	local configured = Host.configure({
 		core = vault,
 		read = function(value: Surface, _context: string): Profile?
@@ -48,20 +45,12 @@ local function rig()
 			id: string,
 			apply: (Profile) -> (Profile?, string?)
 		): Transfer.Result
-			if value.value.recorded[id] then
-				return { ok = true, outcome = "replayed" }
-			end
-			if not durable then
+			if not s.durable and not value.value.recorded[id] then
 				return { ok = false, outcome = "not_durable" }
 			end
-			local updated, reason = apply(value.value)
-			if updated == nil then
-				return { ok = false, outcome = "rejected", reason = reason }
-			end
-			updated.recorded = table.clone(updated.recorded)
-			updated.recorded[id] = true
-			value.value = updated
-			return { ok = true, outcome = "committed" }
+			return Economy.commit(value.value.recorded, id, value.value, apply, function(updated: Profile)
+				value.value = updated
+			end)
 		end,
 		bank = function(profile: Profile): unknown
 			return profile.bank
@@ -76,42 +65,24 @@ local function rig()
 	})
 	local service = assert(configured.create({
 		profiles = surface,
-		contextFor = function(_id: number): string?
-			return "session"
-		end,
+		contextFor = Spec.always("session"),
 		playerFor = function(_id: number): Host.Subject?
 			return player
 		end,
 		positionFor = function(_id: number): Host.Location?
-			return { placeId = "place", position = { x = x, y = 0, z = 0 } }
+			return { placeId = "place", position = { x = s.x, y = 0, z = 0 } }
 		end,
 		bankerFor = function(id: string): Host.Banker?
 			return { id = id, placeId = "place", position = { x = 0, y = 0, z = 0 }, enabled = true }
 		end,
 		canBank = function(_id: number, _profile: Profile, _item: string, _kind: string): boolean
-			return allowed
+			return s.allowed
 		end,
 		clock = function(): number
-			return now
+			return s.now
 		end,
 	}))
-	return {
-		service = service,
-		player = player,
-		surface = surface,
-		far = function()
-			x = 10
-		end,
-		fail = function()
-			durable = false
-		end,
-		deny = function()
-			allowed = false
-		end,
-		advance = function()
-			now += 2
-		end,
-	}
+	return service, s
 end
 local function deposit(service: Host.Handle, player: Host.Subject, id: string): Host.Result
 	return service.intent(player, { kind = "deposit", requestId = id, bankerId = "vault", itemId = "ore", count = 1 })
@@ -121,33 +92,33 @@ return function(suite: Verify.Harness)
 	local describe, it, expect = test.describe, test.it, test.expect
 	describe("bank host", function()
 		it("saves a transfer and its receipt once and checks actor identity", function()
-			local scene = rig()
-			expect(deposit(scene.service, scene.player, "first").ok):toBe(true)
-			expect(deposit(scene.service, scene.player, "first").ok):toBe(true)
+			local service, scene = rig()
+			expect(deposit(service, scene.player, "first").ok):toBe(true)
+			expect(deposit(service, scene.player, "first").ok):toBe(true)
 			expect(scene.surface.value.inventory.ore):toBe(2)
 			expect(scene.surface.value.bank.items.ore):toBe(1)
-			expect(deposit(scene.service, { UserId = 1 }, "forged").ok):toBe(false)
+			expect(deposit(service, { UserId = 1 }, "forged").ok):toBe(false)
 		end)
 		it("refuses distance, lost policy and uncertain saves without reporting success", function()
-			local scene = rig()
-			scene.far()
-			expect(deposit(scene.service, scene.player, "far").reason):toBe("banker_unreachable")
-			local denied = rig()
-			denied.deny()
-			expect(deposit(denied.service, denied.player, "bound").reason):toBe("item_bound")
-			local failed = rig()
-			failed.fail()
-			expect(deposit(failed.service, failed.player, "save").pending):toBe(true)
+			local service, scene = rig()
+			scene.x = 10
+			expect(deposit(service, scene.player, "far").reason):toBe("banker_unreachable")
+			local denying, denied = rig()
+			denied.allowed = false
+			expect(deposit(denying, denied.player, "bound").reason):toBe("item_bound")
+			local failing, failed = rig()
+			failed.durable = false
+			expect(deposit(failing, failed.player, "save").pending):toBe(true)
 			expect(failed.surface.value.inventory.ore):toBe(3)
 		end)
 		it("bounds request rates and releases them on lifetime reset", function()
-			local scene = rig()
+			local service, scene = rig()
 			for _ = 1, 3 do
-				deposit(scene.service, scene.player, "same")
+				deposit(service, scene.player, "same")
 			end
-			expect(deposit(scene.service, scene.player, "same").reason):toBe("actor_or_rate_invalid")
-			scene.service.forget(1)
-			expect(deposit(scene.service, scene.player, "same").ok):toBe(true)
+			expect(deposit(service, scene.player, "same").reason):toBe("actor_or_rate_invalid")
+			service.forget(1)
+			expect(deposit(service, scene.player, "same").ok):toBe(true)
 		end)
 	end)
 end

@@ -35,8 +35,7 @@ export type Rules = {
 local finite = Value.finite
 
 local function distance(a: Point, b: Point): number
-	local dx = a.x - b.x
-	local dz = a.z - b.z
+	local dx, dz = a.x - b.x, a.z - b.z
 	return math.sqrt(dx * dx + dz * dz)
 end
 
@@ -58,10 +57,7 @@ function System.rules(config: Config): Rules
 	local evadeMultiplier = config.evadeSpeedMultiplier
 
 	local function radius(authored: unknown): number?
-		if type(authored) ~= "number" or not finite(authored) or authored <= 0 then
-			return nil
-		end
-		return authored
+		return if type(authored) == "number" and finite(authored) and authored > 0 then authored else nil
 	end
 
 	local function inside(origin: Point?, leash: number?, point: Point): boolean
@@ -92,24 +88,17 @@ function System.rules(config: Config): Rules
 		local strayed = target ~= nil
 			and anchor ~= nil
 			and distance(anchor, target) > math.max(0, watch.aggroRadius) * stray + epsilon
-		if strayed and idleSec >= timeout - epsilon then
-			return nextState, "timeout"
-		end
-		return nextState, "hold"
+		return nextState, if strayed and idleSec >= timeout - epsilon then "timeout" else "hold"
 	end
 
 	local function evade(position: Point, origin: Point, moveSpeed: number, dt: number): (Point, boolean)
-		local dx = origin.x - position.x
-		local dz = origin.z - position.z
+		local dx, dz = origin.x - position.x, origin.z - position.z
 		local remaining = math.sqrt(dx * dx + dz * dz)
 		local reach = if finite(moveSpeed) and finite(dt)
 			then math.max(0, moveSpeed) * evadeMultiplier * math.max(0, dt)
 			else 0
-		if remaining <= epsilon then
-			return { x = position.x, z = position.z }, true
-		end
-		if reach <= 0 then
-			return { x = position.x, z = position.z }, false
+		if remaining <= epsilon or reach <= 0 then
+			return { x = position.x, z = position.z }, remaining <= epsilon
 		end
 		local scale = math.min(reach, remaining) / remaining
 		local nextPoint = { x = position.x + dx * scale, z = position.z + dz * scale }

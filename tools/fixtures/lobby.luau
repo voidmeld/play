@@ -40,6 +40,8 @@ local function identifier(pattern: string): (unknown) -> string?
 	end
 end
 
+local invalidBinding =
+	{ id = "binding_invalid", recoverable = false, retryable = false, holdsAtDoor = true, line = "Choose another door" }
 local routing = Routing.create({
 	realms = { red = "Red", green = "Green", blue = "Blue" },
 	structuralId = identifier("^[a-z][a-z0-9_]*$"),
@@ -49,13 +51,7 @@ local routing = Routing.create({
 	unroutedStatusLimit = 8,
 	unroutedReasonLimit = 32,
 	unknownRequestId = "missing",
-	invalidBinding = {
-		id = "binding_invalid",
-		recoverable = false,
-		retryable = false,
-		holdsAtDoor = true,
-		line = "Choose another door",
-	},
+	invalidBinding = invalidBinding,
 })
 
 local function policy(destinationId: string, zoneId: string): Routing.Policy

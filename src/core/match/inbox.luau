@@ -98,11 +98,13 @@ function Inbox.rules<Row, Entry>(config: Config<Row, Entry>)
 
 	local function ordered(inbox: Inbox<Row, Entry>): { Row }
 		local ids: { string } = {}
-		for id in inbox.rows do
+		local updatedAt: { [string]: number } = {}
+		for id, row in inbox.rows do
 			table.insert(ids, id)
+			updatedAt[id] = config.updatedAt(row)
 		end
 		table.sort(ids, function(left: string, right: string): boolean
-			local a, b = config.updatedAt(inbox.rows[left]), config.updatedAt(inbox.rows[right])
+			local a, b = updatedAt[left], updatedAt[right]
 			return if a == b then left < right else a > b
 		end)
 		local rows: { Row } = {}

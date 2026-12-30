@@ -1,6 +1,7 @@
 --!strict
 --!native
 
+local Read = require("../internal/read")
 local Value = require("../../kernel/value")
 
 export type Bounds = { maxDepth: number, maxEntries: number, maxBytes: number }
@@ -125,11 +126,7 @@ local function createWithReceipts<T, R>(config: ReceiptConfig<T, R>, codec: Rece
 				then { state = profile, outcome = "replayed" }
 				else reject("transaction_conflict")
 		end
-		local count = 0
-		for _ in receipts do
-			count += 1
-		end
-		if config.maxRecords ~= nil and count >= config.maxRecords then
+		if config.maxRecords ~= nil and Read.count(receipts) >= config.maxRecords then
 			return reject("receipts_full")
 		end
 		local owned = table.clone(receipts)

@@ -32,8 +32,8 @@ the demo and persistence scenarios are in the Gate manifest.
 - Write tools in Lute Luau. Add no comments except compiler directives and required license notices.
 - Change a contract with its consumers. Preserve ownership, refusal meanings and stored schemas.
 - Inspect runtime, dynamic, CLI and test consumers before removing a public surface.
-- Keep one current contract in `docs/api.md`. The generated `docs/api-signatures.md` supplies declarations only.
-- Back each `luau` fragment in `docs/api.md` with a file under `examples/snippets`; `lute run tools/check-snippets.luau` runs them.
+- Keep one current contract for each area, on its page under `docs/api`; `docs/api.md` indexes them. The generated `docs/api-signatures.md` supplies declarations only.
+- Back each `luau` fragment in the API pages with a file under `examples/snippets`; `lute run tools/check-snippets.luau` runs them.
 - Follow the [host operation rules](docs/api.md#host-operations) for committed readbacks and receipts after uncertain writes.
 
 ## Check your change
